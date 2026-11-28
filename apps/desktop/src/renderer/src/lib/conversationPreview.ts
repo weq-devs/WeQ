@@ -15,6 +15,7 @@
 import { DOMParser, type Node } from '@xmldom/xmldom';
 import { TipGroupElementType } from '@weq/codec';
 import { flashPreviewLabel } from './flashShare';
+import { grayTipJsonPersonParam } from './grayTipProfile';
 import { SELF_LABEL } from './selfIdentity';
 
 export type PreviewNode =
@@ -308,6 +309,7 @@ interface TipJsonItem {
   uid?: string;
   uin?: string;
   nm?: string;
+  jp?: string;
   param?: string[];
 }
 
@@ -326,16 +328,15 @@ function parseTipJson(raw: string, names: NameLookup): PreviewNode[] {
   for (const item of items) {
     if (!item || typeof item !== 'object') continue;
     if (item.type === 'qq' || item.type === 'url') {
-      const param = Array.isArray(item.param) ? str(item.param[0]) : '';
-      const uid =
-        str(item.uid) ||
-        str(item.uin) ||
-        (item.type === 'qq' || param.startsWith('u_') ? param : '');
+      const param = grayTipJsonPersonParam(item);
+      const uid = str(item.uid) || str(item.uin) || param;
       if (item.type === 'url' && !uid) {
         pushText(nodes, str(item.nm) || str(item.txt));
         continue;
       }
-      const name = names.resolve(uid, personIndex++, str(item.uin), str(item.nm)) || str(item.txt);
+      const label =
+        str(item.nm) || (item.type === 'url' && /^\d+$/.test(param) ? str(item.txt) : '');
+      const name = names.resolve(uid, personIndex++, str(item.uin), label) || str(item.txt);
       if (name) pushText(nodes, name);
     } else {
       pushText(nodes, item.txt ?? '');
@@ -440,10 +441,8 @@ export function previewIdentityIds(preview: unknown, senderUid = ''): string[] {
         for (const item of items) {
           if (!item || typeof item !== 'object') continue;
           if (item.type !== 'qq' && item.type !== 'url') continue;
-          const param = Array.isArray(item.param) ? str(item.param[0]) : '';
-          for (const value of [str(item.uid), str(item.uin), param]) {
-            if (value.startsWith('u_') || (item.type === 'qq' && /^\d+$/.test(value)))
-              ids.add(value);
+          for (const value of [str(item.uid), str(item.uin), grayTipJsonPersonParam(item)]) {
+            if (value.startsWith('u_') || /^\d+$/.test(value)) ids.add(value);
           }
         }
     }

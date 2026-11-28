@@ -6,6 +6,17 @@ import { selfIdentityValues } from './selfIdentity';
 /** 复用会话已批量读取的本地昵称与备注。 */
 export const GrayTipNamesContext = createContext<ReadonlyMap<string, string> | null>(null);
 
+/** 群头衔通知实测用 url/jp=5 指定个人资料，param[0] 装的是 QQ 号。 */
+export function grayTipJsonPersonParam(item: { type?: string; jp?: string; param?: unknown }) {
+  const identity = Array.isArray(item.param) ? item.param[0] : undefined;
+  if (typeof identity !== 'string') return '';
+  if (item.type === 'qq') return identity;
+  if (item.type !== 'url') return '';
+  return identity.startsWith('u_') || (item.jp === '5' && /^[1-9]\d{4,19}$/.test(identity))
+    ? identity
+    : '';
+}
+
 /** 人名按全部身份别名精确匹配；UID、QQ 号占位不能挡住后面的可读昵称。 */
 export function createGrayTipNameResolver(
   conversation?: Conversation,

@@ -13,9 +13,14 @@
  * the same input; react-query dedupes them, so this costs no extra fetch.
  */
 
+import type { Conversation } from '../im-template/template/types';
+import { displayUserName } from '../im-template/template/user';
+import { selfIdentityValues } from '../lib/selfIdentity';
 import { trpc } from '../trpc/client';
+import { GrayTipPerson } from './GrayTipPerson';
 
 interface GrayTipTempSessionMessageProps {
+  conversation?: Conversation;
   element: {
     type: 'grayTipTempSession';
     data?: {
@@ -24,7 +29,10 @@ interface GrayTipTempSessionMessageProps {
   };
 }
 
-export function GrayTipTempSessionMessage({ element }: GrayTipTempSessionMessageProps) {
+export function GrayTipTempSessionMessage({
+  element,
+  conversation,
+}: GrayTipTempSessionMessageProps) {
   const { tempSessionGroupCode } = element.data || {};
   const allGroups = trpc.account.listAllGroups.useQuery({ limit: 2000 });
 
@@ -35,10 +43,20 @@ export function GrayTipTempSessionMessage({ element }: GrayTipTempSessionMessage
   );
   // Groups we've since left aren't in the list — fall back to the bare code.
   const label = (group as { groupName?: string } | undefined)?.groupName || tempSessionGroupCode;
+  const peer = conversation?.type === 'direct' ? conversation.otherUser : undefined;
 
   return (
     <div className="weq-graytip text-center text-xs py-2">
-      <span>该用户通过 </span>
+      {peer ? (
+        <GrayTipPerson
+          identities={selfIdentityValues(peer)}
+          name={displayUserName(peer) || '该用户'}
+          conversation={conversation}
+        />
+      ) : (
+        '该用户'
+      )}
+      <span>通过 </span>
       <span className="weq-graytip-accent">{label}</span>
       <span className="px-1">群聊向你发起临时会话</span>
     </div>

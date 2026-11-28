@@ -6,6 +6,7 @@ import { GrayTipPerson } from './GrayTipPerson';
 import {
   createGrayTipNameResolver,
   createGrayTipPersonKey,
+  grayTipJsonPersonParam,
   GrayTipNamesContext,
 } from '../lib/grayTipProfile';
 import littleIconUrl from '@resources/img/little_icon.png';
@@ -104,6 +105,7 @@ interface TipJsonItem {
   uid?: string;
   uin?: string;
   nm?: string;
+  jp?: string;
   param?: string[];
   src?: string;
 }
@@ -215,14 +217,8 @@ export function GrayTipPokeMessage({
             const txt = item.txt || '';
             const itemKey = `${index}-${item.type ?? 'unknown'}-${item.uid ?? item.uin ?? item.param?.[0] ?? ''}-${txt}-${item.src ?? ''}`;
 
-            // URL 动作参数不一定是人，只有明确身份或 UID 参数才进入人名解析。
             if (item.type === 'qq' || item.type === 'url') {
-              const paramIdentity =
-                typeof item.param?.[0] === 'string' &&
-                (item.type === 'qq' || item.param[0].startsWith('u_'))
-                  ? item.param[0]
-                  : undefined;
-              const identities = [item.uid, item.uin, paramIdentity];
+              const identities = [item.uid, item.uin, grayTipJsonPersonParam(item)];
               const key =
                 identities.find((value) => typeof value === 'string' && value.trim()) || '';
               if (item.type === 'url' && !key)

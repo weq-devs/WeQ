@@ -382,13 +382,14 @@ test('灰条预取补齐 XML 身份别名与 JSON 人物参数，不收集普通
         items: [
           { type: 'url', param: ['u_carol'] },
           { type: 'qq', uid: 'u_dave', uin: '10009' },
+          { type: 'url', jp: '5', param: ['10010'], txt: '获授成员' },
           { type: 'url', param: ['https://example.invalid'] },
           { type: 'url', param: ['12345'] },
           { type: 'nor', uid: 'u_not_a_person' },
         ],
       }),
     }),
-    ['u_alice', 'u_bob', 'u_carol', 'u_dave', '10009'],
+    ['u_alice', 'u_bob', 'u_carol', 'u_dave', '10009', '10010'],
   );
 });
 test('普通消息和空预览也补全发送者，灰条中的同一身份不重复补全', () => {

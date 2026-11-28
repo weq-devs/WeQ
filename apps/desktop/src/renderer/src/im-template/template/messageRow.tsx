@@ -89,10 +89,11 @@ export function GrayTipLine({
           element={gt.el as never}
           conversation={conversation}
           message={message}
+          user={user}
         />
       );
     case 'grayTipTempSession':
-      return <GrayTipTempSessionMessage element={gt.el as never} />;
+      return <GrayTipTempSessionMessage element={gt.el as never} conversation={conversation} />;
     case 'groupCallEnded':
       return <GroupCallEndedMessage element={gt.el as never} />;
     case 'qqDynamic': {

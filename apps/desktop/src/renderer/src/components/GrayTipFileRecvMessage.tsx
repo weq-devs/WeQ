@@ -1,17 +1,20 @@
-import { useContext } from 'react';
-import type { Conversation, Message } from '../im-template/template/types';
+import { type ReactNode, useContext } from 'react';
+import type { Conversation, Message, User } from '../im-template/template/types';
 import { displayUserName } from '../im-template/template/user';
 import { formatBytes } from '../lib/format';
+import { SELF_LABEL, selfIdentityValues } from '../lib/selfIdentity';
 import {
   FileTransferTipScopeContext,
   ReplyJumpContext,
   type FileTransferTipScope,
 } from '../state/messageContext';
 import { trpc } from '../trpc/client';
+import { GrayTipPerson } from './GrayTipPerson';
 
 interface GrayTipFileRecvMessageProps {
   conversation?: Conversation;
   message?: Message;
+  user?: User;
   element: {
     type: 'grayTipFileRecv';
     data?: {
@@ -26,6 +29,7 @@ export function GrayTipFileRecvMessage({
   element,
   conversation,
   message,
+  user,
 }: GrayTipFileRecvMessageProps) {
   const scope = useContext(FileTransferTipScopeContext);
   const { fileName, fileSize, fileToken } = element.data ?? {};
@@ -47,7 +51,8 @@ export function GrayTipFileRecvMessage({
     return (
       <ResolvedFileTransferTip
         input={{ ...scope, tipId, tipSeq }}
-        peer={conversation.type === 'direct' ? displayUserName(conversation.otherUser) : ''}
+        conversation={conversation}
+        user={user}
         fileName={fileName}
         fileSize={fileSize}
       />
@@ -58,12 +63,14 @@ export function GrayTipFileRecvMessage({
 
 function ResolvedFileTransferTip({
   input,
-  peer,
+  conversation,
+  user,
   fileName,
   fileSize,
 }: {
   input: FileTransferTipScope & { tipId: string; tipSeq: number };
-  peer: string;
+  conversation: Conversation;
+  user?: User;
   fileName: string;
   fileSize?: number;
 }) {
@@ -73,12 +80,35 @@ function ResolvedFileTransferTip({
     retry: false,
     trpc: { abortOnUnmount: true },
   });
-  const prefix =
-    peer && original?.direction === 'self'
-      ? `${peer}接收了你发送的文件`
-      : peer && original?.direction === 'peer'
-        ? `你接收了${peer}发送的文件`
-        : undefined;
+  let prefix: ReactNode;
+  if (
+    conversation.type === 'direct' &&
+    (original?.direction === 'self' || original?.direction === 'peer')
+  ) {
+    const peer = conversation.otherUser;
+    const name = displayUserName(peer);
+    if (name) {
+      const peerPerson = (
+        <GrayTipPerson
+          identities={selfIdentityValues(peer)}
+          name={name}
+          conversation={conversation}
+        />
+      );
+      const selfPerson = user ? (
+        <GrayTipPerson identities={selfIdentityValues(user)} name={SELF_LABEL} user={user} />
+      ) : (
+        SELF_LABEL
+      );
+      const [receiver, sender] =
+        original.direction === 'self' ? [peerPerson, selfPerson] : [selfPerson, peerPerson];
+      prefix = (
+        <>
+          {receiver}接收了{sender}发送的文件
+        </>
+      );
+    }
+  }
   return (
     <FileTransferTipLine
       fileName={fileName}
@@ -101,7 +131,7 @@ function FileTransferTipLine({
 }: {
   fileName: string;
   fileSize?: number;
-  prefix?: string;
+  prefix?: ReactNode;
   onJump?: () => void;
 }) {
   const size = fileSize ? formatBytes(fileSize) : '';

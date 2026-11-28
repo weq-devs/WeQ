@@ -303,9 +303,10 @@ it.each(['63954', '9007199254740993'])('贴表情灰条按 msgseq=%s 跳转到�
   expect(bubble).not.toHaveBeenCalled();
 });
 
-it('文件灰条显示接收方，点击文件名沿精确消息身份跳转', () => {
+it.each(['self', 'peer'])('文件收发双方可打开各自的名片，文件名仍定位原消息（%s）', (direction) => {
   const source = demo.conversations.find((item) => item.type === 'direct')!;
-  const conversation = { ...source, otherUser: { ...source.otherUser, displayName: '小林' } };
+  const peer = { ...source.otherUser, id: 'u_peer', identityValue: '10004', displayName: '小林' };
+  const conversation = { ...source, otherUser: peer };
   const scope = {
     kind: 'c2c' as const,
     conv: conversation.id,
@@ -314,7 +315,7 @@ it('文件灰条显示接收方，点击文件名沿精确消息身份跳转', (
   };
   const jump = vi.fn();
   const msgId = '9132756432187654321';
-  fileTransferTipQuery.mockReturnValue({ data: { msgId, msgSeq: '22', direction: 'self' } });
+  fileTransferTipQuery.mockReturnValue({ data: { msgId, msgSeq: '22', direction } });
   const f = mount(
     h(
       FileTransferTipScopeContext.Provider,
@@ -332,6 +333,7 @@ it('文件灰条显示接收方，点击文件名沿精确消息身份跳转', (
           },
           conversation,
           message: { ...message, conversationId: conversation.id, msgId: '52', msgSeq: '24' },
+          user: self,
         }),
       ),
     ),
@@ -340,11 +342,39 @@ it('文件灰条显示接收方，点击文件名沿精确消息身份跳转', (
     { ...scope, tipId: '52', tipSeq: 24 },
     expect.anything(),
   );
-  expect(f.host.textContent).toContain('小林接收了你发送的文件');
+  expect(f.host.textContent).toContain(
+    direction === 'self' ? '小林接收了你发送的文件' : '你接收了小林发送的文件',
+  );
+  const profileButtons = f.host.querySelectorAll<HTMLButtonElement>(
+    '[data-weq-force-click="profile"]',
+  );
+  expect(profileButtons).toHaveLength(2);
+  for (const button of profileButtons) act(() => button.click());
+  expect(f.open.mock.calls.map(([person]) => person.id)).toEqual(
+    direction === 'self' ? [peer.id, self.uid] : [self.uid, peer.id],
+  );
+  expect(jump).not.toHaveBeenCalled();
   const link = f.host.querySelector<HTMLButtonElement>('button[title="跳转到原文件消息"]');
   expect(link?.textContent).toBe('文件.zip');
   act(() => link!.click());
   expect(jump).toHaveBeenCalledWith({ msgId, seq: '22' });
+});
+
+it('临时会话通过私聊对端打开名片，来源群号保持原用途', () => {
+  const source = demo.conversations.find((item) => item.type === 'direct')!;
+  const peer = { ...source.otherUser, id: 'u_peer', identityValue: '10004', displayName: '小林' };
+  const f = mount(
+    h(GrayTipLine, {
+      gt: {
+        kind: 'grayTipTempSession',
+        el: { type: 'grayTipTempSession', data: { tempSessionGroupCode: '12345' } },
+      },
+      conversation: { ...source, otherUser: peer },
+    }),
+  );
+  expect(f.people()).toHaveLength(1);
+  act(() => f.people()[0]!.click());
+  expect(f.open.mock.calls[0]![0]).toMatchObject({ id: peer.id, identityValue: '10004' });
 });
 
 it.each(['', '0', '-1', '1.5', '12oops', '1e3'])(
@@ -395,6 +425,47 @@ it('JSON 人名按各自 UID 定位，普通链接、仅有昵称和数字动作
   expect(f.host.textContent).toContain('普通链接数字动作参数仅有昵称非字符串身份');
 });
 
+it('群主授衔灰条通过人物跳转参数打开获授者的名片', () => {
+  const f = mount(
+    h(GrayTipLine, {
+      gt: {
+        kind: 'grayTipPoke',
+        el: {
+          type: 'grayTipPoke',
+          data: {
+            tipJson: JSON.stringify({
+              align: 'center',
+              items: [
+                { txt: '恭喜', type: 'nor' },
+                { col: '3', jp: '5', param: ['10009'], txt: '获授成员', type: 'url' },
+                { txt: '获得群主授予的', type: 'nor' },
+                {
+                  col: '3',
+                  jp: 'https://example.invalid/medal?uin=10009',
+                  txt: '专属头衔',
+                  type: 'url',
+                },
+                { txt: '头衔', type: 'nor' },
+              ],
+            }),
+          },
+        },
+      },
+      conversation: group,
+      message,
+      user: self,
+    }),
+  );
+  expect(f.people()).toHaveLength(1);
+  expect(f.people()[0]?.textContent).toBe('获授成员');
+  act(() => f.people()[0]!.click());
+  expect(f.open).toHaveBeenCalledWith(
+    expect.objectContaining({ identityLabel: 'QQ', identityValue: '10009' }),
+    expect.anything(),
+    { code: '12345', name: '合成群' },
+  );
+});
+
 it('缺少身份或出现明确 UID／QQ 号冲突时不按同名发送者兜底', () => {
   const f = mount(
     h(GrayTipPokeMessage, {
@@ -429,7 +500,7 @@ it('缺少身份或出现明确 UID／QQ 号冲突时不按同名发送者兜底
   });
 });
 
-it.each(['qq', 'url'])('数字参数只有明确的 qq 人名节点可用（%s）', (type) => {
+it.each(['qq', 'url'])('没有人物跳转标记的数字参数仅用于 qq 人名节点（%s）', (type) => {
   const f = mount(
     h(GrayTipPokeMessage, {
       conversation: group,
@@ -519,6 +590,64 @@ it('禁言灰条的目标和操作者各自定位，群名不是用户入口', (
   );
   expect(rename.people()).toHaveLength(1);
   expect(rename.host.textContent).toContain('10003');
+});
+
+it('入群邀请和移出群聊分别打开参与者的名片', () => {
+  const invite = mount(
+    h(GrayTipGroupMessage, {
+      conversation: group,
+      user: self,
+      element: {
+        type: 'grayTipGroup',
+        data: {
+          groupTipType: TipGroupElementType.KMEMBERADD,
+          user1Uid: bob.id,
+          user2Uid: alice.id,
+        },
+      },
+    }),
+  );
+  expect(invite.people()).toHaveLength(2);
+  for (const button of invite.people()) act(() => button.click());
+  expect(invite.open.mock.calls.map(([person]) => person.id)).toEqual([alice.id, bob.id]);
+
+  const remove = mount(
+    h(GrayTipGroupMessage, {
+      conversation: group,
+      user: self,
+      element: {
+        type: 'grayTipGroup',
+        data: { groupTipType: TipGroupElementType.KQUITTE, user1Uid: alice.id },
+      },
+    }),
+  );
+  expect(remove.people()).toHaveLength(2);
+  for (const button of remove.people()) act(() => button.click());
+  expect(remove.open.mock.calls.map(([person]) => person.id)).toEqual([alice.id, self.uid]);
+});
+
+it('未加载昵称的个人禁言仍可打开目标名片，全员禁言只显示操作者', () => {
+  const render = (mutedUser?: { uid: string }) =>
+    mount(
+      h(GrayTipGroupMessage, {
+        conversation: group,
+        element: {
+          type: 'grayTipGroup',
+          data: {
+            groupTipType: TipGroupElementType.KSHUTUP,
+            muteInfo: { duration: 60, operator: { uid: alice.id }, mutedUser },
+          },
+        },
+      }),
+    );
+  const personal = render({ uid: 'u_unloaded' });
+  expect(personal.people()).toHaveLength(2);
+  act(() => personal.people()[0]!.click());
+  expect(personal.open.mock.calls[0]![0].id).toBe('u_unloaded');
+  const all = render();
+  expect(all.people()).toHaveLength(1);
+  act(() => all.people()[0]!.click());
+  expect(all.open.mock.calls[0]![0].id).toBe(alice.id);
 });
 
 it('撤回灰条分别定位操作者和原作者，自己的别名复用真实身份', () => {

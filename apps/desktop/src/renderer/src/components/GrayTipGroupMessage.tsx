@@ -1,6 +1,7 @@
 import { TipGroupElementType } from '@weq/codec';
-import type { Conversation, GroupMember, Message, User } from '../im-template/template/types';
+import type { Conversation, Message, User } from '../im-template/template/types';
 import { displayUserName } from '../im-template/template/user';
+import { SELF_LABEL, selfIdentityValues } from '../lib/selfIdentity';
 import { GrayTipPerson } from './GrayTipPerson';
 
 interface GrayTipGroupMessageProps {
@@ -77,32 +78,36 @@ export function GrayTipGroupMessage({
     />
   );
 
-  // 构建成员映射
-  const memberMap = new Map<string, GroupMember>();
-  if (message?.sender) {
-    memberMap.set(message.sender.id, message.sender as GroupMember);
-    if (message.sender.identityValue) {
-      memberMap.set(message.sender.identityValue, message.sender as GroupMember);
-    }
-  }
-  if (conversation?.type === 'group') {
-    conversation.members.forEach((m) => {
-      memberMap.set(m.id, m);
-      if (m.identityValue) {
-        memberMap.set(m.identityValue, m);
-      }
-    });
+  function memberName(identity?: string) {
+    if (!identity) return undefined;
+    const matches = (member?: User) =>
+      member &&
+      (member.id === identity || member.identityValue === identity || member.uid === identity);
+    const member =
+      (conversation?.type === 'group' ? conversation.members.find(matches) : undefined) ??
+      (matches(message?.sender) ? message?.sender : undefined);
+    return member ? displayUserName(member) : undefined;
   }
 
   switch (groupTipType) {
-    case TipGroupElementType.KMEMBERADD:
-      if (!user1Display) return null;
+    case TipGroupElementType.KMEMBERADD: {
+      const newMemberName = user1Display || memberName(user1Uid) || user1Uid;
+      if (!newMemberName) return null;
+      const inviterUid = user2Uid?.trim();
+      const inviterName = user2Display || memberName(inviterUid) || inviterUid;
       return (
         <Tip>
-          {person(user1Uid, user1Display)}
+          {inviterUid && inviterUid !== user1Uid?.trim() ? (
+            <>
+              {person(inviterUid, inviterName)}
+              <span className="px-1">邀请</span>
+            </>
+          ) : null}
+          {person(user1Uid, newMemberName)}
           <span className="px-1">加入了群聊</span>
         </Tip>
       );
+    }
 
     case TipGroupElementType.KDISBANDED:
       return (
@@ -111,15 +116,28 @@ export function GrayTipGroupMessage({
         </Tip>
       );
 
-    // 被移出群聊。user1/user2 都指向操作者，被移出的是本账号。
-    case TipGroupElementType.KQUITTE:
-      if (!user1Display) return null;
+    // 此提示面向被移出的本账号。
+    case TipGroupElementType.KQUITTE: {
+      const operatorName = user1Display || memberName(user1Uid) || user1Uid;
+      if (!operatorName) return null;
       return (
         <Tip>
-          {person(user1Uid, user1Display)}
-          <span className="px-1">已将你移出群聊</span>
+          {person(user1Uid, operatorName)}
+          <span className="pl-1">已将</span>
+          {user ? (
+            <GrayTipPerson
+              identities={selfIdentityValues(user)}
+              name={SELF_LABEL}
+              conversation={conversation}
+              user={user}
+            />
+          ) : (
+            SELF_LABEL
+          )}
+          <span className="pr-1">移出群聊</span>
         </Tip>
       );
+    }
 
     case TipGroupElementType.KCREATED:
       return (
@@ -155,19 +173,14 @@ export function GrayTipGroupMessage({
     case TipGroupElementType.KSHUTUP: {
       if (!muteInfo) return null;
       const duration = muteInfo.duration || 0;
-      const operatorUid = muteInfo.operator?.uid || user1Uid;
-      const operatorMember = operatorUid ? memberMap.get(operatorUid) : null;
-      const operatorNick = operatorMember
-        ? displayUserName(operatorMember)
-        : user1GroupNick || operatorUid;
+      const operatorUid = muteInfo.operator?.uid?.trim() || user1Uid?.trim();
+      const operatorNick = memberName(operatorUid) || user1Display || operatorUid;
 
-      const targetUid = muteInfo.mutedUser?.uid || user2Uid;
-      const targetMember = targetUid ? memberMap.get(targetUid) : null;
+      const targetUid = muteInfo.mutedUser?.uid?.trim() || user2Uid?.trim();
       const targetNick =
-        muteInfo.mutedUser?.groupNick ||
-        (targetMember ? displayUserName(targetMember) : targetUid ? user2GroupNick : null);
+        muteInfo.mutedUser?.groupNick?.trim() || memberName(targetUid) || user2Display?.trim();
 
-      if (!targetNick) {
+      if (!targetUid && !targetNick) {
         return (
           <Tip>
             {person(operatorUid, operatorNick, user1Uid)}
@@ -177,7 +190,7 @@ export function GrayTipGroupMessage({
       }
       return duration > 0 ? (
         <Tip>
-          {person(targetUid, targetNick, user2Uid)}
+          {person(targetUid, targetNick || '某成员', user2Uid)}
           <span> 被 </span>
           {person(operatorUid, operatorNick, user1Uid)}
           <span>
@@ -190,7 +203,7 @@ export function GrayTipGroupMessage({
         <Tip>
           {person(operatorUid, operatorNick, user1Uid)}
           <span> 结束了 </span>
-          {person(targetUid, targetNick, user2Uid)}
+          {person(targetUid, targetNick || '某成员', user2Uid)}
           <span> 的禁言</span>
         </Tip>
       );
