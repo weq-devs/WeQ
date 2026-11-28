@@ -300,6 +300,7 @@ import {
   getActiveComposerSlashTrigger,
   getActiveComposerTriggers,
   insertComposerNode,
+  isComposerCaretAtStart,
   isNodeInside,
   replaceComposerTextRange,
   restoreComposer,
@@ -4714,17 +4715,10 @@ function ChatPaneContent({
       !event.shiftKey &&
       pendingQuote &&
       preferenceValue('backspaceRemovesQuote') &&
-      !serializeComposer(event.currentTarget)
+      isComposerCaretAtStart(event.currentTarget)
     ) {
-      const selection = event.currentTarget.ownerDocument.defaultView?.getSelection();
-      if (
-        selection?.isCollapsed &&
-        selection.anchorNode &&
-        event.currentTarget.contains(selection.anchorNode)
-      ) {
-        event.preventDefault();
-        removeQuote();
-      }
+      event.preventDefault();
+      setPendingQuote(null);
     }
   }
 

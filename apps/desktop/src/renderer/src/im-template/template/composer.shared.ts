@@ -93,6 +93,32 @@ export function serializeComposer(editor: HTMLElement) {
     .join('');
 }
 
+export function isComposerCaretAtStart(editor: HTMLElement) {
+  const selection = editor.ownerDocument.getSelection();
+  if (!selection?.isCollapsed || !selection.anchorNode || !editor.contains(selection.anchorNode)) {
+    return false;
+  }
+
+  const { anchorNode, anchorOffset } = selection;
+  if (anchorNode.nodeType === Node.TEXT_NODE) {
+    const before = anchorNode.textContent?.slice(0, anchorOffset);
+    if (before?.replace(/\u200b/g, '')) return false;
+  }
+
+  let previous: ChildNode | null = anchorNode.childNodes[anchorOffset - 1] ?? null;
+  for (let node: Node | null = anchorNode; node; node = node.parentNode) {
+    for (; previous; previous = previous.previousSibling) {
+      // 空编辑器可能留有占位 br；有正文时，前面的换行和富文本都交给浏览器删除。
+      if (previous.nodeType !== Node.TEXT_NODE || previous.textContent?.replace(/\u200b/g, '')) {
+        return !serializeComposer(editor);
+      }
+    }
+    if (node === editor) return true;
+    previous = node.previousSibling;
+  }
+  return false;
+}
+
 export function composerSpeechText(body: string) {
   return parseMessageParts(body)
     .flatMap((part) => (part.type === 'text' ? [part.value] : []))

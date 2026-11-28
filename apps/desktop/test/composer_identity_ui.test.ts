@@ -259,6 +259,38 @@ describe('真实输入区与 +1 操作', () => {
     }
   });
 
+  it('正文开头退格只移除引用，空行后的退格交给正文编辑', async () => {
+    const f = fixture('direct');
+    try {
+      const editor = await mountQuoted(f);
+      const text = editor.firstChild!;
+      const lineBreak = document.createElement('br');
+      editor.prepend(lineBreak);
+      const backspaceAt = (offset: number) => {
+        window.getSelection()!.collapse(text, offset);
+        const event = new KeyboardEvent('keydown', {
+          key: 'Backspace',
+          bubbles: true,
+          cancelable: true,
+        });
+        act(() => editor.dispatchEvent(event));
+        return event.defaultPrevented;
+      };
+
+      expect(backspaceAt(0)).toBe(false);
+      expect(activeQuote(f.host)).not.toBeNull();
+      lineBreak.remove();
+      expect(backspaceAt(1)).toBe(false);
+      expect(activeQuote(f.host)).not.toBeNull();
+
+      expect(backspaceAt(0)).toBe(true);
+      expect(activeQuote(f.host)).toBeNull();
+      expect(serializeComposer(editor)).toBe('原有草稿');
+    } finally {
+      f.dispose();
+    }
+  });
+
   it('群消息名称、等级与头衔独立实时变化，不改引用中的发送者名称', async () => {
     const f = fixture();
     try {
