@@ -307,13 +307,14 @@ it('在线共同群列表长度参与排序，真实零排在未知前', () => {
   ).toEqual(['a', 'b', 'none']);
 });
 it.each(Object.keys(FRIEND_SORTS) as FriendSort[])('好友全部排序依据可用：%s', (sort) => {
-  const metrics: ContactMetricRows = {
+  const metrics: DirectoryRows = {
     'friend:a': {
       level: ready(1),
       likeCount: ready(1),
       addedAt: ready(1),
       commonFriends: ready(1),
       commonGroups: { value: [], attemptedAt: 1, state: 'ready' },
+      maxSeq: { ...ready(1), value: '1' },
     },
   };
   expect(
@@ -381,6 +382,32 @@ it('最大 seq 按完整整数排，升降序均将缺少序号的群置后', ()
     'c',
     'b',
     'a',
+    'missing',
+  ]);
+});
+
+it('好友最大 seq 按对端 UID 区分，整数无损且设备和空值双向沉底', () => {
+  const items = [
+    friend('u_a', { identityValue: '12345' }),
+    friend('u_b', { identityValue: '23456' }),
+    friend('device', { identityLabel: '设备' }),
+    friend('missing'),
+  ];
+  const rows: DirectoryRows = {
+    'friend:u_a': { maxSeq: { ...ready(1), value: '9007199254740993' } },
+    'friend:u_b': { maxSeq: { ...ready(1), value: '9007199254740992' } },
+    'friend:device': { maxSeq: { ...ready(1), value: '9007199254740994' } },
+  };
+  expect(sortFriends(items, 'maxSeq', true, rows).map((row) => row.id)).toEqual([
+    'u_a',
+    'u_b',
+    'device',
+    'missing',
+  ]);
+  expect(sortFriends(items, 'maxSeq', false, rows).map((row) => row.id)).toEqual([
+    'u_b',
+    'u_a',
+    'device',
     'missing',
   ]);
 });

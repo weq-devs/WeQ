@@ -28,6 +28,26 @@ it('群目录取各群最大的正序号，保留历史群和整数精度', asyn
   sql.exec('DELETE FROM group_msg_table');
   expect(await db.directoryMaxSeqs()).toEqual({});
 });
+it('好友目录按对端 UID 取最大正序号，合并无分区记录且保留整数精度', async () => {
+  root = mkdtempSync(join(tmpdir(), 'weq-directory-seqs-'));
+  const path = join(root, 'messages.db');
+  const sql = fixtureDb(path);
+  sql.exec(`CREATE TABLE c2c_msg_table ("40027" INTEGER,"40021" TEXT,"40003" INTEGER);
+    CREATE INDEX c2c_partition_seq ON c2c_msg_table ("40027","40003");
+    INSERT INTO c2c_msg_table VALUES
+      (1,'u_a',9007199254740993),(1,'u_a',9007199254740992),(1,'',9223372036854775807),
+      (2,'u_b',18),(3,'u_c',0),(3,'u_c',-1),(4,'u_d',NULL),
+      (0,'u_a',9007199254740992),(0,'u_b',19),(NULL,'u_e',7),(5,'device',1000);`);
+  const db = new C2cMsgDb(createSqliteStub(), { dbPath: path });
+  close.push(() => db.close());
+  expect(await db.directoryMaxSeqs()).toEqual({
+    u_a: '9007199254740993',
+    u_b: '19',
+    u_e: '7',
+  });
+  sql.exec('DELETE FROM c2c_msg_table');
+  expect(await db.directoryMaxSeqs()).toEqual({});
+});
 it('本人入群时间以 UID 为准，空 UID 仅按本人号码补全，不拿其他人的记录兜底', async () => {
   root = mkdtempSync(join(tmpdir(), 'weq-directory-joins-'));
   const path = join(root, 'members.db');

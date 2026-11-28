@@ -143,7 +143,7 @@ export function sortFriends(
   const value = (contact: Contact): string | number | null => {
     if (
       (contact.identityLabel === '设备' || contact.clone) &&
-      ['energy', 'affinity', 'lastMessageAt'].includes(sort)
+      ['energy', 'affinity', 'lastMessageAt', 'maxSeq'].includes(sort)
     )
       return null;
     if (sort === 'remark') return text(contact.remark) ?? text(contact.nick);
@@ -157,6 +157,10 @@ export function sortFriends(
       return typeof time === 'number' && time > 0 ? time : null;
     }
     if (sort === 'birthday') return births.get(contact)!.birthdayOrder;
+    if (sort === 'maxSeq') {
+      const seq = metricValue(rows, `friend:${contact.id}`, sort);
+      return typeof seq === 'string' ? directoryNumber(seq) : null;
+    }
     const result = friendMetric(rows, contact, sort);
     return Array.isArray(result) ? result.length : typeof result === 'number' ? result : null;
   };

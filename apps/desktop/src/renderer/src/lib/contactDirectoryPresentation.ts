@@ -57,6 +57,13 @@ function countDetail(label: string, value: unknown, unit = '') {
   const number = numericValue(value);
   return number === null ? null : `${label}：${numbers.format(number)}${unit}`;
 }
+function maxSeqDetail(cell: MetricCell | undefined, emptyText: string): SortDetail {
+  if (cell?.state === 'ready' && cell.value === undefined) return { text: emptyText };
+  return metricDetail('最大 seq', cell, (value) => {
+    const seq = typeof value === 'string' ? directoryNumber(value) : null;
+    return seq ? `最大 seq：${numbers.format(BigInt(seq))}` : null;
+  });
+}
 
 export function friendDirectoryTitle(contact: Contact, sort: FriendSort) {
   if (sort === 'nick') return contact.nick?.trim() || '昵称未读取';
@@ -94,6 +101,10 @@ export function friendSortDetail(
   sort: FriendSort,
   rows: DirectoryRows,
 ): SortDetail | null {
+  if (sort === 'maxSeq') {
+    if (contact.identityLabel === '设备' || contact.clone) return { text: '最大 seq 不适用' };
+    return maxSeqDetail(rows[`friend:${contact.id}`]?.maxSeq, '无本地私聊消息序号');
+  }
   if (
     (contact.identityLabel === '设备' || contact.clone) &&
     ['energy', 'affinity', 'lastMessageAt'].includes(sort)
@@ -174,14 +185,7 @@ export function groupSortDetail(
     const date = dateLabel(Date.parse(group.createTime ?? ''));
     return { text: date ? `创建于 ${date}` : '创建时间未读取' };
   }
-  if (sort === 'maxSeq') {
-    const cell = rows[`group:${group.id}`]?.maxSeq;
-    if (cell?.state === 'ready' && cell.value === undefined) return { text: '无本地群消息序号' };
-    return metricDetail('最大 seq', cell, (value) => {
-      const seq = typeof value === 'string' ? directoryNumber(value) : null;
-      return seq ? `最大 seq：${numbers.format(BigInt(seq))}` : null;
-    });
-  }
+  if (sort === 'maxSeq') return maxSeqDetail(rows[`group:${group.id}`]?.maxSeq, '无本地群消息序号');
   if (sort === 'lastMessageAt' || sort === 'lastSpokeAt' || sort === 'joinedAt') {
     const label = {
       lastMessageAt: '最近消息',

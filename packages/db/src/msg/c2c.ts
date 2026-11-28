@@ -186,6 +186,36 @@ export class C2cMsgDb {
   directoryTimePage(before?: string) {
     return directoryTimePage(this.qq, before);
   }
+
+  /** 按索引跳过已分区的私聊历史，未分区的记录按对端 UID 归并。 */
+  async directoryMaxSeqs(): Promise<Record<string, string>> {
+    const rows = await this.qq.query(
+      `WITH RECURSIVE peers(sort_no) AS (
+         SELECT MIN("40027") FROM ${this.table} WHERE "40027">0
+         UNION ALL
+         SELECT (SELECT MIN("40027") FROM ${this.table} WHERE "40027">peers.sort_no)
+         FROM peers WHERE sort_no IS NOT NULL
+       )
+       SELECT m."40021", CAST(m."40003" AS TEXT)
+       FROM peers JOIN ${this.table} m ON m.rowid=(
+         SELECT rowid FROM ${this.table}
+         WHERE "40027"=peers.sort_no AND "40003">0 AND "40021" GLOB 'u_?*'
+         ORDER BY "40003" DESC LIMIT 1
+       )
+       UNION ALL
+       SELECT "40021", CAST(MAX("40003") AS TEXT) FROM ${this.table}
+       WHERE ("40027" IS NULL OR "40027"<=0) AND "40003">0 AND "40021" GLOB 'u_?*'
+       GROUP BY "40021"`,
+    );
+    const result: Record<string, string> = {};
+    for (const [uid, seq] of rows) {
+      if (typeof uid !== 'string' || typeof seq !== 'string' || !/^[1-9]\d*$/.test(seq)) continue;
+      const previous = result[uid];
+      if (previous === undefined || BigInt(seq) > BigInt(previous)) result[uid] = seq;
+    }
+    return result;
+  }
+
   async calendarMessage(part: C2cPartition, id: bigint): Promise<C2cMsg[]> {
     const { clause, value } = partitionWhere(part);
     const rows = await this.qq.query(

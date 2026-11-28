@@ -27,6 +27,7 @@ export const FRIEND_SORTS = {
   commonGroups: '共同群聊数',
   sigUpdateTime: '签名更新时间',
   lastMessageAt: '最近联系时间',
+  maxSeq: '最大 seq',
   energy: 'QQ 能量值',
   affinity: 'AI 好感度',
 };

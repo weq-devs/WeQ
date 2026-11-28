@@ -59,7 +59,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
             return { data: undefined };
           },
         },
-        localGroupMaxSeqs: {
+        localMaxSeqs: {
           useQuery: (...args: unknown[]) => state.maxSeqQuery(...args),
         },
         changed: { useSubscription: () => {} },
@@ -165,20 +165,24 @@ it('群时间排序直接使用已知值，并区分本人时间待查和已确�
   expect(groups.order().rows['group:67890']?.lastMessageAt).toMatchObject({ state: 'ready' });
 });
 
-it('最大 seq 只在群聊选择该依据时读取，并为无本地序号的群保留空值', () => {
-  const groups = mount('groups', [['group:12345'], ['group:67890']]);
+it.each([
+  ['friends', 'u_peer', 'friend:u_peer', 'friend:u_missing'],
+  ['groups', '12345', 'group:12345', 'group:67890'],
+] as const)('%s 只在选择最大 seq 时读取对应来源，并区分无本地序号', (kind, id, key, missing) => {
+  const entities = [kind === 'friends' ? ['friend:12345', key] : [key], [missing]];
+  const directory = mount(kind, entities);
   expect(state.maxSeqQuery.mock.calls.at(-1)?.[1]).toMatchObject({ enabled: false });
-  state.maxSeqQuery.mockReturnValue({ data: { '12345': '9007199254740993' } });
-  groups.change({ sort: 'maxSeq' });
+  state.maxSeqQuery.mockReturnValue({ data: { [id]: '9007199254740993' } });
+  directory.change({ sort: 'maxSeq' });
   expect(state.maxSeqQuery.mock.calls.at(-1)).toMatchObject([
-    { expectedAccountUin: state.uin, expectedAccountConfigId: state.config?.configId },
+    { kind, expectedAccountUin: state.uin, expectedAccountConfigId: state.config?.configId },
     { enabled: true },
   ]);
   expect(state.timeQuery.mock.calls.at(-1)?.[1]).toMatchObject({ enabled: false });
-  expect(groups.order().rows['group:12345']?.maxSeq?.value).toBe('9007199254740993');
-  expect(groups.order().rows['group:67890']?.maxSeq).toMatchObject({ state: 'ready' });
-  expect(groups.order().rows['group:67890']?.maxSeq?.value).toBeUndefined();
-  mount('groups', [['group:12345']], true);
+  expect(directory.order().rows[key]?.maxSeq?.value).toBe('9007199254740993');
+  expect(directory.order().rows[missing]?.maxSeq).toMatchObject({ state: 'ready' });
+  expect(directory.order().rows[missing]?.maxSeq?.value).toBeUndefined();
+  mount(kind, entities, true);
   expect(state.maxSeqQuery.mock.calls.at(-1)?.[1]).toMatchObject({ enabled: false });
 });
 

@@ -1,11 +1,13 @@
 import { FRIEND_SORTS } from '@weq/service/client-preferences';
 
+const { maxSeq: _maxSeq, ...memberFriendSorts } = FRIEND_SORTS;
+
 export const GROUP_MEMBER_SORTS = {
   displayName: '群内显示昵称',
   joinedAt: '入群时间',
   lastSpeakAt: '最后发言',
   memberLevel: '群等级',
-  ...FRIEND_SORTS,
+  ...memberFriendSorts,
 } as const;
 
 export const GROUP_MEMBER_PRIORITIZE_ADMINS_DEFAULT = true;

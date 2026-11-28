@@ -46,6 +46,7 @@ const group: GroupConversation['group'] = {
 const ready = (value: number) => ({ value, state: 'ready' as const, attemptedAt: 1 });
 afterEach(() => vi.useRealTimers());
 const rows: DirectoryRows = {
+  'friend:u_test': { maxSeq: { ...ready(1), value: '9007199254740993' } },
   'friend:12345': {
     level: ready(64),
     likeCount: ready(12580),
@@ -141,8 +142,16 @@ it.each([
   ['addedAt', '2022-09-01 00:30:07'],
   ['commonFriends', '共同好友：12 人'],
   ['commonGroups', '共同群聊：0 个'],
+  ['maxSeq', '最大 seq：9,007,199,254,740,993'],
 ] as const)('好友 %s 显示对应值', (sort, expected) => {
   expect(friendSortDetail(friend, sort, rows)?.text).toBe(expected);
+});
+it('好友最大 seq 区分没有本地序号和设备不适用', () => {
+  const empty: DirectoryRows = { 'friend:u_test': { maxSeq: { state: 'ready', attemptedAt: 1 } } };
+  expect(friendSortDetail(friend, 'maxSeq', empty)?.text).toBe('无本地私聊消息序号');
+  expect(friendSortDetail({ ...friend, identityLabel: '设备' }, 'maxSeq', rows)?.text).toBe(
+    '最大 seq 不适用',
+  );
 });
 it.each([
   ['groupCode', '群号：67890'],

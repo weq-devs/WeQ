@@ -93,7 +93,7 @@ export function useContactDirectoryOrder(
   const preferences = saved?.key === storageKey ? saved.value : storedPreferences;
   const activity = useQQReadActivity(enabled && !freeze, { onlineOnly: false });
   const needsTimes = ['lastMessageAt', 'lastSpokeAt'].includes(preferences.sort);
-  const needsMaxSeq = kind === 'groups' && preferences.sort === 'maxSeq';
+  const needsMaxSeq = preferences.sort === 'maxSeq';
   const seeds = useMemo<DirectoryRows>(
     () => (needsTimes ? seedTimes() : EMPTY_ROWS),
     [needsTimes, seedTimes],
@@ -132,11 +132,10 @@ export function useContactDirectoryOrder(
   )
     previousGroupQueries.current = groupQueries;
   const groupTimes = previousGroupQueries.current;
-  const maxSeqs = trpc.account.contactMetrics.localGroupMaxSeqs.useQuery(binding, {
-    enabled: activity.enabled && needsMaxSeq,
-    keepPreviousData: false,
-    refetchInterval: 5000,
-  });
+  const maxSeqs = trpc.account.contactMetrics.localMaxSeqs.useQuery(
+    { ...binding, kind },
+    { enabled: activity.enabled && needsMaxSeq, keepPreviousData: false, refetchInterval: 5000 },
+  );
   const profiles = trpc.account.contactMetrics.cachedProfiles.useQuery(binding, {
     enabled: activity.enabled && kind === 'friends' && preferences.sort === 'affinity',
     keepPreviousData: false,
@@ -201,12 +200,14 @@ export function useContactDirectoryOrder(
       }
     }
     if (needsMaxSeq && (maxSeqs.data || maxSeqs.error)) {
-      for (const [key] of entities) {
-        if (!key?.startsWith('group:')) continue;
+      const prefix = kind === 'friends' ? 'friend:' : 'group:';
+      for (const [identityKey, contactKey = identityKey] of entities) {
+        const key = kind === 'friends' ? contactKey : identityKey;
+        if (!key?.startsWith(prefix)) continue;
         rows[key] = {
           ...rows[key],
           maxSeq: {
-            value: maxSeqs.data?.[key.slice('group:'.length)],
+            value: maxSeqs.data?.[key.slice(prefix.length)],
             state: maxSeqs.error ? 'failed' : 'ready',
             error: maxSeqs.error?.message,
             attemptedAt: 0,

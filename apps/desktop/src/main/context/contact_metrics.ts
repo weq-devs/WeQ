@@ -333,11 +333,12 @@ export class ContactDirectoryRuntime {
   prioritizeGroupTimes(groupCodes: readonly string[]) {
     if (this.isCurrent()) this.groupTimes.prioritize(groupCodes);
   }
-  async localGroupMaxSeqs() {
+  async localMaxSeqs(kind: 'friends' | 'groups') {
     this.assertCurrent();
+    const messages = kind === 'friends' ? this.session.c2cMsgs : this.session.groupMsgs;
     const result = await withDatabasePriority(
       'background',
-      () => this.session.groupMsgs.directoryMaxSeqs(),
+      () => messages.directoryMaxSeqs(),
       this.lifetime.signal,
     );
     this.assertCurrent();
