@@ -63,7 +63,9 @@ it.each([0, 1])('发送前后图片／表情类型保持一致，普通 GIF 不�
   try {
     for (const data of [before.data, { ...decoded, localPreviewUrl: source }]) {
       act(() => root.render(h(QqImage, { data, sendTimeMs: 1000 })));
-      expect(host.querySelector('img')?.style.width).toBe(subType ? '120px' : '200px');
+      const { width, height } = host.querySelector('img')!.style;
+      const edge = subType ? '96px' : '200px';
+      expect({ width, height }).toEqual({ width: edge, height: edge });
       expect(Boolean(host.querySelector('.qq-media-wrap-emoji'))).toBe(Boolean(subType));
       expect(previewNodesToText(previewNodes({ ...data, kind: 'pic' }))).toBe(
         subType ? '[表情]' : '[图片]',
