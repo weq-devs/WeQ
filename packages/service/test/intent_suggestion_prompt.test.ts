@@ -151,14 +151,16 @@ describe('推荐回复的结构化上下文', () => {
         ],
         kind,
       );
-      expect(JSON.parse(own.user).messages.at(-1).sender).toBe(0);
-      expect(own.system).toContain('接续自己刚才的发言');
+      const context = JSON.parse(own.user);
+      expect(context.targetMessageId).toBe('self');
+      expect(context.messages.at(-1).sender).toBe(0);
+      expect(own.system).toContain('接续自己的发言');
       expect(own.system).toContain('不要把自己的消息当成对方的问题来回答');
       expect(own.system).toContain('不要另起无关话题');
       const peer = build([message()], kind);
       expect(JSON.parse(peer.user).messages.at(-1).sender).not.toBe(0);
-      expect(peer.system).toContain('回应最新消息');
-      expect(peer.system).not.toContain('接续自己刚才的发言');
+      expect(peer.system).toContain('以我的身份回答');
+      expect(peer.system).not.toContain('接续自己的发言');
     },
   );
 
@@ -166,7 +168,7 @@ describe('推荐回复的结构化上下文', () => {
     const own = build([message({ mine: false, senderUid: self.uid, senderUin: '', text: '' })]);
     const context = JSON.parse(own.user);
     expect(context.messages[0].sender).toBe(0);
-    expect(own.system).toContain('接续自己刚才的发言');
+    expect(own.system).toContain('接续自己的发言');
   });
 
   it('未知时间和未知身份不编造，正文与昵称留在数据中而非拼入系统指令', () => {
