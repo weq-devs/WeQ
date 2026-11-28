@@ -183,13 +183,13 @@ describe('语音消息转换入口', () => {
     expect(
       resolveSettingsTarget({ section: 'chat-messages', settingId: 'auto-transcribe-voice' }),
     ).toMatchObject({ section: 'message-content', item: '语音消息自动转文字' });
-    expect(settingsGroupFor('message-content').label).toBe('聊天');
+    expect(settingsGroupFor('message-content').label).toBe('外观');
     act(() =>
       root.render(
         h(
           QueryClientProvider,
           { client: cache },
-          h('main', null, h('h2', null, '聊天消息'), h(VoiceAutoTranscribeSetting), h(Chat)),
+          h('main', null, h('h2', null, '消息显示'), h(VoiceAutoTranscribeSetting), h(Chat)),
         ),
       ),
     );

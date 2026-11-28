@@ -159,6 +159,7 @@ it('克隆群成员右键复用普通菜单，支持提及与确认移除，不�
     onSwitchSession: vi.fn(),
     onNewSession: vi.fn(),
   };
+  const menu = () => document.querySelector('.avatar-context-menu:not([aria-hidden="true"])');
   const openMenu = async (name: string) => {
     const row = [...host.querySelectorAll('.group-info-member-row')].find((item) =>
       item.textContent?.includes(name),
@@ -168,7 +169,8 @@ it('克隆群成员右键复用普通菜单，支持提及与确认移除，不�
         new MouseEvent('contextmenu', { bubbles: true, clientX: 100, clientY: 100 }),
       ),
     );
-    return [...host.querySelectorAll<HTMLButtonElement>('.avatar-context-menu button')];
+    expect(menu()).not.toBeNull();
+    return [...menu()!.querySelectorAll<HTMLButtonElement>('button')];
   };
   try {
     await act(async () => root.render(h(GroupChatPanel, props)));
@@ -186,7 +188,7 @@ it('克隆群成员右键复用普通菜单，支持提及与确认移除，不�
         .querySelector('.group-info-member-row')!
         .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })),
     );
-    expect(host.querySelector('.avatar-context-menu')).toBeNull();
+    expect(menu()).toBeNull();
     expect(host.querySelector('.chat-pane.is-mobile-group-info-open')).not.toBeNull();
     buttons = await openMenu('合成好友');
     expect(buttons.find((item) => item.textContent === '戳一戳')?.disabled).toBe(true);

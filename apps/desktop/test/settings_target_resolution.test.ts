@@ -51,6 +51,7 @@ describe('设置重构的规范目标与旧入口分流', () => {
       'home',
       'main-navigation',
       'chat-messages',
+      'message-content',
       'contacts',
       'contact-card',
     ]);

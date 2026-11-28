@@ -96,6 +96,7 @@ function fixture(
     act(() => root.unmount());
     host.remove();
   });
+  const menu = () => document.querySelector('.avatar-context-menu:not([aria-hidden="true"])');
   const open = (source: 'message' | 'sidebar') => {
     const avatar = host.querySelector(
       source === 'sidebar'
@@ -108,9 +109,10 @@ function fixture(
         new MouseEvent('contextmenu', { bubbles: true, clientX: 50, clientY: 50 }),
       ),
     );
+    expect(menu()).not.toBeNull();
   };
   const button = (name: string) =>
-    [...host.querySelectorAll<HTMLButtonElement>('.avatar-context-menu button')].find(
+    [...menu()!.querySelectorAll<HTMLButtonElement>('button')].find(
       (item) => item.textContent === name,
     );
   return { open, button, rename, title, profile, host, peer, conversation };

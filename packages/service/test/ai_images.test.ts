@@ -29,6 +29,18 @@ function directory() {
   roots.push(root);
   return root;
 }
+
+function intentSession(messages: object[]): AccountSession {
+  return {
+    context: { uin: 10000n },
+    uidMap: { sortNoByUid: () => undefined },
+    c2cMsgs: {
+      listLatest: async () => messages,
+      messageSendStatuses: async () => new Map<string, number>(),
+    },
+  } as unknown as AccountSession;
+}
+
 const endpoint = { baseUrl: 'https://fixture.invalid', apiKey: 'fixture', model: 'visual' };
 const image = { id: 'asset.png', path: '/synthetic/asset.png', name: '合成图片' };
 
@@ -303,11 +315,7 @@ it.each(['pic', 'mface'])('%s 消息进入意图分析；更换图片策略后�
       },
     ],
   };
-  const session = {
-    context: { uin: 10000n },
-    uidMap: { sortNoByUid: () => undefined },
-    c2cMsgs: { listLatest: async () => [message] },
-  } as unknown as AccountSession;
+  const session = intentSession([message]);
   const analyze = vi.fn(async (_text: string) => ({
     intent: 'share' as const,
     emotion: 'neutral' as const,
@@ -352,20 +360,14 @@ function visionIntentFixture() {
     senderUid: 'peer',
     elements,
   });
-  const session = {
-    context: { uin: 10000n },
-    uidMap: { sortNoByUid: () => undefined },
-    c2cMsgs: {
-      listLatest: async () => [
-        message(3, [{ kind: 'text', textContent: '这张图是什么意思？' }]),
-        message(2, [
-          { kind: 'text', textContent: '看下这张' },
-          { kind: 'pic', fileName: 'two.png' },
-        ]),
-        message(1, [{ kind: 'pic', fileName: 'one.png' }]),
-      ],
-    },
-  } as unknown as AccountSession;
+  const session = intentSession([
+    message(3, [{ kind: 'text', textContent: '这张图是什么意思？' }]),
+    message(2, [
+      { kind: 'text', textContent: '看下这张' },
+      { kind: 'pic', fileName: 'two.png' },
+    ]),
+    message(1, [{ kind: 'pic', fileName: 'one.png' }]),
+  ]);
   const images = new AiImageProcessor({
     mode: () => 'vision',
     vision: () => endpoint,
@@ -554,11 +556,7 @@ it.each([
         : { kind: 'pic', fileName: 'fixture.png' },
     ],
   };
-  const session = {
-    context: { uin: 10000n },
-    uidMap: { sortNoByUid: () => undefined },
-    c2cMsgs: { listLatest: async () => [row] },
-  } as unknown as AccountSession;
+  const session = intentSession([row]);
   const service = new IntentSenseService(session, directory(), {
     images: processor,
     resolveEndpoint: () => endpoint,
@@ -623,16 +621,12 @@ it.each([
       sendTime: 1700000000n + id,
       elements: [{ kind: 'pic', fileName: 'fixture.png' }],
     });
-    const session = {
-      context: { uin: 10000n },
-      uidMap: { sortNoByUid: () => undefined },
-      c2cMsgs: {
-        listLatest: async () =>
-          split
-            ? [message(2n), message(1n)]
-            : [{ ...message(1n), elements: [...message(1n).elements, ...message(1n).elements] }],
-      },
-    } as unknown as AccountSession;
+    const first = message(1n);
+    const session = intentSession(
+      split
+        ? [message(2n), first]
+        : [{ ...first, elements: [...first.elements, ...first.elements] }],
+    );
     const root = directory();
     const service = new IntentSenseService(session, root, { images: processor });
     await service.setConfig({ suggestionsEnabled: true, suggestionFallbackEnabled: true });
@@ -679,22 +673,16 @@ it('停止图片 OCR 后，迟到结果不再推进字符进度或覆盖已停�
     },
     ocr,
   });
-  const session = {
-    context: { uin: 10000n },
-    uidMap: { sortNoByUid: () => undefined },
-    c2cMsgs: {
-      listLatest: async () => [
-        {
-          msgId: 1n,
-          msgSeq: 1n,
-          senderUid: 'peer',
-          senderUin: 10001n,
-          sendTime: 1700000000n,
-          elements: [{ kind: 'pic', fileName: 'fixture.png' }],
-        },
-      ],
+  const session = intentSession([
+    {
+      msgId: 1n,
+      msgSeq: 1n,
+      senderUid: 'peer',
+      senderUin: 10001n,
+      sendTime: 1700000000n,
+      elements: [{ kind: 'pic', fileName: 'fixture.png' }],
     },
-  } as unknown as AccountSession;
+  ]);
   const service = new IntentSenseService(session, directory(), { images: processor });
   await service.setConfig({ suggestionsEnabled: true });
   const pending = service.getSuggestions('c2c', 'peer');
