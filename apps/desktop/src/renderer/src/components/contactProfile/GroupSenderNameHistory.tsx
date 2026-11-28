@@ -1,4 +1,4 @@
-import { useContext, useLayoutEffect, useState } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { formatDate } from '@weq/time';
 import type { ProfilePerson } from '../../hooks/useContactCard';
@@ -6,6 +6,7 @@ import { GroupHistoryNavigationContext, GroupSpeechPreviewContext } from '../../
 import { PROFILE_QUERY_OPTIONS } from '../../lib/profileQuery';
 import { useQQWriteSession } from '../../hooks/useQQWriteSession';
 import { client } from '../../trpc/client';
+import { LoadingIndicator } from '../LoadingIndicator';
 import { useTabActive } from '../RetainedTabs.shared';
 import { ContactEmptyState, ContactInlineError, ContactSection } from './ContactRow';
 import { ProfileDisclosure } from './ProfileDisclosure';
@@ -44,6 +45,7 @@ function History({
   const { binding } = useQQWriteSession(`sender-name-history:${uid}`, true);
   const active = useTabActive();
   const speech = useContext(GroupSpeechPreviewContext);
+  const end = useRef<HTMLDivElement>(null);
   const result = useInfiniteQuery({
     ...PROFILE_QUERY_OPTIONS,
     refetchOnMount: true,
@@ -61,6 +63,24 @@ function History({
   const indexPending = result.data?.pages.some((page) => page.indexPending);
   const loading = result.isInitialLoading || Boolean(indexPending);
   useLayoutEffect(() => onLoadingChange(loading), [loading, onLoadingChange]);
+  const nextOffset = result.data?.pages.at(-1)?.nextOffset;
+  const fetchNextPage = result.fetchNextPage;
+  const observeEnd = active && !indexPending && !result.isFetching && !result.isError;
+  useEffect(() => {
+    const node = end.current;
+    const Observer = node?.ownerDocument.defaultView?.IntersectionObserver;
+    if (!observeEnd || nextOffset === undefined || !node || !Observer) return;
+    const observer = new Observer(
+      (entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        observer.disconnect();
+        void fetchNextPage({ cancelRefetch: false });
+      },
+      { rootMargin: '0px 0px 160px' },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [observeEnd, nextOffset, fetchNextPage]);
   const rows = result.data?.pages.flatMap((page) => page.rows) ?? [];
   const nicknames: HistoryRow[] = [];
   const groups = new Map<string, { name: string; rows: HistoryRow[] }>();
@@ -76,13 +96,6 @@ function History({
   return (
     <>
       {!binding ? <ContactEmptyState>暂时无法读取历史称呼</ContactEmptyState> : null}
-      {result.isError ? (
-        <ContactInlineError
-          message="历史称呼读取失败"
-          retrying={result.isFetching}
-          onRetry={() => void result.refetch()}
-        />
-      ) : null}
       {result.isSuccess && !indexPending && !rows.length ? (
         <ContactEmptyState>没有找到保存的称呼</ContactEmptyState>
       ) : null}
@@ -120,16 +133,19 @@ function History({
           </ContactSection>
         );
       })}
-      {result.hasNextPage && !indexPending ? (
-        <button
-          type="button"
-          className="weq-profile-section-action"
-          disabled={result.isFetchingNextPage}
-          onClick={() => void result.fetchNextPage()}
-        >
-          {result.isFetchingNextPage ? '正在加载…' : '加载更多'}
-        </button>
+      {result.isError ? (
+        <ContactInlineError
+          message="历史称呼读取失败"
+          retrying={result.isFetching}
+          onRetry={() => void result.refetch()}
+        />
       ) : null}
+      {result.isFetchingNextPage ? (
+        <div role="status">
+          <LoadingIndicator />
+        </div>
+      ) : null}
+      {observeEnd && nextOffset !== undefined ? <div ref={end} aria-hidden /> : null}
     </>
   );
 }

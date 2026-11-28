@@ -163,6 +163,55 @@ it('QQ 昵称同一天的两个日期分别跳到这段的首条和末条消息'
   ]);
 });
 
+it('历史称呼随列表底部进入视口逐页加载', async () => {
+  const intersections: Array<(visible: boolean) => void> = [];
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      constructor(callback: IntersectionObserverCallback) {
+        intersections.push((isIntersecting) =>
+          callback(
+            [{ isIntersecting } as IntersectionObserverEntry],
+            this as unknown as IntersectionObserver,
+          ),
+        );
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  rpc.senderNames.mockImplementation(async ({ offset }) => {
+    const point = { groupCode: '99999', msgId: String(offset + 1), sendTime: 1783425600 };
+    return {
+      rows: [
+        { kind: 'nickname', groupCode: null, name: `称呼 ${offset}`, first: point, last: point },
+      ],
+      nextOffset: offset < 100 ? offset + 50 : undefined,
+      indexPending: false,
+    };
+  });
+  const { host, render } = fixture(vi.fn(), h(GroupSenderNameHistory, { person: contact }));
+  await render();
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!.click(),
+  );
+  await act(async () => vi.waitFor(() => expect(intersections).toHaveLength(1)));
+  const offsets = () => rpc.senderNames.mock.calls.map(([input]) => input.offset);
+  act(() => intersections[0]!(false));
+  expect(offsets()).toEqual([0]);
+
+  await act(async () => intersections[0]!(true));
+  await act(async () => vi.waitFor(() => expect(intersections).toHaveLength(2)));
+  expect(offsets()).toEqual([0, 50]);
+  expect(host.textContent).toContain('称呼 0');
+  expect(host.textContent).toContain('称呼 50');
+
+  await act(async () => intersections[1]!(true));
+  await act(async () => vi.waitFor(() => expect(host.textContent).toContain('称呼 100')));
+  expect(offsets()).toEqual([0, 50, 100]);
+  expect(intersections).toHaveLength(2);
+});
+
 it('查看群名片在按钮旁打开所选群的快速名片，不跳转完整资料页', async () => {
   const navigate = vi.fn();
   const { host, render } = fixture(navigate);
