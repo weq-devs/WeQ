@@ -163,7 +163,7 @@ it('QQ 昵称同一天的两个日期分别跳到这段的首条和末条消息'
   ]);
 });
 
-it('历史称呼随列表底部进入视口逐页加载', async () => {
+it('历史称呼在索引刷新期间仍随列表滚动逐页加载', async () => {
   const intersections: Array<(visible: boolean) => void> = [];
   vi.stubGlobal(
     'IntersectionObserver',
@@ -187,7 +187,7 @@ it('历史称呼随列表底部进入视口逐页加载', async () => {
         { kind: 'nickname', groupCode: null, name: `称呼 ${offset}`, first: point, last: point },
       ],
       nextOffset: offset < 100 ? offset + 50 : undefined,
-      indexPending: false,
+      indexPending: true,
     };
   });
   const { host, render } = fixture(vi.fn(), h(GroupSenderNameHistory, { person: contact }));

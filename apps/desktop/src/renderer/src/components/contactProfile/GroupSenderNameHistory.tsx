@@ -65,7 +65,8 @@ function History({
   useLayoutEffect(() => onLoadingChange(loading), [loading, onLoadingChange]);
   const nextOffset = result.data?.pages.at(-1)?.nextOffset;
   const fetchNextPage = result.fetchNextPage;
-  const observeEnd = active && !indexPending && !result.isFetching && !result.isError;
+  // 索引后台刷新时，当前快照里的后续页仍然可读。
+  const observeEnd = active && !result.isFetching && !result.isError;
   useEffect(() => {
     const node = end.current;
     const Observer = node?.ownerDocument.defaultView?.IntersectionObserver;
