@@ -103,6 +103,7 @@ export const SETTINGS_GROUPS: Array<{
       'home',
       'main-navigation',
       'chat-messages',
+      'message-content',
       'contacts',
       'contact-card',
     ],
@@ -112,7 +113,6 @@ export const SETTINGS_GROUPS: Array<{
     label: '聊天',
     sections: [
       'message-display',
-      'message-content',
       'chat-interaction',
       'anti-recall',
       'call-recording',
