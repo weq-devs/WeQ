@@ -7,10 +7,19 @@
  */
 
 import { NumericText } from '../NumericText';
-import { useEffect, useId, useMemo, useRef, useState, type ReactElement } from 'react';
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+  type RefObject,
+} from 'react';
 import { Lightbulb, RefreshCw, ChevronUp, ChevronDown, Square, Info, Play } from 'lucide-react';
 import { trpc, client } from '../../trpc/client';
 import { useToastApi } from '../Toast.shared';
+import { useTabActive } from '../RetainedTabs.shared';
 import { useIntentSenseStatus } from './context.shared';
 import { ReplySuggestionHistory } from './ReplySuggestionHistory';
 import { ReplySuggestionDetailsPanel } from './ReplySuggestionDetailsPanel';
@@ -27,6 +36,7 @@ export function IntentSuggestionBar({
   replyTargetId,
   latestMessageId,
   messages,
+  messageScrollRef,
   onInsert,
   onLocate,
 }: {
@@ -36,10 +46,12 @@ export function IntentSuggestionBar({
   replyTargetId?: string | null;
   latestMessageId?: string | null;
   messages?: readonly Pick<Message, 'createdAt' | 'optimistic' | 'optimisticRejected'>[];
+  messageScrollRef?: RefObject<HTMLDivElement | null>;
   onInsert: (text: string) => void;
   onLocate?: (target: ReplySuggestionHistoryEntry['target']) => void | Promise<void>;
 }): ReactElement | null {
   const notificationToast = useToastApi();
+  const tabActive = useTabActive();
   const [busy, setBusy] = useState(false);
   const [historyScope, setHistoryScope] = useState<string | null>(null);
   const [detail, setDetail] = useState<{
@@ -74,6 +86,15 @@ export function IntentSuggestionBar({
     return unsent.length ? unsent.reverse() : undefined;
   }, [active, messages]);
   const scope = JSON.stringify([kind, conv, status.data?.suggestionRevision ?? 0, active]);
+  const historyOpen = tabActive && historyScope === scope;
+  if (historyScope !== null && !historyOpen) setHistoryScope(null);
+  useEffect(() => {
+    const messageScroll = messageScrollRef?.current;
+    if (!historyOpen || !messageScroll) return;
+    const closeHistory = () => setHistoryScope(null);
+    messageScroll.addEventListener('click', closeHistory, true);
+    return () => messageScroll.removeEventListener('click', closeHistory, true);
+  }, [historyOpen, messageScrollRef]);
   const entry = useRef({ scope, at: Date.now() });
   if (entry.current.scope !== scope) entry.current = { scope, at: Date.now() };
   const [stopped, setStopped] = useState<string | null>(null);
@@ -113,7 +134,6 @@ export function IntentSuggestionBar({
     },
   );
 
-  const historyOpen = historyScope === scope;
   const requestContext = useRef('');
   requestContext.current = scope;
   const refreshPending = useRef(false);

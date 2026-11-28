@@ -2,6 +2,7 @@ import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { IntentSuggestionBar } from '../src/renderer/src/components/intentSense/IntentSuggestionBar';
+import { TabActivityContext } from '../src/renderer/src/components/RetainedTabs.shared';
 import type { ReplySuggestionHistoryEntry } from '@weq/service';
 
 const fixture = vi.hoisted(() => ({
@@ -747,6 +748,60 @@ it('箭头展开逐轮历史，点击历史候选只填草稿，左侧定位真�
     expect(host.querySelector('.weq-int-history')).toBeNull();
   } finally {
     act(() => root.unmount());
+  }
+});
+
+it('点击消息区或离开会话收起历史，点击输入框时保持展开', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const messageScrollRef = { current: document.createElement('div') };
+  const message = document.createElement('button');
+  const handleMessageClick = vi.fn((event: MouseEvent) => event.stopPropagation());
+  message.addEventListener('click', handleMessageClick);
+  messageScrollRef.current.append(message);
+  const composer = document.createElement('textarea');
+  const pane = document.createElement('section');
+  pane.append(messageScrollRef.current, host, composer);
+  document.body.append(pane);
+  const render = (conv = 'fixture', tabActive = true) =>
+    act(() =>
+      root.render(
+        createElement(
+          TabActivityContext.Provider,
+          { value: tabActive },
+          createElement(IntentSuggestionBar, {
+            kind: 'c2c',
+            conv,
+            messageScrollRef,
+            onInsert: vi.fn(),
+          }),
+        ),
+      ),
+    );
+  const openHistory = () =>
+    act(() => host.querySelector<HTMLButtonElement>('[aria-label="展开回复历史"]')!.click());
+  const history = () => host.querySelector('[aria-label="推荐回复历史"]');
+  try {
+    render();
+    openHistory();
+    act(() => composer.click());
+    expect(history()).not.toBeNull();
+    act(() => message.click());
+    expect(history()).toBeNull();
+    expect(handleMessageClick).toHaveBeenCalledOnce();
+    openHistory();
+    render('other');
+    expect(history()).toBeNull();
+    render();
+    expect(history()).toBeNull();
+    openHistory();
+    render('fixture', false);
+    render();
+    expect(history()).toBeNull();
+  } finally {
+    act(() => root.unmount());
+    pane.remove();
   }
 });
 
