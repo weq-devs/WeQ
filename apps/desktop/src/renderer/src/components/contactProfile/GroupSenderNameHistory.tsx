@@ -154,7 +154,9 @@ function History({
 }) {
   const { binding } = useQQWriteSession(`sender-name-history:${uid}`, true);
   const speech = useContext(GroupSpeechPreviewContext);
+  const active = useTabActive();
   const [selected, setSelected] = useState<HistorySelection>();
+  const [speechTrigger, setSpeechTrigger] = useState<{ code: string; element: HTMLElement }>();
   const history = useHistoryResults({ binding, uid, groupCode });
   const { result, progressFailed } = history;
   const pending = result.data?.pages[0]?.indexPending === true;
@@ -176,6 +178,14 @@ function History({
       else groups.set(row.groupCode, { name: row.groupName || row.groupCode, rows: [row] });
     }
   }
+  const closeSpeech = speech?.close;
+  const preview = speech?.anchored;
+  const previewCode = preview && speechTrigger?.element === preview.anchor && speechTrigger.code;
+  const previewAnchor = previewCode && groups.has(previewCode) ? preview?.anchor : undefined;
+  useLayoutEffect(() => {
+    if (!active || !previewAnchor || !closeSpeech) return;
+    return () => closeSpeech(previewAnchor);
+  }, [active, previewAnchor, closeSpeech]);
   function names(items: HistoryRow[], currentName?: string) {
     return (
       <ul className="weq-profile-message-names" role="list">
@@ -229,12 +239,21 @@ function History({
                 <button
                   type="button"
                   className="weq-profile-section-action"
-                  onClick={() =>
+                  aria-haspopup="dialog"
+                  aria-expanded={active && previewCode === code}
+                  onClick={(event) => {
+                    const element = event.currentTarget;
+                    if (previewCode === code) {
+                      speech.close(element);
+                      return;
+                    }
+                    setSpeechTrigger({ code, element });
                     speech.open(
                       { ...person, profileContext: { groupCode: code, groupName: name } },
                       'contact',
-                    )
-                  }
+                      element,
+                    );
+                  }}
                 >
                   查看本群发言
                 </button>
@@ -245,6 +264,7 @@ function History({
           </ContactSection>
         ),
       )}
+      {active && previewAnchor ? preview?.content : null}
       <HistoryPageEnd {...history} />
     </>
   );

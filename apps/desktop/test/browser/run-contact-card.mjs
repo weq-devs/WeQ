@@ -323,6 +323,42 @@ try {
   });
   if (output) await mkdir(output, { recursive: true });
   const url = `http://127.0.0.1:${server.httpServer.address().port}/test/browser/contact-card.html`;
+  if (!baseline) {
+    await page.setViewportSize({ width: 390, height: 800 });
+    await page.goto(`${url}?history-speech`);
+    const history = page.getByRole('button', { name: '历史称呼', exact: true });
+    await history.click();
+    await page.getByRole('button', { name: '查看使用时段' }).click();
+    const speech = page.getByRole('button', { name: '查看本群发言' });
+    await speech.scrollIntoViewIfNeeded();
+    const entry = await speech.boundingBox();
+    await speech.press('Enter');
+    const popover = page.getByRole('dialog', { name: '本群发言', exact: true });
+    await popover.getByText('合成本群发言').waitFor();
+    const box = await popover.boundingBox();
+    assert.ok(box.width <= 390 && box.x >= 0 && box.x + box.width <= 390);
+    assert.ok(box.height <= 362 && box.y >= 0 && box.y + box.height <= 800);
+    assert.ok(box.y + box.height <= entry.y || box.y >= entry.y + entry.height);
+    const call = await page.evaluate(() =>
+      window.contactCardQa.calls.find(({ path }) => path === 'account.browseConversation'),
+    );
+    assert.equal(call.input.conv, '10003');
+    assert.equal(call.input.filter.sender, 'u_sample');
+    if (output) await page.screenshot({ path: resolve(output, 'history-speech-popover.png') });
+    await page.keyboard.press('Escape');
+    await popover.waitFor({ state: 'detached' });
+    assert.ok(await speech.evaluate((node) => node === document.activeElement));
+    assert.equal((await speech.boundingBox()).y, entry.y);
+    assert.equal(await history.getAttribute('aria-expanded'), 'true');
+    await page.getByRole('button', { name: '收起使用时段' }).waitFor();
+    await speech.click();
+    await popover.waitFor();
+    await page.getByText('联系人资料', { exact: true }).click();
+    await popover.waitFor({ state: 'detached' });
+    assert.equal(await history.getAttribute('aria-expanded'), 'true');
+    report.push({ kind: 'history-speech-popover', calls: [call] });
+    await page.setViewportSize({ width: 1280, height: 720 });
+  }
   await page.goto(`${url}?slow=1`);
   await page.locator('.weq-member-pop').waitFor();
   await page.getByText('林同学', { exact: true }).waitFor();

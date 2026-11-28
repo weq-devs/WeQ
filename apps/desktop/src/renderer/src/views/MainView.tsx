@@ -10403,6 +10403,7 @@ function MainWorkspace(): ReactElement {
     account: string;
     scope: string;
     source: PreviewSource;
+    anchor?: HTMLElement;
     contactScope: string | null;
     conversation: Conversation;
     sender?: string;
@@ -10416,6 +10417,7 @@ function MainWorkspace(): ReactElement {
     hasMore: boolean;
   } | null>(null);
   const previewRequest = useRef(0);
+  const anchoredPreviewTrigger = useRef<HTMLElement | undefined>(undefined);
   const privatePreviewGroup =
     privatePreview?.conversation.type === 'group' ? privatePreview.conversation.id : '';
   const activeMemberGroup = isGroup ? selectedUid : '';
@@ -10441,6 +10443,7 @@ function MainWorkspace(): ReactElement {
   ]);
   const closePrivatePreview = () => {
     previewRequest.current++;
+    anchoredPreviewTrigger.current = undefined;
     setPrivatePreview(null);
   };
   function previewMenuConversation(conversation: ConcreteConversation) {
@@ -10506,6 +10509,7 @@ function MainWorkspace(): ReactElement {
     conversation: Conversation,
     source: PreviewSource,
     sender?: string,
+    anchor?: HTMLElement,
   ) {
     // 小Q 不在 c2c_msg_table 里，预览读不到消息；不弹空预览。
     if (conversation.type === 'direct' && conversation.directoryKind === 'aiAssistant') {
@@ -10519,6 +10523,7 @@ function MainWorkspace(): ReactElement {
     const contactScope =
       source === 'contact' || source === 'group-profile' ? contactPreviewScope : null;
     const request = ++previewRequest.current;
+    anchoredPreviewTrigger.current = anchor;
     const isCurrent = () =>
       request === previewRequest.current &&
       messageScopeRef.current === scope &&
@@ -10527,6 +10532,7 @@ function MainWorkspace(): ReactElement {
       account,
       scope,
       source,
+      anchor,
       contactScope,
       conversation,
       sender,
@@ -10573,6 +10579,7 @@ function MainWorkspace(): ReactElement {
         account,
         scope,
         source,
+        anchor,
         contactScope,
         conversation,
         sender,
@@ -10856,7 +10863,8 @@ function MainWorkspace(): ReactElement {
         key={`${previewScope}:${resolvedPreviewConversation.id}:${privatePreview.source}:${privatePreview.sender ?? ''}`}
         preview
         independent={Boolean(privatePreview.sender)}
-        embedded={!floatingPreview}
+        embedded={!floatingPreview && !privatePreview.anchor}
+        anchor={privatePreview.anchor}
         title={
           privatePreview.sender
             ? '本群发言'
@@ -10885,6 +10893,7 @@ function MainWorkspace(): ReactElement {
             privatePreview.conversation,
             privatePreview.source,
             privatePreview.sender,
+            privatePreview.anchor,
           )
         }
         onClose={closePrivatePreview}
@@ -12036,7 +12045,7 @@ function MainWorkspace(): ReactElement {
                               void previewPrivateChat(contact, 'contact')
                             }
                             contactPreviewContent={
-                              privatePreview?.source === 'contact'
+                              privatePreview?.source === 'contact' && !privatePreview.anchor
                                 ? conversationPreviewContent
                                 : null
                             }
@@ -13457,7 +13466,7 @@ function MainWorkspace(): ReactElement {
                                             React.ContextType<typeof GroupSpeechPreviewContext>
                                           >
                                         >({
-                                          open: (person, source) => {
+                                          open: (person, source, anchor) => {
                                             const group = person.profileContext;
                                             if (!group) return;
                                             const known = conversations.find(
@@ -13493,12 +13502,22 @@ function MainWorkspace(): ReactElement {
                                               },
                                               source === 'contact' ? 'contact' : 'speech',
                                               person.uid || person.id,
+                                              anchor,
                                             );
                                           },
-                                          close: () => {
-                                            previewRequest.current++;
-                                            setPrivatePreview(null);
+                                          close: (anchor) => {
+                                            if (
+                                              !anchor ||
+                                              anchoredPreviewTrigger.current === anchor
+                                            )
+                                              closePrivatePreview();
                                           },
+                                          anchored: privatePreview?.anchor
+                                            ? {
+                                                anchor: privatePreview.anchor,
+                                                content: conversationPreviewContent,
+                                              }
+                                            : undefined,
                                         })}
                                       >
                                         <VoiceWorkspace

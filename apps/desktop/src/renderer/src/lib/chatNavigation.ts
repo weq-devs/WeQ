@@ -17,8 +17,9 @@ export const ProfileChatShortcutContext = createContext<
 
 export const ProfilePreviewSourceContext = createContext<'member' | 'contact'>('member');
 export const GroupSpeechPreviewContext = createContext<{
-  open: (person: ProfilePerson, source: 'member' | 'contact') => void;
-  close: () => void;
+  open: (person: ProfilePerson, source: 'member' | 'contact', anchor?: HTMLElement) => void;
+  close: (anchor?: HTMLElement) => void;
+  anchored?: { anchor: HTMLElement; content: ReactNode };
 } | null>(null);
 
 export const GroupMessagePreviewContext = createContext<{

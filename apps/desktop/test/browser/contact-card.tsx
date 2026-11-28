@@ -22,6 +22,7 @@ import { QzoneNavigationContext } from '../../src/renderer/src/lib/qzoneNavigati
 import { RelationshipDirectoryContext } from '../../src/renderer/src/lib/contactRelationship';
 import { CalendarNavigationContext } from '../../src/renderer/src/lib/calendarNavigation';
 import { DialogHost } from '../../src/renderer/src/components/Dialog';
+import { useEventContextValue } from '../../src/renderer/src/hooks/useEventContextValue';
 import { GrayTipXmlMessage } from '../../src/renderer/src/components/GrayTipXmlMessage';
 import { useViewState } from '../../src/renderer/src/state/view';
 import type {
@@ -120,15 +121,22 @@ function Fixture() {
   useEffect(() => {
     useViewState.setState({ openedUin: qa.account });
   }, [qa.account]);
-  const [view, setView] = useState(grayTip || gestures ? 'closed' : 'card');
+  const [view, setView] = useState(
+    new URLSearchParams(location.search).has('history-speech')
+      ? 'page'
+      : grayTip || gestures
+        ? 'closed'
+        : 'card',
+  );
   const [person, setPerson] = useState(sample);
   const [tab, setTab] = useState<ContactWorkspaceTab>('profile');
   const [preview, setPreview] = useState<{
     conversation: Conversation;
     messages: Message[];
     speech: boolean;
+    anchor?: HTMLElement;
   } | null>(null);
-  async function openPreview(person: Contact, speech = false) {
+  async function openPreview(person: Contact, speech = false, anchor?: HTMLElement) {
     const group = person.profileContext;
     const conversation: Conversation =
       speech && group
@@ -159,6 +167,7 @@ function Fixture() {
     setPreview({
       conversation,
       speech,
+      anchor,
       messages: page.rows.map((row) => ({
         id: row.msgId,
         conversationId: conversation.id,
@@ -171,7 +180,8 @@ function Fixture() {
   const previewContent = preview ? (
     <GapMessagesModal
       preview
-      embedded
+      embedded={!preview.anchor}
+      anchor={preview.anchor}
       conversation={preview.conversation}
       user={{ ...sample, id: 'u_self', identityValue: '10001', displayName: '我' }}
       messages={preview.messages}
@@ -186,6 +196,14 @@ function Fixture() {
       onClose={() => setPreview(null)}
     />
   ) : null;
+  const speechPreview = useEventContextValue<
+    NonNullable<React.ContextType<typeof GroupSpeechPreviewContext>>
+  >({
+    open: (person, _source, anchor) => void openPreview({ createdAt: '', ...person }, true, anchor),
+    close: (anchor) =>
+      setPreview((current) => (!anchor || current?.anchor === anchor ? null : current)),
+    anchored: preview?.anchor ? { anchor: preview.anchor, content: previewContent } : undefined,
+  });
   const target: Contact =
     qa.mode === 'clone'
       ? {
@@ -265,12 +283,7 @@ function Fixture() {
                   }}
                 >
                   <style>{`html,body,#root{height:100%;margin:0}.contact-fixture{height:100%;max-width:1120px;margin:auto;background:var(--weq-bg-surface);color:var(--weq-fg-primary);display:flex;flex-direction:column}.fixture-tools{display:flex;gap:12px;padding:8px;flex-shrink:0}.fixture-tools button{border:1px solid var(--weq-border-subtle);border-radius:4px;padding:4px 8px}.fixture-body{min-height:0;flex:1;overflow:auto}`}</style>
-                  <GroupSpeechPreviewContext.Provider
-                    value={{
-                      open: (person) => void openPreview({ createdAt: '', ...person }, true),
-                      close: () => setPreview(null),
-                    }}
-                  >
+                  <GroupSpeechPreviewContext.Provider value={speechPreview}>
                     <main className="contact-fixture">
                       <nav className="fixture-tools">
                         {gestures ? (
@@ -351,7 +364,7 @@ function Fixture() {
                             onClose={() => setView('closed')}
                             onOpenChat={() => {}}
                             onPreviewChat={() => void openPreview(target)}
-                            previewContent={previewContent}
+                            previewContent={preview?.anchor ? null : previewContent}
                           />
                         ) : view === 'page' ? (
                           <ContactProfileDialog
@@ -361,7 +374,7 @@ function Fixture() {
                             onTabChange={setTab}
                             onClose={() => setView('closed')}
                             onPreviewChat={(person) => void openPreview(person)}
-                            previewContent={previewContent}
+                            previewContent={preview?.anchor ? null : previewContent}
                           />
                         ) : view === 'settings' ? (
                           <ContactCardSettings />

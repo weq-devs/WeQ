@@ -10,6 +10,8 @@ export function DeferredSurfaceLoading({
   onClose,
   presentation = 'modal',
   anchor,
+  anchorPlacement,
+  className,
   width,
   centered,
   embedded,
@@ -18,7 +20,14 @@ export function DeferredSurfaceLoading({
   keepMobileNavigation,
 }: Pick<
   ComponentProps<typeof Modal>,
-  'onClose' | 'presentation' | 'anchor' | 'width' | 'open' | 'centered'
+  | 'onClose'
+  | 'presentation'
+  | 'anchor'
+  | 'anchorPlacement'
+  | 'className'
+  | 'width'
+  | 'open'
+  | 'centered'
 > & {
   title: string;
   embedded?: boolean;
@@ -55,6 +64,8 @@ export function DeferredSurfaceLoading({
       labelledBy={titleId}
       presentation={presentation}
       anchor={anchor}
+      anchorPlacement={anchorPlacement}
+      className={className}
       width={width}
       centered={centered}
       onClose={onClose}

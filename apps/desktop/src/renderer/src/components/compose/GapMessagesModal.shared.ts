@@ -1,1 +1,2 @@
 export const GAP_MESSAGES_WIDTH = 520;
+export const GROUP_SPEECH_PREVIEW_WIDTH = 420;

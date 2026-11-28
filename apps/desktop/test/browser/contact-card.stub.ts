@@ -83,7 +83,31 @@ function value(path: string, input: Record<string, unknown>) {
   if (path === 'account.conversationBoundary')
     return { msgId: '101', msgSeq: '51', sendTime: 1725120000 };
   if (path === 'account.browseConversation')
-    return { items: [{ msgId: '102', msgSeq: '52', sendTime: '1725217445' }] };
+    return {
+      items: [
+        {
+          msgId: '102',
+          msgSeq: '52',
+          sendTime: '1725217445',
+          content: input.filter ? '合成本群发言' : undefined,
+        },
+      ],
+      hasMore: false,
+      cursor: null,
+    };
+  if (path === 'account.groupSenderNames') {
+    const point = {
+      groupCode: '10003',
+      groupName: '合成群',
+      msgId: '102',
+      msgSeq: '52',
+      sendTime: 1725217445,
+    };
+    return {
+      rows: [{ ...point, kind: 'card', name: '旧群昵称', first: point, last: point }],
+      indexPending: false,
+    };
+  }
   const uin = String(input.uin || '10002');
   if (path === 'bootstrap.getSettings')
     return qa.preferencesReady ? { contactCard: qa.settings } : undefined;
@@ -341,12 +365,6 @@ function value(path: string, input: Record<string, unknown>) {
       verificationMessage: '',
     };
   if (path === 'account.listLatest') return [{ msgId: '12', sendTime: '1794390000', elements: [] }];
-  if (path === 'account.browseConversation')
-    return {
-      items: [{ msgId: '11', sendTime: '1794390000', content: '合成本群发言' }],
-      hasMore: false,
-      cursor: null,
-    };
   if (path === 'account.qzone.posts')
     return {
       list: [{ tid: '1', content: '合成空间预览', time: 1794390000, images: [], videos: [] }],

@@ -348,6 +348,19 @@
   list-style: none;
 }
 
+.weq-profile-speech-popover.weq-anim-pop {
+  display: flex;
+  flex-direction: column;
+  animation: none;
+}
+.weq-profile-speech-popover > .weq-deleted {
+  height: min(360px, 60dvh);
+  min-height: 0;
+}
+.weq-profile-speech-popover .weq-deleted-scroll {
+  overscroll-behavior: contain;
+}
+
 .weq-profile-message-name {
   min-width: 0;
   display: grid;

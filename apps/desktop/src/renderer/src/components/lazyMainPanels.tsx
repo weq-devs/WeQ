@@ -12,7 +12,7 @@ import { MediaPreviewShell } from './MediaPreviewShell';
 import { MemberProfileCardFrame } from './MemberProfileCardFrame';
 import { MessageHistorySurface } from './MessageHistorySurface';
 import { WorkspacePage } from './WorkspacePages';
-import { GAP_MESSAGES_WIDTH } from './compose/GapMessagesModal.shared';
+import { GAP_MESSAGES_WIDTH, GROUP_SPEECH_PREVIEW_WIDTH } from './compose/GapMessagesModal.shared';
 import { GroupFeatureSurface, type GroupFeaturePresentation } from './GroupFeatureSurface';
 import { OverlayLayer } from './OverlayLayer';
 import { ChatRecordsHeader } from './search/ChatRecordsHeader';
@@ -389,12 +389,15 @@ export const GapMessagesModal = lazyPanel<
   ComponentProps<typeof import('./compose/GapMessagesModal').GapMessagesModal>
 >(
   () => import('./compose/GapMessagesModal').then((m) => ({ default: m.GapMessagesModal })),
-  ({ embedded, preview, title, onClose }) => (
+  ({ anchor, embedded, preview, title, onClose }) => (
     <DeferredSurfaceLoading
       embedded={embedded}
       title={title ?? (preview ? '预览消息' : '缺失消息')}
-      presentation="floating"
-      width={GAP_MESSAGES_WIDTH}
+      presentation={anchor ? 'popover' : 'floating'}
+      anchor={anchor}
+      anchorPlacement="side"
+      className={anchor ? 'weq-profile-speech-popover' : undefined}
+      width={anchor ? GROUP_SPEECH_PREVIEW_WIDTH : GAP_MESSAGES_WIDTH}
       onClose={onClose}
     />
   ),

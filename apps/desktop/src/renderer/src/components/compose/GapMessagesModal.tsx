@@ -17,12 +17,13 @@
  * 群成员身份由宿主按需回填。引用先定位已加载的原消息，再按宿主提供的会话入口定位。
  */
 
-import { GAP_MESSAGES_WIDTH } from './GapMessagesModal.shared';
+import { GAP_MESSAGES_WIDTH, GROUP_SPEECH_PREVIEW_WIDTH } from './GapMessagesModal.shared';
 import { NumericText } from '../NumericText';
 import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -101,6 +102,7 @@ export function GapMessagesModal({
   onClose,
   preview = false,
   embedded = false,
+  anchor: popoverAnchor,
   onRetry,
   title,
   backLabel = '返回资料',
@@ -136,6 +138,8 @@ export function GapMessagesModal({
   preview?: boolean;
   /** 名片内预览复用消息列表，不创建额外浮窗。 */
   embedded?: boolean;
+  /** 贴着发言入口打开紧凑预览。 */
+  anchor?: HTMLElement;
   onRetry?: () => void;
   title?: string;
   backLabel?: string;
@@ -150,6 +154,7 @@ export function GapMessagesModal({
   deletedIds?: ReadonlySet<string>;
   hiddenIds?: ReadonlySet<string>;
 }): ReactElement {
+  const titleId = useId();
   const [replyError, setReplyError] = useState('');
   const scope = `${user.id}:${detailsBinding?.expectedAccountConfigId}:${conversation.id}:${independent}`;
   const binding =
@@ -412,7 +417,10 @@ export function GapMessagesModal({
   const content = (
     <ReplyJumpContext.Provider value={jumpToReply}>
       <div className={cn('weq-deleted', embedded && 'weq-private-preview-inline')}>
-        <header className="weq-compose-head" data-window-drag-handle={!embedded || undefined}>
+        <header
+          className="weq-compose-head"
+          data-window-drag-handle={(!embedded && !popoverAnchor) || undefined}
+        >
           {embedded ? (
             <button
               type="button"
@@ -425,7 +433,7 @@ export function GapMessagesModal({
             </button>
           ) : null}
           <div className="weq-compose-titlewrap">
-            <strong id="weq-gap-messages-title" className="weq-compose-title">
+            <strong id={titleId} className="weq-compose-title">
               {title ?? (preview ? '预览消息' : '缺失消息')}
             </strong>
             <span className="weq-compose-sub">{subtitle}</span>
@@ -696,10 +704,14 @@ export function GapMessagesModal({
         previewContent
       ) : (
         <Modal
-          presentation="floating"
+          presentation={popoverAnchor ? 'popover' : 'floating'}
+          anchor={popoverAnchor}
+          anchorPlacement="side"
+          fitAnchorHeight={Boolean(popoverAnchor)}
           onClose={onClose}
-          width={GAP_MESSAGES_WIDTH}
-          labelledBy="weq-gap-messages-title"
+          width={popoverAnchor ? GROUP_SPEECH_PREVIEW_WIDTH : GAP_MESSAGES_WIDTH}
+          className={popoverAnchor ? 'weq-profile-speech-popover' : undefined}
+          labelledBy={titleId}
         >
           {previewContent}
         </Modal>
