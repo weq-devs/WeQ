@@ -41,10 +41,12 @@ import type { QQWriteBinding } from '../src/renderer/src/hooks/useQQWriteSession
 import { ReplyJumpContext } from '../src/renderer/src/state/messageContext';
 import type { ReplyJumpTarget } from '../src/renderer/src/components/QqMessageContent';
 import {
+  acceptAccountState,
   acceptPreferences,
   accountBinding,
   bindAccountState,
 } from '../src/renderer/src/lib/clientPreferences';
+import { conversationDisplayKey } from '@weq/service/client-preferences';
 import { ConversationDirectoryContext } from '../src/renderer/src/lib/conversationDirectory';
 import { useToast } from '../src/renderer/src/components/Toast.shared';
 import { elementToToken } from '../src/renderer/src/im-template/template/draftElements';
@@ -76,6 +78,8 @@ vi.mock('../src/renderer/src/hooks/useRecentContactQueries', async (importOrigin
 
 type TestMessage = {
   source?: 'roaming';
+  sourceFormat?: 'protocol';
+  livePush?: true;
   localSent?: boolean;
   ntSeqVerified?: boolean;
   msgId: string;
@@ -96,6 +100,7 @@ type TestLiveConversation = {
   livePeer: QqLivePeer;
   messages: TestMessage[];
 };
+type TestRecordedSenderName = { msgId: string; sender: { name: string; kind: 'display' } };
 
 const f = vi.hoisted(() => ({
   refreshing: false,
@@ -157,6 +162,9 @@ const f = vi.hoisted(() => ({
     | undefined,
   unreadChanged: undefined as ((targets: UnreadInput['targets']) => void) | undefined,
   refreshRows: undefined as TestMessage[] | undefined,
+  recordedSenderNames: undefined as
+    | ((ids: string[]) => Promise<TestRecordedSenderName[]>)
+    | undefined,
   refreshReads: [] as string[],
   gapRows: [] as TestMessage[],
   gapRequests: [] as unknown[],
@@ -290,6 +298,7 @@ vi.mock('../src/renderer/src/trpc/client', () => {
               beforeSeq?: string;
               afterSeq?: string;
               random?: number;
+              msgIds?: string[];
             },
           ) => {
             if (path.at(-1) === 'searchQuick')
@@ -308,6 +317,8 @@ vi.mock('../src/renderer/src/trpc/client', () => {
               f.recentInvalidations++;
             if (path.at(-1) === 'peerQqShow') return null;
             if (path.at(-1) === 'prepareChatFont') return f.prepareChatFontReply?.();
+            if (path.at(-1) === 'recordedGroupSenderNames')
+              return f.recordedSenderNames?.(input?.msgIds ?? []) ?? [];
             if (
               [
                 'prepareChatDecoration',
@@ -635,6 +646,7 @@ afterEach(() => {
   f.conversationJumpReply = undefined;
   f.unreadChanged = undefined;
   f.refreshRows = undefined;
+  f.recordedSenderNames = undefined;
   f.refreshReads = [];
   f.gapRows = [];
   f.gapRequests = [];
@@ -763,6 +775,129 @@ it('群聊连续发送文字时，后发消息先准备好字体也不会跳过�
     await act(async () => {
       root.unmount();
       acceptPreferences({ revision: 2, values: {}, records: {} }, false);
+    });
+    client.clear();
+    host.remove();
+  }
+});
+
+it('同人来讯在推送和落库读称呼期间持续分组，确认称呼不同时拆组', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('localStorage', new Storage());
+  useViewState.getState().setOpenedUin('90001');
+  const epoch = 'recorded-sender-grouping';
+  const previousBinding = accountBinding();
+  const binding = { expectedAccountUin: '90001', expectedAccountConfigId: 'switch-test' };
+  bindAccountState(binding);
+  acceptAccountState(
+    {
+      revision: 1,
+      values: {},
+      records: { conversationDisplay: { [conversationDisplayKey('group', '10001')]: true } },
+    },
+    binding,
+  );
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const row = (seq: number): TestMessage => ({
+    msgId: String(100 + seq),
+    msgSeq: String(seq),
+    msgRandom: String(30 + seq),
+    sendTime: String(1794200000 + seq),
+    senderUid: 'u_group_peer',
+    senderUin: '20022',
+    elements: [{ type: 'text', data: { textContent: `来讯 ${seq}` } }],
+  });
+  const recorded = (msgId: string, name: string): TestRecordedSenderName => ({
+    msgId,
+    sender: { name, kind: 'display' },
+  });
+  const first = row(1);
+  const second = row(2);
+  const rows = [first];
+  let pending = Promise.withResolvers<TestRecordedSenderName[]>();
+  const readNames = vi.fn(async (ids: string[]) =>
+    ids.includes(first.msgId) ? [recorded(first.msgId, '原称呼')] : pending.promise,
+  );
+  f.recordedSenderNames = readNames;
+  const commitToDb = async (message: TestMessage) => {
+    pending = Promise.withResolvers<TestRecordedSenderName[]>();
+    rows.unshift(message);
+    f.refreshRows = [...rows];
+    await act(async () => f.dbChanged!({ targets: [{ kind: 'group', conv: '10001' }] }));
+  };
+  const headers = () =>
+    [...host.querySelectorAll('.message-line[data-message-id]')].map((line) => ({
+      body: line.querySelector('.weq-repeat-content')?.textContent,
+      title: line.querySelector('.message-name')?.textContent,
+      showMetadata: Boolean(line.querySelector('.weq-message-provenance')),
+    }));
+  const grouped = (seq: number) => ({
+    body: `来讯 ${seq}`,
+    title: undefined,
+    showMetadata: false,
+  });
+  const head = (seq: number, title: string) => ({
+    body: `来讯 ${seq}`,
+    title,
+    showMetadata: true,
+  });
+  try {
+    await act(async () => {
+      acceptPreferences(
+        { epoch, revision: 1, values: { groupConsecutiveMessages: true }, records: {} },
+        false,
+      );
+      root.render(
+        h(
+          ShowMessageTimeContext.Provider,
+          { value: true },
+          h(QueryClientProvider, { client }, h(ContentSelectionProvider, null, h(MainView))),
+        ),
+      );
+    });
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-messages]')!.click());
+    await act(async () =>
+      [...host.querySelectorAll<HTMLButtonElement>('nav button')]
+        .find((button) => button.textContent === '10001')!
+        .click(),
+    );
+    await act(async () => f.reads.at(-1)!.show({ complete: true, rows: [first] }));
+    expect(headers()).toEqual([head(1, '原称呼')]);
+
+    await act(async () =>
+      f.liveConversation!({
+        kind: 'group',
+        conv: '10001',
+        live: true,
+        livePeer: {},
+        messages: [{ ...second, source: 'roaming', sourceFormat: 'protocol', livePush: true }],
+      }),
+    );
+    expect(headers()).toEqual([head(1, '原称呼'), grouped(2)]);
+    await commitToDb(second);
+    expect(readNames).toHaveBeenLastCalledWith([second.msgId]);
+    expect(headers()).toEqual([head(1, '原称呼'), grouped(2)]);
+    await act(async () => pending.resolve([recorded(second.msgId, '原称呼')]));
+    expect(headers()).toEqual([head(1, '原称呼'), grouped(2)]);
+
+    const third = row(3);
+    await commitToDb(third);
+    expect(headers()).toEqual([head(1, '原称呼'), grouped(2), grouped(3)]);
+    await act(async () => pending.resolve([recorded(third.msgId, '新称呼')]));
+    expect(headers()).toEqual([head(1, '原称呼'), grouped(2), head(3, '新称呼')]);
+
+    await commitToDb(row(4));
+    expect(headers()).toEqual([head(1, '原称呼'), grouped(2), head(3, '新称呼'), grouped(4)]);
+    await act(async () => pending.resolve([]));
+    expect(headers().at(-1)).toMatchObject({ body: '来讯 4', showMetadata: true });
+  } finally {
+    await act(async () => {
+      root.unmount();
+      bindAccountState(previousBinding);
+      acceptPreferences({ epoch, revision: 2, values: {}, records: {} }, false);
     });
     client.clear();
     host.remove();

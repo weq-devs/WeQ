@@ -257,6 +257,7 @@ export function messageToTemplate(
     sendTime: message.sendTime,
     sender,
     historicalSenderName: showHistoricalNames ? message.senderAtTime?.name : undefined,
+    historicalSenderNamePending: message.historicalSenderNamePending,
     body,
     // 闪照：本地库只剩一句兜底文案（元素本体从没落库）。打上标记，让聊天窗按需走
     // 协议拉取把真正的元素补回来；拉不到就继续显示这句话。

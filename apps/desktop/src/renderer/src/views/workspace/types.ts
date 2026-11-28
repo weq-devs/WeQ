@@ -117,6 +117,7 @@ export type MessageWire = {
   clientSeq?: string;
   senderUid: string;
   senderAtTime?: { name: string; kind: 'display' | 'nickname' };
+  historicalSenderNamePending?: true;
   senderUin: string;
   sendTime: string;
   elements: unknown[];

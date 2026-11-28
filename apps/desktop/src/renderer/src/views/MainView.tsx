@@ -324,7 +324,7 @@ import {
 import { useQQWriteSession, type QQWriteBinding } from '../hooks/useQQWriteSession';
 import { conversationWindowKey } from '../lib/conversationWindowCache';
 import { firstPageKey } from '../lib/conversationFirstPage';
-import { useRecordedSenderNames } from '../hooks/useRecordedSenderNames';
+import { useRecordedSenderNameProjection } from '../hooks/useRecordedSenderNames';
 import { applyReplyMedia, needsReplyMedia } from '../lib/replyMedia';
 import { messageTemplateContext } from '../lib/messageTemplateContext';
 import { useRecentContactHeadRefresh } from '../hooks/useRecentContactHeadRefresh';
@@ -4970,7 +4970,7 @@ function MainWorkspace(): ReactElement {
       ? conversationDisplayKey(historicalNameTarget.kind, historicalNameTarget.conv)
       : undefined,
   );
-  const recordedSenderNames = useRecordedSenderNames(
+  const withRecordedSenderName = useRecordedSenderNameProjection(
     showHistoricalNames &&
       messagesTabActive &&
       messageWindow.loadedWindow.key === selectedMessageWindowKey
@@ -4995,19 +4995,14 @@ function MainWorkspace(): ReactElement {
       }),
       unsequencedInteractions,
     );
-    return recordedSenderNames
-      ? wires.map((row) => {
-          const senderAtTime = recordedSenderNames.get(row.msgId);
-          return senderAtTime ? { ...row, senderAtTime } : row;
-        })
-      : wires;
+    return withRecordedSenderName ? wires.map(withRecordedSenderName) : wires;
   }, [
     loaded,
     replyMediaRows,
     replyMediaRevision,
     messageElementPatches,
     unsequencedInteractions,
-    recordedSenderNames,
+    withRecordedSenderName,
   ]);
   const messageReplyIndex = useMemo(
     () => createReplyPreviewIndex(loadedMessageWires),
@@ -10754,7 +10749,7 @@ function MainWorkspace(): ReactElement {
       ? conversationDisplayKey(previewTarget.kind, previewTarget.conv)
       : undefined,
   );
-  const previewRecordedSenderNames = useRecordedSenderNames(
+  const withPreviewRecordedSenderName = useRecordedSenderNameProjection(
     showPreviewHistoricalNames && previewScope === messageScope ? previewTarget : null,
     pinSession.binding,
     previewRows ?? [],
@@ -10767,11 +10762,8 @@ function MainWorkspace(): ReactElement {
       previewScope !== messageScope
     )
       return [];
-    const rows = previewRecordedSenderNames
-      ? previewRows.map((row) => {
-          const senderAtTime = previewRecordedSenderNames.get(row.msgId);
-          return senderAtTime ? { ...row, senderAtTime } : row;
-        })
+    const rows = withPreviewRecordedSenderName
+      ? previewRows.map(withPreviewRecordedSenderName)
       : previewRows;
     const replyIndex = createReplyPreviewIndex(rows);
     const lookupByUin = createMemberUinLookup(previewMemberMap);
@@ -10798,7 +10790,7 @@ function MainWorkspace(): ReactElement {
     previewMemberMap,
     botUids,
     profileByUid,
-    previewRecordedSenderNames,
+    withPreviewRecordedSenderName,
     showPreviewHistoricalNames,
   ]);
   const floatingPreview =

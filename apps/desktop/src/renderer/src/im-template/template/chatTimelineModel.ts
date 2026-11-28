@@ -154,10 +154,12 @@ export function messageGroups(
         return {
           senderId: message.senderId,
           senderUid: message.senderUid,
-          // 发送占位没有历史称呼，QQ 回声也可能先于历史称呼读回。
+          // 称呼未读回时先按身份分组，确认缺失后再使用当前称呼。
           historicalSenderName:
             message.historicalSenderName ??
-            (message.optimistic || message.outgoingId ? undefined : null),
+            (message.historicalSenderNamePending || message.optimistic || message.outgoingId
+              ? undefined
+              : null),
           time,
           provisionalTime: Boolean(message.optimistic),
         };
