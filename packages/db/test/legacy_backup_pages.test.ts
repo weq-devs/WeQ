@@ -336,7 +336,9 @@ it.each([false, true])(
     try {
       if (indexed) {
         expect((await db.senderNamePeriods(filter)).indexPending).toBe(true);
-        await expect.poll(() => db.senderNamesPending).toBe(false);
+        await expect
+          .poll(async () => (await db.senderNamePeriods(filter)).indexPending)
+          .toBe(false);
       }
       expect(await read(filter)).toMatchObject([
         {
@@ -367,7 +369,11 @@ it.each([false, true])(
           last: { msgId: '10' },
         },
       ]);
-      expect(await read({ ...filter, groupCode: '777', limit: 10 })).toMatchObject([
+      const singleGroup = { ...filter, groupCode: '777', limit: 10 };
+      await expect
+        .poll(async () => (await db.senderNamePeriods(singleGroup)).indexPending)
+        .toBe(false);
+      expect(await read(singleGroup)).toMatchObject([
         {
           name: '同名',
           kind: 'display',
@@ -389,3 +395,110 @@ it.each([false, true])(
     }
   },
 );
+
+it('称呼时段先显示近期结果，索引分页和重开都不再访问原消息', async () => {
+  const { sql, nt, opts } = fixture();
+  sql.exec(`CREATE TABLE group_msg_table (
+    "40001" INTEGER PRIMARY KEY, "40003" INTEGER, "40011" INTEGER,
+    "40020" TEXT, "40027" INTEGER, "40033" INTEGER, "40050" INTEGER, "40090" TEXT, "40093" TEXT);
+    INSERT INTO group_msg_table VALUES (1,1,2,'u_speaker',777,123,10,NULL,'旧昵称');
+    WITH RECURSIVE seq(id) AS (SELECT 2 UNION ALL SELECT id+1 FROM seq WHERE id < 9000)
+    INSERT INTO group_msg_table SELECT id,id,2,'u_other',777,456,id,NULL,'其他人' FROM seq;
+    INSERT INTO group_msg_table VALUES (9001,2,2,'u_speaker',888,123,20,'群昵称','新昵称');`);
+
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let sourceReads = 0;
+  let openedFullRead = false;
+  const binding = {
+    ...nt,
+    executeSql: async (...args: Parameters<typeof nt.executeSql>) => {
+      sourceReads++;
+      if (args[1].includes('FROM boundaries') && !args[1].includes('NOT INDEXED')) {
+        openedFullRead = true;
+        await hold;
+      }
+      return nt.executeSql(...args);
+    },
+  };
+  const config = { ...opts, senderNameIndexPath: `${opts.dbPath}.names.sqlite` };
+  const filter = { senderUid: 'u_speaker', limit: 1 };
+  const initial = new GroupMsgDb(binding, config);
+  try {
+    expect(await initial.senderNamePeriods(filter)).toEqual({ rows: [], indexPending: true });
+    await expect
+      .poll(() => initial.senderNamePeriods(filter))
+      .toMatchObject({
+        rows: [{ name: '新昵称', first: { msgId: '9001', groupCode: '888' } }],
+        indexPending: true,
+      });
+    expect(openedFullRead).toBe(true);
+    release();
+    await expect
+      .poll(async () => (await initial.senderNamePeriods(filter)).indexPending)
+      .toBe(false);
+    const before = sourceReads;
+    expect((await initial.senderNamePeriods({ ...filter, offset: 1 })).rows).toMatchObject([
+      { name: '旧昵称', first: { msgId: '1' } },
+    ]);
+    expect(sourceReads).toBe(before);
+  } finally {
+    release();
+    initial.close();
+  }
+
+  const reopened = new GroupMsgDb(binding, config);
+  try {
+    const before = sourceReads;
+    expect(await reopened.senderNamePeriods(filter)).toMatchObject({
+      rows: [{ name: '新昵称' }],
+      indexPending: false,
+    });
+    expect(await reopened.senderNamePeriods({ ...filter, groupCode: '888' })).toMatchObject({
+      rows: [{ name: '群昵称' }],
+      indexPending: false,
+    });
+    expect(sourceReads).toBe(before);
+  } finally {
+    reopened.close();
+  }
+});
+
+it('称呼时段在 WAL 更新后保留已有结果并重新处理低于最大行号的补录', async () => {
+  const { sql, nt, opts } = fixture();
+  sql.exec(`PRAGMA journal_mode=WAL;
+    CREATE TABLE group_msg_table (
+      "40001" INTEGER PRIMARY KEY, "40003" INTEGER, "40011" INTEGER,
+      "40020" TEXT, "40027" INTEGER, "40033" INTEGER, "40050" INTEGER, "40090" TEXT, "40093" TEXT);
+    INSERT INTO group_msg_table VALUES (1,1,2,'u_speaker',777,123,10,NULL,'昵称甲'),
+      (3,3,2,'u_speaker',888,123,30,NULL,'昵称甲');`);
+  const db = new GroupMsgDb(nt, { ...opts, senderNameIndexPath: `${opts.dbPath}.names.sqlite` });
+  const filter = { senderUid: 'u_speaker', limit: 10 };
+  try {
+    await expect
+      .poll(() => db.senderNamePeriods(filter))
+      .toMatchObject({
+        rows: [{ name: '昵称甲', first: { msgId: '1' }, last: { msgId: '3' } }],
+        indexPending: false,
+      });
+    sql.exec(`INSERT INTO group_msg_table VALUES (2,2,2,'u_speaker',999,123,20,NULL,'昵称乙');`);
+    expect(await db.senderNamePeriods(filter)).toMatchObject({
+      rows: [{ name: '昵称甲', first: { msgId: '1' }, last: { msgId: '3' } }],
+      indexPending: true,
+    });
+    await expect
+      .poll(() => db.senderNamePeriods(filter))
+      .toMatchObject({
+        rows: [
+          { name: '昵称甲', first: { msgId: '3' } },
+          { name: '昵称乙', first: { msgId: '2', groupCode: '999' } },
+          { name: '昵称甲', last: { msgId: '1' } },
+        ],
+        indexPending: false,
+      });
+  } finally {
+    db.close();
+  }
+});

@@ -46,6 +46,7 @@ function History({
   const speech = useContext(GroupSpeechPreviewContext);
   const result = useInfiniteQuery({
     ...PROFILE_QUERY_OPTIONS,
+    refetchOnMount: true,
     queryKey: ['profile-sender-name-periods', binding, uid, groupCode],
     enabled: active && Boolean(binding),
     queryFn: ({ pageParam = 0, signal }) =>
@@ -55,7 +56,7 @@ function History({
       ),
     getNextPageParam: (last) => last.nextOffset,
     refetchInterval: (data) =>
-      active && data?.pages.some((page) => page.indexPending) ? 1500 : false,
+      active && data?.pages.some((page) => page.indexPending) ? 750 : false,
   });
   const indexPending = result.data?.pages.some((page) => page.indexPending);
   const loading = result.isInitialLoading || Boolean(indexPending);

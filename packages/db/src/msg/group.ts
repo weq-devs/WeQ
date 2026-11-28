@@ -69,6 +69,7 @@ import { listDeletedRefs } from './deleted_refs';
 import { readMessageSourceRows } from './export_source';
 import { GroupSenderNameIndex } from './group_sender_name_index';
 import { profileSenderNamePeriods } from './profile_sender_name_periods';
+import { GroupSenderPeriodIndex } from './group_sender_period_index';
 import {
   groupSenderNames,
   senderNameAtTime,
@@ -148,12 +149,14 @@ export interface GroupMsgDbOptions {
 
 export class GroupMsgDb {
   private readonly qq: QqDb;
-  private readonly senderNameIndexPath: GroupMsgDbOptions['senderNameIndexPath'];
+  private readonly senderNameIndexPath?: () => string;
   private senderNameIndex?: GroupSenderNameIndex;
+  private senderPeriodIndex?: GroupSenderPeriodIndex;
 
   constructor(nt: NtHelperBinding, opts: GroupMsgDbOptions) {
     this.qq = new QqDb(nt, { dbPath: opts.dbPath, key: opts.key, algo: opts.algo });
-    this.senderNameIndexPath = opts.senderNameIndexPath;
+    const path = opts.senderNameIndexPath;
+    this.senderNameIndexPath = typeof path === 'function' ? path : path ? () => path : undefined;
   }
   async senderNames(filter: Parameters<typeof groupSenderNames>[1]) {
     const index = this.getSenderNameIndex(filter.groupCode);
@@ -161,21 +164,15 @@ export class GroupMsgDb {
   }
 
   async senderNamePeriods(filter: Parameters<typeof profileSenderNamePeriods>[1]) {
-    const index = this.getSenderNameIndex(filter.groupCode);
-    const summaries = await index?.search({ ...filter, offset: 0, limit: -1 });
-    const indexPending = index?.pending ?? false;
-    const rows = await profileSenderNamePeriods(this.qq, filter, summaries);
-    return { rows, indexPending };
+    if (!this.senderNameIndexPath)
+      return { rows: await profileSenderNamePeriods(this.qq, filter), indexPending: false };
+    this.senderPeriodIndex ??= new GroupSenderPeriodIndex(this.qq, this.senderNameIndexPath());
+    return this.senderPeriodIndex.read(filter);
   }
 
   private getSenderNameIndex(groupCode?: string) {
     if (groupCode || !this.senderNameIndexPath) return undefined;
-    this.senderNameIndex ??= new GroupSenderNameIndex(
-      this.qq,
-      typeof this.senderNameIndexPath === 'function'
-        ? this.senderNameIndexPath()
-        : this.senderNameIndexPath,
-    );
+    this.senderNameIndex ??= new GroupSenderNameIndex(this.qq, this.senderNameIndexPath());
     return this.senderNameIndex;
   }
 
@@ -1594,6 +1591,7 @@ export class GroupMsgDb {
   /** Drop the cached native connection. Call on account switch / shutdown. */
   close(): void {
     this.senderNameIndex?.close();
+    this.senderPeriodIndex?.close();
     this.qq.close();
   }
 }
