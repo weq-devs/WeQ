@@ -9,6 +9,7 @@ import {
 } from '../ProfileDisplaySettings';
 import { contactBirth } from '../../lib/contactBirth';
 import '../../styles/self-profile-editor.css';
+import { NumericText } from '../NumericText';
 import { QQWriteSelectRow, QQWriteTextRow } from '../QQWriteControls';
 import { useEditableSelfProfileFields } from './EditableSelfProfile.shared';
 import { SelfProfileFieldsContext } from '../SelfProfileFields.shared';
@@ -193,7 +194,7 @@ export function SelfProfileProvider({ children }: { children: ReactNode }) {
     ),
     age: (
       <ProfileDisplayEntry field="age">
-        {ownProfile?.age ? `${ownProfile.age} 岁` : '未设置'}
+        {ownProfile?.age ? <NumericText>{`${ownProfile.age} 岁`}</NumericText> : '未设置'}
       </ProfileDisplayEntry>
     ),
     constellation: (
