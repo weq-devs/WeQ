@@ -568,6 +568,7 @@ import {
   type ProfileShortcutTarget,
 } from '../lib/chatNavigation';
 import { trackProfileTouch } from '../lib/profileClick';
+import { selfIdentityValues } from '../lib/selfIdentity';
 import { readProfilePreviewPage, type ProfilePreviewCursor } from '../lib/profileMessagePreview';
 import { RetainedTabs } from '../components/RetainedTabs';
 import { PageSnapshots } from '../components/PageSnapshots';
@@ -10345,6 +10346,9 @@ function MainWorkspace(): ReactElement {
     if (target.kind === 'group') candidate = target.conversation;
     else {
       let peer = target.user;
+      if (peer.id === user.id) {
+        peer = { ...peer, id: user.uid ?? '', identityLabel: 'QQ', identityValue: accountUin };
+      }
       if (!peer.id && peer.identityLabel === 'QQ') {
         const profile = await client.account.getProfileByUin.query({ uin: peer.identityValue });
         if (profile?.uid) peer = { ...peer, id: profile.uid };
@@ -13105,16 +13109,16 @@ function MainWorkspace(): ReactElement {
     },
   );
   const profileChatShortcut = useStableCallback((target: ProfileShortcutTarget) => {
+    let isSelf = false;
     if (target.kind === 'direct') {
       const peer = target.user;
-      if (
-        peer.clone ||
-        (user.uid && (peer.id === user.uid || peer.uid === user.uid)) ||
-        peer.identityValue === user.identityValue ||
-        (!/^u_[A-Za-z0-9_-]+$/.test(peer.id) &&
-          (peer.identityLabel !== 'QQ' || !/^[1-9]\d{4,19}$/.test(peer.identityValue)))
-      )
-        return;
+      const self = selfIdentityValues(user);
+      isSelf = selfIdentityValues(peer).some((identity) => self.includes(identity));
+      const hasUid = /^u_[A-Za-z0-9_-]+$/.test(peer.id);
+      const hasQqNumber =
+        (peer.identityLabel === 'QQ' || peer.id === user.id) &&
+        /^[1-9]\d{4,19}$/.test(peer.identityValue);
+      if (peer.clone || (!hasUid && !hasQqNumber)) return;
     } else {
       const { id, group, generated, lastMessage } = target.conversation;
       if (
@@ -13142,7 +13146,7 @@ function MainWorkspace(): ReactElement {
         navigateProfileChat(target);
       });
     const binding = pinSession.binding;
-    if (target.kind !== 'direct' || !sendAvailable || !binding) return { landscape };
+    if (target.kind !== 'direct' || isSelf || !sendAvailable || !binding) return { landscape };
     const { user: peer, pokeGroupCode } = target;
     const peerId =
       peer.identityLabel === 'QQ' && /^[1-9]\d{4,19}$/.test(peer.identityValue)

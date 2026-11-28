@@ -157,6 +157,15 @@ try {
     }
   }
   const shortcutUrl = `http://127.0.0.1:${server.httpServer.address().port}/test/browser/identity-links.html?action=profile&shortcut`;
+  await page.setViewportSize({ width: 1180, height: 850 });
+  await page.goto(shortcutUrl);
+  await page.getByRole('button', { name: '查看我的名片' }).locator('.avatar').dblclick();
+  assert.equal(
+    await page.locator('html').getAttribute('data-identity-activations'),
+    '|profile:10001|chat:10001',
+  );
+  cases++;
+
   for (const [width, height, action] of [
     [1180, 850, 'chat'],
     [390, 850, 'poke'],
@@ -218,8 +227,17 @@ try {
     await touch.locator('html').getAttribute('data-identity-activations'),
     '|profile:10002',
   );
+  await touch.setViewportSize({ width: 850, height: 620 });
+  await touch.goto(`${shortcutUrl}&mobile`);
+  const self = touch.getByRole('button', { name: '查看我的名片' }).locator('.avatar');
+  await self.tap();
+  await self.tap();
+  assert.equal(
+    await touch.locator('html').getAttribute('data-identity-activations'),
+    '|profile:10001|chat:10001',
+  );
   await touch.close();
-  cases++;
+  cases += 2;
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ cases, errors }));
 } finally {

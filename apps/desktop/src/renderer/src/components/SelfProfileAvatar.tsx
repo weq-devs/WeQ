@@ -1,3 +1,4 @@
+import { ProfileChatShortcutContext } from '../lib/chatNavigation';
 import { activateProfile } from '../lib/profileClick';
 import { useContext, type ReactNode } from 'react';
 import { Avatar } from '../im-template/template/primitives';
@@ -18,6 +19,7 @@ export function SelfProfileAvatar({
   children?: ReactNode;
 }) {
   const open = useContext(ProfileNavigationContext);
+  const chatShortcut = useContext(ProfileChatShortcutContext);
   return (
     <button
       type="button"
@@ -31,7 +33,11 @@ export function SelfProfileAvatar({
           event.detail === 0
             ? { x: rect.right, y: rect.bottom, trigger: event.currentTarget }
             : { x: event.clientX, y: event.clientY, trigger: event.currentTarget };
-        activateProfile(event, () => open?.(user, anchor, group));
+        activateProfile(
+          event,
+          () => open?.(user, anchor, group),
+          chatShortcut?.({ kind: 'direct', user }),
+        );
       }}
     >
       <Avatar name={displayUserName(user)} avatarUrl={user.avatarUrl} seed={user.identityValue} />

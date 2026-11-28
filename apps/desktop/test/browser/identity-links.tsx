@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useState } from 'react';
 import { OverlayLayer } from '../../src/renderer/src/components/OverlayLayer';
 import { createRoot } from 'react-dom/client';
@@ -22,11 +23,11 @@ const params = new URLSearchParams(location.search);
 const mobile = params.has('mobile');
 document.documentElement.dataset.weqLayout = mobile ? 'single' : 'split';
 const user = {
-  id: 'u_self',
+  id: 'self:10001',
   uid: 'u_self',
   username: '合成账号',
   displayName: params.has('long-name') ? '用于验证竖屏顶栏省略的很长合成昵称' : '合成账号',
-  identityLabel: 'QQ',
+  identityLabel: 'UIN',
   identityValue: '10001',
   avatarUrl: null,
 };
@@ -122,7 +123,10 @@ function Fixture() {
                   closeCover();
                   open('chat', target.user.identityValue);
                 },
-                portrait: () => open('poke', target.user.identityValue),
+                portrait:
+                  target.user.id === user.id
+                    ? undefined
+                    : () => open('poke', target.user.identityValue),
               };
             }
           : null
@@ -154,4 +158,8 @@ function Fixture() {
   );
 }
 
-createRoot(document.getElementById('root')!).render(<Fixture />);
+createRoot(document.getElementById('root')!).render(
+  <QueryClientProvider client={new QueryClient()}>
+    <Fixture />
+  </QueryClientProvider>,
+);

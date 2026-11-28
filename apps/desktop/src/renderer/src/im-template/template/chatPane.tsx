@@ -1488,7 +1488,7 @@ function ChatPaneContent({
   });
   const getAvatarShortcut = useStableCallback((member: User) => {
     if (restrictedSource) {
-      if (conversation?.type !== 'group' || member.id === user.id) return;
+      if (conversation?.type !== 'group') return;
       const target = clonePrivateTargetFor(member);
       if (!target) return;
       return {

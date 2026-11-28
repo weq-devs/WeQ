@@ -595,7 +595,7 @@ function MessageBubbleBody({
       () => onAvatarClick?.(sender, anchor),
       getAvatarChatShortcut
         ? getAvatarChatShortcut(sender)
-        : !mine && !conversation.generated
+        : !conversation.generated
           ? chatShortcut?.({ kind: 'direct', user: sender })
           : undefined,
     );
