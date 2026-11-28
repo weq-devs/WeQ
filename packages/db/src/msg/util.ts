@@ -20,6 +20,20 @@ import type { QqDb } from '../qq_db';
 const bodyCodec = new ProtoMsg(MsgBody);
 const emojiCodec = new ProtoMsg(MsgEmoji);
 
+/** 仅对已选中的消息读取 QQ 发送状态，兼容缺少该列的数据库。 */
+export async function readMessageSendStatuses(
+  db: QqDb,
+  table: string,
+  ids: readonly bigint[],
+): Promise<Map<string, number>> {
+  if (!ids.length || !(await db.tableColumns(table)).has('40041')) return new Map();
+  const rows = await db.query(
+    `SELECT "40001", "40041" FROM ${table} WHERE "40001" IN (${ids.map(() => '?').join(',')}) AND "40041" IS NOT NULL`,
+    [...ids],
+  );
+  return new Map(rows.map(([id, status]) => [String(id), Number(status)]));
+}
+
 export function decodeBody(
   blob: SqlValue | undefined,
   msgType?: SqlValue,

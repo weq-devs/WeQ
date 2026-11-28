@@ -24,7 +24,10 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { AccountSession } from '@weq/account';
 import type { C2cMsg, C2cPartition, GroupMsg } from '@weq/db';
+import { SendStatus } from '@weq/codec/proto/msg/40900';
 import type { GapHistoryService, GapFetchedMessage } from './gap_history';
+import type { DeletedMsgStore } from './deleted_msgs';
+import type { MsgService } from './msg';
 import { mergeRoamingTimeline, timelineRowKey, type TimelineRow } from '../common/roaming_timeline';
 import {
   pickMessageText,
@@ -55,6 +58,7 @@ import {
   suggestionMediaReplyFilter,
   suggestionMentions,
   suggestionSenderIsSelf,
+  type SuggestionUnsentMessage,
   type SuggestionElement,
   type SuggestionMessage,
   type SuggestionPerson,
@@ -77,6 +81,8 @@ import {
 } from '../common/intent_context';
 
 const logger = getLogger().child({ scope: 'intent-sense' });
+
+export type { SuggestionUnsentMessage } from './intent_suggestion_prompt';
 
 // ── 分类体系 ────────────────────────────────────────────────────────────────
 
@@ -567,6 +573,8 @@ export interface IntentSenseOptions {
   localEngine?: IntentLocalEnginePort | null;
   /** 只读已落盘的漫游缓存，不发起 QQ 漫游请求。 */
   gapHistory?: Pick<GapHistoryService, 'cachedTimeline'>;
+  msgs?: Pick<MsgService, 'searchMessageStates'>;
+  deletedMsgs?: Pick<DeletedMsgStore, 'isDeletedCached'>;
 }
 
 /** ensureAnalysis 的执行统计。 */
@@ -684,6 +692,7 @@ export class IntentSenseService {
     string,
     {
       lastMsgId: string;
+      messageStates: string;
       at: number;
       round: ReplySuggestionHistoryEntry | null;
       trace?: ReplySuggestionTrace;
@@ -1921,7 +1930,7 @@ export class IntentSenseService {
   getSuggestionRound(
     kind: IntentConversationKind,
     conv: string,
-    options: { refresh?: boolean } = {},
+    options: { refresh?: boolean; unsentMessages?: SuggestionUnsentMessage[] } = {},
   ): Promise<ReplySuggestionHistoryEntry | null> {
     const task = this.getSuggestions(kind, conv, options);
     return task.then(() => this.suggestionRounds.get(task)?.round ?? null);
@@ -1967,7 +1976,7 @@ export class IntentSenseService {
   getSuggestions(
     kind: IntentConversationKind,
     conv: string,
-    options: { refresh?: boolean } = {},
+    options: { refresh?: boolean; unsentMessages?: SuggestionUnsentMessage[] } = {},
   ): Promise<ReplySuggestion[]> {
     this.syncDefaultModels();
     if (
@@ -2032,15 +2041,27 @@ export class IntentSenseService {
       const last = inputRows.at(-1);
       if (!last) return [];
       const self = { uid: this.session.selfUid, uin: this.session.context.uin?.toString() };
-      if (suggestionSenderIsSelf(last, self) && !this.config.suggestAfterSelf && !manualRefresh) {
+      const target = inputRows.findLast((row) => !row.status);
+      if (!target) return [];
+      if (suggestionSenderIsSelf(target, self) && !this.config.suggestAfterSelf && !manualRefresh) {
         this.suggestionCache.delete(key);
         return [];
       }
       const cachedHit = this.suggestionCache.get(key);
+      const unsentMessages = contextMessages
+        ? options.unsentMessages
+            ?.filter(([sendTime]) => sendTime >= inputRows[0]!.sendTime)
+            .slice(-contextMessages)
+        : undefined;
+      const messageStates = JSON.stringify([
+        inputRows.flatMap((row) => (row.status ? [[row.msgId, row.status]] : [])),
+        unsentMessages,
+      ]);
       if (
         !manualRefresh &&
         cachedHit &&
         cachedHit.lastMsgId === last.msgId &&
+        cachedHit.messageStates === messageStates &&
         Date.now() - cachedHit.at < this.config.suggestionCacheSeconds * 1000
       ) {
         result.round = cachedHit.round ?? undefined;
@@ -2127,6 +2148,7 @@ export class IntentSenseService {
         }
         this.suggestionCache.set(key, {
           lastMsgId: last.msgId,
+          messageStates,
           at: round?.createdAt ?? Date.now(),
           round,
           trace,
@@ -2188,6 +2210,7 @@ export class IntentSenseService {
         buildSuggestionPrompt({
           kind,
           rows,
+          unsentMessages,
           people,
           self,
           now: Date.now() / 1000,
@@ -2630,6 +2653,7 @@ export class IntentSenseService {
         sense: {
           msgId: timelineRowKey({ ...message, source: 'roaming' }),
           msgSeq: message.msgSeq,
+          clientSeq: message.clientSeq,
           mine:
             kind === 'c2c'
               ? message.senderUid !== conv
@@ -2639,6 +2663,14 @@ export class IntentSenseService {
           sendTime: Number(message.sendTime),
           text: elementsToSenseText(elements, feature !== 'suggestions'),
           elementsRaw: elements,
+          status:
+            feature === 'suggestions'
+              ? this.opts.deletedMsgs?.isDeletedCached(message)
+                ? 'deleted'
+                : message.recall
+                  ? 'recalled'
+                  : timelineElementStatus(elements)
+              : undefined,
         },
       };
     };
@@ -2691,14 +2723,35 @@ export class IntentSenseService {
         : beforeSeq === undefined
           ? await this.session.groupMsgs.listLatest(conv, limit)
           : await this.session.groupMsgs.listBefore(conv, beforeSeq, limit);
-    if (!this.opts.gapHistory) return prepareRows(msgs.map(toRow).reverse());
-    const local: SenseTimelineRow[] = msgs.map((message) => ({
+    const localRows = msgs.map(toRow);
+    if (feature === 'suggestions' && msgs.length) {
+      const self = { uid: this.session.selfUid, uin: this.session.context.uin?.toString() };
+      const ownIds = msgs
+        .filter((_, index) => suggestionSenderIsSelf(localRows[index]!, self))
+        .map((row) => row.msgId);
+      const db = kind === 'c2c' ? this.session.c2cMsgs : this.session.groupMsgs;
+      const [states, sendStatuses] = await Promise.all([
+        this.opts.msgs?.searchMessageStates(kind, conv, msgs),
+        db.messageSendStatuses(ownIds),
+      ]);
+      for (const [index, msg] of msgs.entries()) {
+        const row = localRows[index]!;
+        const state = states?.get(msg.msgId);
+        const elementStatus = timelineElementStatus(row.elementsRaw);
+        if (state?.deletedKind === 'weq') row.status = 'deleted';
+        else if (state?.deletedKind === 'qq' || state?.recall || elementStatus === 'recalled')
+          row.status = 'recalled';
+        else row.status = suggestionSendStatus(sendStatuses.get(row.msgId)) ?? elementStatus;
+      }
+    }
+    if (!this.opts.gapHistory) return prepareRows(localRows.reverse());
+    const local: SenseTimelineRow[] = msgs.map((message, index) => ({
       msgId: message.msgId.toString(),
       msgSeq: message.msgSeq.toString(),
       msgRandom: message.msgRandom?.toString(),
       senderUid: message.senderUid,
       sendTime: message.sendTime.toString(),
-      sense: toRow(message),
+      sense: localRows[index]!,
     }));
     const max = beforeSeq === undefined ? 0xffffffff : Number(beforeSeq - 1n);
     const roaming = await cached(1, Math.min(max, 0xffffffff), limit);
@@ -2770,6 +2823,17 @@ type SenseRow = SuggestionMessage & {
   directImages?: AiDirectImage[];
   imageInput?: IntentImageInput;
 };
+
+function timelineElementStatus(elements: readonly SenseElement[]): SuggestionMessage['status'] {
+  if (elements.some((el) => el.kind === 'grayTipRevoke')) return 'recalled';
+  if (elements.length && elements.every((el) => el.kind.startsWith('grayTip')))
+    return 'system_notice';
+}
+
+function suggestionSendStatus(status: number | undefined): SuggestionMessage['status'] {
+  if (status === SendStatus.BLOCKED || status === SendStatus.BANNED) return 'send_failed';
+  if (status === SendStatus.PENDING) return 'not_delivered';
+}
 
 interface IntentImageInput {
   refs: AiImageRef[];

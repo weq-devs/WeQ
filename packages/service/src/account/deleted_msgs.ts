@@ -143,16 +143,24 @@ export class DeletedMsgStore {
     if (changed) this.store.replace(next);
   }
 
+  private hasCachedRecord(message: GapFetchedMessage, hiddenOnly = false): boolean {
+    return ['', 'native:', 'protocol:'].some((format) => {
+      const record = this.get(
+        DeletedMsgStore.cachedKey(
+          message.kind,
+          message.conv,
+          `roaming:${format}${message.msgSeq}:${message.msgId}`,
+        ),
+      );
+      return !!record && (!hiddenOnly || record.hidden === true);
+    });
+  }
+
+  isDeletedCached(message: GapFetchedMessage): boolean {
+    return this.hasCachedRecord(message);
+  }
+
   isHiddenCached(message: GapFetchedMessage): boolean {
-    return ['', 'native:', 'protocol:'].some(
-      (format) =>
-        this.get(
-          DeletedMsgStore.cachedKey(
-            message.kind,
-            message.conv,
-            `roaming:${format}${message.msgSeq}:${message.msgId}`,
-          ),
-        )?.hidden,
-    );
+    return this.hasCachedRecord(message, true);
   }
 }

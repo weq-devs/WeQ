@@ -52,12 +52,14 @@ function makeSession(msgs: StubMsg[], peerUid = 'u_peer') {
         [...msgs].reverse().slice(0, limit),
       ), // db 语义：新→旧
       listByMsgIds: vi.fn(async (ids: bigint[]) => msgs.filter((m) => ids.includes(m.msgId))),
+      messageSendStatuses: vi.fn(async () => new Map<string, number>()),
     },
     groupMsgs: {
       listLatest: vi.fn(async (_group: unknown, limit: number) =>
         [...msgs].reverse().slice(0, limit),
       ),
       listByMsgIds: vi.fn(async (ids: bigint[]) => msgs.filter((m) => ids.includes(m.msgId))),
+      messageSendStatuses: vi.fn(async () => new Map<string, number>()),
     },
   } as unknown as AccountSession;
 }
@@ -1068,6 +1070,71 @@ describe('IntentSenseService', () => {
     expect(reopened.getSuggestionHistory('c2c', 'u_peer')).toHaveLength(3);
     expect(reopened.getSuggestionHistory('c2c', 'u_peer')[0]?.target.msgId).toBe('2');
   });
+
+  it.each(['c2c', 'group'] as const)(
+    '推荐回复 %s 标记异常状态并按正常发言选回应目标',
+    async (kind) => {
+      const conv = kind === 'c2c' ? 'u_peer' : '123';
+      const session = makeSession([
+        textMsg(1n, 'u_peer', '后续已撤回', 1000),
+        textMsg(2n, 'u_peer', '后来被删除', 1001),
+        textMsg(3n, 'u_peer', '今天有空吗？', 1002),
+        textMsg(4n, 'u_self', '已被 QQ 拦截', 1003),
+        textMsg(5n, 'u_self', '还没送达', 1004),
+      ]);
+      const db = kind === 'c2c' ? session.c2cMsgs : session.groupMsgs;
+      vi.mocked(db.messageSendStatuses).mockResolvedValue(
+        new Map([
+          ['4', 0],
+          ['5', 1],
+        ]),
+      );
+      const recall = { revokeUid: 'u_peer', sameSender: true, recallTs: 1002 };
+      const searchMessageStates = vi.fn(
+        async () =>
+          new Map([
+            [1n, { deletedKind: undefined, recall }],
+            [2n, { deletedKind: 'weq' as const, recall: undefined }],
+          ]),
+      );
+      const fetch = vi.fn(async () =>
+        Response.json({ choices: [{ message: { content: '{"replies":["有空"]}' } }] }),
+      );
+      vi.stubGlobal('fetch', fetch);
+      const svc = new IntentSenseService(session, dir, {
+        msgs: { searchMessageStates },
+        resolveEndpoint: () => ({
+          baseUrl: 'https://fixture.invalid',
+          apiKey: 'fixture',
+          model: 'chat',
+        }),
+      });
+      await svc.setConfig({ suggestionsEnabled: true, suggestAfterSelf: false });
+      const first = await svc.getSuggestionRound(kind, conv, { unsentMessages: [[1005, true]] });
+      expect(first?.suggestions).toEqual([{ text: '有空' }]);
+      expect(db.messageSendStatuses).toHaveBeenCalledWith([5n, 4n]);
+      const prompt = svc.getSuggestionDetails(kind, conv, first?.id)?.trace?.prompt;
+      const context = JSON.parse(prompt!.user);
+      expect(context.targetMessageId).toBe('3');
+      expect(context.messages.map((row: { status?: string }) => row.status)).toEqual([
+        'recalled',
+        'deleted',
+        undefined,
+        'send_failed',
+        'not_delivered',
+      ]);
+      expect(context.unsentMessages).toEqual([
+        { sentAt: expect.any(String), status: 'send_failed' },
+      ]);
+      expect(await svc.getSuggestionRound(kind, conv, { unsentMessages: [[1005, true]] })).toEqual(
+        first,
+      );
+      searchMessageStates.mockResolvedValue(new Map([[1n, { deletedKind: undefined, recall }]]));
+      const next = await svc.getSuggestionRound(kind, conv, { unsentMessages: [[1005, true]] });
+      expect(next?.id).not.toBe(first?.id);
+      expect(fetch).toHaveBeenCalledTimes(2);
+    },
+  );
 
   it.each([
     undefined,

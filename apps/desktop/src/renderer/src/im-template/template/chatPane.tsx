@@ -7375,6 +7375,7 @@ function ChatPaneContent({
           conv={intentConv}
           replyTargetId={latestPeerMsgId}
           latestMessageId={latestSuggestionId}
+          messages={visibleMessages}
           onLocate={async (target) => {
             await jumpToSeq({
               msgId: target.msgId,

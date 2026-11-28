@@ -7,15 +7,16 @@
  */
 
 import { NumericText } from '../NumericText';
-import { useEffect, useId, useRef, useState, type ReactElement } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactElement } from 'react';
 import { Lightbulb, RefreshCw, ChevronUp, ChevronDown, Square, Info, Play } from 'lucide-react';
 import { trpc, client } from '../../trpc/client';
 import { useToastApi } from '../Toast.shared';
 import { useIntentSenseStatus } from './context.shared';
 import { ReplySuggestionHistory } from './ReplySuggestionHistory';
 import { ReplySuggestionDetailsPanel } from './ReplySuggestionDetailsPanel';
-import type { ReplySuggestionHistoryEntry } from '@weq/service';
-import { INTENT_TUNING } from '@weq/service/intent-context';
+import type { ReplySuggestionHistoryEntry, SuggestionUnsentMessage } from '@weq/service';
+import { INTENT_TUNING, MAX_INTENT_CONTEXT_MESSAGES } from '@weq/service/intent-context';
+import type { Message } from '../../im-template/template/types';
 import { formatSuggestionAge } from '../../lib/suggestionExpiry';
 import { useAutomaticAiRestricted } from '../../lib/dataSaver';
 import '../../styles/intent-sense.css';
@@ -25,6 +26,7 @@ export function IntentSuggestionBar({
   conv,
   replyTargetId,
   latestMessageId,
+  messages,
   onInsert,
   onLocate,
 }: {
@@ -33,6 +35,7 @@ export function IntentSuggestionBar({
   /** 明确为空时，仅在自己发言后推荐已开启且消息已发送时查询。 */
   replyTargetId?: string | null;
   latestMessageId?: string | null;
+  messages?: readonly Pick<Message, 'createdAt' | 'optimistic' | 'optimisticRejected'>[];
   onInsert: (text: string) => void;
   onLocate?: (target: ReplySuggestionHistoryEntry['target']) => void | Promise<void>;
 }): ReactElement | null {
@@ -55,6 +58,21 @@ export function IntentSuggestionBar({
     replyTargetId !== null || (status.data?.suggestAfterSelf === true && !!latestMessageId);
   const overridden = status.data?.conversationOverrides?.[`${kind}:${conv}`];
   const active = overridden !== false && !!status.data?.suggestionsEnabled;
+  const unsentMessages = useMemo(() => {
+    if (!active || !messages) return undefined;
+    const unsent: SuggestionUnsentMessage[] = [];
+    let sent = 0;
+    for (let index = messages.length - 1; index >= 0; index--) {
+      const message = messages[index]!;
+      const failed = message.optimistic === 'failed';
+      if (failed || message.optimisticRejected) {
+        const sendTime = Math.floor(Date.parse(message.createdAt) / 1000);
+        if (Number.isFinite(sendTime) && sendTime > 0) unsent.push([sendTime, failed]);
+        if (unsent.length === MAX_INTENT_CONTEXT_MESSAGES) break;
+      } else if (++sent > MAX_INTENT_CONTEXT_MESSAGES) break;
+    }
+    return unsent.length ? unsent.reverse() : undefined;
+  }, [active, messages]);
   const scope = JSON.stringify([kind, conv, status.data?.suggestionRevision ?? 0, active]);
   const entry = useRef({ scope, at: Date.now() });
   if (entry.current.scope !== scope) entry.current = { scope, at: Date.now() };
@@ -77,6 +95,7 @@ export function IntentSuggestionBar({
       revision: status.data?.suggestionRevision ?? 0,
       replyAllowed,
       ...(latestMessageId !== undefined ? { targetId: latestMessageId } : {}),
+      ...(unsentMessages ? { unsentMessages } : {}),
     },
     {
       enabled:
@@ -100,6 +119,10 @@ export function IntentSuggestionBar({
   const refreshPending = useRef(false);
   const requestEpoch = useRef(0);
   const [previous, setPrevious] = useState<{
+    scope: string;
+    round: ReplySuggestionHistoryEntry;
+  } | null>(null);
+  const [archived, setArchived] = useState<{
     scope: string;
     round: ReplySuggestionHistoryEntry;
   } | null>(null);
@@ -144,6 +167,21 @@ export function IntentSuggestionBar({
   const loading =
     stopped !== messageContext &&
     ((!manual && !upToDate && replyAllowed && suggestions.isFetching) || busy);
+  const archivedRound = loading
+    ? currentRound
+    : archived?.scope === scope
+      ? archived.round
+      : undefined;
+  useEffect(() => {
+    if (loading && currentRound) setArchived({ scope, round: currentRound });
+  }, [loading, currentRound, scope]);
+  // 旧候选可能比历史查询先到。生成过程中也可以立即在历史栏使用它。
+  const archivedWhileFetching =
+    archivedRound &&
+    status.data?.suggestionHistoryLimit !== 0 &&
+    (!latestHistory || archivedRound.createdAt > latestHistory.createdAt)
+      ? archivedRound
+      : undefined;
   const showStop = loading && actionHovered;
   const showStart = !loading && (manual || stopped === messageContext);
   const currentTarget = currentRound?.target;
@@ -225,7 +263,8 @@ export function IntentSuggestionBar({
           <ReplySuggestionHistory
             key={`${kind}:${conv}`}
             history={history}
-            currentRoundId={currentRound?.id}
+            currentRoundId={currentRound?.id === archivedRound?.id ? undefined : currentRound?.id}
+            archivedWhileFetching={archivedWhileFetching}
             onDetails={(id, anchor) => setDetail({ scope, id, anchor })}
             onInsert={onInsert}
             onLocate={onLocate}
@@ -360,6 +399,7 @@ export function IntentSuggestionBar({
                   conv,
                   revision: status.data?.suggestionRevision ?? 0,
                   ...(latestMessageId !== undefined ? { targetId: latestMessageId } : {}),
+                  ...(unsentMessages ? { unsentMessages } : {}),
                   refresh: true,
                 });
                 if (

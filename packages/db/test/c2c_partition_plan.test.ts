@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterEach, expect, it, vi } from 'vitest';
-import { C2cMsgDb } from '@weq/db';
+import { C2cMsgDb, GroupMsgDb } from '@weq/db';
 import { DATABASE_SCAN_PAGE_SIZE } from '../src/qq_db';
 import { createSqliteStub, fixtureDb, closeAllFixtureDbs } from '@weq/testkit';
 
@@ -10,6 +10,29 @@ let root: string;
 afterEach(() => {
   closeAllFixtureDbs();
   if (root) rmSync(root, { recursive: true, force: true });
+});
+it('推荐只读取所选消息发送状态，区分阻止、空值和旧库缺列', async () => {
+  root = mkdtempSync(join(tmpdir(), 'weq-send-states-'));
+  const dbPath = join(root, 'msg.db');
+  fixtureDb(dbPath).exec(`
+    CREATE TABLE c2c_msg_table ("40001" INTEGER PRIMARY KEY, "40041" INTEGER);
+    INSERT INTO c2c_msg_table VALUES (1,0),(2,NULL),(3,3),(9007199254740993,1);
+    CREATE TABLE group_msg_table ("40001" INTEGER PRIMARY KEY, "40041" INTEGER);
+    INSERT INTO group_msg_table VALUES (1,2);
+    CREATE TABLE dataline_msg_table ("40001" INTEGER PRIMARY KEY);
+  `);
+  const nt = createSqliteStub();
+  const c2c = new C2cMsgDb(nt, { dbPath });
+  const group = new GroupMsgDb(nt, { dbPath });
+  const dataline = new C2cMsgDb(nt, { dbPath, table: 'dataline_msg_table' });
+  expect(await c2c.messageSendStatuses([1n, 2n, 9007199254740993n])).toEqual(
+    new Map([
+      ['1', 0],
+      ['9007199254740993', 1],
+    ]),
+  );
+  expect(await group.messageSendStatuses([1n])).toEqual(new Map([['1', 2]]));
+  expect(await dataline.messageSendStatuses([1n])).toEqual(new Map());
 });
 it('未读计数仅取指定分区、水位之后的入站消息，支持服务号 appId 和 64 位序号', async () => {
   root = mkdtempSync(join(tmpdir(), 'weq-feed-unread-'));

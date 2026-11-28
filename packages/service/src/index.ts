@@ -512,6 +512,7 @@ export type {
   IntentAnalyzedEvent,
   IntentAnalysisProgress,
   ReplySuggestionHistoryEntry,
+  SuggestionUnsentMessage,
   ReplySuggestionDetails,
   ReplySuggestionTrace,
   IntentProfile,

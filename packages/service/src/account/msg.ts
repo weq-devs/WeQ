@@ -649,7 +649,7 @@ export class MsgService {
     );
   }
 
-  /** 复用已从 FTS 回查的原消息行，批量补上正式会话使用的删除、撤回标记。 */
+  /** 为搜索、推荐回复等已取得原消息行的调用方批量补上会话使用的删除、撤回标记。 */
   async searchMessageStates(kind: 'c2c' | 'group', conv: string, rows: (C2cMsg | GroupMsg)[]) {
     if (!rows.length) return new Map<bigint, Pick<RenderC2cMsg, 'deletedKind' | 'recall'>>();
     const recalls = await this.recallMapFor(kind, conv, rows);

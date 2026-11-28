@@ -8,6 +8,7 @@ const timestamp = eventTimeFormatter;
 export function ReplySuggestionHistory({
   history,
   currentRoundId,
+  archivedWhileFetching,
   onDetails,
   onInsert,
   onLocate,
@@ -20,6 +21,7 @@ export function ReplySuggestionHistory({
     refetch: () => unknown;
   };
   currentRoundId?: string;
+  archivedWhileFetching?: ReplySuggestionHistoryEntry;
   onDetails: (id: string, anchor: HTMLButtonElement) => void;
   onInsert: (text: string) => void;
   onLocate?: (target: ReplySuggestionHistoryEntry['target']) => void | Promise<void>;
@@ -59,10 +61,11 @@ export function ReplySuggestionHistory({
   }, []);
   // 同样的文字可能属于不同轮次，只按正式栏持有的轮次 ID 去重。
   const entries = (history.data ?? []).filter((entry) => entry.id !== currentRoundId).toReversed();
+  if (archivedWhileFetching) entries.push(archivedWhileFetching);
   useLayoutEffect(() => {
     const scroll = scrollRef.current;
     if (scroll) scroll.scrollTop = scroll.scrollHeight;
-  }, [history.data, currentRoundId]);
+  }, [history.data, currentRoundId, archivedWhileFetching]);
   return (
     <div
       className="weq-int-history"

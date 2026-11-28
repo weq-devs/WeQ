@@ -42,6 +42,7 @@ import {
   decodeBody,
   decodeDress,
   emptyDressTally,
+  readMessageSendStatuses,
   reportRowBatches,
   reportSpeechBatches,
   tallyDressBlobs,
@@ -757,6 +758,10 @@ export class C2cMsgDb {
       msgIds,
     );
     return rows.map(rowToC2cMsg);
+  }
+
+  messageSendStatuses(ids: readonly bigint[]) {
+    return readMessageSendStatuses(this.qq, this.table, ids);
   }
 
   /**

@@ -91,6 +91,10 @@ const suggestionRequestSchema = z.object({
   replyAllowed: z.boolean().optional(),
   targetId: z.string().nullable().optional(),
   refresh: z.boolean().optional(),
+  unsentMessages: z
+    .array(z.tuple([z.number().int().positive(), z.boolean()]))
+    .max(MAX_INTENT_CONTEXT_MESSAGES)
+    .optional(),
 });
 const tuning = (key: IntentTuningKey) => {
   const rule = INTENT_TUNING[key];
@@ -412,6 +416,7 @@ export const intentSenseFeatureProcedures = {
       ? null
       : requireServices().intentSense.getSuggestionRound(input.kind, input.conv, {
           refresh: input.refresh,
+          ...(input.unsentMessages ? { unsentMessages: input.unsentMessages } : {}),
         }),
   ),
 
@@ -424,6 +429,7 @@ export const intentSenseFeatureProcedures = {
         ? []
         : requireServices().intentSense.getSuggestions(input.kind, input.conv, {
             refresh: input.refresh,
+            ...(input.unsentMessages ? { unsentMessages: input.unsentMessages } : {}),
           }),
     ),
 

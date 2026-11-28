@@ -40,6 +40,7 @@ import {
   decodeEmoji,
   decodeDress,
   emptyDressTally,
+  readMessageSendStatuses,
   reportRowBatches,
   reportSpeechBatches,
   tallyDressBlobs,
@@ -710,6 +711,10 @@ export class GroupMsgDb {
       msgIds,
     );
     return rows.map(rowToGroupMsg);
+  }
+
+  messageSendStatuses(ids: readonly bigint[]) {
+    return readMessageSendStatuses(this.qq, 'group_msg_table', ids);
   }
 
   /**

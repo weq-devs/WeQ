@@ -515,7 +515,7 @@ it.each([0, 60_000, 60_001])(
         age <= 60_000 ? '最近推荐' : '正在生成推荐回复',
       );
       act(() => host.querySelector<HTMLButtonElement>('[aria-label="展开回复历史"]')!.click());
-      expect(host.querySelectorAll('.weq-int-history-row')).toHaveLength(age <= 60_000 ? 0 : 1);
+      expect(host.querySelectorAll('.weq-int-history-row')).toHaveLength(1);
       if (age > 60_000)
         expect(
           host.querySelector<HTMLButtonElement>('[aria-label="定位到本次推荐的最后一条输入消息"]')!
@@ -762,18 +762,38 @@ it('手动刷新返回空结果不清空已有候选，后续非空结果直接�
           kind: 'group',
           conv: 'fixture',
           latestMessageId: 'peer',
+          messages: [{ createdAt: '2026-10-24T00:00:00.000Z', optimistic: 'failed' }],
           onInsert: vi.fn(),
         }),
       ),
     );
     const track = host.querySelector('.weq-int-suggest-track');
     const button = host.querySelector<HTMLButtonElement>('[aria-label="换一批建议"]')!;
-    fixture.refresh.mockResolvedValue([]);
-    await act(async () => button.click());
-    expect(host.querySelector('.weq-int-suggest-text')?.textContent).toBe('旧候选');
+    const historyText = () =>
+      host.querySelector('.weq-int-history .weq-int-suggest-text')?.textContent;
+    act(() => host.querySelector<HTMLButtonElement>('[aria-label="展开回复历史"]')!.click());
+    expect(historyText()).toBeUndefined();
+    let finish!: (value: []) => void;
+    fixture.refresh.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    act(() => button.click());
+    expect(fixture.refresh).toHaveBeenCalledWith(
+      expect.objectContaining({
+        unsentMessages: [[Date.parse('2026-10-24T00:00:00.000Z') / 1000, true]],
+      }),
+    );
+    expect(historyText()).toBe('旧候选');
+    await act(async () => finish([]));
+    expect(historyText()).toBe('旧候选');
+    expect(track?.querySelector('.weq-int-suggest-text')?.textContent).toBe('旧候选');
     fixture.refresh.mockResolvedValue([{ text: '新候选' }]);
     await act(async () => button.click());
-    expect(host.querySelector('.weq-int-suggest-text')?.textContent).toBe('新候选');
+    expect(track?.querySelector('.weq-int-suggest-text')?.textContent).toBe('新候选');
+    expect(historyText()).toBe('旧候选');
     expect(host.querySelector('.weq-int-suggest-track')).toBe(track);
   } finally {
     act(() => root.unmount());
@@ -970,15 +990,24 @@ it('新消息加载保留可点击的旧候选，结果到达后替换，会话�
     act(() =>
       root.render(createElement(IntentSuggestionBar, { kind, conv, latestMessageId, onInsert })),
     );
-  const text = () => host.querySelector('.weq-int-suggest-text')?.textContent;
+  const text = () =>
+    host.querySelector('.weq-int-suggest-track .weq-int-suggest-text')?.textContent;
   try {
     render();
+    act(() => host.querySelector<HTMLButtonElement>('[aria-label="展开回复历史"]')!.click());
     fixture.data = undefined;
     fixture.fetching = true;
     render('second');
     expect(text()).toBe('旧候选');
+    expect(host.querySelector('.weq-int-history .weq-int-suggest-text')?.textContent).toBe(
+      '旧候选',
+    );
     expect(host.querySelector('.is-skeleton')).toBeNull();
-    act(() => host.querySelector<HTMLButtonElement>('.weq-int-suggest-pill')!.click());
+    act(() =>
+      host
+        .querySelector<HTMLButtonElement>('.weq-int-suggest-track .weq-int-suggest-pill')!
+        .click(),
+    );
     expect(onInsert).toHaveBeenCalledWith('旧候选');
     render('third');
     expect(text()).toBe('旧候选');
