@@ -415,6 +415,7 @@ export class MsgService {
     filter: MessageFilter & { start?: number; end?: number },
     cursor?: { time: number; rowId: string },
     limit = 30,
+    firstPage = false,
   ) {
     const items: Array<RenderGroupMsg | RenderC2cMsg> = [];
     let scanned = 0;
@@ -425,10 +426,12 @@ export class MsgService {
     const matches = compileMessageFilter({ ...filter, keyword: undefined });
     let scannedTime: number | undefined;
     while (items.length < limit && scanned < 5000) {
+      // 首屏先取小批候选。有命中就返回，稀疏时继续用常规批次推进。
+      const batchSize = firstPage && scanned === 0 ? limit + 1 : Math.min(500, 5000 - scanned);
       const page =
         kind === 'group'
-          ? await this.session.groupMsgs.browseRows(conv, filter, next)
-          : await this.c2cDbFor(conv).browseRows(this.c2cPartition(conv), filter, next);
+          ? await this.session.groupMsgs.browseRows(conv, filter, next, batchSize)
+          : await this.c2cDbFor(conv).browseRows(this.c2cPartition(conv), filter, next, batchSize);
       if (!page.length) {
         hasMore = false;
         break;
@@ -455,11 +458,11 @@ export class MsgService {
         items.push(rendered);
         if (items.length === limit) break;
       }
-      if (items.length === limit) break;
-      if (page.length < 500) {
+      if (page.length < batchSize && next?.rowId === page.at(-1)?.rowId) {
         hasMore = false;
         break;
       }
+      if (firstPage && items.length) break;
     }
     const profiles = await this.session.profileInfo
       .profilesByUids([...new Set(items.map((m) => m.senderUid))])

@@ -887,6 +887,7 @@ function MainWorkspace(): ReactElement {
     entryLoadingRef,
     entryScrollIntentRef,
     loadingNewerMessages,
+    loadedWindow,
     loaded,
     nativeMessageScrollRef,
     visitedHistoryRef,
@@ -2801,7 +2802,7 @@ function MainWorkspace(): ReactElement {
   }, []);
 
   // 聊天顶栏「搜索聊天记录」：把当前会话固化为搜索目标，打开单会话版聊天记录模态。
-  const handleSearchChatRecords = useCallback(
+  const handleSearchChatRecords = useStableCallback(
     (conversation: Conversation, quote?: (message: Message) => void) => {
       const scope = messageScopeRef.current;
       if (!scope) return;
@@ -2831,15 +2832,21 @@ function MainWorkspace(): ReactElement {
           count: 0,
         };
       } else return;
+      const key = conversationWindowKey(
+        scope,
+        hit.source === 'group' ? 'group' : 'c2c',
+        hit.targetUid,
+      );
+      const recentRows =
+        loadedWindow.key === key && anchoredToLatest ? loadedWindow.rows.slice(-30) : undefined;
       setChatRecordsTarget((previous) =>
         previous?.scope === scope &&
         previous.hit.source === hit.source &&
         previous.hit.targetUid === hit.targetUid
           ? { ...previous, conversation, quote, suspended: false }
-          : { hit, scope, conversation, quote, suspended: false },
+          : { hit, scope, conversation, quote, recentRows, suspended: false },
       );
     },
-    [messageScopeRef],
   );
 
   const handleAnalyzeConversation = useCallback((conversation: Conversation) => {
@@ -2973,6 +2980,7 @@ function MainWorkspace(): ReactElement {
     scope: string;
     conversation: Conversation;
     quote?: (message: Message) => void;
+    recentRows?: MessageWire[];
     suspended: boolean;
   } | null>(null);
   const [searchQuote, setSearchQuote] = useState<{ scope: string; message: Message } | null>(null);
@@ -12859,6 +12867,7 @@ function MainWorkspace(): ReactElement {
               key={`${chatRecordsTarget.scope}:${chatRecordsTarget.hit.source}:${chatRecordsTarget.hit.targetUid}`}
               initialHit={chatRecordsTarget.hit}
               initialKeyword=""
+              recentRows={chatRecordsTarget.recentRows}
               fixed
               accountBinding={pinSession.binding ?? undefined}
               actions={{

@@ -76,7 +76,11 @@ it('会话搜索默认浏览全部消息，清空关键词会中止旧搜索并�
     expect(browse).toHaveBeenCalledOnce();
 
     await act(async () => changeInput(input, '合成'));
-    expect(browse.mock.lastCall?.[0]).toMatchObject({ filter: { keyword: '合成' } });
+    expect(browse.mock.lastCall?.[0]).toMatchObject({
+      filter: { keyword: '合成' },
+      limit: 12,
+      firstPage: true,
+    });
     expect(results()?.querySelector('[role="status"]')).not.toBeNull();
 
     await act(async () => changeInput(input, ''));
@@ -88,6 +92,52 @@ it('会话搜索默认浏览全部消息，清空关键词会中止旧搜索并�
       cursor: undefined,
     });
     expect(browse).toHaveBeenCalledTimes(3);
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it('会话搜索在正式首屏返回前直接显示已有消息，并在换词后仅显示新查询的结果', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const root = createRoot(document.createElement('div'));
+  const row = {
+    msgId: '1',
+    msgSeq: '1',
+    senderUid: 'fixture',
+    senderUin: '12345',
+    sendTime: '1794528000',
+    elements: [{ type: 'text', data: { textContent: '聊天页已有的最近消息' } }],
+  };
+  const firstPage = Promise.withResolvers<{ items: []; cursor: null; hasMore: false }>();
+  const filtered = Promise.withResolvers<{
+    items: Array<typeof row & { content: string; senderName: string }>;
+    cursor: null;
+    hasMore: false;
+  }>();
+  nativeReads.mockImplementation((path: string, input: { filter: { keyword?: string } }) => {
+    if (path === 'account.browseConversation')
+      return input.filter.keyword ? filtered.promise : firstPage.promise;
+  });
+  try {
+    await act(async () => root.render(nativeRecords('', [row])));
+    const body = document.querySelector<HTMLElement>('.weq-chatrecords-body')!;
+    const input = document.querySelector<HTMLInputElement>('[aria-label="搜索本会话"]')!;
+    expect(body.textContent).toContain('聊天页已有的最近消息');
+    expect(body.querySelector('[role="status"]')).toBeNull();
+    expect(body.textContent).not.toContain('没有更多了');
+
+    await act(async () => changeInput(input, '合成'));
+    expect(body.textContent).not.toContain('聊天页已有的最近消息');
+    await act(async () => firstPage.resolve({ items: [], cursor: null, hasMore: false }));
+    expect(body.textContent).not.toContain('没有找到相关消息');
+    await act(async () =>
+      filtered.resolve({
+        items: [{ ...row, elements: [], content: '合成命中', senderName: '成员' }],
+        cursor: null,
+        hasMore: false,
+      }),
+    );
+    expect(body.textContent).toContain('合成命中');
   } finally {
     act(() => root.unmount());
   }
@@ -372,10 +422,14 @@ it('切换聊天记录分类时等待新首屏，再按新游标续页', async (
   }
 });
 
-function nativeRecords(initialKeyword = '合成') {
+function nativeRecords(
+  initialKeyword = '合成',
+  recentRows?: Parameters<typeof ChatRecordsModal>[0]['recentRows'],
+) {
   return h(ChatRecordsModal, {
     fixed: true,
     initialKeyword,
+    recentRows,
     initialHit: {
       category: 'chatRecord',
       source: 'group',

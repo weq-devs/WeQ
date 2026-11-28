@@ -152,6 +152,25 @@ it.each(['group', 'c2c'] as const)(
     ]);
   },
 );
+it.each(['group', 'c2c'] as const)(
+  '会话搜索 %s 首批有命中就返回，后续沿同一游标接着查',
+  async (kind) => {
+    const { service } = fixture();
+    const conv = kind === 'group' ? '42' : 'u_peer';
+    const filter = { keyword: 'fixture' };
+    const first = await service.browse(kind, conv, filter, undefined, 12, true);
+    expect(first.scanned).toBe(13);
+    expect(first.items.map(({ msgId }) => msgId)).toEqual([500n]);
+    expect(first.hasMore).toBe(true);
+    const next = await service.browse(kind, conv, filter, first.cursor ?? undefined);
+    expect(next.items.map(({ msgId }) => msgId)).toEqual([10n, 99n]);
+    expect(next.hasMore).toBe(false);
+
+    const sparse = await service.browse(kind, conv, { ...filter, end: 29 }, undefined, 12, true);
+    expect(sparse.items.map(({ msgId }) => msgId)).toEqual([10n, 99n]);
+    expect(sparse.hasMore).toBe(false);
+  },
+);
 it('同序号同时间的消息沿用真实ID排序，双向游标不遗漏媒体', async () => {
   const { service } = fixture(true);
   expect(

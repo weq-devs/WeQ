@@ -30,6 +30,7 @@ import { RecordDayHeading } from './recordDays';
 import { recordDay, groupRecordDays } from './recordDays.shared';
 import { conversationDisplayKey } from '@weq/service/client-preferences';
 import { matchesConversationRecordType } from '@weq/service/message-filter';
+import { plainContentText } from '@weq/service/message-plain-text';
 import { Modal } from '../Dialog';
 import { LoadingIndicator } from '../LoadingIndicator';
 import { SearchListSkeleton } from './SearchSkeleton';
@@ -74,6 +75,7 @@ import { useRecordMatchHighlight } from './useRecordMatchHighlight';
 import type { RenderElement } from '../QqMessageContent.shared';
 import type { ConversationRecordType } from '@weq/service';
 import type { GlobalChatRecordFilter } from '@weq/service/search-policy';
+import type { MessageWire } from '../../views/workspace/types';
 
 const emptySelf: User = {
   id: '',
@@ -98,6 +100,7 @@ const tabs = [
 export function ChatRecordsModal({
   initialHit,
   initialKeyword,
+  recentRows,
   fixed = false,
   accountBinding,
   globalRecordFilter,
@@ -124,6 +127,8 @@ export function ChatRecordsModal({
   embeddedKeyword?: string;
   initialHit: ChatRecordSearchHit;
   initialKeyword: string;
+  /** 来自同一账号、同一会话的已加载最新消息。 */
+  recentRows?: readonly MessageWire[];
   /**
    * 固定在 `initialHit` 这个会话内搜索（聊天顶栏搜索按钮进入）：隐藏左侧会话
    * 列表，结果列表占满整个宽度，跳转目标始终是当前会话。
@@ -229,9 +234,32 @@ export function ChatRecordsModal({
   const { source: searchSource, targetUid } = selected;
   const localMessages = localSource?.messages;
   const localMode = Boolean(localMessages);
-  const [messages, setMessages] = useState<ConversationRecordHit[]>([]);
+  const browsingRecent =
+    fixed &&
+    !localSource &&
+    !filter.keyword &&
+    !filter.senders &&
+    !filter.recordType &&
+    filter.start === undefined &&
+    filter.end === undefined;
+  const [resultMessages, setMessages] = useState<ConversationRecordHit[]>([]);
+  const [recentRecords, setRecentRecords] = useState<ConversationRecordHit[]>(() =>
+    (recentRows ?? [])
+      .filter((row) => !row.source && !row.livePush)
+      .reverse()
+      .sort((a, b) => Number(b.sendTime) - Number(a.sendTime))
+      .map((row) => ({
+        ...row,
+        senderName: '',
+        content: plainContentText(row.elements as RenderElement[]),
+      })),
+  );
   const [msgLoading, setMsgLoading] = useState(() => !localSource && hasSearch);
   const [msgLoadingMore, setMsgLoadingMore] = useState(false);
+  const showingRecent =
+    browsingRecent &&
+    (refreshing || msgLoading || ((msgError || msgLoadingMore) && !resultMessages.length));
+  const messages = showingRecent ? recentRecords : resultMessages;
   const [atResultsEnd, setAtResultsEnd] = useState(false);
   const [msgTotal, setMsgTotal] = useState(0);
   const [msgLimited, setMsgLimited] = useState(false);
@@ -425,6 +453,7 @@ export function ChatRecordsModal({
       // 空批次也可能扫描过几千条原始消息。按游标接着查，直到有命中或到达范围末尾。
       while (!signal.aborted) {
         const cursor = browseCursor.current;
+        const firstPage = !cursor && offset === 0;
         const page = await client.account.browseConversation.query(
           {
             kind,
@@ -433,7 +462,8 @@ export function ChatRecordsModal({
             expectedAccountUin,
             expectedAccountConfigId,
             cursor: cursor ?? undefined,
-            limit: 30,
+            limit: firstPage && !browsingRecent ? 12 : 30,
+            firstPage,
           },
           { signal },
         );
@@ -453,6 +483,7 @@ export function ChatRecordsModal({
     },
     [
       fixed,
+      browsingRecent,
       searchSource,
       kind,
       targetUid,
@@ -520,6 +551,19 @@ export function ChatRecordsModal({
         if (signal.aborted || !r) return;
         setMsgLimited(Boolean(r.limited));
         setMessages(r.items);
+        if (browsingRecent) {
+          setRecentRecords(r.items);
+          if (currentSelection.current) {
+            const ids = new Set(r.items.map((row) => row.msgId));
+            if (selectionAnchor.current && !ids.has(selectionAnchor.current))
+              selectionAnchor.current = null;
+            setSelection((selected) => {
+              if (!selected) return null;
+              const retained = new Set([...selected].filter((id) => ids.has(id)));
+              return retained.size === selected.size ? selected : retained.size ? retained : null;
+            });
+          }
+        }
         setMsgTotal(r.total ?? r.items.length);
       })
       .catch((err) => {
@@ -533,29 +577,29 @@ export function ChatRecordsModal({
         }
       });
     return cancel;
-  }, [hasSearch, filter, localRows, localMode, queryMessages]);
+  }, [hasSearch, filter, localRows, localMode, queryMessages, browsingRecent]);
 
   const loadMoreMessages = useCallback(() => {
     if (localSource) {
-      const next = localMatches.current.slice(0, messages.length + 30);
+      const next = localMatches.current.slice(0, resultMessages.length + 30);
       setMessages(next);
       setMsgTotal(next.length);
       setBrowseHasMore(next.length < localMatches.current.length);
       return;
     }
     const run = msgRunRef.current;
-    if (!run || run.requestPending || msgLoading) return;
+    if (!run || run.requestPending || refreshing || msgLoading) return;
     const { signal } = run.controller;
     if (signal.aborted) return;
     run.requestPending = true;
     setMsgLoadingMore(true);
     setMsgError('');
-    void queryMessages(messages.length, signal)
+    void queryMessages(resultMessages.length, signal)
       .then((r) => {
         if (signal.aborted || !r) return;
         setMsgLimited(Boolean(r.limited));
         setMessages((prev) => [...prev, ...r.items]);
-        setMsgTotal(r.total ?? messages.length + r.items.length);
+        setMsgTotal(r.total ?? resultMessages.length + r.items.length);
       })
       .catch((err) => {
         if (!signal.aborted) setMsgError(String(err));
@@ -564,7 +608,7 @@ export function ChatRecordsModal({
         run.requestPending = false;
         if (!signal.aborted) setMsgLoadingMore(false);
       });
-  }, [messages.length, msgLoading, localSource, queryMessages]);
+  }, [resultMessages.length, refreshing, msgLoading, localSource, queryMessages]);
 
   // 提前续页与显示底部进度使用不同的距离。
   const onMsgScroll = useCallback(() => {
@@ -574,6 +618,7 @@ export function ChatRecordsModal({
     if (fixed && !localSource) setAtResultsEnd(el.scrollTop > 0 && remaining <= 1);
     if (
       !hasSearch ||
+      refreshing ||
       msgLoading ||
       msgLoadingMore ||
       msgError ||
@@ -586,6 +631,7 @@ export function ChatRecordsModal({
     hasSearch,
     loadMoreMessages,
     localSource,
+    refreshing,
     msgLoading,
     msgLoadingMore,
     msgError,
@@ -1046,7 +1092,7 @@ export function ChatRecordsModal({
                   messages={galleryMessages}
                 >
                   <ReplyJumpContext.Provider value={jumpToReply}>
-                    {!hasSearch ? null : refreshing || msgLoading ? (
+                    {!hasSearch ? null : (refreshing || msgLoading) && !browsingRecent ? (
                       browseRecords ? (
                         <div className="weq-record-notice" role="status">
                           <LoadingIndicator>正在搜索聊天记录…</LoadingIndicator>
@@ -1194,7 +1240,8 @@ export function ChatRecordsModal({
                           ))
                         )}
                         {msgLoadingMore && !browseRecords ? <SearchListSkeleton rows={2} /> : null}
-                        {(fixed ? !browseHasMore : messages.length >= msgTotal) &&
+                        {!showingRecent &&
+                        (fixed ? !browseHasMore : messages.length >= msgTotal) &&
                         messages.length > 0 ? (
                           <div className="weq-search-more-end">
                             {msgLimited ? '本轮候选已显示完' : '没有更多了'}

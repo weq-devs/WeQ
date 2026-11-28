@@ -4141,6 +4141,7 @@ export const accountRouter = router({
         }),
         cursor: z.object({ time: z.number().int(), rowId: z.string().regex(/^-?\d+$/) }).optional(),
         limit: z.number().int().min(1).max(100).default(30),
+        firstPage: z.boolean().optional(),
       }),
     )
     .query(async ({ input }) => {
@@ -4160,6 +4161,7 @@ export const accountRouter = router({
         input.filter,
         input.cursor,
         input.limit,
+        input.firstPage,
       );
       if (
         requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId) !== services
