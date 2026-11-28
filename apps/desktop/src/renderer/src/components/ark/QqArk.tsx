@@ -43,6 +43,7 @@ import { cachedAvatarUrl } from '../../lib/avatarCache';
 import { CardPreviewImage } from '../CardPreviewImage';
 import {
   resolveArkCard,
+  resolveGiftArk,
   parseArkData,
   decodeBase64Utf8,
   type ArkValues,
@@ -56,6 +57,7 @@ import {
   sharedGroupConversation,
   type GroupShareTarget,
 } from './groupShareCard';
+import { GiftArkContent } from './GiftArkCard';
 import '../../styles/group-share-card.css';
 
 // ---- types ---------------------------------------------------------------
@@ -1013,6 +1015,15 @@ export function QqArk({ arkData }: { arkData: unknown }): ReactElement | null {
 }
 
 function ArkCardBody({ data }: { data: ArkData | null }): ReactElement | null {
+  const gift = useMemo(() => resolveGiftArk(data), [data]);
+  if (gift) {
+    return (
+      <ArkShell className="weq-ark-gift">
+        <GiftArkContent gift={gift} />
+      </ArkShell>
+    );
+  }
+
   const firstKey = data?.meta ? Object.keys(data.meta)[0] : undefined;
   const p: ArkPayload | null = data?.meta && firstKey ? (data.meta[firstKey] ?? null) : null;
   if (!data || !p) return null;

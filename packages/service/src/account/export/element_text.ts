@@ -6,6 +6,8 @@ import * as timeFormat from '@weq/time';
 
 import type { RenderElement, ForwardMessage } from '../msg_view';
 import type { ExportedMessage } from './types';
+import { parseArkData } from '../../common/arkCards';
+import { giftArkDetail, giftArkSummary, resolveGiftArk } from '../../common/giftArk';
 import {
   plainMessageText,
   type PlainSender,
@@ -18,7 +20,6 @@ const LABEL: Record<string, string> = {
   video: '[视频]',
   ptt: '[语音]',
   mface: '[表情]',
-  ark: '[卡片消息]',
   multiMsg: '[合并转发]',
   call: '[通话]',
   wallet: '[红包/转账]',
@@ -81,6 +82,12 @@ export function elementToText(el: RenderElement, depth = 0): string {
     }
     case 'markdown':
       return el.data.markdownTextSummary || el.data.markdownContent || '[Markdown]';
+    case 'ark': {
+      const gift = resolveGiftArk(parseArkData(el.data.arkData));
+      return gift
+        ? [giftArkSummary(gift), giftArkDetail(gift)].filter(Boolean).join(' ')
+        : '[卡片消息]';
+    }
     case 'grayTipRevoke':
       return `[${el.data.recallDisplayText || '撤回了一条消息'}]`;
     case 'grayTipPoke':

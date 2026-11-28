@@ -1,0 +1,90 @@
+.weq-ark-container.weq-ark-gift {
+  cursor: default;
+}
+
+.weq-ark-body-compact.weq-ark-gift-body {
+  align-items: center;
+  gap: 12px;
+}
+
+.weq-ark-gift-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.weq-ark-gift-text .weq-ark-title {
+  display: block;
+  margin-bottom: 4px;
+}
+
+.weq-ark-gift-message {
+  color: var(--weq-fg-secondary);
+  font-size: 13px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+.weq-ark-gift-art {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  width: min(112px, 42%);
+  aspect-ratio: 1;
+  flex: 0 0 auto;
+  pointer-events: none;
+}
+
+.weq-ark-gift-poster,
+.weq-ark-gift-animation {
+  position: absolute;
+  inset: 0;
+}
+
+.weq-ark-gift-poster {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 8px;
+}
+
+.weq-ark-gift-poster[data-playing='true'] {
+  visibility: hidden;
+}
+
+.weq-ark-gift-bg,
+.weq-ark-gift-image {
+  position: absolute;
+}
+
+.weq-ark-gift-bg {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.weq-ark-gift-image {
+  width: 86%;
+  height: 86%;
+  object-fit: contain;
+}
+
+.weq-ark-gift-fallback {
+  position: relative;
+  color: var(--weq-fg-secondary);
+}
+
+.weq-ark-gift-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .weq-ark-gift-controls .weq-ark-gift-replay {
+    display: none;
+  }
+}

@@ -12,6 +12,15 @@
 
 import generated from './ark-cards.generated.json';
 
+export {
+  giftArkDetail,
+  giftArkSummary,
+  giftArkTitle,
+  giftAssetUrl,
+  resolveGiftArk,
+} from './giftArk';
+export type { GiftArk } from './giftArk';
+
 export type LayoutKind = 'contact' | 'news' | 'appBlock' | 'mediaBlock' | 'generic';
 
 export interface ArkData {

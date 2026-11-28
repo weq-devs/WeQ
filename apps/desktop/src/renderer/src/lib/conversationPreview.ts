@@ -14,6 +14,7 @@
 
 import { DOMParser, type Node } from '@xmldom/xmldom';
 import { TipGroupElementType } from '@weq/codec';
+import { giftArkSummary, parseArkData, resolveGiftArk } from '@weq/service/ark-cards';
 import { flashPreviewLabel } from './flashShare';
 import { grayTipJsonPersonParam } from './grayTipProfile';
 import { SELF_LABEL } from './selfIdentity';
@@ -95,6 +96,10 @@ export function previewNodes(
   }
   const kind = str(el.kind);
   if (kind === 'pic' && num(el.subType) === 1) return [{ t: 'text', text: '[表情]' }];
+  if (kind === 'ark' && el.arkData) {
+    const gift = resolveGiftArk(parseArkData(el.arkData));
+    if (gift) return [{ t: 'text', text: giftArkSummary(gift) }];
+  }
 
   // 表情消息：QQ 把正文塞进 textContent、表情单独放 faceId，displayText 只有
   // 表情名。两部分都要，顺序与消息体一致（正文在前、表情在后）。

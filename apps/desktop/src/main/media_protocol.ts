@@ -876,6 +876,10 @@ async function routeMediaRequest(request: Request, cacheVideo?: boolean): Promis
     // 礼物商城图片:只放行 gtimg CDN,同样主进程代取 + 落盘。
     if (kind === 'gift') {
       try {
+        if (q.get('v') === 'animation') {
+          const { giftAnimationResponse } = await import('./gift_animation');
+          return await giftAnimationResponse(q.get('src') ?? '', request.signal);
+        }
         return await giftRemoteResponse(q.get('src') ?? '');
       } catch (e) {
         console.error('[media] gift failed:', e);

@@ -7,6 +7,7 @@ import { messageSender, type MemberUinLookup, type SenderProfile } from '../../l
 import { flashPreviewLabel } from '../../lib/flashShare';
 import { isFlashPhotoPlaceholderText } from '../../lib/flashPhoto';
 import { TipGroupElementType } from '@weq/codec';
+import { giftArkSummary, parseArkData, resolveGiftArk } from '@weq/service/ark-cards';
 import { seedMessageBubbles, messageBubble } from '../../lib/messageBubbles';
 import type { Conversation, GroupMember, Message, User } from '../../im-template/template';
 import type { SetEmojiItem } from '@weq/codec';
@@ -741,10 +742,10 @@ export function quoteText(label: string, data: Record<string, unknown>, key: str
 export function arkPreview(raw: string): string {
   if (!raw) return '[卡片消息]';
   try {
-    const ark = JSON.parse(raw) as {
-      prompt?: string;
-      meta?: Record<string, Record<string, unknown>>;
-    };
+    const ark = parseArkData(raw);
+    if (!ark) return '[卡片消息]';
+    const gift = resolveGiftArk(ark);
+    if (gift) return giftArkSummary(gift);
     if (typeof ark.prompt === 'string' && ark.prompt.trim()) return ark.prompt.trim();
     const meta = ark.meta ? Object.values(ark.meta)[0] : undefined;
     if (meta) {

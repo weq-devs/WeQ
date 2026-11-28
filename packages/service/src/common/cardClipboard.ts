@@ -1,4 +1,11 @@
-import { decodeBase64Utf8, parseArkData, resolveArkCard } from './arkCards';
+import {
+  decodeBase64Utf8,
+  giftArkDetail,
+  giftArkTitle,
+  parseArkData,
+  resolveArkCard,
+  resolveGiftArk,
+} from './arkCards';
 import { groupShareTarget } from './group_share_target';
 
 const APP_TYPES = new Map([
@@ -45,6 +52,12 @@ export function cardClipboardText(kind: string, values: readonly unknown[]): str
 export function arkClipboardText(raw: unknown, summary?: unknown): string {
   const data = parseArkData(raw);
   if (!record(data)) return cardClipboardText('ARK 卡片', [summary]);
+  const gift = resolveGiftArk(data);
+  if (gift)
+    return cardClipboardText(gift.kind === 'group' ? '群礼物' : '礼物', [
+      giftArkTitle(gift),
+      giftArkDetail(gift),
+    ]);
   const app = text(data.app);
   const entries = Object.entries(record(data.meta) ? data.meta : {}).filter(
     (entry): entry is [string, Record<string, unknown>] => record(entry[1]),
