@@ -5542,7 +5542,7 @@ export const accountRouter = router({
     .input(
       exportAccountBindingInput.extend({
         uid: z.string().min(1),
-        limit: z.number().int().min(1).max(300).optional(),
+        limit: z.union([z.number().int().min(1).max(300), z.literal('all')]).optional(),
         offset: z.number().int().min(0).optional(),
       }),
     )

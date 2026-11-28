@@ -215,13 +215,15 @@ it('基础群资料兼容旧调用，同时拒绝来源不匹配和迟到结果'
     }),
   ).rejects.toThrow('数据源已切换');
 });
-it('联系人所在群分页沿用旧调用，并校验账号及数据源', async () => {
+it('联系人所在群支持全量读取和旧分页，仍校验账号及数据源', async () => {
   rpc.userGroups.mockResolvedValue([]);
   const api = accountRouter.createCaller({});
   await expect(api.listUserGroups({ uid: 'u_fixture' })).resolves.toEqual([]);
   expect(rpc.userGroups).toHaveBeenLastCalledWith('u_fixture', 100, 0);
   await api.listUserGroups({ ...input, uid: 'u_fixture', limit: 100, offset: 100 });
   expect(rpc.userGroups).toHaveBeenLastCalledWith('u_fixture', 100, 100);
+  await api.listUserGroups({ ...input, uid: 'u_fixture', limit: 'all' });
+  expect(rpc.userGroups).toHaveBeenLastCalledWith('u_fixture', 'all', 0);
   await expect(
     api.listUserGroups({ ...input, expectedAccountUin: '10002', uid: 'u_fixture' }),
   ).rejects.toThrow('账号已切换');
@@ -229,7 +231,9 @@ it('联系人所在群分页沿用旧调用，并校验账号及数据源', asyn
     rpc.configId = 'source-b';
     return [];
   });
-  await expect(api.listUserGroups({ ...input, uid: 'u_fixture' })).rejects.toThrow('数据源已切换');
+  await expect(api.listUserGroups({ ...input, uid: 'u_fixture', limit: 'all' })).rejects.toThrow(
+    '数据源已切换',
+  );
 });
 it('群名片批量资料读取兼容旧调用，拒绝旧数据源及切换后的迟到响应', async () => {
   const api = accountRouter.createCaller({});

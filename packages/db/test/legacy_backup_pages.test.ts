@@ -49,6 +49,25 @@ it('旧群成员无头衔和等级列时，列表、搜索、单人查询仍读�
   expect(await db.listLeftMembersInGroup(777n)).toEqual([]);
 });
 
+it('一次读取指定 UID 的全部在群记录，仍支持分页', async () => {
+  const { sql, nt, opts } = fixture();
+  sql.exec(`CREATE TABLE group_member3 (
+    "60001" INTEGER, "1000" TEXT, "1002" INTEGER, "64003" TEXT, "20002" TEXT,
+    "64007" INTEGER, "64008" INTEGER, "64009" INTEGER, "64010" INTEGER, "64016" INTEGER);
+    WITH RECURSIVE groups(code) AS (SELECT 1 UNION ALL SELECT code + 1 FROM groups WHERE code < 305)
+    INSERT INTO group_member3 ("60001", "1000", "1002", "64016")
+      SELECT code, 'u_member', 12345, CASE WHEN code % 2 = 0 THEN 0 END FROM groups;
+    INSERT INTO group_member3 ("60001", "1000", "1002", "64016")
+      VALUES (306, 'u_member', 12345, 1), (307, 'u_other', 23456, 0);`);
+  const db = new GroupMemberDb(nt, opts);
+  const groups = await db.listUserGroups('u_member', 'all');
+  expect(new Set(groups.map((member) => member.groupCode))).toEqual(
+    new Set(Array.from({ length: 305 }, (_, index) => BigInt(index + 1))),
+  );
+  expect(await db.listUserGroups('u_member')).toHaveLength(100);
+  expect(await db.listUserGroups('u_member', 100, 300)).toHaveLength(5);
+});
+
 it('退群行可以按 UID 和 QQ 号回读，但不进入当前成员分页', async () => {
   const { sql, nt, opts } = fixture();
   sql.exec(`CREATE TABLE group_member3 (

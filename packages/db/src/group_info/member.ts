@@ -267,10 +267,14 @@ export class GroupMemberDb {
   /**
    * List all groups a specific user belongs to.
    */
-  async listUserGroups(uid: string, limit = 100, offset = 0): Promise<GroupMember[]> {
+  async listUserGroups(
+    uid: string,
+    limit: number | 'all' = 100,
+    offset = 0,
+  ): Promise<GroupMember[]> {
     const rows = await this.qq.query(
       `SELECT ${await this.selectColumns()} FROM group_member3 WHERE "1000" = ? AND ("64016" = 0 OR "64016" IS NULL) LIMIT ? OFFSET ?`,
-      [uid, limit, offset],
+      [uid, limit === 'all' ? -1 : limit, offset],
     );
     return rows.map(rowToMember);
   }

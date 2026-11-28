@@ -2,7 +2,7 @@ import { ProfileChatShortcutContext } from '../../lib/chatNavigation';
 import { activateProfile } from '../../lib/profileClick';
 import { FormSelect } from '../FormSelect';
 import { useContext, useEffect, useState } from 'react';
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { DEFAULT_CONTACT_CARD } from '@weq/service/contact-card';
 import { ExternalLink } from 'lucide-react';
 import type { Contact, GroupConversation } from '../../im-template/template/types';
@@ -65,23 +65,17 @@ function GroupWorkspace({
   const [selected, setSelected] = useState(
     contact.profileContext?.groupCode || rememberedGroups.get(scope),
   );
-  const groups = useInfiniteQuery({
-    queryKey: ['contact-user-groups', binding, uid],
-    queryFn: ({ pageParam = 0 }) =>
-      client.account.listUserGroups.query({ ...binding, uid, limit: 100, offset: pageParam }),
-    getNextPageParam: (last, pages) => (last.length === 100 ? pages.length * 100 : undefined),
+  const groups = useQuery({
+    queryKey: ['contact-user-groups', binding, uid, 'all'],
+    queryFn: () => client.account.listUserGroups.query({ ...binding, uid, limit: 'all' }),
     enabled: active && Boolean(binding) && /^u_/.test(uid),
     ...PROFILE_QUERY_OPTIONS,
   });
-  const rows = [
-    ...new Map(
-      (groups.data?.pages.flat() ?? []).map((member) => [member.groupCode, member]),
-    ).values(),
-  ];
+  const rows = new Map(groups.data?.map((member) => [member.groupCode, member]));
   const codes = [
     ...new Set([
       ...(contact.profileContext ? [contact.profileContext.groupCode] : []),
-      ...rows.map((member) => member.groupCode),
+      ...rows.keys(),
     ]),
   ];
   const code = selected && codes.includes(selected) ? selected : codes[0];
@@ -100,7 +94,7 @@ function GroupWorkspace({
     );
     return conversation?.type === 'group' ? conversation.group.name : value;
   };
-  const row = rows.find((member) => member.groupCode === code);
+  const row = code ? rows.get(code) : undefined;
   const source =
     contact.profileContext?.groupCode === code ? contact.profileContext?.member : undefined;
   const date = (seconds: number | null | undefined) =>
@@ -218,16 +212,6 @@ function GroupWorkspace({
               onRetry={() => void groups.refetch()}
               retrying={groups.isFetching}
             />
-          ) : null}
-          {groups.hasNextPage ? (
-            <button
-              className="weq-profile-section-action"
-              type="button"
-              disabled={groups.isFetching}
-              onClick={() => void groups.fetchNextPage()}
-            >
-              加载更多群聊
-            </button>
           ) : null}
           {code ? (
             <div key={code}>

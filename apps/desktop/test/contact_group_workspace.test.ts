@@ -194,19 +194,31 @@ async function select(host: HTMLElement, value: string) {
     await new Promise((resolve) => setTimeout(resolve, 15));
   });
 }
-it('来源群不在当前所在群名单中仍可浏览，切群仅改变成员与操作上下文', async () => {
+it('一次填满群聊选择器，保留来源群并按选择读取群详情', async () => {
+  rpc.groups.mockResolvedValue(
+    Array.from({ length: 305 }, (_, index) => ({
+      groupCode: String(10003 + index),
+      uid: contact.id,
+      card: `群昵称${index}`,
+      joinTime: 1725120000,
+    })),
+  );
   const { host, render } = fixture();
   await render();
-  await render();
-  expect(host.querySelectorAll('option')).toHaveLength(2);
+  await act(async () =>
+    vi.waitFor(() => expect(host.querySelectorAll('option')).toHaveLength(306)),
+  );
   expect(host.querySelector('[data-member]')?.textContent).toBe('99999:来源群昵称');
-  await select(host, '10003');
-  expect(host.querySelector('[data-member]')?.textContent).toBe('10003:另一个群昵称');
-  expect(host.querySelector('[data-actions]')?.textContent).toBe('10003');
+  expect(rpc.detail.mock.calls.map(([input]) => input.groupCode)).toEqual(['99999']);
+  await select(host, '10307');
+  expect(host.querySelector('[data-member]')?.textContent).toBe('10307:群昵称304');
+  expect(host.querySelector('[data-actions]')?.textContent).toBe('10307');
   expect(document.activeElement).toBe(host.querySelector('select'));
   expect(contact.profileContext?.groupCode).toBe('99999');
+  expect(rpc.detail.mock.calls.map(([input]) => input.groupCode)).toEqual(['99999', '10307']);
+  expect(rpc.groups).toHaveBeenCalledTimes(1);
   expect(rpc.groups).toHaveBeenCalledWith(
-    expect.objectContaining({ expectedAccountConfigId: 'source-a', uid: contact.id, offset: 0 }),
+    expect.objectContaining({ expectedAccountConfigId: 'source-a', uid: contact.id, limit: 'all' }),
   );
 });
 it('保存进行中不会切群或丢掉当前编辑上下文', async () => {

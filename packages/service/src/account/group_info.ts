@@ -1599,7 +1599,11 @@ export class GroupInfoService {
   /**
    * List all groups a user belongs to.
    */
-  async listUserGroups(uid: string, limit = 100, offset = 0): Promise<GroupMember[]> {
+  async listUserGroups(
+    uid: string,
+    limit: number | 'all' = 100,
+    offset = 0,
+  ): Promise<GroupMember[]> {
     return this.session.groupMembers.listUserGroups(uid, limit, offset);
   }
 
