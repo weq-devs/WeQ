@@ -1132,8 +1132,7 @@ function AddSegMenu({
   const viewport = document.defaultView ?? window;
   const menuRef = useRef<HTMLDivElement | null>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
-  // 对话框自己占的是 useOverlayLayer 发的层（≥1200），CSS 里的 61 会被它压住。
-  const layer = useOverlayLayer(true);
+  const layer = useOverlayLayer(true, 'menu');
   const gridKinds = kinds.filter((kind) => kind !== 'node');
   const canRecord = kinds.includes('node');
 
@@ -2300,8 +2299,7 @@ function NodeMenu({
   const document = useRenderDocument();
   const viewport = document.defaultView ?? window;
   const menuRef = useRef<HTMLDivElement | null>(null);
-  // 同上：菜单 portal 到 body，z-index 必须走 useOverlayLayer 才不被对话框压住。
-  const layer = useOverlayLayer(true);
+  const layer = useOverlayLayer(true, 'menu');
   const left = Math.min(x, viewport.innerWidth - 170);
   const top = Math.min(y, viewport.innerHeight - 190);
   useSurfaceOutside(menuRef, onClose, true);

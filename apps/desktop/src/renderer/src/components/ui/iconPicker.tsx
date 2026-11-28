@@ -67,7 +67,7 @@ export function IconPicker({
   const menuRef = useRef<HTMLDivElement>(null);
   /** 本次打开是否已做过「向上弹」校正（防止重复 setPos 死循环）。 */
   const adjustedRef = useRef(false);
-  const layer = useOverlayLayer(open);
+  const layer = useOverlayLayer(open, 'menu');
 
   const selected = options.find((o) => o.value === value);
 

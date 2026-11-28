@@ -379,7 +379,7 @@ function ExportMenu({
   const active = useTabActive();
   const menuRef = useRef<HTMLDivElement | null>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
-  const layer = useOverlayLayer(active);
+  const layer = useOverlayLayer(active, 'menu');
 
   useEffect(() => {
     if (!active) return;

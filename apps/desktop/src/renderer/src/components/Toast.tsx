@@ -30,6 +30,7 @@ import { IS_WEB } from '../lib/target.shared';
 import { notificationInlineText, privateToastCopy } from '../../../shared/notification_copy';
 import { useAppLock } from '../state/lock';
 import { preferenceValue, useClientPreferences } from '../lib/clientPreferences';
+import { useToastLayer } from '../lib/overlayStack';
 import '../styles/toast-action.css';
 import '../styles/toast-layout.css';
 import {
@@ -400,6 +401,7 @@ function ToastRow({ toast, hidePreview }: { toast: Toast; hidePreview: boolean }
 /** Mount once near the root. Stacks active toasts bottom-right. */
 export function ToastHost(): ReactElement | null {
   const toasts = useToast((s) => s.toasts);
+  const layer = useToastLayer();
   const locked = useAppLock((s) => s.locked);
   const privacy = useClientPreferences(() => preferenceValue('privacyMode') === true);
   const host = useRef<HTMLDivElement>(null);
@@ -431,6 +433,7 @@ export function ToastHost(): ReactElement | null {
     <div
       ref={host}
       className={`weq-toast-host${IS_WEB ? ' is-web' : ''}`}
+      style={{ zIndex: layer }}
       aria-live="polite"
       onScrollCapture={(event) => {
         if (event.target !== event.currentTarget) {

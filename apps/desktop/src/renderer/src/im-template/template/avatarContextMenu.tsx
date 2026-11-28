@@ -13,12 +13,15 @@ import {
   UserMinus,
 } from 'lucide-react';
 import { useLayoutEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useSurfaceRemovalFade } from '../../hooks/useSurfaceRemovalFade';
 import { useTabPanelMotion } from '../../hooks/useTabPanelMotion';
 import type { User } from './types';
 import { cn } from './classNames';
 import { useSurfaceOutside } from '../../lib/surfaceOutside';
 import { useTabActive } from '../../components/RetainedTabs.shared';
+import { useOverlayLayer } from '../../lib/overlayStack';
+import { useRenderDocument } from '../../lib/renderDocument';
 
 export type AvatarContextMenuState = {
   sender: User;
@@ -100,6 +103,8 @@ export function AvatarContextMenu({
 }) {
   const { panel: menuRef } = useTabPanelMotion(JSON.stringify([state.sender.id, state.x, state.y]));
   const active = useTabActive();
+  const document = useRenderDocument();
+  const layer = useOverlayLayer(active, 'menu');
   useSurfaceRemovalFade(menuRef, { enabled: active });
   useSurfaceOutside(menuRef, onClose, active);
   const [muteOpen, setMuteOpen] = useState(false);
@@ -119,6 +124,8 @@ export function AvatarContextMenu({
     if (!el) {
       return;
     }
+    const window = el.ownerDocument.defaultView;
+    if (!window) return;
     const rect = el.getBoundingClientRect();
     const margin = 8;
     el.style.left = `${Math.min(
@@ -129,15 +136,16 @@ export function AvatarContextMenu({
       Math.max(state.y, margin),
       Math.max(margin, window.innerHeight - rect.height - margin),
     )}px`;
-  }, [state.x, state.y, muteOpen, menuRef]);
+  }, [active, state.x, state.y, muteOpen, menuRef]);
 
-  return (
+  if (!active) return null;
+  return createPortal(
     <div
       ref={menuRef}
       data-weq-surface-motion="enter"
       role="menu"
       className={cn('message-context-menu', 'avatar-context-menu')}
-      style={{ left: state.x, top: state.y }}
+      style={{ left: state.x, top: state.y, zIndex: layer }}
       onMouseDown={(event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -276,6 +284,7 @@ export function AvatarContextMenu({
           <span>取消管理员</span>
         </button>
       ) : null}
-    </div>
+    </div>,
+    document.body,
   );
 }

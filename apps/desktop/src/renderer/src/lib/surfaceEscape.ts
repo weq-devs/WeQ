@@ -170,7 +170,7 @@ export function useSurfaceEscape(
     returnFocus.current = previous;
     // 同次挂载时子层已领号但 DOM 层号尚未提交，父窗不能夺走子窗刚取得的焦点。
     const focusedAbove =
-      (layerScope !== undefined && hasOverlayDescendant(layerScope)) ||
+      (layerScope !== undefined && hasOverlayDescendant(layerScope, document)) ||
       ((layerScope === undefined || element.style.zIndex !== '') &&
         previous instanceof HTMLElement &&
         Boolean(

@@ -128,7 +128,7 @@ export function MessageContextMenu(props: Props) {
   const document = useRenderDocument();
   const window = document.defaultView ?? globalThis.window;
   const tabActive = useTabActive();
-  const { layer, scope } = useOverlayLayerScope(tabActive);
+  const { layer, scope } = useOverlayLayerScope(tabActive, { kind: 'menu' });
   const message = state.message;
   const metadataId = useId();
   const time = props.metadataPrecision

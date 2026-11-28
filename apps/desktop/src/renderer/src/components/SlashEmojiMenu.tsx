@@ -23,7 +23,7 @@ export function SlashEmojiMenu({
 }) {
   const list = useRef<HTMLDivElement>(null);
   const open = items.length > 0 && editor.isConnected;
-  const layer = useOverlayLayer(open);
+  const layer = useOverlayLayer(open, 'menu');
   useSurfaceRemovalFade(list, { enabled: open });
   useEffect(() => {
     list.current?.children[activeIndex]?.scrollIntoView({ block: 'nearest' });

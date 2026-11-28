@@ -55,10 +55,25 @@ declare global {
         | 'unsupported'
         | 'offline',
     ) => void;
+    menuFixtureShowUpdate: () => void;
     menuActions: string[];
   }
 }
 window.menuActions = [];
+window.menuFixtureShowUpdate = () => {
+  useToast.getState().push({
+    key: 'development-reload',
+    title: '开发更新已就绪，点击重启',
+    tone: 'info',
+    ttl: 0,
+    action: {
+      label: '重启应用',
+      run: () => {
+        window.menuActions.push('重启应用');
+      },
+    },
+  });
+};
 function Fixture() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<MessageContextMenuState | null>(null);

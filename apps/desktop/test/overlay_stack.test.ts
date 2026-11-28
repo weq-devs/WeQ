@@ -18,9 +18,11 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { OverlayLayer } from '@renderer/components/OverlayLayer';
 import {
   useOverlayLayer,
+  useToastLayer,
   OVERLAY_BASE_LAYER,
   OVERLAY_TOAST_LAYER,
 } from '@renderer/lib/overlayStack';
+import { RenderDocumentContext } from '@renderer/lib/renderDocument';
 
 declare global {
   // eslint-disable-next-line no-var
@@ -28,22 +30,29 @@ declare global {
 }
 
 /** 探针：把 hook 发的层写进 DOM，方便断言「发了几号 / 有没有发」。 */
-function Probe({ active }: { active: boolean }) {
-  const layer = useOverlayLayer(active);
-  return createElement('span', { 'data-layer': layer === undefined ? 'none' : String(layer) });
+function Probe({ active, kind }: { active: boolean; kind: 'surface' | 'menu' }) {
+  const layer = useOverlayLayer(active, kind);
+  const toast = useToastLayer();
+  return createElement('span', { 'data-layer': layer ?? 'none', 'data-toast-layer': toast });
 }
 
 const roots: Root[] = [];
 const hosts: HTMLDivElement[] = [];
 
 /** 挂一个探针，返回读层号 / 改激活状态 / 卸载三个句柄。 */
-function mountProbe(active: boolean) {
+function mountProbe(active: boolean, kind: 'surface' | 'menu' = 'surface', owner = document) {
   const host = document.createElement('div');
   document.body.appendChild(host);
   const root = createRoot(host);
   const render = (next: boolean) => {
     act(() => {
-      root.render(createElement(Probe, { active: next }));
+      root.render(
+        createElement(
+          RenderDocumentContext.Provider,
+          { value: owner },
+          createElement(Probe, { active: next, kind }),
+        ),
+      );
     });
   };
   render(active);
@@ -56,6 +65,7 @@ function mountProbe(active: boolean) {
       const raw = host.querySelector('span')?.getAttribute('data-layer');
       return raw == null || raw === 'none' ? undefined : Number(raw);
     },
+    toastLayer: () => Number(host.querySelector('span')?.getAttribute('data-toast-layer')),
     set: render,
     unmount(): void {
       act(() => root.unmount());
@@ -63,9 +73,9 @@ function mountProbe(active: boolean) {
   };
 }
 
-/** overlayStack 的 BASE —— 必须高于所有写死的静态 z-index（最高 .weq-ra-layer 的 1200）。 */
+/** 应用浮层排在页面内容之上。 */
 const STATIC_CSS_CEILING = OVERLAY_BASE_LAYER;
-/** ToastHost 的层，必须永远在最上面；发层不能越过它。 */
+/** 普通对话框置前时，横幅仍能显示其操作结果。 */
 const TOAST_HOST_LAYER = OVERLAY_TOAST_LAYER;
 
 describe('浮层层级分配', () => {
@@ -85,12 +95,39 @@ describe('浮层层级分配', () => {
     expect(probe.layer()).toBeUndefined();
   });
 
-  it('激活时拿到高于所有静态 CSS 层级、且低于 Toast 的层', () => {
+  it('普通浮层激活时高于页面内容、低于操作反馈', () => {
     const probe = mountProbe(true);
     const layer = probe.layer();
     expect(layer).toBeDefined();
     expect(layer!).toBeGreaterThan(STATIC_CSS_CEILING);
     expect(layer!).toBeLessThan(TOAST_HOST_LAYER);
+  });
+
+  it('横幅排在前景菜单组之下，打开新对话框后可显示操作反馈', () => {
+    const panel = mountProbe(true);
+    const menu = mountProbe(true, 'menu');
+    const submenu = mountProbe(true, 'menu');
+    expect(panel.toastLayer()).toBeGreaterThan(panel.layer()!);
+    expect(panel.toastLayer()).toBeLessThan(menu.layer()!);
+    expect(submenu.layer()!).toBeGreaterThan(menu.layer()!);
+
+    const dialog = mountProbe(true);
+    expect(panel.toastLayer()).toBeGreaterThan(dialog.layer()!);
+    dialog.set(false);
+    expect(panel.toastLayer()).toBeLessThan(menu.layer()!);
+    submenu.set(false);
+    expect(panel.toastLayer()).toBeLessThan(menu.layer()!);
+    menu.set(false);
+    expect(panel.toastLayer()).toBeGreaterThan(panel.layer()!);
+  });
+
+  it('独立工具窗的菜单只影响本窗口的横幅与排序', () => {
+    const main = mountProbe(true);
+    const mainToastLayer = main.toastLayer();
+    const tool = mountProbe(true, 'menu', document.implementation.createHTMLDocument());
+    expect(tool.toastLayer()).toBeLessThan(tool.layer()!);
+    expect(main.toastLayer()).toBe(mainToastLayer);
+    expect(main.layer()).toBe(tool.layer());
   });
 
   it('同时打开的两层不会同号，后开的在上', () => {
@@ -181,7 +218,7 @@ describe('浮层外壳 OverlayLayer', () => {
     expect(overlay().querySelector('.probe-card')?.textContent).toBe('卡片');
   });
 
-  it('层级来自 overlayStack（高于所有写死的静态 z-index），并保留调用方的类名', () => {
+  it('层级来自 overlayStack，并保留调用方的类名', () => {
     mountOverlay(() => {});
     const el = overlay();
     expect(el.classList.contains('weq-overlay-layer')).toBe(true);

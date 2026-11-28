@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import { ChatPane } from '../../src/renderer/src/im-template/template/chatPane';
 import { createTemplateDemoData } from '../support/templateDemoData';
-import { useOverlayLayer } from '../../src/renderer/src/lib/overlayStack';
+import { useOverlayLayer, useToastLayer } from '../../src/renderer/src/lib/overlayStack';
 import { acceptPreferences } from '../../src/renderer/src/lib/clientPreferences';
 import { SlashEmojiSettings } from '../../src/renderer/src/components/settings/SlashEmojiSettings';
 import { Card } from '../../src/renderer/src/components/settings/controls';
@@ -24,6 +24,7 @@ function Probe({ active }: { active: boolean }) {
   ) : null;
 }
 function Scene() {
+  const toastLayer = useToastLayer();
   const [draft, setDraft] = useState('');
   const [revision, setRevision] = useState(0);
   Object.assign(window, {
@@ -77,6 +78,7 @@ function Scene() {
         data-qa-toast
         style={{
           position: 'fixed',
+          zIndex: toastLayer,
           top: 16,
           bottom: 'auto',
           right: 16,

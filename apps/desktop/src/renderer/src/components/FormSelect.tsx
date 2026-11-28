@@ -122,7 +122,7 @@ function useOptionPopup<T extends HTMLElement>(options: Option[], enabled: boole
     available ? id : undefined,
     surfaceMotionTiming.exit,
   );
-  const layer = useOverlayLayer(open);
+  const layer = useOverlayLayer(open, 'menu');
   const close = useCallback(() => setExpanded(false), []);
   const reveal = useCallback((index = -1) => {
     setActive(index);

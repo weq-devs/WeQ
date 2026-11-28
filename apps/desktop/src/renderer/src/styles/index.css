@@ -3596,7 +3596,6 @@ html[data-theme='dark'] .weq-bignum-v.is-accent {
   position: fixed;
   right: 20px;
   bottom: 20px;
-  z-index: 4000;
   display: flex;
   flex-direction: column;
   gap: 12px;

@@ -115,6 +115,7 @@ git checkout -b feat/your-feature
 
 ## 界面实现
 
+- 应用浮层通过 `overlayStack` 在所属窗口内排序，父窗置前时带上子浮层。上下文菜单和浮动选项列表可声明为 `menu`，使前景菜单接收与通知横幅重叠区域的点击。普通对话框置前时，横幅仍可显示操作反馈。
 - 桌面和共用界面跟随浅深主题、自定义主题色和聊天背景。沿用 [样式入口](./apps/desktop/src/renderer/src/styles/index.css) 的语义 token。高亮、描边、图表与强调色使用 `--weq-accent-effective`，透明色用 `color-mix()` 派生。
 - 普通按钮用中性的 `weq-set-btn`，保存、提交、确认或流程的主要下一步加 `weq-set-btn-primary`。一个操作区通常至多一个主按钮。开关和选中状态沿用各自的样式，`weq-set-btn-soft` 是旧中性用法。
 - 展开与收起统一使用线形箭头，禁止使用实心三角、三角字符或浏览器默认折叠标记。原生 `details` / `summary` 默认由共用样式绘制箭头，折叠时向右、展开时向下。需要定制位置或布局时，可在 `summary` 下直接放置 Lucide `ChevronRight` / `ChevronDown` 并随状态改变方向。独立页面同样使用线形箭头。

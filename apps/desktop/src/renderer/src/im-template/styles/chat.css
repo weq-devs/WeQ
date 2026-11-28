@@ -1632,8 +1632,6 @@ html[data-theme='dark']
    聊天区可能挂着的装扮字体（子集化 / 粗体）而显得「格格不入」。 */
 .message-context-menu {
   position: fixed;
-  /* 消息与头像菜单必须高于自绘滚动条（46），避免滑块盖住菜单并截获点击。 */
-  z-index: 50;
   display: grid;
   width: max-content;
   padding: 6px;

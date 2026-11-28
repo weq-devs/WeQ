@@ -422,6 +422,7 @@ export function RailAccountFooter({
         <OverlayLayer
           fade
           presentation="popover"
+          layerKind="menu"
           anchor={wrapRef.current}
           className="weq-rail-account-layer"
           onClose={() => setOpen(false)}
@@ -554,6 +555,7 @@ export function RailAccountFooter({
         <OverlayLayer
           fade
           presentation="popover"
+          layerKind="menu"
           anchor={ctxMenu.anchor}
           className="weq-rail-account-context-layer"
           onClose={closeCtxMenu}

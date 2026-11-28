@@ -143,7 +143,7 @@ export function WindowSurface({
   const latest = useRef(box);
   latest.current = box;
   const [layerRevision, setLayerRevision] = useState(0);
-  const { layer, scope } = useOverlayLayerScope(active, layerRevision);
+  const { layer, scope } = useOverlayLayerScope(active, { revision: layerRevision });
   const raise = () => setLayerRevision((current) => current + 1);
   const gesture = useRef<{
     pointerId: number;

@@ -374,6 +374,13 @@ try {
     }
   }
   await page.setViewportSize({ width: 1280, height: 900 });
+  const focusOrigin = async () => {
+    await page.keyboard.press('Tab');
+    const origin = page.locator('#origin');
+    await origin.focus();
+    assert(await origin.evaluate((element) => element.matches(':focus-visible')));
+  };
+  await focusOrigin();
   await open(50, 50, false);
   await page.getByRole('menuitemcheckbox', { name: '取消贴表情：赞', exact: true }).click();
   assert(await page.evaluate(() => window.menuActions.includes('76:false')));
@@ -412,12 +419,14 @@ try {
       assert(await page.locator(`#${id}`).evaluate((el) => document.activeElement === el));
     }
   }
+  await focusOrigin();
   await open(50, 50, false);
   await page.getByRole('menuitem', { name: '复制', exact: true }).click();
   await page.getByRole('menu').waitFor({ state: 'detached' });
   assert(await page.locator('#origin').evaluate((el) => document.activeElement === el));
+  await focusOrigin();
   await open(50, 50, false);
-  await page.getByRole('menuitem', { name: '显示原文', exact: true }).click();
+  await page.getByRole('menuitem', { name: '显示 Markdown', exact: true }).click();
   await page.getByRole('menu').waitFor({ state: 'detached' });
   assert(await page.locator('#origin').evaluate((el) => document.activeElement === el));
   await open(50, 50, false);
@@ -433,6 +442,35 @@ try {
   assert.equal(await selected.getAttribute('aria-pressed'), 'true');
   await selected.click();
   assert(await page.evaluate(() => window.menuActions.includes('more:76:false')));
+
+  await open(1280, 900, false);
+  await page.evaluate(() => window.menuFixtureShowUpdate());
+  const update = page.getByRole('status').filter({ hasText: '开发更新已就绪，点击重启' });
+  await update.and(page.locator('.show')).waitFor();
+  await update.evaluate((element) =>
+    Promise.all(element.getAnimations().map((item) => item.finished)),
+  );
+  const updateBounds = await update.boundingBox();
+  const deleteAction = page.getByRole('menuitem', { name: '本地删除', exact: true });
+  const deleteBounds = await deleteAction.boundingBox();
+  assert(updateBounds && deleteBounds);
+  const x = Math.max(updateBounds.x, deleteBounds.x);
+  const y = Math.max(updateBounds.y, deleteBounds.y);
+  const right = Math.min(updateBounds.x + updateBounds.width, deleteBounds.x + deleteBounds.width);
+  const bottom = Math.min(
+    updateBounds.y + updateBounds.height,
+    deleteBounds.y + deleteBounds.height,
+  );
+  assert(
+    right > x && bottom > y,
+    `更新横幅须与菜单操作重叠：${JSON.stringify({ updateBounds, deleteBounds })}`,
+  );
+  await page.mouse.click((x + right) / 2, (y + bottom) / 2);
+  assert.equal(await page.evaluate(() => window.menuActions.at(-1)), '本地删除');
+  await page.keyboard.press('Escape');
+  await page.getByRole('menu').waitFor({ state: 'detached' });
+  await update.getByRole('button', { name: '重启应用' }).click();
+  assert.equal(await page.evaluate(() => window.menuActions.at(-1)), '重启应用');
 
   const touch = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true });
   await touch.route('**/*', routes);
@@ -455,7 +493,7 @@ try {
   await touch.close();
   assert.deepEqual(errors, []);
   console.log(
-    'PASS: 菜单盖住消息滚动条且关闭后仍可拖动、两列图文、统一图标、适用项过滤、保存与定位并存、记录专属导出、四尺寸深浅主题四角避让、禁用键盘提示、Tab方向、回应取消及真实触屏长按。',
+    'PASS: 菜单优先于滚动条和更新横幅、两列图文、统一图标、适用项过滤、保存与定位并存、记录专属导出、四尺寸深浅主题四角避让、禁用键盘提示、Tab方向、回应取消及真实触屏长按。',
   );
 } finally {
   await browser?.close();

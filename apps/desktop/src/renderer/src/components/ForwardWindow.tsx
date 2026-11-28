@@ -358,7 +358,7 @@ export function ForwardWindowHost({
 }): ReactElement | null {
   const windows = useForwardStore((s) => s.windows);
   const revision = useForwardStore((s) => s.zTop);
-  const { layer, scope } = useOverlayLayerScope(windows.length > 0, revision);
+  const { layer, scope } = useOverlayLayerScope(windows.length > 0, { revision });
   useLayoutEffect(() => () => useForwardStore.setState({ windows: [] }), []);
   if (typeof document === 'undefined' || windows.length === 0) return null;
   return createPortal(

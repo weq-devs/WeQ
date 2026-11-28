@@ -150,7 +150,7 @@ export function DirectoryMenu({
   }, [anchor, close]);
   const open = active && !disabled && anchor !== null;
   const { position } = useOverlayAnchor(surface, open, true, anchor ?? undefined);
-  const layer = useOverlayLayer(open);
+  const layer = useOverlayLayer(open, 'menu');
   const present = useExitMotion(surface, open);
   const lastPlacement = useRef<{ document: Document; position: CSSProperties | undefined }>(null);
   useLayoutEffect(() => {

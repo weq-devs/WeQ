@@ -163,7 +163,7 @@ function ContactSearch({
   const inputRef = useRef<HTMLSpanElement | null>(null);
   const listRef = useRef<HTMLUListElement | null>(null);
   /** 下拉挂到 `document.body`，向 overlayStack 领一个盖住面板的层级（见下面 place 注释）。 */
-  const layer = useOverlayLayer(tabActive && open);
+  const layer = useOverlayLayer(tabActive && open, 'menu');
   /**
    * 下拉的贴屏坐标。
    *
