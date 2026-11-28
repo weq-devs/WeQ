@@ -152,7 +152,7 @@ it('QQ 昵称同一天的两个日期分别跳到这段的首条和末条消息'
   const start = () => host.querySelector<HTMLButtonElement>('button[aria-label$="首条消息"]');
   const end = () => host.querySelector<HTMLButtonElement>('button[aria-label$="末条消息"]');
   await act(async () => vi.waitFor(() => expect(end()).not.toBeNull()));
-  expect(start()?.textContent).toBe(end()?.textContent);
+  expect(start()?.querySelector('time')?.dateTime).toBe(end()?.querySelector('time')?.dateTime);
   await act(async () => {
     start()!.click();
     end()!.click();
@@ -210,6 +210,40 @@ it('历史称呼在索引刷新期间仍随列表滚动逐页加载', async () =
   await act(async () => vi.waitFor(() => expect(host.textContent).toContain('称呼 100')));
   expect(offsets()).toEqual([0, 50, 100]);
   expect(intersections).toHaveLength(2);
+});
+
+it('历史称呼先取一次首末摘要，展开时只请求选中称呼的连续时段', async () => {
+  const first = { groupCode: '99999', msgId: '1', sendTime: 1783425600 };
+  const last = { groupCode: '10003', msgId: '3', sendTime: 1783425800 };
+  const name = { kind: 'nickname', groupCode: null, name: '重复称呼' };
+  rpc.senderNames.mockImplementation(async ({ historyName }) => ({
+    indexPending: false,
+    rows: historyName
+      ? [
+          { ...name, first: last, last },
+          { ...name, first, last: first },
+        ]
+      : [{ ...name, first, last }],
+  }));
+  const { host, render } = fixture(vi.fn(), h(GroupSenderNameHistory, { person: contact }));
+  await render();
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!.click(),
+  );
+  const expand = () =>
+    [...host.querySelectorAll('button')].find((button) => button.textContent === '查看使用时段');
+  await act(async () => vi.waitFor(() => expect(expand()).toBeDefined()));
+  expect(rpc.senderNames.mock.calls.map(([input]) => [input.summary, input.historyName])).toEqual([
+    [true, undefined],
+  ]);
+  await act(async () => expand()!.click());
+  await act(async () =>
+    vi.waitFor(() => expect(host.querySelectorAll('[aria-label="使用时段"] time')).toHaveLength(2)),
+  );
+  expect(rpc.senderNames.mock.calls.map(([input]) => [input.summary, input.historyName])).toEqual([
+    [true, undefined],
+    [false, '重复称呼'],
+  ]);
 });
 
 it('查看群名片在按钮旁打开所选群的快速名片，不跳转完整资料页', async () => {

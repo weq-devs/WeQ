@@ -5266,12 +5266,20 @@ export const accountRouter = router({
             .optional(),
           keyword: z.string().trim().min(1).max(128).optional(),
           profileHistory: z.boolean().optional(),
+          summary: z.boolean().optional(),
+          historyName: z.string().min(1).optional(),
+          statusOnly: z.boolean().optional(),
           offset: z.number().int().nonnegative().default(0),
         })
         .refine((value) =>
           value.profileHistory
             ? Boolean(value.senderUid && !value.keyword)
-            : Boolean(value.senderUid || (value.groupCode && value.keyword)),
+            : Boolean(
+                !value.summary &&
+                  value.historyName === undefined &&
+                  !value.statusOnly &&
+                  (value.senderUid || (value.groupCode && value.keyword)),
+              ),
         ),
     )
     .query(async ({ input }) => {
@@ -5279,12 +5287,15 @@ export const accountRouter = router({
         input.expectedAccountUin,
         input.expectedAccountConfigId,
       );
-      const { rows, indexPending } = await services.msgs.groupSenderNames({
+      const { rows, indexPending, revision } = await services.msgs.groupSenderNames({
         groupCode: input.groupCode,
         senderUid: input.senderUid,
         keyword: input.keyword,
         distinctSenders: Boolean(input.keyword),
         profileHistory: input.profileHistory,
+        summary: input.summary,
+        historyName: input.historyName,
+        statusOnly: input.statusOnly,
         offset: input.offset,
         limit: 51,
       });
@@ -5295,6 +5306,7 @@ export const accountRouter = router({
       return {
         rows: rows.slice(0, 50),
         indexPending,
+        revision,
         nextOffset: rows.length > 50 ? input.offset + 50 : undefined,
       };
     }),

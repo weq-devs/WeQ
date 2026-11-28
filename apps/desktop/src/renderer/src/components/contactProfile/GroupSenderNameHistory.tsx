@@ -1,10 +1,10 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { useInfiniteQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { formatDate } from '@weq/time';
 import type { ProfilePerson } from '../../hooks/useContactCard';
 import { GroupHistoryNavigationContext, GroupSpeechPreviewContext } from '../../lib/chatNavigation';
 import { PROFILE_QUERY_OPTIONS } from '../../lib/profileQuery';
-import { useQQWriteSession } from '../../hooks/useQQWriteSession';
+import { type QQWriteBinding, useQQWriteSession } from '../../hooks/useQQWriteSession';
 import { client } from '../../trpc/client';
 import { LoadingIndicator } from '../LoadingIndicator';
 import { useTabActive } from '../RetainedTabs.shared';
@@ -13,6 +13,13 @@ import { ProfileDisclosure } from './ProfileDisclosure';
 import '../../styles/contact-workspace.css';
 
 type HistoryRow = Awaited<ReturnType<typeof client.account.groupSenderNames.query>>['rows'][number];
+type HistorySelection = { groupCode?: string; name: string };
+type HistoryInput = {
+  binding: QQWriteBinding | null | undefined;
+  uid: string;
+  groupCode?: string;
+  name?: string;
+};
 
 export function GroupSenderNameHistory({
   person,
@@ -31,41 +38,71 @@ export function GroupSenderNameHistory({
   );
 }
 
-function History({
-  person,
-  uid,
-  groupCode,
-  onLoadingChange,
-}: {
-  person: ProfilePerson;
-  uid: string;
-  groupCode?: string;
-  onLoadingChange: (loading: boolean) => void;
-}) {
-  const { binding } = useQQWriteSession(`sender-name-history:${uid}`, true);
+function useHistoryResults({ binding, uid, groupCode, name }: HistoryInput) {
   const active = useTabActive();
-  const speech = useContext(GroupSpeechPreviewContext);
-  const end = useRef<HTMLDivElement>(null);
+  const enabled = active && Boolean(binding);
   const result = useInfiniteQuery({
     ...PROFILE_QUERY_OPTIONS,
     refetchOnMount: true,
-    queryKey: ['profile-sender-name-periods', binding, uid, groupCode],
-    enabled: active && Boolean(binding),
+    queryKey: ['profile-sender-name-history', binding, uid, groupCode, name],
+    enabled,
     queryFn: ({ pageParam = 0, signal }) =>
       client.account.groupSenderNames.query(
-        { ...binding!, groupCode, senderUid: uid, profileHistory: true, offset: pageParam },
+        {
+          ...binding!,
+          groupCode,
+          senderUid: uid,
+          profileHistory: true,
+          summary: name === undefined,
+          historyName: name,
+          offset: pageParam,
+        },
         { signal },
       ),
     getNextPageParam: (last) => last.nextOffset,
-    refetchInterval: (data) =>
-      active && data?.pages.some((page) => page.indexPending) ? 750 : false,
   });
-  const indexPending = result.data?.pages.some((page) => page.indexPending);
-  const loading = result.isInitialLoading || Boolean(indexPending);
-  useLayoutEffect(() => onLoadingChange(loading), [loading, onLoadingChange]);
+  const first = result.data?.pages[0];
+  const status = useQuery({
+    ...PROFILE_QUERY_OPTIONS,
+    queryKey: ['profile-sender-name-progress', binding, uid, groupCode],
+    enabled: enabled && first?.revision !== undefined && !result.isError,
+    queryFn: ({ signal }) =>
+      client.account.groupSenderNames.query(
+        {
+          ...binding!,
+          groupCode,
+          senderUid: uid,
+          profileHistory: true,
+          statusOnly: true,
+        },
+        { signal },
+      ),
+    refetchInterval: (data, query) =>
+      enabled && query.state.status !== 'error' ? (data?.indexPending ? 750 : 3000) : false,
+    refetchOnMount: 'always',
+  });
+  const { refetch } = result;
+  const hasUpdate =
+    first?.revision !== undefined &&
+    status.data?.revision !== undefined &&
+    status.dataUpdatedAt >= result.dataUpdatedAt &&
+    first.revision !== status.data.revision;
+  const canUpdate = enabled && !result.isFetching && !result.isError;
+  useEffect(() => {
+    if (hasUpdate && canUpdate) void refetch({ cancelRefetch: false });
+  }, [hasUpdate, canUpdate, refetch]);
+  return { result, progressFailed: status.isError, retryProgress: status.refetch };
+}
+
+function HistoryPageEnd({
+  result,
+  progressFailed,
+  retryProgress,
+}: ReturnType<typeof useHistoryResults>) {
+  const active = useTabActive();
+  const end = useRef<HTMLDivElement>(null);
   const nextOffset = result.data?.pages.at(-1)?.nextOffset;
   const fetchNextPage = result.fetchNextPage;
-  // 索引后台刷新时，当前快照里的后续页仍然可读。
   const observeEnd = active && !result.isFetching && !result.isError;
   useEffect(() => {
     const node = end.current;
@@ -82,10 +119,55 @@ function History({
     observer.observe(node);
     return () => observer.disconnect();
   }, [observeEnd, nextOffset, fetchNextPage]);
+  return (
+    <>
+      {result.isError ? (
+        <ContactInlineError
+          message="历史称呼读取失败"
+          retrying={result.isFetching}
+          onRetry={() => void result.refetch()}
+        />
+      ) : null}
+      {!result.isError && progressFailed ? (
+        <ContactInlineError message="历史称呼更新失败" onRetry={() => void retryProgress()} />
+      ) : null}
+      {result.isFetchingNextPage ? (
+        <div role="status">
+          <LoadingIndicator />
+        </div>
+      ) : null}
+      {observeEnd && nextOffset !== undefined ? <div ref={end} aria-hidden /> : null}
+    </>
+  );
+}
+
+function History({
+  person,
+  uid,
+  groupCode,
+  onLoadingChange,
+}: {
+  person: ProfilePerson;
+  uid: string;
+  groupCode?: string;
+  onLoadingChange: (loading: boolean) => void;
+}) {
+  const { binding } = useQQWriteSession(`sender-name-history:${uid}`, true);
+  const speech = useContext(GroupSpeechPreviewContext);
+  const [selected, setSelected] = useState<HistorySelection>();
+  const history = useHistoryResults({ binding, uid, groupCode });
+  const { result, progressFailed } = history;
+  const pending = result.data?.pages[0]?.indexPending === true;
+  const loading = result.isInitialLoading || (pending && !progressFailed);
+  useLayoutEffect(() => onLoadingChange(loading), [loading, onLoadingChange]);
   const rows = result.data?.pages.flatMap((page) => page.rows) ?? [];
   const nicknames: HistoryRow[] = [];
   const groups = new Map<string, { name: string; rows: HistoryRow[] }>();
+  const displayed = new Set<string>();
   for (const row of rows) {
+    const key = `${row.groupCode ?? ''}:${row.name}`;
+    if (displayed.has(key)) continue;
+    displayed.add(key);
     if (row.kind === 'nickname') {
       nicknames.push(row);
     } else if (row.groupCode) {
@@ -94,21 +176,50 @@ function History({
       else groups.set(row.groupCode, { name: row.groupName || row.groupCode, rows: [row] });
     }
   }
+  function names(items: HistoryRow[], currentName?: string) {
+    return (
+      <ul className="weq-profile-message-names" role="list">
+        {items.map((row, index) => {
+          const code = row.groupCode ?? undefined;
+          const open = selected?.name === row.name && selected?.groupCode === code;
+          return (
+            <li key={row.name} className="weq-profile-message-name" data-privacy-sensitive>
+              <span className="weq-profile-message-name-value">{row.name}</span>
+              <div className="weq-profile-message-name-dates">
+                {index === 0 && row.name === currentName ? <span>当前</span> : null}
+                <HistoryDates row={row} summary />
+                <button
+                  type="button"
+                  className="weq-profile-section-action"
+                  aria-expanded={open}
+                  onClick={() =>
+                    setSelected(open ? undefined : { name: row.name, groupCode: code })
+                  }
+                >
+                  {open ? '收起使用时段' : '查看使用时段'}
+                </button>
+              </div>
+              {open ? (
+                <NamePeriods binding={binding} uid={uid} groupCode={code} name={row.name} />
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+    );
+  }
   return (
     <>
       {!binding ? <ContactEmptyState>暂时无法读取历史称呼</ContactEmptyState> : null}
-      {result.isSuccess && !indexPending && !rows.length ? (
+      {result.isSuccess && !pending && !rows.length ? (
         <ContactEmptyState>没有找到保存的称呼</ContactEmptyState>
       ) : null}
       {nicknames.length > 0 ? (
-        <ContactSection title="QQ 昵称">
-          <HistoryNames rows={nicknames} currentName={person.nick?.trim()} />
-        </ContactSection>
+        <ContactSection title="QQ 昵称">{names(nicknames, person.nick?.trim())}</ContactSection>
       ) : null}
-      {[...groups].map(([code, { name, rows: groupRows }]) => {
-        const items = <HistoryNames key={code} rows={groupRows} />;
-        return groupCode ? (
-          items
+      {[...groups].map(([code, { name, rows: groupRows }]) =>
+        groupCode ? (
+          <div key={code}>{names(groupRows)}</div>
         ) : (
           <ContactSection
             key={code}
@@ -130,64 +241,88 @@ function History({
               ) : undefined
             }
           >
-            {items}
+            {names(groupRows)}
           </ContactSection>
-        );
-      })}
-      {result.isError ? (
-        <ContactInlineError
-          message="历史称呼读取失败"
-          retrying={result.isFetching}
-          onRetry={() => void result.refetch()}
-        />
-      ) : null}
-      {result.isFetchingNextPage ? (
-        <div role="status">
-          <LoadingIndicator />
-        </div>
-      ) : null}
-      {observeEnd && nextOffset !== undefined ? <div ref={end} aria-hidden /> : null}
+        ),
+      )}
+      <HistoryPageEnd {...history} />
     </>
   );
 }
 
-function HistoryNames({ rows, currentName }: { rows: HistoryRow[]; currentName?: string }) {
+function NamePeriods(input: HistoryInput) {
+  const history = useHistoryResults(input);
+  const { result, progressFailed } = history;
+  const rows = new Map<string, HistoryRow>();
+  for (const page of result.data?.pages ?? [])
+    for (const row of page.rows) rows.set(`${row.first.groupCode}:${row.first.msgId}`, row);
+  const pending =
+    result.isInitialLoading || (result.data?.pages[0]?.indexPending === true && !progressFailed);
   return (
-    <ul className="weq-profile-message-names" role="list">
-      {rows.map(({ name, first, last }, index) => (
-        <li
-          key={`${first.groupCode}:${first.msgId}`}
-          className="weq-profile-message-name"
-          data-privacy-sensitive
-        >
-          <span className="weq-profile-message-name-value">{name}</span>
-          <div className="weq-profile-message-name-dates">
-            {index === 0 && name === currentName ? <span>当前</span> : null}
-            <span className="weq-profile-message-name-range">
-              <HistoryDate point={first} label="首条消息" />
-              {first.msgId !== last.msgId || first.groupCode !== last.groupCode ? (
-                <>
-                  <span aria-hidden>~</span>
-                  <HistoryDate point={last} label="末条消息" />
-                </>
-              ) : null}
-            </span>
-          </div>
-        </li>
-      ))}
-    </ul>
+    <div className="weq-profile-message-name-periods" aria-busy={pending || undefined}>
+      {rows.size ? (
+        <ul className="weq-profile-message-names" aria-label="使用时段" role="list">
+          {[...rows].map(([key, row]) => (
+            <li key={key} className="weq-profile-message-name">
+              <HistoryDates row={row} />
+            </li>
+          ))}
+        </ul>
+      ) : pending ? (
+        <LoadingIndicator />
+      ) : result.isSuccess ? (
+        <ContactEmptyState>没有找到使用时段</ContactEmptyState>
+      ) : null}
+      <HistoryPageEnd {...history} />
+    </div>
   );
 }
 
-function HistoryDate({ point, label }: { point: HistoryRow['first']; label: string }) {
+function HistoryDates({
+  row: { first, last },
+  summary = false,
+}: {
+  row: HistoryRow;
+  summary?: boolean;
+}) {
+  const same = first.msgId === last.msgId && first.groupCode === last.groupCode;
+  return (
+    <span className="weq-profile-message-name-range">
+      <HistoryDate
+        point={first}
+        label="首条消息"
+        caption={summary ? (same ? '首次与末次出现' : '首次出现') : undefined}
+      />
+      {same ? null : (
+        <>
+          {summary ? null : <span aria-hidden>~</span>}
+          <HistoryDate point={last} label="末条消息" caption={summary ? '末次出现' : undefined} />
+        </>
+      )}
+    </span>
+  );
+}
+
+function HistoryDate({
+  point,
+  label,
+  caption,
+}: {
+  point: HistoryRow['first'];
+  label: string;
+  caption?: string;
+}) {
   const jump = useContext(GroupHistoryNavigationContext);
   const instant = new Date(point.sendTime * 1000);
   if (!Number.isFinite(instant.getTime())) return null;
   const display = formatDate(instant);
   const date = (
-    <time className="weq-number weq-number-inherit" dateTime={instant.toISOString()}>
-      {display}
-    </time>
+    <>
+      {caption ? <span>{caption} </span> : null}
+      <time className="weq-number weq-number-inherit" dateTime={instant.toISOString()}>
+        {display}
+      </time>
+    </>
   );
   const code = point.groupCode;
   return jump && code ? (

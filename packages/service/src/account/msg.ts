@@ -273,15 +273,19 @@ export class MsgService {
   async groupSenderNames(
     filter: Parameters<AccountSession['groupMsgs']['senderNames']>[0] & {
       profileHistory?: boolean;
+      summary?: boolean;
+      historyName?: string;
+      statusOnly?: boolean;
     },
   ) {
     const db = this.session.groupMsgs;
-    const { rows, indexPending } =
+    const { rows, indexPending, revision } =
       filter.profileHistory && filter.senderUid
         ? await db.senderNamePeriods({ ...filter, senderUid: filter.senderUid })
         : {
             rows: await db.senderNames(filter),
             indexPending: !filter.groupCode && db.senderNamesPending,
+            revision: undefined,
           };
     const codes = new Set<string>();
     for (const { groupCode, first, last } of rows) {
@@ -299,7 +303,7 @@ export class MsgService {
       first: { ...row.first, groupName: row.first.groupCode && names.get(row.first.groupCode) },
       last: { ...row.last, groupName: row.last.groupCode && names.get(row.last.groupCode) },
     }));
-    return { rows: withNames, indexPending };
+    return { rows: withNames, indexPending, revision };
   }
 
   async messageRecordDetails(target: MessageRecordTarget | MessageRecordTarget<'aiAssistant'>) {
@@ -972,7 +976,10 @@ export class MsgService {
         deletedAt: current?.deletedAt ?? Math.floor(Date.now() / 1000),
         hidden,
       });
-      return (await db.writeMsgType(msgId, DELETED_MSG_TYPE, DELETED_SUB_TYPE)) > 0;
+      const changed = (await db.writeMsgType(msgId, DELETED_MSG_TYPE, DELETED_SUB_TYPE)) > 0;
+      if (changed && kind === 'group' && db === this.session.groupMsgs)
+        this.session.groupMsgs.refreshSenderNameMessage(conv, msgId);
+      return changed;
     }
     return false;
   }
@@ -997,7 +1004,11 @@ export class MsgService {
       const cur = await db.readMsgType(msgId);
       if (!cur) continue;
       const n = await db.writeMsgType(msgId, BigInt(rec.origMsgType), BigInt(rec.origSubType));
-      if (n > 0) this.deleted?.remove(msgId.toString());
+      if (n > 0) {
+        if (rec.kind === 'group' && db === this.session.groupMsgs)
+          this.session.groupMsgs.refreshSenderNameMessage(rec.conv, msgId);
+        this.deleted?.remove(msgId.toString());
+      }
       return n > 0;
     }
     return false;

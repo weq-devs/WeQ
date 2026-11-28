@@ -703,6 +703,7 @@ function mountDbWatch(session: AccountSession): void {
     onNewMessages: async (change: NewMessages) => {
       const ctx = getAppContext();
       if (ctx.account !== session) return;
+      session.groupMsgs.observeSenderNameMessages(change.group);
       ctx.services?.contactDirectory?.prioritizeGroupTimes(
         change.group.map((message) => message.targetGroupCode),
       );

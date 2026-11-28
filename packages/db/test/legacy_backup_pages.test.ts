@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
@@ -411,12 +411,13 @@ it('称呼时段先显示近期结果，索引分页和重开都不再访问原�
     release = resolve;
   });
   let sourceReads = 0;
+  let scanned = 0;
   let openedFullRead = false;
   const binding = {
     ...nt,
     executeSql: async (...args: Parameters<typeof nt.executeSql>) => {
       sourceReads++;
-      if (args[1].includes('FROM boundaries') && !args[1].includes('NOT INDEXED')) {
+      if (args[1].includes('WITH wanted(uid,grp)') && ++scanned === 2) {
         openedFullRead = true;
         await hold;
       }
@@ -427,7 +428,7 @@ it('称呼时段先显示近期结果，索引分页和重开都不再访问原�
   const filter = { senderUid: 'u_speaker', limit: 1 };
   const initial = new GroupMsgDb(binding, config);
   try {
-    expect(await initial.senderNamePeriods(filter)).toEqual({ rows: [], indexPending: true });
+    expect(await initial.senderNamePeriods(filter)).toMatchObject({ rows: [], indexPending: true });
     await expect
       .poll(() => initial.senderNamePeriods(filter))
       .toMatchObject({
@@ -466,7 +467,7 @@ it('称呼时段先显示近期结果，索引分页和重开都不再访问原�
   }
 });
 
-it('称呼时段在 WAL 更新后保留已有结果并重新处理低于最大行号的补录', async () => {
+it('称呼索引局部更新低于最大行号的补录，并保留其他称呼插入造成的间隔', async () => {
   const { sql, nt, opts } = fixture();
   sql.exec(`PRAGMA journal_mode=WAL;
     CREATE TABLE group_msg_table (
@@ -486,8 +487,9 @@ it('称呼时段在 WAL 更新后保留已有结果并重新处理低于最大�
     sql.exec(`INSERT INTO group_msg_table VALUES (2,2,2,'u_speaker',999,123,20,NULL,'昵称乙');`);
     expect(await db.senderNamePeriods(filter)).toMatchObject({
       rows: [{ name: '昵称甲', first: { msgId: '1' }, last: { msgId: '3' } }],
-      indexPending: true,
+      indexPending: false,
     });
+    db.observeSenderNameMessages([{ targetGroupCode: '999', senderUid: 'u_speaker', msgId: 2n }]);
     await expect
       .poll(() => db.senderNamePeriods(filter))
       .toMatchObject({
@@ -498,6 +500,139 @@ it('称呼时段在 WAL 更新后保留已有结果并重新处理低于最大�
         ],
         indexPending: false,
       });
+    expect(await db.senderNamePeriods({ ...filter, summary: true })).toMatchObject({
+      rows: [{ name: '昵称甲', first: { msgId: '1' }, last: { msgId: '3' } }, { name: '昵称乙' }],
+    });
+    expect((await db.senderNamePeriods({ ...filter, historyName: '昵称甲' })).rows).toMatchObject([
+      { first: { msgId: '3' }, last: { msgId: '3' } },
+      { first: { msgId: '1' }, last: { msgId: '1' } },
+    ]);
+    sql.exec('DELETE FROM group_msg_table WHERE rowid=2');
+    db.refreshSenderNameMessage('999', 2n);
+    await expect
+      .poll(() => db.senderNamePeriods({ ...filter, historyName: '昵称甲' }))
+      .toMatchObject({
+        rows: [{ name: '昵称甲', first: { msgId: '1' }, last: { msgId: '3' } }],
+      });
+  } finally {
+    db.close();
+  }
+});
+
+it('迁移时保留旧快照，关闭后继续已写入的分批索引', async () => {
+  const { sql, nt, opts } = fixture();
+  sql.exec(`CREATE TABLE group_msg_table (
+    "40001" INTEGER PRIMARY KEY, "40003" INTEGER, "40011" INTEGER,
+    "40020" TEXT, "40027" INTEGER, "40033" INTEGER, "40050" INTEGER, "40090" TEXT, "40093" TEXT);
+    WITH RECURSIVE seq(id) AS (SELECT 1 UNION ALL SELECT id+1 FROM seq WHERE id < 600)
+    INSERT INTO group_msg_table SELECT id,id,2,'u_speaker',777,123,id,NULL,
+      CASE WHEN id>300 THEN '较新称呼' ELSE '较早称呼' END FROM seq;`);
+  const config = { ...opts, senderNameIndexPath: `${opts.dbPath}.names.sqlite` };
+  const cache = fixtureDb(config.senderNameIndexPath);
+  cache.exec(`CREATE TABLE profile_name_targets (target TEXT PRIMARY KEY,identity TEXT);
+    CREATE TABLE profile_name_periods (target TEXT REFERENCES profile_name_targets(target) ON DELETE CASCADE,
+      groupCode TEXT,uid TEXT,uin TEXT,name TEXT,kind TEXT,first TEXT,last TEXT);`);
+  const source = statSync(opts.dbPath);
+  cache
+    .prepare('INSERT INTO profile_name_targets VALUES (?,?)')
+    .run('u_speaker:', `${source.dev}:${source.ino}:${source.birthtimeMs}`);
+  cache.exec(`INSERT INTO profile_name_periods VALUES
+    ('u_speaker:',NULL,'u_speaker','123','旧索引缓存','nickname','1:1:1:777','10:10:10:777');`);
+
+  let release!: () => void;
+  const hold = new Promise<void>((done) => {
+    release = done;
+  });
+  const sourceCursors: unknown[] = [];
+  const binding = {
+    ...nt,
+    async executeSql(...args: Parameters<typeof nt.executeSql>) {
+      if (args[1].includes('WITH wanted(uid,grp)')) {
+        sourceCursors.push(args[2]?.[2]);
+        if (sourceCursors.length === 2) await hold;
+      }
+      return nt.executeSql(...args);
+    },
+  };
+  const filter = { senderUid: 'u_speaker', summary: true, limit: 10 };
+  const initial = new GroupMsgDb(binding, config);
+  try {
+    expect(await initial.senderNamePeriods(filter)).toMatchObject({
+      rows: [{ name: '旧索引缓存' }],
+      indexPending: true,
+    });
+    await expect.poll(() => sourceCursors.length).toBe(2);
+  } finally {
+    initial.close();
+    release();
+  }
+  const resumed = new GroupMsgDb(binding, config);
+  try {
+    await expect
+      .poll(() => resumed.senderNamePeriods(filter))
+      .toMatchObject({
+        rows: [{ name: '较新称呼' }, { name: '较早称呼' }],
+        indexPending: false,
+      });
+    expect(sourceCursors.slice(1, 3)).toEqual([345n, 345n]);
+  } finally {
+    resumed.close();
+  }
+});
+
+it('高密度同名块保留长时段，频繁改名分小块且详情从本地索引分页', async () => {
+  const { sql, nt, opts } = fixture();
+  sql.exec(`CREATE TABLE group_msg_table (
+    "40001" INTEGER PRIMARY KEY, "40003" INTEGER, "40011" INTEGER,
+    "40020" TEXT, "40027" INTEGER, "40033" INTEGER, "40050" INTEGER, "40090" TEXT, "40093" TEXT);
+    WITH RECURSIVE seq(id) AS (SELECT 1 UNION ALL SELECT id+1 FROM seq WHERE id<2400)
+    INSERT INTO group_msg_table SELECT id,id,2,'u_speaker',777,123,id,NULL,
+      CASE WHEN id<=2300 OR id%2=0 THEN '甲' ELSE '乙' END FROM seq;`);
+  let sourceReads = 0;
+  const binding = {
+    ...nt,
+    async executeSql(...args: Parameters<typeof nt.executeSql>) {
+      sourceReads++;
+      return nt.executeSql(...args);
+    },
+  };
+  const path = `${opts.dbPath}.names.sqlite`;
+  const db = new GroupMsgDb(binding, { ...opts, senderNameIndexPath: path });
+  const filter = { senderUid: 'u_speaker', limit: 10 };
+  try {
+    await expect
+      .poll(() => db.senderNamePeriods({ ...filter, summary: true }))
+      .toMatchObject({
+        rows: [{ name: '甲', first: { msgId: '1' }, last: { msgId: '2400' } }, { name: '乙' }],
+        indexPending: false,
+      });
+    const before = sourceReads;
+    // 用同名查询的末页验证跨块同名合并，同时保留乙隔开的 50 次换回。
+    expect(await db.senderNamePeriods({ ...filter, historyName: '甲', offset: 49 })).toMatchObject({
+      rows: [
+        { first: { msgId: '2302' }, last: { msgId: '2302' } },
+        { first: { msgId: '1' }, last: { msgId: '2300' } },
+      ],
+      indexPending: false,
+    });
+    const cache = fixtureDb(path);
+    const blocks = cache
+      .prepare(`SELECT b.count AS observations,count(r.first) AS runs
+      FROM sender_history_blocks b JOIN sender_history_runs r ON r.block=b.id GROUP BY b.id`)
+      .all();
+    expect(
+      blocks.some((block) => Number(block.observations) > 512 && Number(block.runs) === 1),
+    ).toBe(true);
+    expect(blocks.every((block) => Number(block.runs) <= 32)).toBe(true);
+    sql.exec(
+      `INSERT INTO group_msg_table VALUES (2401,2401,2,'u_untracked',777,456,2401,NULL,'其他人');`,
+    );
+    db.observeSenderNameMessages([
+      { targetGroupCode: '777', senderUid: 'u_untracked', msgId: 2401n },
+    ]);
+    expect((await db.senderNamePeriods({ ...filter, summary: true })).indexPending).toBe(false);
+    await new Promise<void>((done) => setImmediate(done));
+    expect(sourceReads).toBe(before);
   } finally {
     db.close();
   }

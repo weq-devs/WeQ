@@ -166,9 +166,23 @@ export class GroupMsgDb {
 
   async senderNamePeriods(filter: Parameters<typeof profileSenderNamePeriods>[1]) {
     if (!this.senderNameIndexPath)
-      return { rows: await profileSenderNamePeriods(this.qq, filter), indexPending: false };
+      return {
+        rows: filter.statusOnly ? [] : await profileSenderNamePeriods(this.qq, filter),
+        indexPending: false,
+        revision: 'direct',
+      };
     this.senderPeriodIndex ??= new GroupSenderPeriodIndex(this.qq, this.senderNameIndexPath());
     return this.senderPeriodIndex.read(filter);
+  }
+
+  observeSenderNameMessages(
+    messages: readonly Pick<GroupMsg, 'msgId' | 'senderUid' | 'targetGroupCode'>[],
+  ) {
+    this.senderPeriodIndex?.observe(messages);
+  }
+
+  refreshSenderNameMessage(group: string, id: bigint) {
+    this.senderPeriodIndex?.messageChanged(group, String(id));
   }
 
   private getSenderNameIndex(groupCode?: string) {

@@ -371,7 +371,14 @@
 .weq-profile-message-name-range {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 4px;
+}
+
+.weq-profile-message-name-periods {
+  padding-inline-start: 12px;
+  border-inline-start: 1px solid var(--weq-border-subtle);
+  margin-block: 4px 8px;
 }
 
 .weq-profile-message-name-dates .weq-profile-section-action {

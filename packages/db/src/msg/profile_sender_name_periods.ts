@@ -8,6 +8,9 @@ export type ProfileNameFilter = Pick<
   'groupCode' | 'limit' | 'offset' | 'signal'
 > & {
   senderUid: string;
+  summary?: boolean;
+  historyName?: string;
+  statusOnly?: boolean;
 };
 
 const PREVIEW_MESSAGES = 8192;
@@ -28,6 +31,7 @@ export function readProfileSenderNamePeriods(
 
       const params: SqlValue[] = [filter.senderUid];
       if (filter.groupCode) params.push(filter.groupCode);
+      if (filter.historyName !== undefined) params.push(filter.historyName);
       if (filter.limit !== undefined) params.push(filter.limit, filter.offset ?? 0);
       const kinds = [...(display ? ["('display')"] : []), ...(nickname ? ["('nickname')"] : [])];
       const field = (column: string) => (columns.has(column) ? `trim(m."${column}")` : 'NULL');
@@ -57,9 +61,15 @@ export function readProfileSenderNamePeriods(
           SELECT *, LEAD(evidence) OVER timeline AS following
           FROM changes WHERE starts OR ends
           WINDOW timeline AS (PARTITION BY kind,groupCode ORDER BY evidence)
+        ), periods AS (
+          SELECT groupCode,uid,uin,name,kind,evidence AS first,CASE WHEN ends THEN evidence ELSE following END AS last
+          FROM boundaries WHERE starts
         )
-        SELECT groupCode,uid,uin,name,kind,evidence,CASE WHEN ends THEN evidence ELSE following END AS last
-        FROM boundaries WHERE starts ORDER BY groupCode IS NOT NULL, last DESC, groupCode, evidence DESC
+        SELECT groupCode,uid,uin,name,kind,${filter.summary ? 'min(first) AS first,max(last) AS last' : 'first,last'}
+        FROM periods
+        ${filter.historyName === undefined ? '' : `WHERE name=? ${filter.groupCode ? '' : 'AND groupCode IS NULL'}`}
+        ${filter.summary ? 'GROUP BY groupCode,name,kind' : ''}
+        ORDER BY groupCode IS NOT NULL, last DESC, groupCode, first DESC
         ${filter.limit === undefined ? '' : 'LIMIT ? OFFSET ?'}`,
         params,
       );
