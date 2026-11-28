@@ -264,11 +264,24 @@ export function restoreComposer(editor: HTMLElement, value: string) {
     }
 
     if (part.type === 'element') {
-      appendElementChip(editor, part.raw);
+      editor.append(composerElementNode(part.raw));
       continue;
     }
 
     appendEmojiToken(editor, part);
+  }
+}
+
+export function refreshComposerImagePreviews(
+  editor: HTMLElement,
+  rewrite: (token: string) => string,
+) {
+  // 图片异步恢复时保留周围的文本节点，供浏览器继续原来的输入法组合和选区。
+  for (const node of editor.querySelectorAll<HTMLElement>('[data-chat-token]')) {
+    const token = node.dataset.chatToken;
+    if (!token) continue;
+    const next = rewrite(token);
+    if (next !== token) node.replaceWith(composerElementNode(next));
   }
 }
 
@@ -280,7 +293,7 @@ export function restoreComposer(editor: HTMLElement, value: string) {
  * 一份草稿不该把图和表情退化成 `[图片]` / `[表情]` 的文字。其余元素仍然是文字标签。
  * 两种形态都把可无损还原的 token 存在 `dataset.chatToken` 上，序列化时原样取回。
  */
-function appendElementChip(editor: HTMLElement, raw: string) {
+function composerElementNode(raw: string): HTMLElement {
   const element = tokenToElement(raw);
   const label = element ? elementLabel(element) : '[消息]';
   const src = element ? elementPreviewSrc(element) : null;
@@ -298,8 +311,7 @@ function appendElementChip(editor: HTMLElement, raw: string) {
       mention.dataset.weqAtUin = String(element.atTargetUin);
     mention.dataset.chatToken = raw;
     mention.textContent = label;
-    editor.append(mention);
-    return;
+    return mention;
   }
 
   if (src) {
@@ -313,11 +325,10 @@ function appendElementChip(editor: HTMLElement, raw: string) {
     // 预览地址拿不到图（比如本会话里 blob: 地址已随刷新失效）就退回文字 chip，
     // 别在输入框里留一枚破图。
     image.onerror = () => image.replaceWith(elementChipNode(raw, label));
-    editor.append(image);
-    return;
+    return image;
   }
 
-  editor.append(elementChipNode(raw, label));
+  return elementChipNode(raw, label);
 }
 
 /** 元素 chip 的纯文本形态（没有 / 取不到预览图时用）。 */

@@ -135,6 +135,35 @@ it('图片迟到恢复保留用户续写，恢复后不自动发送', async () =
   }
 });
 
+it('恢复图片预览时保留输入法正在编辑的文本节点和光标', async () => {
+  const f = await fixture();
+  try {
+    const editor = f.editor();
+    const composingText = document.createTextNode('ni');
+    const selection = document.getSelection()!;
+    act(() => {
+      editor.focus();
+      editor.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+      editor.append(composingText);
+      selection.collapse(composingText, 2);
+      editor.dispatchEvent(
+        new InputEvent('input', {
+          bubbles: true,
+          inputType: 'insertCompositionText',
+          isComposing: true,
+        }),
+      );
+    });
+    await f.finish();
+    expect(editor.querySelector('img')?.src).toBe('blob:restored');
+    expect(editor.lastChild).toBe(composingText);
+    expect(selection.anchorNode).toBe(composingText);
+    expect(selection.anchorOffset).toBe(2);
+  } finally {
+    await f.dispose();
+  }
+});
+
 it('切换会话后旧图片恢复不能回填或覆盖新会话', async () => {
   const f = await fixture();
   try {

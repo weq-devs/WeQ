@@ -302,6 +302,7 @@ import {
   insertComposerNode,
   isComposerCaretAtStart,
   isNodeInside,
+  refreshComposerImagePreviews,
   replaceComposerTextRange,
   restoreComposer,
   serializeComposer,
@@ -2987,7 +2988,7 @@ function ChatPaneContent({
         // 只刷新本次页面的预览地址，不把恢复动作当成新输入或重新上传。
         updateComposerSnapshot(next);
         for (const editor of [composerEditorRef.current, expandedComposerEditorRef.current])
-          if (editor) restoreComposer(editor, next);
+          if (editor) refreshComposerImagePreviews(editor, result.rewrite);
         setRestoringDraftMedia(false);
       })
       .catch(() => {
