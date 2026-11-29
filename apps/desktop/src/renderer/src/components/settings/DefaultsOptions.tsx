@@ -28,11 +28,23 @@ export function DefaultsOptions({
     <div className="weq-defaults-options">
       <p>{DEFAULTS_DESCRIPTION}</p>
       <p>
-        恢复 WeQ 助手的通用设置，保留会话和会话级模型选择。默认保留 API 配置与凭据、WeQ
-        服务配置和自定义目录；不删除账号配置、聊天记录或克隆体数据。
+        恢复 WeQ 助手的通用设置，保留会话和会话级模型选择。默认保留账号列表、API 配置与凭据、WeQ
+        服务配置和自定义目录。
       </p>
       <fieldset disabled={disabled}>
         <div className="weq-defaults-toggles">
+          <Row
+            label="清空 WeQ 账号列表"
+            desc="移除所有已保存的账号和备份入口，之后需重新添加。聊天记录和克隆体数据会保留。"
+            control={
+              <Toggle
+                label="清空 WeQ 账号列表"
+                checked={Boolean(choice.clearAccountList)}
+                disabled={disabled}
+                onChange={(checked) => onChange({ ...choice, clearAccountList: checked })}
+              />
+            }
+          />
           <Row
             label="清除 API 配置"
             desc="清除模型、TTS、MCP、助手的外部 MCP 服务器、OneBot、外部 rKey 和 SSE 的配置与凭据。"

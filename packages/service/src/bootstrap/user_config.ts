@@ -1466,6 +1466,8 @@ export interface UserConfig {
    * 「未确认」，从而重新弹出一次新版引导。
    */
   welcomePolicyVersion?: number;
+  /** 全局恢复安排在下次启动显示欢迎框，确认后清除。 */
+  welcomeResetRevision?: number;
   /**
    * 已经确认过的「加入交流群」引导版本（缺省 = 0，见
    * {@link JOIN_GROUP_PROMPT_VERSION}）。点「立即加群」或「不再提醒」都会写入，
@@ -1532,6 +1534,7 @@ export class UserConfigService {
   private readFailure: unknown;
   private skipAutoEnterThisStartup: boolean | undefined;
   private startupPageThisStartup: AppSettings['startupPage'] | undefined;
+  private readonly startupWelcomeResetRevision: number | undefined;
   private readonly logger = getLogger().child({ scope: 'user-config' });
   private inSharedWrite = false;
 
@@ -1552,6 +1555,7 @@ export class UserConfigService {
         this.logger.warn('旧全局偏好迁移失败，保留原件等待重试', logErrorContext(error));
       }
     });
+    this.startupWelcomeResetRevision = this.read().welcomeResetRevision;
     applyQzonePagination(this.getSettings().qzonePagination);
     configureDatabaseReadConcurrency(this.getSettings().databaseReadConcurrency);
   }
@@ -2850,12 +2854,16 @@ export class UserConfigService {
    *
    * 旧配置只有 `welcomeAcknowledged=true` 而没有版本号（缺省 = 1），会被视为「未确认」，
    * 于是升级到 {@link WELCOME_POLICY_VERSION} 后重新弹一次新版引导。
+   * 恢复默认写入的新标记要等下次启动读取，届时也可在登录前显示欢迎框。
    */
-  isWelcomeAcknowledged(): boolean {
+  isWelcomeAcknowledged(beforeAccount = false): boolean {
     const config = this.read();
+    if (config.welcomeResetRevision !== undefined)
+      return config.welcomeResetRevision !== this.startupWelcomeResetRevision;
     return (
-      config.welcomeAcknowledged === true &&
-      (config.welcomePolicyVersion ?? 1) >= WELCOME_POLICY_VERSION
+      beforeAccount ||
+      (config.welcomeAcknowledged === true &&
+        (config.welcomePolicyVersion ?? 1) >= WELCOME_POLICY_VERSION)
     );
   }
 
@@ -2866,15 +2874,24 @@ export class UserConfigService {
    * 确认时一并写入当前策略版本，之后不再重复弹出。
    */
   acknowledgeWelcome(options: { allowMemoryScan: boolean }): void {
-    this.setSettings({ autoAttachQq: options.allowMemoryScan });
-    this.write({
-      welcomeAcknowledged: true,
-      welcomePolicyVersion: WELCOME_POLICY_VERSION,
-    });
-    this.logger.info('welcome dialog acknowledged', {
-      event: 'welcome-ack',
-      version: WELCOME_POLICY_VERSION,
-      allowMemoryScan: options.allowMemoryScan,
+    this.updateShared(() => {
+      const { welcomeResetRevision } = this.read();
+      if (
+        welcomeResetRevision !== undefined &&
+        welcomeResetRevision !== this.startupWelcomeResetRevision
+      )
+        return;
+      this.setSettings({ autoAttachQq: options.allowMemoryScan });
+      this.write({
+        welcomeAcknowledged: true,
+        welcomePolicyVersion: WELCOME_POLICY_VERSION,
+        welcomeResetRevision: undefined,
+      });
+      this.logger.info('welcome dialog acknowledged', {
+        event: 'welcome-ack',
+        version: WELCOME_POLICY_VERSION,
+        allowMemoryScan: options.allowMemoryScan,
+      });
     });
   }
 

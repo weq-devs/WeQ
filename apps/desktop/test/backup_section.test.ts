@@ -371,7 +371,7 @@ it('全局恢复读取及提交期间禁用取消和重复提交，提交失败�
   expect(f.api.defaults).toHaveBeenCalledTimes(2);
   expect(f.api.defaults).toHaveBeenLastCalledWith(expect.any(String), { clearApi: true });
 });
-it('全局恢复的 API、服务与目录仅在显式选择后重置，重新打开恢复默认保留', async () => {
+it('全局恢复的账号列表、API、服务与目录仅在显式选择后清除或重置', async () => {
   const f = fixture();
   const info: Awaited<ReturnType<typeof backupApi.defaultsInfo>> = {
     hasApi: true,
@@ -382,12 +382,15 @@ it('全局恢复的 API、服务与目录仅在显式选择后重置，重新打
   const ui = await mount({ ...f.api, defaultsInfo: vi.fn(async () => info) });
   await ui.click('恢复全局默认设置');
   const modal = document.querySelector('[role="dialog"]')!;
+  const accounts = modal.querySelector<HTMLButtonElement>('[aria-label="清空 WeQ 账号列表"]')!;
   const apiToggle = modal.querySelector<HTMLButtonElement>('[aria-label="清除 API 配置"]')!;
   const services = modal.querySelector<HTMLButtonElement>('[aria-label="清除 WeQ 服务配置"]')!;
   const directory = modal.querySelector<HTMLButtonElement>('[aria-label="导出目录"]')!;
+  expect(accounts.getAttribute('aria-checked')).toBe('false');
   expect(apiToggle.getAttribute('aria-checked')).toBe('false');
   expect(services.getAttribute('aria-checked')).toBe('false');
   expect(directory.dataset.value).toBe('keep');
+  await act(async () => accounts.click());
   await act(async () => apiToggle.click());
   await act(async () => services.click());
   await act(async () => {
@@ -397,11 +400,15 @@ it('全局恢复的 API、服务与目录仅在显式选择后重置，重新打
   expect(modal.textContent).toContain('不迁移或删除已有文件');
   await ui.click('确认恢复默认');
   expect(f.api.defaults).toHaveBeenCalledWith(expect.any(String), {
+    clearAccountList: true,
     clearApi: true,
     resetConnections: ['webEnabled'],
     resetPaths: ['defaultExportDir'],
   });
   await ui.click('恢复全局默认设置');
+  expect(
+    document.querySelector('[aria-label="清空 WeQ 账号列表"]')?.getAttribute('aria-checked'),
+  ).toBe('false');
   expect(document.querySelector('[aria-label="清除 API 配置"]')?.getAttribute('aria-checked')).toBe(
     'false',
   );

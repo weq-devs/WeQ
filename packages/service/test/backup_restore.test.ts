@@ -130,7 +130,7 @@ it('旧备份的在线开关与代理同开迁移为完整档位，显式只读�
     ),
   ).toBe('read-only');
 });
-it('恢复默认在账号偏好写入中途失败时完整回滚，重试保留数据并完成恢复', () => {
+it.each([false, true])('恢复默认写入中途失败时完整回滚，清空账号列表=%s', (clearAccountList) => {
   const f = fixture();
   const accountPath = f.account('10001');
   const originalAccount = {
@@ -147,25 +147,31 @@ it('恢复默认在账号偏好写入中途失败时完整回滚，重试保留�
   const config = new UserConfigService({ appDataRoot: () => f.root });
   const before = read(join(f.root, 'config.json'));
   const service = new WeqBackupService(f.root, config);
-  service.stageDefaults(undefined, { clearApi: true });
+  service.stageDefaults(undefined, { clearApi: true, clearAccountList });
   let failed = false;
+  let accountPresentAtFailure: boolean | undefined;
   faults.rename = (from, to) => {
     if (!failed && from.endsWith('/next') && to === preference) {
       failed = true;
+      accountPresentAtFailure = existsSync(accountPath);
       throw Error('合成功能配置写入失败');
     }
   };
   const failedResult = applyPendingWeqBackupRestore(f.root, f.cache);
   expect(failedResult?.status).toBe('failed');
   expect(failedResult?.needsRecovery).not.toBe(true);
+  expect(accountPresentAtFailure).toBe(!clearAccountList);
   expect(read(join(f.root, 'config.json'))).toEqual(before);
   expect(read(accountPath)).toEqual(originalAccount);
   expect(read(preference)).toEqual({ enabled: true });
   faults.rename = null;
-  service.stageDefaults(undefined, { clearApi: true });
+  service.stageDefaults(undefined, { clearApi: true, clearAccountList });
   expect(applyPendingWeqBackupRestore(f.root, f.cache)?.status).toBe('applied');
-  expect(read(accountPath)).not.toHaveProperty('mailNotifications');
-  expect(read(accountPath).dbKey).toBe('synthetic-key');
+  if (clearAccountList) expect(existsSync(accountPath)).toBe(false);
+  else {
+    expect(read(accountPath)).not.toHaveProperty('mailNotifications');
+    expect(read(accountPath).dbKey).toBe('synthetic-key');
+  }
 });
 it.each(['skip', 'overwrite'] as const)('OneBot API 配置冷启动恢复遵循 %s 冲突策略', (conflict) => {
   const f = fixture();

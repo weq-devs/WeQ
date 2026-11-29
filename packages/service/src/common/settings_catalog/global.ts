@@ -109,6 +109,7 @@ export const WEQ_DEFAULTS_CONNECTIONS = [
 ] as const;
 export type WeqDefaultsConnection = (typeof WEQ_DEFAULTS_CONNECTIONS)[number];
 export interface WeqDefaultsChoice {
+  clearAccountList?: boolean;
   clearApi?: boolean;
   resetPaths?: WeqDefaultsPath[];
   resetConnections?: WeqDefaultsConnection[];

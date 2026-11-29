@@ -313,8 +313,9 @@ function WorkspaceApp(): ReactElement {
                 </Suspense>
               </ContentSelectionProvider>
             )}
-            {/* 首次进入账号后弹出的欢迎说明框（自身决定是否显示）。 */}
-            {view === 'main' ? <WelcomeDialog /> : null}
+            {!switching && (view === 'main' || homeStage !== 'booting') ? (
+              <WelcomeDialog beforeAccount={view !== 'main'} />
+            ) : null}
             {/* 「加入交流群」引导 —— 与上面是接力关系：欢迎框确认后才轮到它，
                 自身决定是否显示（见 JoinGroupDialog 的判据）。 */}
             {view === 'main' ? <JoinGroupDialog /> : null}

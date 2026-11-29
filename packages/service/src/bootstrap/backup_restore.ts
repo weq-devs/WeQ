@@ -125,7 +125,8 @@ interface Operation {
   file?: string;
   hadOriginal: boolean;
   owned: boolean;
-  hash: string;
+  /** null 表示移除账号记录，回滚时从 before 恢复。 */
+  hash: string | null;
   originalHash?: string;
 }
 interface Journal {
@@ -214,6 +215,7 @@ function validateChoice(value: unknown): asserts value is WeqRestoreChoice {
     const d = value.defaults;
     if (
       !record(d) ||
+      (d.clearAccountList !== undefined && typeof d.clearAccountList !== 'boolean') ||
       (d.clearApi !== undefined && typeof d.clearApi !== 'boolean') ||
       (d.resetPaths !== undefined &&
         (!Array.isArray(d.resetPaths) ||
@@ -369,8 +371,9 @@ function readJournal(root: string): Journal | null {
       ].includes(String(item.kind)) ||
       typeof item.hadOriginal !== 'boolean' ||
       typeof item.owned !== 'boolean' ||
-      typeof item.hash !== 'string' ||
-      !/^[0-9a-f]{64}$/.test(item.hash)
+      (item.hash === null
+        ? item.kind !== 'account' || !item.hadOriginal || item.originalHash === undefined
+        : typeof item.hash !== 'string' || !/^[0-9a-f]{64}$/.test(item.hash))
     )
       throw new Error('恢复事务目标无效');
     if (
@@ -1093,7 +1096,7 @@ function prepare(
       ...details,
       hadOriginal: false,
       owned: false,
-      hash: kind === 'clones' ? treeHash(files) : digest(files[0]!.data),
+      hash: kind === 'clones' ? treeHash(files) : files[0] ? digest(files[0].data) : null,
     };
     op.hadOriginal = actual(target(root, cacheRoot, op), kind === 'clones');
     if (kind === 'config') {
@@ -1175,6 +1178,10 @@ function prepare(
         scopes.add(scope);
         if (!name.endsWith('.json')) continue;
         const original = readWeqBackupFile(join(accountsRoot, name));
+        if (pending.choice.defaults.clearAccountList) {
+          add('account', [], scope, { originalHash: digest(original) });
+          continue;
+        }
         const account = parseWeqBackupJson(original);
         if (!record(account)) throw new Error('账号配置无效，未恢复默认');
         const next = { ...account };
@@ -1508,7 +1515,10 @@ function prepare(
     config = { ...existingConfig, autoEnter: null };
   for (const [source, mapped] of mappings)
     result.warnings.push(`${source} 将恢复到 ${mapped.account.configId}，保留本机接入信息。`);
-  if (result.applied.some((label) => label.startsWith('account:')))
+  if (
+    !pending.choice.defaults?.clearAccountList &&
+    result.applied.some((label) => label.startsWith('account:'))
+  )
     result.warnings.push('账号配置不包含 QQ 数据库，原数据目录引用可能需要在本机重新选择。');
   if (config || hasClones || plans.some((plan) => plan.operation.kind === 'account-setting')) {
     const settings = record(existingConfig?.settings) ? existingConfig.settings : {};
@@ -1715,7 +1725,11 @@ function rollback(root: string, cacheRoot: string, journal: Journal): void {
       hasCurrent = present(current);
     if (hasBefore || (!op.hadOriginal && hasCurrent)) {
       if (hasCurrent) {
-        if (present(next) || installedHash(current, op.kind === 'clones') !== op.hash)
+        if (
+          op.hash === null ||
+          present(next) ||
+          installedHash(current, op.kind === 'clones') !== op.hash
+        )
           throw new Error('恢复后的目标已变化，已保留原始数据与现场，未覆盖新变化');
         move(current, next);
       }
@@ -1881,7 +1895,10 @@ export function applyPendingWeqBackupRestore(
         directories.add(dirname(path));
       }
       for (const path of directories) syncDirectory(path);
-      if (installedHash(join(directory, 'next'), op.kind === 'clones') !== op.hash)
+      if (
+        op.hash !== null &&
+        installedHash(join(directory, 'next'), op.kind === 'clones') !== op.hash
+      )
         throw new Error('恢复暂存写入校验失败，当前数据未替换');
     }
     journal.phase = 'applying';
@@ -1894,9 +1911,13 @@ export function applyPendingWeqBackupRestore(
       if (op.originalHash && digest(readWeqBackupFile(current)) !== op.originalHash)
         throw new Error('本机配置在准备期间发生变化，未覆盖新修改');
       if (op.hadOriginal) move(current, join(directory, 'before'));
-      move(join(directory, 'next'), current);
-      if (installedHash(current, op.kind === 'clones') !== op.hash)
-        throw new Error('恢复写入校验失败');
+      if (op.hash === null) {
+        if (present(current)) throw new Error('账号配置在清空期间重新出现，已停止提交');
+      } else {
+        move(join(directory, 'next'), current);
+        if (installedHash(current, op.kind === 'clones') !== op.hash)
+          throw new Error('恢复写入校验失败');
+      }
       if (
         op.originalHash &&
         digest(readWeqBackupFile(join(directory, 'before'))) !== op.originalHash

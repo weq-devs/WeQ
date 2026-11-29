@@ -1,8 +1,8 @@
 /**
  * 首次运行引导 —— 欢迎使用 WeQ 说明框.
  *
- * 在「打开账号之后」（而不是软件启动时）弹出一次。用户必须点击「开始使用」
- * 才能关闭（无 ESC / 点遮罩关闭），确认后写入全局配置
+ * 首次打开账号后弹出一次。恢复全局默认设置后的下次启动可在打开账号前显示。
+ * 用户必须点击「开始使用」才能关闭（无 ESC / 点遮罩关闭），确认后写入全局配置
  * `welcomeAcknowledged=true` + `welcomePolicyVersion`，之后不再出现。
  *
  * v2.0.0 起这个框还承担一个职责：**征询是否扫描 QQ 内存**。以前
@@ -13,10 +13,6 @@
  * 版本门：`bootstrap.getWelcomeAcknowledged` 会把「确认过的策略版本低于当前版本」
  * 的旧配置视为「未确认」，因此升级到 v2.0.0 时所有用户的这个框都会重新弹一次
  * （见 service 的 WELCOME_POLICY_VERSION）。
- *
- * 挂载点：App.tsx，仅当 `view === 'main'`（即已进入账号）时渲染，因此自动进入
- * 与手动进入两条路径都会覆盖到。是否显示由本组件内部根据
- * `bootstrap.getWelcomeAcknowledged` 决定。
  */
 
 import { useState, type ReactElement } from 'react';
@@ -38,11 +34,18 @@ const MEMORY_SCAN_FEATURES: ReadonlyArray<{ title: string; desc: string }> = [
   { title: '群相册 / 空间 / 装扮', desc: '配合 rKey、ClientKey 等凭证查看在线内容' },
 ];
 
-export function WelcomeDialog(): ReactElement | null {
-  const ack = trpc.bootstrap.getWelcomeAcknowledged.useQuery(undefined, {
-    refetchOnWindowFocus: false,
-    staleTime: Infinity,
-  });
+export function WelcomeDialog({
+  beforeAccount = false,
+}: {
+  beforeAccount?: boolean;
+}): ReactElement | null {
+  const ack = trpc.bootstrap.getWelcomeAcknowledged.useQuery(
+    beforeAccount ? { beforeAccount } : undefined,
+    {
+      refetchOnWindowFocus: false,
+      staleTime: Infinity,
+    },
+  );
   const acknowledge = trpc.bootstrap.acknowledgeWelcome.useMutation();
   const utils = trpc.useUtils();
   // Hide immediately on confirm even before the persist round-trips, so the
@@ -68,7 +71,11 @@ export function WelcomeDialog(): ReactElement | null {
   }
 
   return (
-    <Modal labelledBy="weq-welcome-title" width="min(760px, calc(100vw - 3rem))">
+    <Modal
+      labelledBy="weq-welcome-title"
+      width="min(760px, calc(100vw - 3rem))"
+      className="weq-welcome-modal"
+    >
       <div className="weq-welcome">
         <header className="weq-welcome-hero">
           <span className="weq-welcome-badge">

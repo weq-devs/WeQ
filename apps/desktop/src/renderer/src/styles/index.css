@@ -2227,6 +2227,11 @@ html[data-theme='dark'] .weq-mface-detail-nav {
   }
 
   /* ---- first-run welcome dialog (欢迎使用 WeQ) ---- */
+  .weq-modal.weq-welcome-modal {
+    max-height: calc(100dvh - 24px);
+    overflow-y: auto;
+  }
+
   /* Fully token-driven so it tracks light/dark. The shared `.weq-modal` shell
      paints a fixed white gradient with no dark variant, so `.weq-welcome` lays
      down its own surface to cover it (see the dark override at the end). */

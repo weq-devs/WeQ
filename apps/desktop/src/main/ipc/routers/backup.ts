@@ -428,6 +428,7 @@ export const backupProcedures = {
       z
         .object({
           clientId: z.string().uuid().optional(),
+          clearAccountList: z.boolean().optional(),
           clearApi: z.boolean().optional(),
           resetPaths: z.array(z.enum(WEQ_DEFAULTS_PATHS)).optional(),
           resetConnections: z.array(z.enum(WEQ_DEFAULTS_CONNECTIONS)).optional(),
