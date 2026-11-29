@@ -41,7 +41,7 @@ export function Avatar({
             ref={image.ref}
             src={image.src}
             alt=""
-            loading="lazy"
+            loading={image.loaded ? 'eager' : 'lazy'}
             referrerPolicy="no-referrer"
             onLoad={image.onLoad}
             onError={image.onError}

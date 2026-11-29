@@ -12,7 +12,7 @@ import { useAvatarUrl } from '../hooks/useAvatarUrl';
 import { useAvatarImage } from '../hooks/useAvatarImage';
 import { useRenderDocument, resourceForRenderDocument } from '../lib/renderDocument';
 import '../styles/group-mosaic-avatar.css';
-import { mosaicLayout } from './GroupMosaicAvatar.shared';
+import { mosaicAvatarMembers, mosaicLayout } from './GroupMosaicAvatar.shared';
 
 function MosaicImg({ uin }: { uin: string }): ReactElement {
   const ownerDocument = useRenderDocument();
@@ -28,7 +28,7 @@ function MosaicImg({ uin }: { uin: string }): ReactElement {
       ref={image.ref}
       src={image.src}
       alt=""
-      loading="lazy"
+      loading={image.loaded ? 'eager' : 'lazy'}
       onLoad={image.onLoad}
       onError={image.onError}
     />
@@ -49,7 +49,7 @@ export function GroupMosaicAvatar({
   shape?: 'circle' | 'square';
   className?: string;
 }): ReactElement {
-  const unique = [...new Set(uins.filter(Boolean))].slice(0, max);
+  const unique = mosaicAvatarMembers(uins, max);
   if (unique.length === 0) {
     return (
       <span

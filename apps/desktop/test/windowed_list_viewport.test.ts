@@ -83,3 +83,43 @@ it('列表被布局压缩后，按真实可视高度定位目标，而不是使�
     vi.unstubAllGlobals();
   }
 });
+
+it('首屏预读覆盖恢复位置的可见行，之后滚动不重复触发', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const release = vi.fn();
+  const preload = vi.fn(() => release);
+  const render = (items: string[]) =>
+    act(() =>
+      root.render(
+        createElement(WindowedList<string>, {
+          items,
+          rowHeight: 50,
+          height: 400,
+          itemKey: (item) => item,
+          renderItem: (item) => createElement('button', null, item),
+          resetKey: items.length ? 'ready' : undefined,
+          restoreScrollTop: 525,
+          onInitialVisibleItems: preload,
+        }),
+      ),
+    );
+  try {
+    render([]);
+    expect(preload).not.toHaveBeenCalled();
+    const viewport = host.querySelector<HTMLDivElement>('[data-weq-windowed-list]')!;
+    Object.defineProperty(viewport, 'clientHeight', { configurable: true, value: 100 });
+    render(Array.from({ length: 100 }, (_, index) => String(index)));
+    expect(preload).toHaveBeenCalledWith(['10', '11', '12']);
+    act(() => {
+      viewport.scrollTop = 1000;
+      viewport.dispatchEvent(new Event('scroll', { bubbles: true }));
+    });
+    expect(preload).toHaveBeenCalledOnce();
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+  expect(release).toHaveBeenCalledOnce();
+});

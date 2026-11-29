@@ -20,7 +20,7 @@ export interface StoredAvatar {
   updatedAt: number;
 }
 export interface AvatarStore {
-  get(key: string): Promise<StoredAvatar | undefined>;
+  get(key: string, signal?: AbortSignal): Promise<StoredAvatar | undefined>;
   put(value: StoredAvatar): Promise<void>;
 }
 export const WEB_AVATAR_LIMITS = {
@@ -31,8 +31,11 @@ export const WEB_AVATAR_LIMITS = {
   maxBlobBytes: 2 * 1024 * 1024,
   diskImages: 512,
   diskBytes: 24 * 1024 * 1024,
+  localConcurrent: 8,
   concurrent: 4,
 };
+const LOCAL_HEAD_START_MS = 200;
+const LOCAL_READ_TIMEOUT_MS = 2_000;
 const MISSING_AVATAR_RETRY_DELAYS_MS = [2_000, 5_000, 15_000, 30_000] as const;
 
 let database: Promise<IDBDatabase> | undefined;
@@ -113,21 +116,23 @@ function bridgeAvatarKey(key: string): string | undefined {
 }
 
 export const avatarStore: AvatarStore = {
-  async get(key) {
+  async get(key, signal) {
     const status = await remoteDataCacheStatus();
+    if (signal?.aborted) return undefined;
     const [originScope, path] = JSON.parse(key) as [string, string];
     const account = sharedAccountScope(originScope);
     if (status && account) {
       if (account !== remoteDataCacheAccount()) return undefined;
-      const cached = await readRemoteCachedMedia(path);
+      const cached = await readRemoteCachedMedia(path, signal);
       if (cached) return { key, blob: cached.blob, etag: null, updatedAt: cached.storedAt };
-      if (status.cleared) return undefined;
+      if (status.cleared || signal?.aborted) return undefined;
     }
     const bridge = remoteCacheBridge();
     const scope = bridge && bridgeAvatarKey(key);
     if (!bridge || !scope) return localAvatarStore.get(key);
     const local = await localAvatarStore.get(key).catch(() => undefined);
-    if (local && Date.now() - local.updatedAt < WEB_AVATAR_LIMITS.freshMs) return local;
+    if (signal?.aborted || (local && Date.now() - local.updatedAt < WEB_AVATAR_LIMITS.freshMs))
+      return local;
     const payload = await boundedBridgeRead(
       bridge.postMessage({
         action: 'get',
@@ -136,7 +141,7 @@ export const avatarStore: AvatarStore = {
         newerThan: local?.updatedAt ?? 0,
       }),
     );
-    if (!payload) return local;
+    if (!payload || signal?.aborted) return local;
     try {
       const { mime, base64, etag, updatedAt } = JSON.parse(payload);
       if (
@@ -259,7 +264,48 @@ async function prepareAvatar(blob: Blob): Promise<PreparedAvatar> {
   }
 }
 
-/** 仅加载实际显示的头像；旧图先发布，网络与解码完成后再替换。 */
+function avatarQueue(limit: number, backgroundLimit = limit) {
+  const pending: { start: () => void; foreground: () => boolean }[] = [];
+  let active = 0;
+  let background = 0;
+  const drain = () => {
+    while (active < limit && pending.length) {
+      const firstForeground = pending.findIndex((task) => task.foreground());
+      if (firstForeground === -1 && background >= backgroundLimit) return;
+      pending.splice(Math.max(0, firstForeground), 1)[0]!.start();
+    }
+  };
+  return (work: () => Promise<void>, signal: AbortSignal, foreground = () => true): Promise<void> =>
+    new Promise((resolve, reject) => {
+      if (signal.aborted) return resolve();
+      const cancel = () => {
+        const index = pending.indexOf(task);
+        if (index !== -1) pending.splice(index, 1);
+        resolve();
+      };
+      const task = {
+        foreground,
+        start() {
+          signal.removeEventListener('abort', cancel);
+          const refreshing = !foreground();
+          active++;
+          if (refreshing) background++;
+          void work()
+            .then(resolve, reject)
+            .finally(() => {
+              active--;
+              if (refreshing) background--;
+              drain();
+            });
+        },
+      };
+      pending.push(task);
+      signal.addEventListener('abort', cancel, { once: true });
+      drain();
+    });
+}
+
+/** 本机恢复和联网各自排队，旧图先发布，新图准备好后再替换。 */
 export function createWebAvatarCache({
   store = avatarStore,
   fetchImage = (source: string, init: RequestInit) => fetch(source, init),
@@ -280,12 +326,15 @@ export function createWebAvatarCache({
     promise: Promise<void>;
     retryView?: Visibility;
   };
+  type LocalRead = { controller: AbortController; done: Promise<void> };
   const entries = new Map<string, Entry>();
   const listeners = new Map<string, Set<() => void>>();
   const visible = new Map<string, Visibility>();
   const jobs = new Map<string, Job>();
-  const queue: (() => void)[] = [];
-  let active = 0;
+  const preloads = new Map<string, LocalRead>();
+  const runLocal = avatarQueue(WEB_AVATAR_LIMITS.localConcurrent);
+  // 给尚无头像的可见位置留一个名额，后台更新不能占满网络队列。
+  const runNetwork = avatarQueue(WEB_AVATAR_LIMITS.concurrent, WEB_AVATAR_LIMITS.concurrent - 1);
   const notify = (key: string) => {
     for (const listener of listeners.get(key) ?? []) listener();
   };
@@ -306,19 +355,106 @@ export function createWebAvatarCache({
     notify(key);
     trim();
   };
-  const run = (work: () => Promise<void>) =>
-    new Promise<void>((resolve) => {
-      const start = () => {
-        active++;
-        void work().finally(() => {
-          active--;
-          resolve();
-          queue.shift()?.();
-        });
-      };
-      if (active < WEB_AVATAR_LIMITS.concurrent) start();
-      else queue.push(start);
+  const install = async (value: StoredAvatar, signal: AbortSignal, request?: string) => {
+    const preparing = prepare(value.blob);
+    const image = await abortable(preparing, signal).catch((error) => {
+      void preparing.then(
+        (image) => image.dispose(),
+        () => {},
+      );
+      throw error;
     });
+    const old = entries.get(value.key);
+    if (signal.aborted || (!request && old?.value)) {
+      image.dispose();
+      return;
+    }
+    publish(value.key, {
+      value,
+      image,
+      snapshot: { src: image.src, ready: true, failed: false },
+      request,
+      retryAt: 0,
+    });
+    old?.image?.dispose();
+  };
+  const readLocal = (key: string): LocalRead => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const timeout = setTimeout(() => controller.abort(), LOCAL_READ_TIMEOUT_MS);
+    const done = runLocal(async () => {
+      if (entries.get(key)?.value) return;
+      const value = await abortable(store.get(key, signal), signal);
+      if (
+        !signal.aborted &&
+        value?.key === key &&
+        value.blob?.size > 0 &&
+        value.blob.size <= WEB_AVATAR_LIMITS.maxBlobBytes
+      )
+        await install(value, signal);
+    }, signal)
+      .catch(() => undefined)
+      .finally(() => clearTimeout(timeout));
+    return { controller, done };
+  };
+  const refresh = async (key: string, source: string, force: boolean, signal: AbortSignal) => {
+    const directSource = source.startsWith('/_media/dress?')
+      ? remoteDressImageSource
+      : remoteAvatarSource;
+    const direct = directSource(source);
+    if (direct) {
+      try {
+        const blob = await requestRemoteImage(direct, signal);
+        if (signal.aborted) return;
+        if (blob && blob.size <= WEB_AVATAR_LIMITS.maxBlobBytes && directSource(source)) {
+          const value = { key, blob, etag: null, updatedAt: now() };
+          await install(value, signal, source);
+          if (!signal.aborted) void store.put(value).catch(() => {});
+          return;
+        }
+      } catch {
+        // 手机未拿到可显示的头像，继续用电脑原来的加载路径。
+      }
+    }
+    if (signal.aborted) return;
+    const cached = entries.get(key);
+    const response = await abortable(
+      fetchImage(remoteCachedResource(source), {
+        cache: 'no-store',
+        signal,
+        headers: !force && cached?.value?.etag ? { 'If-None-Match': cached.value.etag } : {},
+      }),
+      signal,
+    );
+    if (signal.aborted) return;
+    let value: StoredAvatar;
+    if (response.status === 304 && cached?.value) {
+      value = { ...cached.value, updatedAt: now() };
+      cached.value = value;
+      cached.request = source;
+      cached.retryAt = 0;
+    } else {
+      if (!response.ok) throw new Error('头像请求失败');
+      if (Number(response.headers.get('content-length')) > WEB_AVATAR_LIMITS.maxBlobBytes)
+        throw new Error('头像文件过大');
+      const blob = await abortable(response.blob(), signal);
+      if (
+        !blob.size ||
+        blob.size > WEB_AVATAR_LIMITS.maxBlobBytes ||
+        !blob.type.startsWith('image/')
+      )
+        throw new Error('头像格式不可缓存');
+      if (signal.aborted) return;
+      value = { key, blob, etag: response.headers.get('etag'), updatedAt: now() };
+      await install(value, signal, source);
+    }
+    void remoteDataCacheStatus()
+      .then((status) => {
+        if (!status && !signal.aborted && entries.get(key)?.value === value)
+          return store.put(value);
+      })
+      .catch(() => {});
+  };
   const cancelRetry = (view: Visibility) => {
     clearTimeout(view.timer);
     view.timer = undefined;
@@ -358,6 +494,27 @@ export function createWebAvatarCache({
       const fallback = entries.get(fallbackKey)?.snapshot;
       return fallback?.ready ? fallback : preferred;
     },
+    preload(key: string) {
+      if (
+        entries.get(key)?.value ||
+        jobs.has(key) ||
+        preloads.has(key) ||
+        preloads.size >= WEB_AVATAR_LIMITS.maxImages
+      )
+        return;
+      const read = readLocal(key);
+      preloads.set(key, read);
+      const release = () => {
+        if (preloads.get(key) !== read) return;
+        preloads.delete(key);
+        read.controller.abort();
+      };
+      const expiry = setTimeout(release, LOCAL_READ_TIMEOUT_MS);
+      return () => {
+        clearTimeout(expiry);
+        release();
+      };
+    },
     retryFailedVisible() {
       for (const [key, view] of visible) {
         const entry = entries.get(key);
@@ -388,6 +545,8 @@ export function createWebAvatarCache({
       if (existing?.source === source && !existing.controller.signal.aborted)
         return existing.promise;
       const cached = entries.get(key);
+      const preloaded = preloads.get(key);
+      preloads.delete(key);
       const force = new URL(source, 'https://weq.invalid').searchParams.has('_weq_avatar_refresh');
       if (
         cached &&
@@ -406,123 +565,57 @@ export function createWebAvatarCache({
       const controller = new AbortController();
       const job: Job = { source, controller, promise: Promise.resolve(), retryView };
       jobs.set(key, job);
-      const current = () => !controller.signal.aborted && jobs.get(key) === job;
-      job.promise = run(async () => {
-        if (!current()) return;
-        let entry = entries.get(key);
-        const install = async (value: StoredAvatar) => {
-          const preparing = prepare(value.blob);
-          void preparing.then(
-            (image) => {
-              if (!current()) image.dispose();
-            },
-            () => {},
+      const { signal } = controller;
+      const needsRefresh = () => {
+        const value = entries.get(key)?.value;
+        const fresh = value && now() - value.updatedAt < WEB_AVATAR_LIMITS.freshMs;
+        return force || !fresh;
+      };
+      const local = cached?.value ? undefined : (preloaded ?? readLocal(key));
+      let timedOut = false;
+      const load = async () => {
+        if (local) {
+          let timer: ReturnType<typeof setTimeout>;
+          const headStart = new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, LOCAL_HEAD_START_MS);
+          });
+          await abortable(Promise.race([local.done, headStart]), signal).finally(() =>
+            clearTimeout(timer),
           );
-          const image = await abortable(preparing, controller.signal);
-          if (!current()) {
-            image.dispose();
-            return;
-          }
-          const old = entry?.image;
-          entry = {
-            value,
-            image,
-            snapshot: { src: image.src, ready: true, failed: false },
-            request: source,
-            retryAt: 0,
-          };
-          publish(key, entry);
-          old?.dispose();
-        };
-        let timedOut = false;
-        const timeout = setTimeout(() => {
-          timedOut = true;
-          controller.abort();
-        }, 15_000);
+        }
+        if (!needsRefresh()) return;
         try {
-          if (!entry?.value) {
-            // 私有存储被系统占用时直接继续在线读取，不拖住头像队列。
-            let diskTimer: ReturnType<typeof setTimeout> | undefined;
-            const stored = await abortable(
-              Promise.race([
-                store.get(key).catch(() => undefined),
-                new Promise<undefined>((resolve) => {
-                  diskTimer = setTimeout(() => resolve(undefined), 200);
-                }),
-              ]),
-              controller.signal,
-            ).finally(() => clearTimeout(diskTimer));
-            if (!current()) return;
-            if (
-              stored?.key === key &&
-              stored.blob?.size > 0 &&
-              stored.blob.size <= WEB_AVATAR_LIMITS.maxBlobBytes
-            ) {
+          await runNetwork(
+            async () => {
+              if (!needsRefresh()) return;
+              const timeout = setTimeout(() => {
+                timedOut = true;
+                controller.abort();
+              }, 15_000);
               try {
-                await install(stored);
-              } catch (error) {
-                if (controller.signal.aborted) throw error;
-                /* 损坏的缓存不阻止在线读取。 */
+                await refresh(key, source, force, signal);
+              } finally {
+                clearTimeout(timeout);
               }
-            }
-          }
-          if (!current()) return;
-          if (!force && entry?.value && now() - entry.value.updatedAt < WEB_AVATAR_LIMITS.freshMs)
-            return;
-          const directSource = source.startsWith('/_media/dress?')
-            ? remoteDressImageSource
-            : remoteAvatarSource;
-          const direct = directSource(source);
-          if (direct) {
-            try {
-              const blob = await requestRemoteImage(direct, controller.signal);
-              if (!current()) return;
-              if (blob && blob.size <= WEB_AVATAR_LIMITS.maxBlobBytes && directSource(source)) {
-                const value = { key, blob, etag: null, updatedAt: now() };
-                await install(value);
-                if (current()) void store.put(value).catch(() => {});
-                return;
-              }
-            } catch {
-              // 手机未拿到可显示的头像，继续用电脑原来的加载路径。
-            }
-          }
-          if (!current()) return;
-          const response = await abortable(
-            fetchImage(remoteCachedResource(source), {
-              cache: 'no-store',
-              signal: controller.signal,
-              headers: !force && entry?.value?.etag ? { 'If-None-Match': entry.value.etag } : {},
-            }),
-            controller.signal,
+            },
+            signal,
+            () => force || !entries.get(key)?.value,
           );
-          if (!current()) return;
-          let value: StoredAvatar;
-          if (response.status === 304 && entry?.value) value = { ...entry.value, updatedAt: now() };
-          else {
-            if (!response.ok) throw new Error('头像请求失败');
-            if (Number(response.headers.get('content-length')) > WEB_AVATAR_LIMITS.maxBlobBytes)
-              throw new Error('头像文件过大');
-            const blob = await abortable(response.blob(), controller.signal);
-            if (
-              !blob.size ||
-              blob.size > WEB_AVATAR_LIMITS.maxBlobBytes ||
-              !blob.type.startsWith('image/')
-            )
-              throw new Error('头像格式不可缓存');
-            value = { key, blob, etag: response.headers.get('etag'), updatedAt: now() };
-          }
-          if (!current()) return;
-          if (response.status === 304 && entry) {
-            entry.value = value;
+          if (timedOut) throw new Error('头像请求超时');
+        } catch (error) {
+          // 联网失败时，保留这次仍在读取的本机头像。
+          if (!signal.aborted && local) await abortable(local.done, signal);
+          throw error;
+        }
+      };
+      job.promise = load()
+        .catch(() => {
+          if (jobs.get(key) !== job || (signal.aborted && !timedOut)) return;
+          const entry = entries.get(key);
+          if (entry?.value) {
             entry.request = source;
-            entry.retryAt = 0;
-          } else await install(value);
-          if (current() && !(await remoteDataCacheStatus())) void store.put(value).catch(() => {});
-        } catch {
-          if (jobs.get(key) !== job || (!current() && !timedOut)) return;
-          if (entry?.value) entry.retryAt = now() + WEB_AVATAR_LIMITS.retryMs;
-          else {
+            entry.retryAt = now() + WEB_AVATAR_LIMITS.retryMs;
+          } else {
             const retries = visible.get(key)?.retries ?? 0;
             const delay = MISSING_AVATAR_RETRY_DELAYS_MS[retries] ?? WEB_AVATAR_LIMITS.retryMs;
             const failed = {
@@ -533,13 +626,12 @@ export function createWebAvatarCache({
             publish(key, failed);
             scheduleRetry(key, source, failed);
           }
-        } finally {
-          clearTimeout(timeout);
-        }
-      }).finally(() => {
-        if (jobs.get(key) === job) jobs.delete(key);
-        trim();
-      });
+        })
+        .finally(() => {
+          local?.controller.abort();
+          if (jobs.get(key) === job) jobs.delete(key);
+          trim();
+        });
       return job.promise;
     },
   };

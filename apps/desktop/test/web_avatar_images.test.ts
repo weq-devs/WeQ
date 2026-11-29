@@ -178,6 +178,96 @@ it('过期头像在慢请求完成前先显示旧图，刷新失败保持旧图�
   expect(f.cache.peek(key)?.src).toBe('blob:new');
 });
 
+it('慢刷新期间仍可恢复后排缓存，并联网补齐没有旧图的头像', async () => {
+  const f = fixture();
+  const staleSources = Array.from({ length: WEB_AVATAR_LIMITS.concurrent + 1 }, (_, index) =>
+    source.replace('10001', String(10010 + index)),
+  );
+  const staleKeys = staleSources.map((src) => webAvatarKey('account-a', src)!);
+  const missingSource = source.replace('10001', '10002');
+  const missingKey = webAvatarKey('account-a', missingSource)!;
+  f.store.get.mockImplementation(async (id) => {
+    if (id === key) return { key: id, blob: blob('fresh'), etag: null, updatedAt: 200 };
+    if (staleKeys.includes(id))
+      return { key: id, blob: blob('stale'), etag: '"old"', updatedAt: 0 };
+  });
+  const slow = Promise.withResolvers<void>();
+  f.fetchImage.mockImplementation(async (src) => {
+    if (src === missingSource) return response('missing');
+    await slow.promise;
+    return new Response(null, { status: 304 });
+  });
+  const refreshing = staleSources.map((src, index) => f.cache.load(staleKeys[index]!, src));
+  try {
+    await flush();
+    expect(f.fetchImage).toHaveBeenCalled();
+    await f.cache.load(key, source);
+    expect(f.cache.peek(key)?.src).toBe('blob:fresh');
+    expect(staleKeys.map((id) => f.cache.peek(id)?.src)).toEqual(staleKeys.map(() => 'blob:stale'));
+    await f.cache.load(missingKey, missingSource);
+    expect(f.cache.peek(missingKey)?.src).toBe('blob:missing');
+  } finally {
+    slow.resolve();
+    await Promise.all(refreshing);
+  }
+});
+
+it.each([true, false])('缓存读取晚于网络启动仍可使用，旧图先准备好 = %s', async (localFirst) => {
+  vi.useFakeTimers();
+  const f = fixture();
+  const local = Promise.withResolvers<StoredAvatar>();
+  const network = Promise.withResolvers<Response>();
+  f.store.get.mockReturnValue(local.promise);
+  f.fetchImage.mockReturnValue(network.promise);
+  const ready: string[] = [];
+  f.cache.subscribe(key, () => {
+    const src = f.cache.peek(key)?.src;
+    if (src) ready.push(src);
+  });
+  const loading = f.cache.load(key, source);
+  await vi.advanceTimersByTimeAsync(201);
+  expect(f.fetchImage).toHaveBeenCalledOnce();
+  const old = { key, blob: blob('old'), etag: null, updatedAt: 0 };
+  if (localFirst) {
+    local.resolve(old);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ready).toEqual(['blob:old']);
+  }
+  network.resolve(response('new'));
+  await loading;
+  local.resolve(old);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(ready).toEqual(localFirst ? ['blob:old', 'blob:new'] : ['blob:new']);
+  expect(f.cache.peek(key)?.src).toBe('blob:new');
+});
+
+it('网络请求先失败时仍能显示迟到的本机头像', async () => {
+  vi.useFakeTimers();
+  const f = fixture();
+  const local = Promise.withResolvers<StoredAvatar>();
+  f.store.get.mockReturnValue(local.promise);
+  f.fetchImage.mockResolvedValue(new Response(null, { status: 503 }));
+  const loading = f.cache.load(key, source);
+  await vi.advanceTimersByTimeAsync(201);
+  expect(f.fetchImage).toHaveBeenCalledOnce();
+  expect(f.cache.peek(key)).toBeUndefined();
+  local.resolve({ key, blob: blob('old'), etag: null, updatedAt: 0 });
+  await loading;
+  expect(f.cache.peek(key)).toEqual({ src: 'blob:old', ready: true, failed: false });
+});
+
+it('首屏预读只恢复缓存，头像挂载后复用同一次读取', async () => {
+  const f = fixture({ key, blob: blob('old'), etag: '"old"', updatedAt: 0 });
+  const cancel = f.cache.preload(key);
+  await flush();
+  expect(f.cache.peek(key)?.src).toBe('blob:old');
+  expect(f.fetchImage).not.toHaveBeenCalled();
+  await f.cache.load(key, source);
+  cancel?.();
+  expect(f.store.get).toHaveBeenCalledOnce();
+  expect(f.fetchImage).toHaveBeenCalledOnce();
+});
+
 it('同一可见头像首次失败后自动补试并恢复，多处显示只发一个补试请求', async () => {
   vi.useFakeTimers();
   const f = fixture();

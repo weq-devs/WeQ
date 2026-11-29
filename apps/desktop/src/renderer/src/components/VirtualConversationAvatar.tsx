@@ -48,7 +48,7 @@ function AvatarImg({
       alt=""
       width={size}
       height={size}
-      loading="lazy"
+      loading={image.loaded ? 'eager' : 'lazy'}
       onLoad={image.onLoad}
       onError={image.onError}
     />

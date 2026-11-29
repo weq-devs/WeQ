@@ -98,6 +98,13 @@ import {
   ContactDirectoryContext,
 } from '../../lib/conversationDirectory';
 import { VirtualConversationAvatar } from '../../components/VirtualConversationAvatar';
+import { mosaicAvatarMembers } from '../../components/GroupMosaicAvatar.shared';
+import { qqAvatarUrl } from '../../components/QqAvatar.shared';
+import { WebAvatarScope } from '../../hooks/useAvatarImage';
+import { cachedAvatarUrl } from '../../lib/avatarCache';
+import { dataSaverActive } from '../../lib/dataSaver';
+import { isRemoteClient } from '../../lib/remoteClient';
+import { webAvatarCache, webAvatarKey } from '../../lib/webAvatarCache';
 import {
   groupRelationship,
   personRelationship,
@@ -328,8 +335,8 @@ export function ConversationList({
     anchorRef,
   } = useContentMultiSelect({ kind: 'conversations', container: 'main-list' });
   const viewportRef = useRef<HTMLDivElement>(null);
-  const [listHeight, setListHeight] = useState(600);
-  const [rowHeight, setRowHeight] = useState(62);
+  const [listSize, setListSize] = useState<{ listHeight: number; rowHeight: number } | null>(null);
+  const { listHeight, rowHeight } = listSize ?? { listHeight: 600, rowHeight: 62 };
   const density = useThemeStore((state) => state.density);
   const componentStyle = useThemeStore((state) => state.componentStyle);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -342,6 +349,38 @@ export function ConversationList({
   const onVisibleRows = useCallback(
     (rows: readonly Conversation[]) => reportVisibleConversations?.(rows, !selectionMode),
     [reportVisibleConversations, selectionMode],
+  );
+  const avatarScope = useContext(WebAvatarScope);
+  const virtualRows = directory?.virtual;
+  const preloadFirstAvatars = useCallback(
+    (rows: readonly Conversation[]) => {
+      if (!avatarScope || document.visibilityState === 'hidden') return;
+      const release: (() => void)[] = [];
+      const small = dataSaverActive();
+      const preload = (url: string | null | undefined, resolution: 'small' | 'big') => {
+        const source = cachedAvatarUrl(url, resolution);
+        const key = source && webAvatarKey(avatarScope, source);
+        const cancel = key ? webAvatarCache.preload(key) : undefined;
+        if (cancel) release.push(cancel);
+      };
+      for (const row of rows) {
+        if (row.type === 'merged' || row.generated?.kind === 'assistant') continue;
+        const virtual = virtualRows?.find((item) => item.id === row.id);
+        if (virtual) {
+          const members =
+            virtual.kind === 'group' && virtual.memberUins?.length
+              ? mosaicAvatarMembers(virtual.memberUins)
+              : virtual.uin
+                ? [virtual.uin]
+                : [];
+          for (const uin of members) preload(qqAvatarUrl(uin), small ? 'small' : 'big');
+        } else preload(conversationAvatarUrl(row), 'small');
+      }
+      return () => {
+        for (const cancel of release) cancel();
+      };
+    },
+    [avatarScope, virtualRows],
   );
   const directoryError = directory?.loadingError;
   const retryDirectory = directory?.onRetry ?? onLoadMore;
@@ -553,11 +592,16 @@ export function ConversationList({
   useLayoutEffect(() => {
     const measure = () => {
       if (!viewportRef.current) return;
-      setListHeight(Math.max(1, viewportRef.current.clientHeight));
+      const listHeight = viewportRef.current.clientHeight;
       const configured = Number.parseFloat(
         getComputedStyle(viewportRef.current).getPropertyValue('--weq-conversation-row-height'),
       );
-      setRowHeight(Number.isFinite(configured) && configured > 0 ? configured : 62);
+      const rowHeight = Number.isFinite(configured) && configured > 0 ? configured : 62;
+      setListSize((previous) =>
+        previous?.listHeight === listHeight && previous.rowHeight === rowHeight
+          ? previous
+          : { listHeight, rowHeight },
+      );
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -823,8 +867,13 @@ export function ConversationList({
           bufferScreens={1}
           items={filtered.rows}
           onVisibleItems={reportVisibleConversations ? onVisibleRows : undefined}
+          onInitialVisibleItems={
+            active && avatarScope && listHeight > 0 && listSize && isRemoteClient()
+              ? preloadFirstAvatars
+              : undefined
+          }
           rowHeight={rowHeight}
-          height={listHeight}
+          height={Math.max(1, listHeight)}
           resetKey={listKey}
           layoutMotion={{ paused: Boolean(loading || loadingMore) }}
           restoreScrollTop={scrollPositions.current.get(listKey) ?? 0}

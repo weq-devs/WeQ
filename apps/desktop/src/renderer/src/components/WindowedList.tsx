@@ -112,6 +112,7 @@ export function WindowedList<T>({
   nearEndOffset = rowHeight * 8,
   resetKey,
   onVisibleItems,
+  onInitialVisibleItems,
   bufferScreens = 0,
   restoreScrollTop = 0,
   onScrollTopChange,
@@ -131,6 +132,8 @@ export function WindowedList<T>({
   nearEndOffset?: number;
   resetKey?: string;
   onVisibleItems?: (items: readonly T[]) => void;
+  /** 取得首屏实际行，用于在绘制前启动读取。 */
+  onInitialVisibleItems?: (items: readonly T[]) => (() => void) | undefined;
   /** 主滚动列表可显式预留视口缓冲；选择器默认保留紧凑 DOM 预算。 */
   bufferScreens?: number;
   restoreScrollTop?: number;
@@ -183,6 +186,24 @@ export function WindowedList<T>({
     observer.observe(viewport);
     return () => observer.disconnect();
   }, [items, itemKey, scrollToKey, scrollRevision, scrollAlign, rowHeight, height]);
+  const initialVisible = useRef<{ release?: () => void } | null>(null);
+  useLayoutEffect(
+    () => () => {
+      initialVisible.current?.release?.();
+      initialVisible.current = null;
+    },
+    [],
+  );
+  useLayoutEffect(() => {
+    if (!onInitialVisibleItems || initialVisible.current || !items.length) return;
+    const viewport = root.current;
+    if (!viewport?.clientHeight) return;
+    const offset = Math.max(0, viewport.scrollTop);
+    const first = Math.floor(offset / rowHeight);
+    const end = Math.ceil((offset + viewport.clientHeight) / rowHeight);
+    const rows = items.slice(first, end);
+    if (rows.length) initialVisible.current = { release: onInitialVisibleItems(rows) };
+  }, [items, onInitialVisibleItems, rowHeight, height, resetKey, scrollToKey, scrollRevision]);
   const range = visibleListRange(items.length, rowHeight, height, top, bufferScreens);
   const renderedRangeRef = useRef(range);
   renderedRangeRef.current = range;

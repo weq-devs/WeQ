@@ -10,6 +10,10 @@
 
 import '../styles/group-mosaic-avatar.css';
 
+export function mosaicAvatarMembers(uins: readonly string[], max = 9): string[] {
+  return [...new Set(uins.filter(Boolean))].slice(0, max);
+}
+
 /** 单个格子的列/行数。导出成纯函数方便单测覆盖 2/3/4 这些少人数情况。 */
 export function mosaicLayout(count: number): {
   columns: number;
