@@ -213,7 +213,7 @@ it('斜向起手仍按主要方向跟手，取消后完整回弹且不退出页�
   const page = host.querySelector('[data-testid="category"]') as HTMLElement;
   touch(page, 'touchstart', 4);
   const move = touch(page, 'touchmove', 64, 294);
-  expect(move.defaultPrevented).toBe(true);
+  expect(move.defaultPrevented).toBe(false);
   expect(page.style.transform).toBe('translateX(60px)');
   touch(page, 'touchcancel', 64, 294);
   expect(isMobileNavigationBusy()).toBe(true);
@@ -230,7 +230,7 @@ it('Portal 浮层可从左缘返回，页面后的其他层不响应', async () 
   touch(modal, 'touchstart', 4);
   touch(modal, 'touchmove', 164);
   expect(modal.style.transform).toBe('translateX(160px)');
-  touch(modal, 'touchend', 164);
+  expect(touch(modal, 'touchend', 164).defaultPrevented).toBe(true);
   await act(async () => animations.at(-1)!.finish());
   expect(closed).toHaveBeenCalledOnce();
 });
@@ -349,13 +349,22 @@ it.each(['touchcancel', 'resize', 'blur', 'multitouch', 'second-finger'])(
   },
 );
 
-it('跟手移动复用起手屏宽，不在每次 touchmove 强制读取布局', async () => {
+it('纵滑不读取布局，横向跟手只读取一次屏宽', async () => {
   await act(async () => root.render(createElement(Fixture)));
   const page = host.querySelector('[data-testid="category"]') as HTMLElement;
-  touch(page, 'touchstart', 4);
   const read = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get');
   read.mockClear();
-  for (let distance = 10; distance <= 160; distance += 10) touch(page, 'touchmove', 4 + distance);
+  touch(page, 'touchstart', 4);
+  expect(touch(page, 'touchmove', 4, 310).defaultPrevented).toBe(false);
+  expect(touch(page, 'touchend', 4, 310).defaultPrevented).toBe(false);
+  expect(read).not.toHaveBeenCalled();
+  expect(page.style.transform).toBe('');
+
+  touch(page, 'touchstart', 4);
+  touch(page, 'touchmove', 14);
+  expect(read).toHaveBeenCalled();
+  read.mockClear();
+  for (let distance = 20; distance <= 160; distance += 10) touch(page, 'touchmove', 4 + distance);
   expect(read).not.toHaveBeenCalled();
   touch(page, 'touchcancel', 164);
   await act(async () => animations.at(-1)!.finish());

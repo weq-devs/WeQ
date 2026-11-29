@@ -61,21 +61,31 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
           started: number;
           origin: Element;
           target: HTMLElement;
-          dragging: boolean;
           kind: 'back' | 'tab';
           direction?: number;
           entryId?: string;
           identifier: number;
-          width: number;
-          reduced: boolean;
-          style: { transform: string; opacity: string; willChange: string };
+          layout?: {
+            width: number;
+            reduced: boolean;
+            style: { transform: string; opacity: string; willChange: string };
+          };
         }
       | undefined;
+    const stopTracking = () => {
+      document.removeEventListener('touchmove', move, true);
+      document.removeEventListener('touchend', end, true);
+    };
+    const abandonCandidate = () => {
+      stopTracking();
+      swipe = undefined;
+    };
     const clearSwipe = () => {
+      stopTracking();
       removeBackPreview?.();
       removeBackPreview = undefined;
-      if (swipe) {
-        Object.assign(swipe.target.style, swipe.style);
+      if (swipe?.layout) {
+        Object.assign(swipe.target.style, swipe.layout.style);
       }
       swipe = undefined;
       backCommitted = false;
@@ -204,25 +214,37 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
         if (event.touches.length !== 1) finish(true);
         return;
       }
-      if (!isSingleColumnLayout() || event.touches.length !== 1 || completing) return;
+      if (
+        !isSingleColumnLayout() ||
+        element.hasAttribute('data-mobile-navigation-zoomed') ||
+        event.touches.length !== 1 ||
+        completing
+      )
+        return;
       const touch = event.touches[0]!;
+      const origin = event.target instanceof Element ? event.target : null;
+      if (!origin) return;
+      const edge = touch.clientX <= 24;
+      const navigation = element.querySelector('.weq-mobile-navigation');
+      const rootPage =
+        !element.hasAttribute('data-mobile-detail') &&
+        mobileRootTab(element.dataset.mobileRootView) &&
+        navigation &&
+        navigation.getAttribute('aria-hidden') !== 'true';
+      if (!edge && (!rootPage || !element.contains(origin))) return;
       const entry = mobileBackEntry();
       const backTarget = entry?.target?.();
       const surface = topMobileSurface();
-      const origin = event.target instanceof Element ? event.target : null;
       // Portal 和主页面共用手势入口，但只能操作当前最上层，不能穿过不可关闭的弹窗。
       if (surface) {
-        if (!backTarget || !surface.contains(backTarget) || !origin || !surface.contains(origin))
-          return;
-      } else if (!origin || !element.contains(origin)) return;
-      const navigation = element.querySelector('.weq-mobile-navigation');
-      const rootPage =
-        mobileRootTab(element.dataset.mobileRootView) &&
-        navigation &&
-        navigation.getAttribute('aria-hidden') !== 'true' &&
-        !element.hasAttribute('data-mobile-detail') &&
-        !backTarget?.hasAttribute('data-mobile-workspace-detail');
-      const kind = backTarget && touch.clientX <= 24 ? 'back' : !surface && rootPage ? 'tab' : null;
+        if (!backTarget || !surface.contains(backTarget) || !surface.contains(origin)) return;
+      } else if (!element.contains(origin)) return;
+      const kind =
+        backTarget && edge
+          ? 'back'
+          : !surface && rootPage && !backTarget?.hasAttribute('data-mobile-workspace-detail')
+            ? 'tab'
+            : null;
       const target = kind === 'back' ? backTarget : contentTarget();
       if (!kind || !target) return;
       if (
@@ -232,8 +254,6 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
         )
       )
         return;
-      cancelAnimationFrame(frame);
-      cancelAnimation();
       swipe = {
         x: touch.clientX,
         y: touch.clientY,
@@ -241,18 +261,13 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
         started: performance.now(),
         origin,
         target,
-        dragging: false,
         kind,
         entryId: entry?.id,
         identifier: touch.identifier,
-        width: element.clientWidth,
-        reduced: reduced(),
-        style: {
-          transform: target.style.transform,
-          opacity: target.style.opacity,
-          willChange: target.style.willChange,
-        },
       };
+      // 只观察能触发导航的触摸，纵向滚动无需等待脚本判定方向。
+      document.addEventListener('touchmove', move, { passive: true, capture: true });
+      document.addEventListener('touchend', end, { passive: false, capture: true });
     };
     const move = (event: TouchEvent) => {
       if (!swipe || completing) return;
@@ -263,16 +278,12 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
       const touch = event.touches[0]!;
       const dx = touch.clientX - swipe.x,
         dy = Math.abs(touch.clientY - swipe.y);
-      if (!swipe.dragging) {
+      if (!swipe.layout) {
         if ((dy > 8 && dy >= Math.abs(dx)) || (swipe.kind === 'back' && dx < -8)) {
-          clearSwipe();
+          abandonCandidate();
           return;
         }
         if (Math.abs(dx) < 8 || Math.abs(dx) <= dy) return;
-        if (!event.cancelable) {
-          clearSwipe();
-          return;
-        }
         // 只有确认为横向拖动时才读取祖先布局。普通上下滚动直接走原生滚动。
         for (
           let node: Element | null = swipe.origin;
@@ -285,69 +296,72 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
             /\bpan-x\b/.test(style.touchAction) ||
             (/auto|scroll/.test(style.overflowX) && node.scrollWidth > node.clientWidth + 1)
           ) {
-            clearSwipe();
+            abandonCandidate();
             return;
           }
         }
-        if (swipe.kind === 'tab' && !adjacentTab(dx < 0 ? 1 : -1)) {
-          clearSwipe();
-          return;
-        }
+        const prefersReducedMotion = reduced();
         if (swipe.kind === 'tab') {
           const direction = dx < 0 ? 1 : -1;
           const from = mobileRootTab(element.dataset.mobileRootView);
           const to = mobileRootTab(adjacentTab(direction)?.dataset.mobileTab);
           if (!from || !to) {
-            clearSwipe();
+            abandonCandidate();
             return;
           }
-          rootTransition = createMobileRootTransition(element, from, to, reduced());
+          rootTransition = createMobileRootTransition(element, from, to, prefersReducedMotion);
           if (!rootTransition) {
-            clearSwipe();
+            abandonCandidate();
             return;
           }
           swipe.direction = direction;
         }
-        swipe.dragging = true;
-        if (swipe.kind === 'back') removeBackPreview = createMobileBackPreview(swipe.target);
-        swipe.target.style.willChange = swipe.reduced ? 'opacity' : 'transform';
+        cancelAnimationFrame(frame);
+        cancelAnimation();
+        const { target } = swipe;
+        swipe.layout = {
+          width: element.clientWidth,
+          reduced: prefersReducedMotion,
+          style: {
+            transform: target.style.transform,
+            opacity: target.style.opacity,
+            willChange: target.style.willChange,
+          },
+        };
+        if (swipe.kind === 'back') removeBackPreview = createMobileBackPreview(target);
+        target.style.willChange = prefersReducedMotion ? 'opacity' : 'transform';
         setMobileNavigationBusy(true);
         element.dataset.mobileSwiping = 'true';
       }
-      if (!event.cancelable) {
-        finish(true);
-        return;
-      }
-      event.preventDefault();
-      swipe.distance = Math.max(
-        swipe.kind === 'back' ? 0 : -swipe.width,
-        Math.min(dx, swipe.width),
-      );
+      const { width, reduced: reduceMotion } = swipe.layout;
+      swipe.distance = Math.max(swipe.kind === 'back' ? 0 : -width, Math.min(dx, width));
       if (swipe.kind === 'tab') {
         swipe.distance =
           swipe.direction === 1 ? Math.min(0, swipe.distance) : Math.max(0, swipe.distance);
         rootTransition?.move(swipe.distance);
         return;
       }
-      if (swipe.reduced)
+      if (reduceMotion)
         swipe.target.style.opacity = String(
-          1 - (Math.abs(swipe.distance) / Math.max(swipe.width, 1)) * 0.4,
+          1 - (Math.abs(swipe.distance) / Math.max(width, 1)) * 0.4,
         );
       else swipe.target.style.transform = `translateX(${swipe.distance}px)`;
     };
     const finish = (cancelled: boolean) => {
       if (!swipe || completing) return;
       const current = swipe;
-      if (!current.dragging) {
-        clearSwipe();
+      if (!current.layout) {
+        abandonCandidate();
         return;
       }
+      stopTracking();
+      const { width, reduced: reduceMotion } = current.layout;
       const commit =
         !cancelled &&
         shouldCompleteMobileSwipe(
           Math.abs(current.distance),
           performance.now() - current.started,
-          current.width,
+          width,
         );
       const sign = current.distance < 0 ? -1 : 1;
       const next = current.kind === 'tab' ? adjacentTab(-sign) : undefined;
@@ -356,8 +370,8 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
         void completeRootTransition(current.distance, accepted, next);
         return;
       }
-      const endDistance = accepted ? sign * current.width : 0;
-      const frames = current.reduced
+      const endDistance = accepted ? sign * width : 0;
+      const frames = reduceMotion
         ? [{ opacity: current.target.style.opacity || 1 }, { opacity: accepted ? 0.6 : 1 }]
         : [
             { transform: `translateX(${current.distance}px)` },
@@ -365,7 +379,7 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
           ];
       completing = true;
       element.dataset.mobileAnimating = 'true';
-      if (current.reduced) current.target.style.opacity = accepted ? '0.6' : '1';
+      if (reduceMotion) current.target.style.opacity = accepted ? '0.6' : '1';
       else current.target.style.transform = `translateX(${endDistance}px)`;
       animate(current.target, frames, 200, () => {
         backCommitted = accepted;
@@ -374,12 +388,16 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
         clearSwipe();
       });
     };
-    const end = (event: TouchEvent) => {
-      const ended = [...event.changedTouches].some(
-        (touch) => touch.identifier === swipe?.identifier,
+    function end(event: TouchEvent) {
+      if (!swipe || completing) return;
+      const { identifier, layout } = swipe;
+      const ended = Array.from(event.changedTouches).some(
+        (touch) => touch.identifier === identifier,
       );
+      // 已跟手的导航手势不应同时触发起手位置的按钮点击。
+      if (ended && layout && event.cancelable) event.preventDefault();
       finish(event.touches.length > 0 || !ended);
-    };
+    }
     const cancel = () => finish(true);
     const resize = () => {
       completing = false;
@@ -396,7 +414,16 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
     const visibility = () => {
       if (document.hidden) resize();
     };
+    const viewport = window.visualViewport;
+    const syncZoom = () => {
+      const zoomed = Math.abs((viewport?.scale ?? 1) - 1) > 0.01;
+      if (element.hasAttribute('data-mobile-navigation-zoomed') === zoomed) return;
+      element.toggleAttribute('data-mobile-navigation-zoomed', zoomed);
+      if (zoomed) finish(true);
+    };
     resize();
+    syncZoom();
+    viewport?.addEventListener('resize', syncZoom);
     document.addEventListener('visibilitychange', visibility);
     const unsubscribeLayout = subscribeResponsiveLayout(resize);
     window.addEventListener('resize', resize);
@@ -404,15 +431,15 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
     window.addEventListener('weq-mobile-navigate', navigate);
     element.addEventListener('click', clickTab, true);
     document.addEventListener('touchstart', start, { passive: true, capture: true });
-    document.addEventListener('touchmove', move, { passive: false, capture: true });
-    document.addEventListener('touchend', end, true);
-    document.addEventListener('touchcancel', cancel, true);
+    document.addEventListener('touchcancel', cancel, { passive: true, capture: true });
     return () => {
       detach?.();
       removeRootTransition();
       cancelAnimation();
       cancelAnimationFrame(frame);
       clearSwipe();
+      viewport?.removeEventListener('resize', syncZoom);
+      element.removeAttribute('data-mobile-navigation-zoomed');
       unsubscribeLayout();
       document.removeEventListener('visibilitychange', visibility);
       window.removeEventListener('resize', resize);
@@ -420,8 +447,6 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
       window.removeEventListener('weq-mobile-navigate', navigate);
       element.removeEventListener('click', clickTab, true);
       document.removeEventListener('touchstart', start, true);
-      document.removeEventListener('touchmove', move, true);
-      document.removeEventListener('touchend', end, true);
       document.removeEventListener('touchcancel', cancel, true);
     };
   }, [root]);

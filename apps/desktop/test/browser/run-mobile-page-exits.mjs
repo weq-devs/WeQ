@@ -197,9 +197,9 @@ async function checkSwipeExits(page, url) {
           return event.defaultPrevented;
         };
         dispatch('touchstart', x);
-        const handled = dispatch('touchmove', 164);
-        dispatch('touchend', 164, true);
-        return handled;
+        const blockedScroll = dispatch('touchmove', 164);
+        const handled = dispatch('touchend', 164, true);
+        return !blockedScroll && handled;
       }),
       `左缘滑动应由当前页处理：${page.url()}`,
     );

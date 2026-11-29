@@ -1,3 +1,18 @@
+/* 页面侧滑由手势处理。纵向列表仍交给浏览器滚动，并保留双指缩放。 */
+:where(html[data-weq-layout='single']:not(:has([data-mobile-navigation-zoomed])))
+  :is(
+    .weq-web-shell,
+    .weq-web-shell .sidebar,
+    .weq-web-shell .sidebar-body,
+    .weq-web-shell .chat-main,
+    .weq-mobile-more,
+    .message-scroll,
+    .weq-settings-nav-groups,
+    .weq-settings-body
+  ) {
+  touch-action: pan-y pinch-zoom;
+}
+
 :where(html[data-weq-layout='single']) .weq-mobile-transition {
   position: absolute;
   inset: var(--weq-mobile-content-top, var(--weq-mobile-header-height)) 0

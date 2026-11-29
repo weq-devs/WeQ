@@ -184,11 +184,42 @@ try {
     .click();
   await page.evaluate(() => window.weqMobileNavigation.back());
   await page.waitForSelector('.weq-mobile-settings:not([data-mobile-detail])');
+  if (cdp) {
+    const list = page.locator('.weq-settings-nav-groups');
+    const bounds = await list.boundingBox();
+    const x = bounds.x + 8;
+    const y = bounds.y + bounds.height - 65;
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x, y }],
+    });
+    for (let distance = 25; distance <= 200; distance += 25) {
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ x, y: y - distance }],
+      });
+      await page.evaluate(() => new Promise(requestAnimationFrame));
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await page.waitForFunction(() => {
+      const list = document.querySelector('.weq-settings-nav-groups');
+      const viewport = list.getBoundingClientRect();
+      return (
+        list.scrollTop > 30 &&
+        Array.from(list.querySelectorAll('button')).some((button) => {
+          const row = button.getBoundingClientRect();
+          return row.height > 0 && row.top < viewport.bottom && row.bottom > viewport.top;
+        })
+      );
+    });
+    assert.equal(await page.locator('[data-mobile-swiping], [data-mobile-animating]').count(), 0);
+    assert.ok(await list.isVisible());
+  }
   for (const theme of ['light', 'dark']) {
     await page.evaluate((theme) => window.remoteNavigationQa.theme(theme), theme);
     for (const settingsPage of [
       '启动与退出',
-      '会话列表',
+      '会话浏览',
       '增强包',
       '资源加载',
       'OneBot',
@@ -431,7 +462,7 @@ try {
   await page.waitForFunction(() => !document.querySelector('[data-mobile-animating]'));
   assert.deepEqual(errors, []);
   console.log(
-    `PASS: ${engine} ${nativeTouch ? '原生触摸' : '合成触摸'}：真实通知页三种返回与取消、设置详情深浅色侧滑及列表预览、Portal 弹层、设置草稿确认与保留、主标签双向滑动、键盘返回逐帧布局、320/390/430 安全区、320/390/1180 页面与减少动态效果`,
+    `PASS: ${engine} ${nativeTouch ? '原生触摸含设置竖滑' : '合成触摸'}：真实通知页三种返回与取消、设置详情深浅色侧滑及列表预览、Portal 弹层、设置草稿确认与保留、主标签双向滑动、键盘返回逐帧布局、320/390/430 安全区、320/390/1180 页面与减少动态效果`,
   );
 } finally {
   await browser?.close();
