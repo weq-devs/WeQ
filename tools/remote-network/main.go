@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/net/http/httpproxy"
 	"tailscale.com/tsnet"
 )
 
@@ -57,7 +58,6 @@ func run() error {
 	if err := os.MkdirAll(*state, 0700); err != nil {
 		return err
 	}
-	setupControlDial(*control)
 	if *lanState == "" {
 		*lanState = *state
 	}
@@ -143,6 +143,8 @@ func run() error {
 			}
 		}()
 	}
+	setupControlDial(ctx, *control)
+
 	srv := &tsnet.Server{Dir: *state, Hostname: "weq-remote", ControlURL: *control, Logf: func(string, ...any) {}, UserLogf: func(format string, args ...any) {
 		// tsnet 的登录链接只出现在用户日志里；丢弃它会让界面永远停在「已停止」且无法登录。
 		if loginURL := loginURLFromMessage(fmt.Sprintf(format, args...)); loginURL != "" {
@@ -252,44 +254,46 @@ func loginURLFromMessage(message string) string {
 	return message[index : index+length]
 }
 
-// controlPlaneHost 从控制面地址取出主机名；默认控制面在 tailscale.com 域下。
-func controlPlaneHost(control string) string {
-	if control != "" {
-		if parsed, err := url.Parse(control); err == nil && parsed.Hostname() != "" {
-			return parsed.Hostname()
-		}
+// 只有 Tailscale 会访问控制面。代理环境变量生效时，才判断是否可绕过代理。
+func setupControlDial(ctx context.Context, control string) {
+	if control == "" {
+		control = os.Getenv("TS_CONTROL_URL")
 	}
-	return "controlplane.tailscale.com"
-}
-
-// setupControlDial 优选控制面的连接路径。启动终端里遗留的代理变量往往只对浏览器
-// 流量有效：代理不可达时 tsnet 的控制面连接会一直失败，界面只会静默显示已停止。
-// 直连可用时用 NO_PROXY 按域绕过代理；直连不可用而代理可用时保留代理变量。
-func setupControlDial(control string) {
-	const probe = "/key?v=148"
-	host := controlPlaneHost(control)
-	hostname := host
-	direct := &http.Client{
-		Timeout:   5 * time.Second,
-		Transport: &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext},
+	if control == "" {
+		control = "https://controlplane.tailscale.com"
 	}
-	if resp, err := direct.Get("https://" + hostname + probe); err == nil {
-		resp.Body.Close()
-		// tailscale.com 后缀同时覆盖登录与 DERP 相关子域。
-		os.Setenv("NO_PROXY", "tailscale.com")
-		os.Setenv("no_proxy", "tailscale.com")
+	probe, err := url.JoinPath(control, "key")
+	if err != nil {
 		return
 	}
-	if hostname != "controlplane.tailscale.com" {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, probe, nil)
+	if err != nil || req.URL.Hostname() == "" {
 		return
 	}
-	// 直连不通时清掉绕过项，让 tsnet 沿用代理环境变量（若代理可用）。
-	os.Unsetenv("NO_PROXY")
-	os.Unsetenv("no_proxy")
-	proxied := &http.Client{Timeout: 5 * time.Second}
-	if resp, err := proxied.Get("https://" + hostname + probe); err == nil {
-		resp.Body.Close()
+	req.URL.RawQuery = "v=148"
+	config := httpproxy.FromEnvironment()
+	proxy, err := config.ProxyFunc()(req.URL)
+	if err != nil || proxy == nil {
+		return
 	}
+	direct := &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}, Transport: &http.Transport{}}
+	defer direct.CloseIdleConnections()
+	resp, err := direct.Do(req)
+	if err != nil {
+		return
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return
+	}
+	bypass := req.URL.Hostname()
+	if config.NoProxy != "" {
+		bypass = config.NoProxy + "," + bypass
+	}
+	os.Setenv("NO_PROXY", bypass)
+	os.Setenv("no_proxy", bypass)
 }
 
 func newBackendProxy(target *url.URL) *httputil.ReverseProxy {
