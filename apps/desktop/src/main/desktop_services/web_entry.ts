@@ -705,6 +705,8 @@ export class DesktopWebEntry {
 
   attach(server: Server): void {
     const upgrade = (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+      // Socket errors arrive outside the upgrade promise, including during forwarding writes.
+      socket.on('error', () => socket.destroy());
       void this.upgrade(req, socket, head).catch(() => socket.destroy());
     };
     server.on('upgrade', upgrade);
@@ -743,6 +745,10 @@ export class DesktopWebEntry {
     proxy.once('error', () => socket.destroy());
     proxy.once('response', () => socket.destroy());
     proxy.once('upgrade', (res, upstream, data) => {
+      if (socket.destroyed) {
+        upstream.destroy();
+        return;
+      }
       const headers = res.rawHeaders;
       let raw = `HTTP/1.1 ${res.statusCode} ${res.statusMessage}\r\n`;
       for (let index = 0; index < headers.length; index += 2)

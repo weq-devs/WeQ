@@ -1,13 +1,16 @@
 // @vitest-environment node
 import { createServer } from 'node:http';
+import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { Duplex } from 'node:stream';
 import { runInNewContext } from 'node:vm';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { UserConfigService } from '@weq/service';
 import { expect, it, vi } from 'vitest';
+import WebSocket, { WebSocketServer } from 'ws';
 import { DesktopWebEntry } from '../src/main/desktop_services/web_entry';
 import { createRemoteServer } from '../src/main/remote/http';
 import { RemotePairing, tokenHash } from '../src/main/remote/pairing';
@@ -102,7 +105,7 @@ async function fixture(
   });
   const windows = vi.fn(async (): ReturnType<DesktopAccountRoutes['windows']> => []);
   const routes = { list: () => accounts, open, find, windows } as unknown as DesktopAccountRoutes;
-  return { routes, open, find, windows, stale, toolCalls, close: () => stopPrivate(tcp) };
+  return { routes, open, find, windows, stale, toolCalls, tcp, close: () => stopPrivate(tcp) };
 }
 
 it('桌面宿主等待旧服务退出，多个窗口复用宿主，退出后释放服务与所有权', async () => {
@@ -556,6 +559,56 @@ it('已有只读客户端只能直连令牌唯一授权的在用账号，不会�
     expect(worker.open).not.toHaveBeenCalled();
   } finally {
     await gateway.stop();
+    worker.close();
+  }
+});
+
+it('Remote 网页订阅写入失败只关闭该连接，仍可验证电脑状态', async () => {
+  const worker = await fixture(['101']);
+  const upstream = new WebSocketServer({ server: worker.tcp });
+  const pairing = new RemotePairing();
+  const token = 'b'.repeat(64);
+  const claim = pairing.claim({
+    invitation: pairing.invite().secret,
+    name: '测试手机',
+    scope: 'web:access',
+    tokenHash: tokenHash(token),
+  });
+  pairing.decide(claim.id, true, ['101']);
+  const gateway = new RemoteWebGateway(
+    pairing,
+    (auth) =>
+      new DesktopWebEntry({
+        auth,
+        accounts: worker.routes,
+        publicDir: '/fixture/web',
+        loadAccountAvatar: async () => null,
+      }),
+  );
+  const server = createRemoteServer(pairing, gateway);
+  const base = `http://127.0.0.1:${await listenPrivate(server)}`;
+  const headers = { Authorization: `Bearer ${token}` };
+  let peer: WebSocket | undefined;
+  try {
+    const response = await fetch(`${base}/_weq/accounts?resume=1`, { headers, redirect: 'manual' });
+    expect(response.status).toBe(303);
+    const route = response.headers.get('location');
+    const upgraded = once(server, 'upgrade');
+    peer = new WebSocket(`${base.replace('http:', 'ws:')}${route}trpc-ws`, { headers });
+    await once(peer, 'open');
+    const socket = (await upgraded)[1] as Duplex;
+    const closed = once(peer, 'close');
+    socket.destroy(Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }));
+    await closed;
+    expect(await (await fetch(`${base}/v1/status`, { headers })).json()).toMatchObject({
+      online: true,
+    });
+  } finally {
+    peer?.terminate();
+    for (const client of upstream.clients) client.terminate();
+    upstream.close();
+    gateway.close();
+    stopPrivate(server);
     worker.close();
   }
 });
