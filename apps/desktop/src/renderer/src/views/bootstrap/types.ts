@@ -32,6 +32,6 @@ export interface UiAccount {
   mobile?: boolean;
 
   // ---- new-start mode ----
-  /** Non-empty marker ⇒ account is quick-login-able. */
-  a1Key?: string;
+  /** 本地缓存了 A1 Key，可先尝试快速登录。 */
+  hasA1Key?: boolean;
 }

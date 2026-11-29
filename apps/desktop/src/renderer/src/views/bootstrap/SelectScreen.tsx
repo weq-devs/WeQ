@@ -79,7 +79,7 @@ export function SelectScreen({
         lastLoginAt: cfg.lastLoginAt,
         static: cfg.static,
         mobile: cfg.mobile,
-        a1Key: historical.data?.find((a) => a.uin === cfg.uin)?.a1Key,
+        hasA1Key: historical.data?.find((a) => a.uin === cfg.uin)?.hasA1Key,
       })),
     [savedConfigs.data, historical.data],
   );
@@ -91,7 +91,7 @@ export function SelectScreen({
         name: a.userName || a.uin,
         hasName: !!a.userName,
         avatarUrl: a.avatarUrl || null,
-        a1Key: a.a1Key,
+        hasA1Key: a.hasA1Key,
       })),
     [historical.data],
   );
@@ -414,6 +414,7 @@ function Diagnostics({
     <StatsPanel
       install={install}
       selectedUin={selectedUin}
+      loginAccount={historical.data?.find((account) => account.uin === selectedUin)}
       counts={{ userData: dirs.data ?? null, online: online.data?.count ?? null }}
       onPickRoot={onPickRoot}
       disabled={busy}

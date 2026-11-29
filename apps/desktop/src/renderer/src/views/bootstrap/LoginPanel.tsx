@@ -166,7 +166,7 @@ export function LoginPanel({
     setBusy(true);
     // Pick the flow off the one thing that matters: does the account have a
     // cached a1? (No online check, no platform branch.)
-    if (selected.a1Key) {
+    if (selected.hasA1Key) {
       startQuickLogin(selected);
     } else {
       startQrLogin(selected);

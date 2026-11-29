@@ -2,6 +2,7 @@
  * 按需挂载的环境诊断与存储统计：
  *
  *   - hero card: QQ logo + version + data-dir path (or pick button)
+ *   - 本机登录记录：上次 QQ 登录时间、A1 Key、设备 GUID
  *   - three stat cards: 本地账号 / 目录大小 / 在线实例
  *   - "数据库占用" card: GitHub-style language bar over the 8 largest databases
  *
@@ -13,6 +14,7 @@ import { formatBytes } from '../../lib/format';
 import { NumericText } from '../../components/NumericText';
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { FolderOpen, Layers } from 'lucide-react';
+import { formatUnixTime } from '@weq/time';
 import { client, trpc } from '../../trpc/client';
 import type { DirSizeProgress, GlobalInstallInfo } from '@weq/service';
 import logoUrl from '@resources/img/QQ.png';
@@ -34,12 +36,14 @@ function gradient(i: number): string {
 export function StatsPanel({
   install,
   selectedUin,
+  loginAccount,
   counts,
   onPickRoot,
   disabled,
 }: {
   install: GlobalInstallInfo;
   selectedUin: string | null;
+  loginAccount?: { lastLoginAt: number; hasA1Key: boolean; hasGuid: boolean };
   counts: { userData: number | null; online: number | null };
   onPickRoot: () => void;
   disabled?: boolean;
@@ -84,6 +88,23 @@ export function StatsPanel({
           )}
         </div>
       </section>
+
+      {loginAccount && (
+        <dl className="weq-stats-login">
+          <dt>上次 QQ 登录</dt>
+          <dd>
+            {loginAccount.lastLoginAt === 0 ? (
+              '无登录记录'
+            ) : (
+              <NumericText>{formatUnixTime(loginAccount.lastLoginAt) || '未知'}</NumericText>
+            )}
+          </dd>
+          <dt>A1 Key</dt>
+          <dd>{loginAccount.hasA1Key ? '已缓存' : '未缓存'}</dd>
+          <dt>设备 GUID</dt>
+          <dd>{loginAccount.hasGuid ? '已检测到' : '未检测到'}</dd>
+        </dl>
+      )}
 
       {/* Stat cards */}
       <section className="weq-bignums">

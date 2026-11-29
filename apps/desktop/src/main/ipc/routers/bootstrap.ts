@@ -783,8 +783,16 @@ export const bootstrapRouter = router({
       return true;
     }),
 
-  listAccounts: procedure.query(() => {
-    return requireBootstrap().detect.listAccounts();
+  listAccounts: procedure.query(async () => {
+    const accounts = await requireBootstrap().detect.listAccounts();
+    return accounts.map(({ uin, userName, avatarUrl, lastLoginAt, a1Key, guid }) => ({
+      uin,
+      userName,
+      avatarUrl,
+      lastLoginAt,
+      hasA1Key: Boolean(a1Key),
+      hasGuid: Boolean(guid),
+    }));
   }),
 
   /**

@@ -840,6 +840,21 @@ html[data-theme] .weq-account-workspace .weq-action-soft:disabled {
   width: 36px;
   height: 36px;
 }
+.weq-stats-login {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px 12px;
+  margin: 0;
+  padding: 12px 0;
+  border-block: 1px solid var(--weq-border-strong);
+  color: var(--weq-fg-secondary);
+  font-size: 13px;
+}
+.weq-stats-login dd {
+  margin: 0;
+  color: var(--weq-fg-primary);
+  text-align: end;
+}
 .weq-account-diagnostics .weq-bignum {
   border-radius: 6px;
   box-shadow: none;
