@@ -425,6 +425,7 @@ export class RemoteRuntime {
       url.searchParams.set('expiresAt', String(invite.expiresAt));
     }
     return {
+      id: invite.id,
       expiresAt: invite.expiresAt,
       pairingURL: url.toString(),
       qr: await QRCode.toDataURL(url.toString(), {

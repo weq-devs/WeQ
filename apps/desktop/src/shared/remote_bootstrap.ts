@@ -3,6 +3,11 @@ import { z } from 'zod/v3';
 export const remoteConnectionMode = z.enum(['lan', 'existing', 'tailscale']);
 export type RemoteConnectionMode = z.infer<typeof remoteConnectionMode>;
 
+export interface RemotePairingAttempt {
+  id: string;
+  state: 'waiting' | 'pending' | 'approved' | 'denied' | 'expired';
+}
+
 export const remoteAccountAccessDecisionInput = z.object({
   id: z.string().uuid(),
   approve: z.boolean(),

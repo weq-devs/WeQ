@@ -1,10 +1,15 @@
 import { Copy, ExternalLink, QrCode } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { type RemoteInviteInput, remoteAuthKeySchema } from '../../../../shared/remote_bootstrap';
+import {
+  type RemoteInviteInput,
+  type RemotePairingAttempt,
+  remoteAuthKeySchema,
+} from '../../../../shared/remote_bootstrap';
 import { useModalBackground } from '../../lib/modalBackground';
 import { Modal } from '../Dialog';
 
 export interface RemoteInvitation {
+  id: string;
   qr: string;
   expiresAt: number;
   pairingURL?: string;
@@ -19,8 +24,7 @@ export function RemotePairingDialog({
   canPairLocally,
   networkState,
   loginReady,
-  invitationExpiresAt,
-  pendingPairing,
+  pairingAttempt,
   busy,
   error,
   networkError,
@@ -33,8 +37,7 @@ export function RemotePairingDialog({
   canPairLocally: boolean;
   networkState: 'starting' | 'login' | 'online' | 'offline' | 'error';
   loginReady: boolean;
-  invitationExpiresAt: number | null;
-  pendingPairing: boolean;
+  pairingAttempt?: RemotePairingAttempt | null;
   busy: boolean;
   error: string | null;
   networkError?: string;
@@ -69,7 +72,10 @@ export function RemotePairingDialog({
   const crossNetwork = route === 'tailscale';
   const ready = networkState === 'online';
   const expiresAt = invitation?.expiresAt ?? 0;
-  const active = expiresAt > now && invitationExpiresAt === expiresAt;
+  const state =
+    pairingAttempt && pairingAttempt.id === invitation?.id ? pairingAttempt.state : undefined;
+  const active = expiresAt > now && state === 'waiting';
+  const pending = state === 'pending';
   const errorMessage = keyError
     ? '请输入有效的 Tailscale 入网密钥。'
     : error || (crossNetwork ? networkError : null);
@@ -147,7 +153,13 @@ export function RemotePairingDialog({
                 </div>
               ) : (
                 <p role="status">
-                  {pendingPairing ? '已收到配对请求，请在设置页确认设备。' : '配对码已失效。'}
+                  {state === 'approved'
+                    ? '配对成功。'
+                    : pending
+                      ? '已收到配对请求，请在电脑上确认设备。'
+                      : state === 'denied'
+                        ? '已拒绝本次配对。'
+                        : '配对码已失效。'}
                 </p>
               )}
             </div>
@@ -165,7 +177,7 @@ export function RemotePairingDialog({
                 返回连接方式
               </button>
               <button type="button" className="weq-set-btn weq-set-btn-primary" onClick={onClose}>
-                {!active && pendingPairing ? '返回设置确认' : '关闭'}
+                {pending ? '返回设置确认' : '关闭'}
               </button>
             </div>
           </>

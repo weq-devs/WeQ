@@ -71,6 +71,7 @@ describe('电脑端远程连接面板', () => {
       );
   }
   const qr = {
+    id: 'invitation',
     qr: 'data:image/png;base64,fixture',
     expiresAt: 3000,
     pairingURL: 'weq-remote://pair?fixture=ui-only',
@@ -133,7 +134,8 @@ describe('电脑端远程连接面板', () => {
     const onInvite = vi.fn(async () => qr);
     const onCopy = vi.fn();
     const props = { onInvite, onCopy };
-    await render({ ...base, invitationExpiresAt: qr.expiresAt }, props);
+    const waiting = { ...base, pairingAttempt: { id: qr.id, state: 'waiting' as const } };
+    await render(waiting, props);
     await openPairing();
     await act(async () => button('生成配对码', dialog()!).click());
     expect(dialog()!.querySelector('img')).not.toBeNull();
@@ -148,6 +150,7 @@ describe('电脑端远程连接面板', () => {
     await render(
       {
         ...base,
+        pairingAttempt: { id: qr.id, state: 'pending' },
         pending: [{ id: 'claim', name: '测试设备', code: '123456', expiresAt: 3000 }],
       },
       props,
@@ -155,6 +158,20 @@ describe('电脑端远程连接面板', () => {
     expect(dialog()!.querySelector('img')).toBeNull();
     await act(async () => button('返回设置确认', dialog()!).click());
     expect(button('查看请求')).toBeDefined();
+  });
+
+  it('只显示本次邀请的批准，不把其他邀请的结果当作配对成功', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1000);
+    const props = { onInvite: async () => qr };
+    await render({ ...base, pairingAttempt: { id: qr.id, state: 'waiting' } }, props);
+    await openPairing();
+    await act(async () => button('生成配对码', dialog()!).click());
+    await render({ ...base, pairingAttempt: { id: 'other', state: 'approved' } }, props);
+    expect(dialog()!.textContent).not.toContain('配对成功');
+    await render({ ...base, pairingAttempt: { id: qr.id, state: 'approved' } }, props);
+    expect(dialog()!.querySelector('[role="status"]')?.textContent).toContain('配对成功');
+    expect(dialog()!.querySelector('img')).toBeNull();
   });
 
   it('展示配对与最近访问时间、完整设备资料，活跃状态自动过期并兼容旧设备', async () => {
@@ -243,7 +260,7 @@ describe('电脑端远程连接面板', () => {
     const online = {
       ...starting,
       network: { ...base.network, address: 'http://100.64.0.10:7691' },
-      invitationExpiresAt: qr.expiresAt,
+      pairingAttempt: { id: qr.id, state: 'waiting' as const },
     };
     vi.useFakeTimers();
     vi.setSystemTime(1000);

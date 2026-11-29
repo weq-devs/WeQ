@@ -224,6 +224,7 @@ function RemotePairingDialog({
         approve,
         ...(approve && needsAccounts ? { configIds } : {}),
       });
+      if (approve) useToast.getState().push({ tone: 'success', title: '配对成功' });
     } catch (issue) {
       setError(issue instanceof Error ? issue.message : '未能处理手机连接请求，请重试。');
       if (needsAccounts) void accounts.refetch();

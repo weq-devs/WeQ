@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod/v3';
 import type { RemoteObservation } from './device';
+import type { RemotePairingAttempt } from '../../shared/remote_bootstrap';
 import type { RemoteDeviceInfo, RemoteConnectionInfo } from '../../shared/remote_device';
 import type {
   RemoteAccountAccessRequest,
@@ -50,6 +51,8 @@ export interface Claim {
 /** 只保存批准后的凭据哈希；邀请和未批准请求不会写入磁盘。 */
 export class RemotePairing {
   private invitation: { secret: string; expiresAt: number } | null = null;
+  // 独立于二维码密钥，只用于让桌面配对窗口认出自己的邀请和结果。
+  private pairingAttempt: { id: string; claimId?: string; denied?: boolean } | null = null;
   private claims = new Map<string, Claim>();
   private accountRequests = new Map<
     string,
@@ -121,7 +124,8 @@ export class RemotePairing {
       secret: randomBytes(32).toString('hex'),
       expiresAt: this.now() + INVITATION_TTL,
     };
-    return { ...this.invitation };
+    this.pairingAttempt = { id: randomUUID() };
+    return { ...this.invitation, id: this.pairingAttempt.id };
   }
 
   claim(input: z.input<typeof claimSchema>, observation?: RemoteObservation) {
@@ -155,6 +159,7 @@ export class RemotePairing {
       ...(observation?.deviceInfo ? { deviceInfo: observation.deviceInfo } : {}),
     };
     this.claims.set(id, claim);
+    if (this.pairingAttempt) this.pairingAttempt.claimId = id;
     this.onRequest?.();
     return { id, code, expiresAt: claim.expiresAt };
   }
@@ -176,7 +181,10 @@ export class RemotePairing {
         delete claim.accountConfigIds;
         throw error;
       }
-    } else this.revoke(id);
+    } else {
+      this.revoke(id);
+      if (this.pairingAttempt?.claimId === id) this.pairingAttempt.denied = true;
+    }
   }
 
   revoke(id: string): void {
@@ -336,8 +344,20 @@ export class RemotePairing {
 
   snapshot() {
     this.prune();
+    const attempt = this.pairingAttempt;
+    const claim = attempt?.claimId ? this.claims.get(attempt.claimId) : undefined;
+    const state: RemotePairingAttempt['state'] = this.invitation
+      ? 'waiting'
+      : claim
+        ? claim.approvedAt === null
+          ? 'pending'
+          : 'approved'
+        : attempt?.denied
+          ? 'denied'
+          : 'expired';
     return {
       invitationExpiresAt: this.invitation?.expiresAt ?? null,
+      pairingAttempt: attempt ? { id: attempt.id, state } : null,
       pending: [...this.claims.values()]
         .filter((c) => c.approvedAt === null)
         .map(({ id, name, code, expiresAt, scope }) => ({ id, name, code, expiresAt, scope })),
@@ -372,6 +392,7 @@ export class RemotePairing {
 
   cancelInvitation(): void {
     this.invitation = null;
+    this.pairingAttempt = null;
     for (const [id, claim] of this.claims) if (claim.approvedAt === null) this.claims.delete(id);
   }
 

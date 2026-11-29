@@ -123,6 +123,35 @@ describe('远程配对的会话授权', () => {
     expect(() => pairing.decide(next.id, true)).toThrow();
   });
 
+  it('管理状态报告当前邀请的确认结果，不受二维码过期时间和其他设备影响', () => {
+    let now = 1000;
+    const pairing = new RemotePairing(() => now);
+    const first = pairing.invite();
+    const request = pairing.claim({
+      invitation: first.secret,
+      name: '手机',
+      tokenHash: tokenHash(token),
+    });
+    expect(pairing.snapshot().pairingAttempt).toEqual({ id: first.id, state: 'pending' });
+    pairing.decide(request.id, true);
+    expect(pairing.snapshot().pairingAttempt).toEqual({ id: first.id, state: 'approved' });
+    const second = pairing.invite();
+    expect(second.expiresAt).toBe(first.expiresAt);
+    expect(second.id).not.toBe(first.id);
+    expect(pairing.snapshot().pairingAttempt).toEqual({ id: second.id, state: 'waiting' });
+    now += INVITATION_TTL;
+    expect(pairing.snapshot().pairingAttempt).toEqual({ id: second.id, state: 'expired' });
+    const third = pairing.invite();
+    const rejected = pairing.claim({
+      invitation: third.secret,
+      name: '手机',
+      tokenHash: tokenHash('b'.repeat(64)),
+    });
+    pairing.decide(rejected.id, false);
+    expect(pairing.snapshot().pairingAttempt).toEqual({ id: third.id, state: 'denied' });
+    expect(pairing.poll(request.id, token)?.approved).toBe(true);
+  });
+
   it('管理状态不泄露密钥，关闭连接不丢失已批准凭据', () => {
     const pairing = new RemotePairing();
     const request = claim(pairing);

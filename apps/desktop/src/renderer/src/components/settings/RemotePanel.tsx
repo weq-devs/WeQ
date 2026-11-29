@@ -20,6 +20,7 @@ import '../../styles/remote.css';
 import {
   remoteDirectAddresses,
   type RemoteConnectionMode,
+  type RemotePairingAttempt,
 } from '../../../../shared/remote_bootstrap';
 import {
   REMOTE_ACTIVITY_WINDOW,
@@ -41,6 +42,7 @@ export interface RemoteStatus {
     addresses?: string[];
   };
   invitationExpiresAt: number | null;
+  pairingAttempt?: RemotePairingAttempt | null;
   pending: { id: string; name: string; code: string; expiresAt: number; scope?: string }[];
   devices: {
     id: string;
@@ -254,8 +256,7 @@ export function RemotePanel({
             tailscaleAddress ? 'online' : networkState === 'online' ? 'starting' : networkState
           }
           loginReady={loginReady}
-          invitationExpiresAt={data?.invitationExpiresAt ?? null}
-          pendingPairing={!!data?.pending.length}
+          pairingAttempt={data?.pairingAttempt}
           busy={busy}
           error={error}
           networkError={data?.network.error}
