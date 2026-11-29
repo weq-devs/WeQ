@@ -73,6 +73,7 @@ export function McpServerSection(): ReactElement {
   const copyTimer = useRef<number | null>(null);
   const showError = useDialog((s) => s.showError);
   const pushToast = useToast((s) => s.push);
+  const utils = trpc.useUtils();
 
   const status = trpc.bootstrap.getMcpStatus.useQuery(undefined, {
     enabled: active,
@@ -197,6 +198,15 @@ export function McpServerSection(): ReactElement {
     }
   }
 
+  async function refreshTokenSettings(): Promise<void> {
+    await Promise.all([
+      status.refetch(),
+      clientConfig.refetch(),
+      agentTargets.refetch(),
+      data?.sharedService && !IS_WEB ? utils.bootstrap.getMcpAccountGrants.invalidate() : undefined,
+    ]);
+  }
+
   async function onToggle(next: boolean): Promise<void> {
     try {
       const requested = data?.configuredPort;
@@ -208,12 +218,10 @@ export function McpServerSection(): ReactElement {
           message: `${requested} 被占用，MCP 服务器现监听 ${result.port}`,
         });
       }
-      await status.refetch();
-      await clientConfig.refetch();
-      await agentTargets.refetch();
     } catch (e) {
       showError(next ? '启动 MCP 服务器失败' : '停止 MCP 服务器失败', errMsg(e));
-      await status.refetch();
+    } finally {
+      await refreshTokenSettings();
     }
   }
 
@@ -246,12 +254,11 @@ export function McpServerSection(): ReactElement {
   async function onRegen(): Promise<void> {
     try {
       await regen.mutateAsync();
-      await status.refetch();
-      await clientConfig.refetch();
-      await agentTargets.refetch();
       pushToast({ tone: 'success', title: '令牌已重新生成' });
     } catch (e) {
       showError('重新生成令牌失败', errMsg(e));
+    } finally {
+      await refreshTokenSettings();
     }
   }
 
@@ -278,9 +285,6 @@ export function McpServerSection(): ReactElement {
     if (!targets.length) return;
     try {
       const result = await installToAgents.mutateAsync({ targets });
-      await status.refetch();
-      await clientConfig.refetch();
-      await agentTargets.refetch();
 
       const ok = result.results.filter((r) =>
         ['installed', 'updated', 'up-to-date'].includes(r.status),
@@ -306,6 +310,8 @@ export function McpServerSection(): ReactElement {
       }
     } catch (e) {
       showError('安装到客户端失败', errMsg(e));
+    } finally {
+      await refreshTokenSettings();
     }
   }
 
@@ -322,7 +328,9 @@ export function McpServerSection(): ReactElement {
         title="MCP 服务器"
         desc="支持 MCP 的 AI 客户端通过本机接口读取已授权账号的聊天数据。"
       />
-      {data?.sharedService && !IS_WEB && <McpAccountAccess active={active} />}
+      {data?.sharedService && !IS_WEB && (
+        <McpAccountAccess active={active} hasDefaultToken={Boolean(token)} />
+      )}
 
       {/* Switch + live state */}
       <Card title="服务开关" icon={<Power size={15} strokeWidth={1.8} />}>
@@ -337,9 +345,11 @@ export function McpServerSection(): ReactElement {
         <Row
           label="启用 MCP 服务器"
           desc={
-            data?.sharedService
-              ? '整台电脑共用一个入口，各 MCP 会话独立选择账号。'
-              : '打开账号后开始监听。'
+            data && !token
+              ? '首次启用会自动生成默认令牌。'
+              : data?.sharedService
+                ? '整台电脑共用一个入口，各 MCP 会话独立选择账号。'
+                : '打开账号后开始监听。'
           }
           control={
             <Toggle
@@ -370,7 +380,7 @@ export function McpServerSection(): ReactElement {
           }
           desc={
             data
-              ? running || waitingForAccount
+              ? !enabled || running || waitingForAccount
                 ? data.url
                 : `${data.url} · 服务未监听，可尝试关闭后重新开启`
               : '—'
@@ -485,16 +495,18 @@ export function McpServerSection(): ReactElement {
             >
               {copiedToken ? <Check size={15} className="weq-set-ok" /> : <Copy size={15} />}
             </button>
-            <button
-              type="button"
-              className="weq-set-iconbtn"
-              title="重新生成"
-              aria-label="重新生成令牌"
-              disabled={busy || !data}
-              onClick={() => void onRegen()}
-            >
-              <RotateCcw size={15} />
-            </button>
+            {token && (
+              <button
+                type="button"
+                className="weq-set-iconbtn"
+                title="重新生成"
+                aria-label="重新生成令牌"
+                disabled={busy}
+                onClick={() => void onRegen()}
+              >
+                <RotateCcw size={15} />
+              </button>
+            )}
           </div>
         </div>
         <p className="weq-set-note">
@@ -505,7 +517,7 @@ export function McpServerSection(): ReactElement {
           <button
             type="button"
             className="weq-set-btn"
-            disabled={!clientConfig.data}
+            disabled={!token || !clientConfig.data || clientConfig.isFetching}
             onClick={() => void copyText(clientConfig.data ?? '', () => setCopiedConfig(true))}
           >
             {copiedConfig ? (
@@ -656,7 +668,13 @@ interface CreatedMcpToken {
   token: string;
 }
 
-function McpAccountAccess({ active }: { active: boolean }) {
+function McpAccountAccess({
+  active,
+  hasDefaultToken,
+}: {
+  active: boolean;
+  hasDefaultToken: boolean;
+}) {
   const access = trpc.bootstrap.getMcpAccountGrants.useQuery(undefined, { enabled: active });
   const accounts = access.data?.accounts;
   const acting = useRef(false);
@@ -700,6 +718,9 @@ function McpAccountAccess({ active }: { active: boolean }) {
       setBusy(false);
     }
   }
+
+  if (!hasDefaultToken && grants.size === 0 && !access.error) return null;
+
   return (
     <div className="weq-set-mcp-access">
       <Card
@@ -787,34 +808,38 @@ function McpAccountAccess({ active }: { active: boolean }) {
             </Card>
           );
         })}
-        <form
-          className="weq-set-btn-group"
-          onSubmit={(event) => {
-            event.preventDefault();
-            const name = label.trim();
-            if (!name) return;
-            const session = pageSession.current;
-            void act(async () => {
-              const created = await client.bootstrap.createMcpAccountToken.mutate({ label: name });
-              if (session && !session.signal.aborted) {
-                setCreatedTokens((tokens) => [...tokens, { ...created, label: name }]);
-              }
-              setLabel((value) => (value.trim() === name ? '' : value));
-            });
-          }}
-        >
-          <input
-            aria-label="令牌名称"
-            placeholder="令牌名称"
-            maxLength={64}
-            className="weq-set-input"
-            value={label}
-            onChange={(event) => setLabel(event.target.value)}
-          />
-          <button type="submit" className="weq-set-btn" disabled={busy || !label.trim()}>
-            创建令牌
-          </button>
-        </form>
+        {hasDefaultToken && (
+          <form
+            className="weq-set-btn-group"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const name = label.trim();
+              if (!name) return;
+              const session = pageSession.current;
+              void act(async () => {
+                const created = await client.bootstrap.createMcpAccountToken.mutate({
+                  label: name,
+                });
+                if (session && !session.signal.aborted) {
+                  setCreatedTokens((tokens) => [...tokens, { ...created, label: name }]);
+                }
+                setLabel((value) => (value.trim() === name ? '' : value));
+              });
+            }}
+          >
+            <input
+              aria-label="令牌名称"
+              placeholder="令牌名称"
+              maxLength={64}
+              className="weq-set-input"
+              value={label}
+              onChange={(event) => setLabel(event.target.value)}
+            />
+            <button type="submit" className="weq-set-btn" disabled={busy || !label.trim()}>
+              创建令牌
+            </button>
+          </form>
+        )}
       </Card>
     </div>
   );
