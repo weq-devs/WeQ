@@ -22,7 +22,6 @@ import { z } from 'zod/v3';
 import { usePageState } from '../PageSnapshots.shared';
 import { useNumericSettingDraft } from './useNumericSettingDraft';
 import {
-  ChevronRight,
   Eye,
   EyeOff,
   KeyRound,
@@ -472,10 +471,11 @@ export function SsePushSection(): ReactElement {
       </Card>
 
       <p className="weq-set-note">
-        <ChevronRight size={13} strokeWidth={2} />
-        事件格式：普通消息为 <code>message</code>（含 text 摘要）；seq 跳变超过阈值时为{' '}
-        <code>mass</code>
-        （fromSeq / toSeq / count + 最新一条 preview）。推送失败会按指数退避重试，不会丢消息。
+        <span>
+          事件格式：普通消息为 <code>message</code>（含 text 摘要）；seq 跳变超过阈值时为{' '}
+          <code>mass</code>
+          （fromSeq / toSeq / count + 最新一条 preview）。推送失败会按指数退避重试，不会丢消息。
+        </span>
       </p>
     </div>
   );
