@@ -108,7 +108,7 @@ export const MessageCalendar = memo(function MessageCalendar({
     const releasePointer = () => {
       if (turn.outgoing.parentElement === exitLayer) delete grid.dataset.waitingForMonth;
     };
-    exit.onfinish = releasePointer;
+    void exit.finished.then(releasePointer, () => {});
     const enter = grid.animate(
       [
         { transform: `translateX(${offset}px)`, opacity: 0 },

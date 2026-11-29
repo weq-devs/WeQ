@@ -7,6 +7,7 @@ import {
   APP_SEARCH_ENTRIES,
   searchAppEntries,
 } from '../src/renderer/src/components/search/appSearchCatalog';
+import { DEFAULT_EXPORT_MODE } from '../src/renderer/src/views/export/exportScope';
 
 // 从实际控件取名称，避免覆盖测试和目录共同抄漏同一个新增选项。
 const pages = {
@@ -69,12 +70,11 @@ describe('功能目录与真实设置控件同步', () => {
         for (const item of array!.elements) {
           if (!ts.isObjectLiteralExpression(item)) continue;
           for (const prop of item.properties) {
-            if (
-              ts.isPropertyAssignment(prop) &&
-              prop.name.getText(source) === 'id' &&
-              ts.isStringLiteral(prop.initializer)
-            )
-              modes.add(prop.initializer.text);
+            if (!ts.isPropertyAssignment(prop) || prop.name.getText(source) !== 'id') continue;
+            const id = prop.initializer;
+            if (ts.isStringLiteral(id)) modes.add(id.text);
+            else if (ts.isIdentifier(id) && id.text === 'DEFAULT_EXPORT_MODE')
+              modes.add(DEFAULT_EXPORT_MODE);
           }
         }
       }

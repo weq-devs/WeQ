@@ -1218,7 +1218,7 @@ describe('统一导出实际界面', () => {
       },
       { ...original[0]!, targetUid: 'u_literal', targetUin: '10003', targetDisplayName: 'cq' },
     ];
-    const f = mount();
+    const f = mount({ initialMode: 'full' });
     try {
       await act(async () => {
         await vi.dynamicImportSettled();
@@ -1254,7 +1254,7 @@ describe('统一导出实际界面', () => {
       targetUid: `u_${index}`,
       targetDisplayName: `离线夹具会话 ${index}`,
     }));
-    const f = mount();
+    const f = mount({ initialMode: 'full' });
     try {
       await act(async () => {
         await vi.dynamicImportSettled();
@@ -1278,7 +1278,7 @@ describe('统一导出实际界面', () => {
       targetUid: `u_${index}`,
       targetDisplayName: `夹具会话 ${index}`,
     }));
-    const f = mount();
+    const f = mount({ initialMode: 'full' });
     try {
       await act(async () => {
         await vi.dynamicImportSettled();
