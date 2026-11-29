@@ -252,9 +252,14 @@ export type BubbleVideoSendPayload = {
   /** 泡泡模板名；缺省用协议层的 `video_penguin_dance`。 */
   templateName?: string;
 };
-import { animateComposerQuote, ComposerQuoteBar, type ComposerQuote } from './composerQuote';
+import { ComposerQuoteBar, type ComposerQuote } from './composerQuote';
 import { useClosingContent } from '../../hooks/useClosingContent';
-import { composerQuoteToken, quoteBlockReason, quoteFromMessage } from './composerQuote.shared';
+import {
+  animateComposerQuote,
+  composerQuoteToken,
+  quoteBlockReason,
+  quoteFromMessage,
+} from './composerQuote.shared';
 import type { LocationCardPayload } from './locationCardPanel';
 import type { ArkContactSource, ArkLocationProvider, ArkPayload } from './arkCards';
 import { GroupAdminPermissionsPopover } from '../../components/qq-actions/GroupAdminPermissionsPopover';
@@ -336,7 +341,7 @@ import { AvatarContextMenu, type AvatarContextMenuState } from './avatarContextM
 import { useGroupMemberUnmute } from '../../hooks/useGroupMemberUnmute';
 import { ReactionPicker } from './reactionPicker';
 import { useReactionFeedback } from '../../hooks/useReactionFeedback';
-import { animateReactionConfirmation } from '../../components/SetEmojiReactions';
+import { animateReactionConfirmation } from '../../components/SetEmojiReactions.shared';
 import type { MessageContextMenuState, MessageDetailsSelection } from './messageContextMenu';
 import { messageCardElements } from './messageContextMenu.shared';
 import { isForceClick, runForceClick } from '../../lib/forceClick';

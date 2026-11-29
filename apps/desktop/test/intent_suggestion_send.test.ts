@@ -75,6 +75,9 @@ it.each([false, true])(
   '发送后推荐=%s：乐观占位、列表同步空档和过期空结果都不隐藏原候选',
   async (suggestAfterSelf) => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('matchMedia', (media: string) =>
+      Object.assign(new EventTarget(), { matches: media === '(prefers-reduced-motion: reduce)' }),
+    );
     vi.useFakeTimers();
     fixture.status.suggestAfterSelf = suggestAfterSelf;
     fixture.query.mockReset().mockResolvedValue([{ text: '原推荐' }]);

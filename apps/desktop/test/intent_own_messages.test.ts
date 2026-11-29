@@ -91,7 +91,15 @@ beforeEach(() => {
   fixture.context.isUnavailable.mockReset().mockReturnValue(false);
   fixture.context.getFailure.mockReset().mockReturnValue(undefined);
   fixture.context.requestAnalysis.mockClear();
-  fixture.query.mockReset().mockReturnValue({ data: [{ text: '旧候选' }], isFetching: false });
+  fixture.query.mockReset().mockReturnValue({
+    data: {
+      id: 'fixture-round',
+      createdAt: 0,
+      target: { msgId: 'peer-a', senderUin: '10000', sendTime: 1000 },
+      suggestions: [{ text: '旧候选' }],
+    },
+    isFetching: false,
+  });
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
     this: HTMLElement,
   ) {

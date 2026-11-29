@@ -37,10 +37,12 @@ const state = vi.hoisted(() => ({
   ),
   save: vi.fn(async (_input: unknown): Promise<string | null> => 'media-task'),
   exportFiles: vi.fn(async (_input: unknown) => 'group-files-task'),
-  receipt: vi.fn(async (_input: unknown) => ({
-    status: 'completed' as string,
-    error: undefined as string | undefined,
-  })),
+  receipt: vi.fn(
+    async (_input: unknown): Promise<{ id?: string; status: string; error?: string }> => ({
+      status: 'completed',
+    }),
+  ),
+  archive: vi.fn(async (_input: unknown) => ({ changed: 1 })),
   download: vi.fn(
     async (_input: unknown): Promise<{ url: string } | null> => ({ url: '/_download/fixture' }),
   ),
@@ -147,6 +149,7 @@ vi.mock('../src/renderer/src/hooks/useVoiceTranscription', () => ({
 }));
 vi.mock('../src/renderer/src/trpc/client', () => ({
   client: {
+    taskArchive: { change: { mutate: state.archive } },
     account: {
       listGroupFiles: { query: state.files },
       startGroupFileExport: { mutate: state.exportFiles },
@@ -255,6 +258,7 @@ beforeEach(() => {
   state.save.mockReset().mockResolvedValue('media-task');
   state.exportFiles.mockClear();
   state.receipt.mockReset().mockResolvedValue({ status: 'completed', error: undefined });
+  state.archive.mockClear();
   state.download.mockClear();
   state.cancel.mockClear();
   state.resume.mockClear();
@@ -404,6 +408,7 @@ it('关闭预览时自动将同一个未完成文件交给任务列表', async (
 it.each([false, true])('Web 和 Remote 原位另存直接交给当前设备（remote=%s）', async (remote) => {
   state.web = true;
   state.remote = remote;
+  state.receipt.mockResolvedValue({ id: 'media-task', status: 'completed' });
   const anchor = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
   const view = await mount();
   expect(view.host.querySelectorAll('button')).toHaveLength(1);
@@ -422,6 +427,12 @@ it.each([false, true])('Web 和 Remote 原位另存直接交给当前设备（re
     taskId: 'media-task',
   });
   expect(anchor).toHaveBeenCalledOnce();
+  expect(state.archive).toHaveBeenCalledWith({
+    expectedAccountUin: '10001',
+    expectedAccountConfigId: 'source-a',
+    action: 'deliver',
+    tasks: [{ id: 'export:media-task', result: 'completed::' }],
+  });
 });
 
 it.each([false, true])('网页文件卡可把电脑缓存下载到当前设备（remote=%s）', async (remote) => {

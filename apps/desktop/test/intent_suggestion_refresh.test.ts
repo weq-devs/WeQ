@@ -86,6 +86,9 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
   },
 }));
 beforeEach(() => {
+  vi.stubGlobal('matchMedia', (media: string) =>
+    Object.assign(new EventTarget(), { matches: media === '(prefers-reduced-motion: reduce)' }),
+  );
   fixture.data = [{ text: '旧候选' }];
   fixture.fetching = false;
   fixture.error = null;

@@ -246,8 +246,8 @@ export function IntentSuggestionBar({
     track.scrollLeft = 0;
     if (!presentation?.enter || prefersReducedMotion(track)) return;
     const distance = track.clientWidth;
-    const entries = Array.from(track.querySelectorAll('.weq-int-suggest-pill'), (pill, index) =>
-      pill.animate(
+    const entries = Array.from(track.querySelectorAll('.weq-int-suggest-pill'), (pill, index) => {
+      const animation = pill.animate(
         [
           {
             transform: `translateX(${distance}px)`,
@@ -258,8 +258,11 @@ export function IntentSuggestionBar({
           { transform: 'translateX(0)' },
         ],
         { duration: 410, delay: Math.min(index, 3) * 17, fill: 'backwards' },
-      ),
-    );
+      );
+      // 会话切换或新一轮到达时会取消尚未完成的入场。
+      void animation.finished.catch(() => {});
+      return animation;
+    });
     return () => {
       for (const entry of entries) entry.cancel();
     };

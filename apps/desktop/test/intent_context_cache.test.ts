@@ -123,7 +123,7 @@ beforeEach(() => {
   fixture.unsubscribe.mockClear();
   fixture.callbacks.length = 0;
   fixture.progressCallbacks.length = 0;
-  fixture.suggestQuery.mockReset().mockReturnValue({ data: [], isFetching: false });
+  fixture.suggestQuery.mockReset().mockReturnValue({ data: null, isFetching: false });
   fixture.utils.account.intentSense.getSuggestions.invalidate.mockClear();
   fixture.utils.account.intentSense.getProfile.invalidate.mockClear();
 });

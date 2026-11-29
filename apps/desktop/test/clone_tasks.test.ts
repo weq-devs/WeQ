@@ -224,7 +224,9 @@ it('统一任务列表按账号展示克隆任务，完成后可打开克隆体�
   );
   expect(host.textContent).toContain('克隆甲');
   expect(host.textContent).not.toContain('克隆乙');
-  act(() => host.querySelector<HTMLButtonElement>('[aria-label="查看克隆体"]')!.click());
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('[aria-label="查看克隆体"]')!.click(),
+  );
   expect(open).toHaveBeenCalledWith('clone-a');
   act(() => host.querySelector<HTMLButtonElement>('[aria-label="更多操作"]')!.click());
   await act(async () =>

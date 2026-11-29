@@ -16,7 +16,8 @@ it.each([
       onPick: () => {},
     }),
   );
-  expect(host.querySelector('.weq-density-calendar-grid')?.children).toHaveLength(cells + 7);
+  expect(host.querySelector('.weq-density-calendar-weekdays')?.children).toHaveLength(7);
+  expect(host.querySelector('.weq-density-calendar-grid')?.children).toHaveLength(cells);
 });
 
 it('未完成的日历显示等待，不把未知计数称为零', () => {
