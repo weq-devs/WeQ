@@ -20,6 +20,7 @@ import { DEFAULT_QQ_SYNC_PORT } from '../src/main/qq_sync/ipc';
 const context = vi.hoisted(() => ({
   current: null as WeqFileStartup | null,
   closing: vi.fn(async () => {}),
+  invalidateLegacyMigration: vi.fn(),
   proxy: null as { enabled: boolean; port: number } | null,
   debug: false,
   logDirectory: '',
@@ -59,6 +60,7 @@ vi.mock('../src/main/context/app_context', () => ({
       ? {
           qqSyncRoot: context.current!.root,
           userConfig: context.current!.config,
+          apiUsage: { invalidateLegacyMigration: context.invalidateLegacyMigration },
           ocrModels: { listModels: () => [] },
           voiceTranscribe: { listModels: () => [] },
         }
@@ -263,6 +265,7 @@ it('全局恢复关闭调试日志，QQ 代理连接设置仅在勾选后重置'
   ]);
   const first = await f.caller.backupDefaults();
   expect(first.status).toBe('applied');
+  expect(context.invalidateLegacyMigration).toHaveBeenCalledOnce();
   expect(context.debug).toBe(false);
   expect(context.proxy).toEqual({ enabled: true, port: 29317 });
   await f.caller.backupAcknowledgeClient({ id: first.id });

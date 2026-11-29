@@ -250,7 +250,7 @@ function SettingsContent({
     });
   };
   const applyEntry = useEffectEvent((section: SettingsPageId, explicit: boolean) => {
-    switchSection(section, !singleColumn || explicit, !explicit);
+    switchSection(explicit ? section : activeId, !singleColumn || explicit, !explicit);
   });
   useEffect(() => {
     if (!open || !navigationGuard) return;

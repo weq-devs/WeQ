@@ -393,9 +393,7 @@ describe('设置二级页现场与活动生命周期', () => {
       act(() => pressSettingsEscape(f.host));
       expect(f.onClose).toHaveBeenCalledOnce();
       f.render(undefined, undefined, 1);
-      expect(f.host.querySelector('.weq-settings-nav-item.is-active')?.textContent).toBe(
-        '启动与退出',
-      );
+      expect(f.host.querySelector('.weq-settings-nav-item.is-active')?.textContent).toBe('总览');
       f.render('mcp', undefined, 2);
       expect(f.body().querySelector('[aria-label="MCP 端口"]')).not.toBeNull();
     } finally {
@@ -495,9 +493,7 @@ describe('设置二级页现场与活动生命周期', () => {
       });
       expect(f.onClose).toHaveBeenCalledOnce();
       f.render(undefined, undefined, 1);
-      expect(f.host.querySelector('.weq-settings-nav-item.is-active')?.textContent).toBe(
-        '启动与退出',
-      );
+      expect(f.host.querySelector('.weq-settings-nav-item.is-active')?.textContent).toBe('总览');
       f.render('mcp');
       expect(f.body().querySelector<HTMLInputElement>('[aria-label="MCP 端口"]')!.value).toBe(
         '48765',
@@ -506,7 +502,7 @@ describe('设置二级页现场与活动生命周期', () => {
       f.dispose();
     }
   });
-  it('重建设置页时没有显式跳转目标，恢复上次分类而非覆盖成外观页', () => {
+  it('重建仍打开的设置页时没有显式跳转目标，恢复上次分类', () => {
     const f = mount('appearance');
     try {
       f.render('mcp');

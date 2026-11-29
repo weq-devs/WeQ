@@ -14,11 +14,10 @@ const SettingsPageContent = lazyPanel<SettingsPageContentProps>(
   ({ activePage }) => createElement(SettingsPageLoading, { activePage }),
 );
 
-export const SettingsDialog = Object.assign(
-  (props: SettingsWorkspaceProps) =>
-    createElement(SettingsWorkspace, { ...props, PageContent: SettingsPageContent }),
-  { preload: SettingsPageContent.preload },
-);
+export function SettingsDialog(props: SettingsWorkspaceProps) {
+  return createElement(SettingsWorkspace, { ...props, PageContent: SettingsPageContent });
+}
+SettingsDialog.preload = SettingsPageContent.preload;
 export const DataMaintenanceDialog = lazyPanel<
   ComponentProps<typeof import('./settings/DataMaintenanceDialog').DataMaintenanceDialog>
 >(

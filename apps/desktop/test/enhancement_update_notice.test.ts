@@ -12,6 +12,7 @@ const fixture = vi.hoisted(() => ({
   emit: null as ((notices: EnhancementUpdateNotice[]) => void) | null,
   emitState: null as ((change: EnhancementStateChange) => void) | null,
   refetch: vi.fn(async () => {}),
+  refreshOverview: vi.fn(async () => {}),
   acknowledge: vi.fn(async () => true),
   unsubscribe: vi.fn(),
   packs: undefined as
@@ -37,6 +38,7 @@ vi.mock('../src/renderer/src/trpc/client', () => {
       enhancementPacks: { cancel: async () => {}, invalidate: fixture.refetch },
       localModelResources: query,
       getLocalEngine: query,
+      getOverviewStatus: { invalidate: fixture.refreshOverview },
     },
     settings: { intent: { getStatus: query } },
     account: { intentSense: { getStatus: query }, dressup: { getState: query } },
@@ -240,6 +242,7 @@ it('其他端安装完成不需要新的更新通知，刷新后收起红点和�
       fixture.emit?.([]);
     });
     await act(async () => fixture.emitState?.({ kind: 'resources', id: notice.id }));
+    expect(fixture.refreshOverview).toHaveBeenCalledOnce();
     expect(useUpdateStore.getState().packsAvailable).toBe(false);
     expect(useToast.getState().leaving).toEqual([item!.id]);
   } finally {

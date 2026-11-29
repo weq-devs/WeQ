@@ -154,7 +154,7 @@ describe('功能搜索实际导航', () => {
     const entry = searchAppEntries(query)[0]!;
     const open = searchHandler(context);
     open(entry);
-    expect(context.shell.switchView).toHaveBeenCalledWith('qzone');
+    expect(context.shell.switchView).toHaveBeenCalledWith('qzone', 'open');
     const request = context.setQzoneSpaceRequest.mock.calls[0]![0];
     expect(request).toMatchObject({
       accountUin: '10001',
@@ -219,6 +219,7 @@ describe('功能搜索实际导航', () => {
       ...navigationContext(),
       messageScope,
       messageScopeRef: { current: messageScope },
+      mobileLayout: false,
       setSurfaceNavigation: vi.fn(),
       setMobileConversationList: vi.fn(),
       switchConversationView: vi.fn(),
@@ -229,7 +230,7 @@ describe('功能搜索实际导航', () => {
     const open = searchHandler(context);
     open(entry);
     expect(context.switchConversationView).toHaveBeenCalledWith(view);
-    expect(context.shell.switchView).toHaveBeenCalledWith('messages');
+    expect(context.shell.switchView).toHaveBeenCalledWith('messages', 'detail');
     expect(context.setMobileConversationList).toHaveBeenCalledWith(true);
     context.messageScopeRef.current = '10001:source-b';
     open(entry);
@@ -426,7 +427,7 @@ describe('功能搜索实际导航', () => {
     };
     searchHandler(context)(searchAppEntries('频道私聊')[0]!);
     expect(context.changeConversationView).toHaveBeenCalledWith('guild');
-    expect(context.shell.switchView).toHaveBeenCalledWith('messages');
+    expect(context.shell.switchView).toHaveBeenCalledWith('messages', 'detail');
     expect(context.setGuildSearchTarget).not.toHaveBeenCalled();
   });
   it.each(['home', 'messages', 'agentlab'])('从 %s 打开克隆目录，清除旧筛选和详情', (view) => {
@@ -441,6 +442,7 @@ describe('功能搜索实际导航', () => {
       setSettingsSearchTarget: vi.fn(),
       setMaintenanceTool: vi.fn(),
       setDressUpOpen: vi.fn(),
+      mobileLayout: false,
       flushAllDirtyDrafts: vi.fn(),
       setSurfaceNavigation: vi.fn(),
       changeConversationView: vi.fn(),

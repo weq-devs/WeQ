@@ -142,7 +142,7 @@ it('另一端切换本地模型后同时刷新资源选择和本地引擎', asyn
   expect(mocks.snapshot).not.toHaveBeenCalled();
 });
 
-it('收到其他端的 QQ 档位变更时立即刷新能力和代理状态', async () => {
+it('收到其他端的 QQ 档位变更时立即刷新能力、代理和总览状态', async () => {
   const { event } = await fixture();
   await act(async () =>
     event!({
@@ -156,6 +156,7 @@ it('收到其他端的 QQ 档位变更时立即刷新能力和代理状态', asy
     'bootstrap.getFullModeState',
     'bootstrap.getQqClientSyncStatus',
     'account.getGroupAlbumAccessState',
+    'bootstrap.getOverviewStatus',
   ]);
 });
 

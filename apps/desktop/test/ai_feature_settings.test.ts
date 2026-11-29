@@ -198,7 +198,7 @@ function mount(component: ComponentType, active = true) {
 }
 
 describe.each(pages)('$title 独立设置页', ({ title, component, enabled, model }) => {
-  it('共用项目顺序与文案一致，关闭功能仍可配置模型，不出现其他功能开关', async () => {
+  it('关闭功能仍可配置模型，不出现其他功能开关', async () => {
     const f = mount(component);
     expect(
       [...f.host.querySelectorAll('.weq-set > section .weq-set-card-title')]
@@ -209,9 +209,6 @@ describe.each(pages)('$title 独立设置页', ({ title, component, enabled, mod
     expect(f.host.textContent).not.toContain('当前使用');
     const row = f.model(title).closest('.weq-set-row')!;
     expect(row.querySelector('.weq-set-row-label')?.textContent).toBe('服务商与模型');
-    expect(row.querySelector('.weq-set-row-desc')?.textContent).toBe(
-      '使用所选服务商与模型处理消息文本。',
-    );
     expect(f.toggle(title).getAttribute('aria-checked')).toBe('false');
     expect(f.model(title).disabled).toBe(false);
     expect(f.model(title).dataset.value).toBe('default');

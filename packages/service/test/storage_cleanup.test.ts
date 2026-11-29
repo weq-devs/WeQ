@@ -163,7 +163,6 @@ it('持久类型均有风险说明，缓存接口不接管；退出助手仅删�
     'roam-msg',
     'export',
     'intent_sense',
-    'api_usage',
     'collection-history',
     'roaming-jobs',
     'deleted',
@@ -171,7 +170,7 @@ it('持久类型均有风险说明，缓存接口不接管；退出助手仅删�
     'weq-assistant',
   ];
   for (const name of selected) f.file(`cache/${name}/data`);
-  const excluded = ['db_repair', 'dbfix', 'dbfix2', 'flash', 'anti_recall'];
+  const excluded = ['api_usage', 'db_repair', 'dbfix', 'dbfix2', 'flash', 'anti_recall'];
   for (const name of excluded) f.file(`cache/${name}/data`);
   f.file('models/model');
   f.file('config/accounts/synthetic.json');
