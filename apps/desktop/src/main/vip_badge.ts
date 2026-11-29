@@ -12,7 +12,7 @@
  *
  * 三条路都只做一件事：换票 → 查 club.vip → 写 `AccountConfig.vip` → 通知渲染层。
  * 换票与重试的细节在 `@weq/service` 的 `fetchAccountVipInfo` 里，这里只负责时机。
- * 失败一律静默降级（离线且没有 seed 是预期失败），绝不打断开账号流程。
+ * 无可用凭据时等待就绪事件；刷新失败保留已有徽标，不打断开账号流程。
  *
  * 不复用 `services.webQuery`：它的 `resolveOnlinePid` 在离线时会直接抛错，而这里
  * **必须允许 QQ 没开、只用 seed 票据**。
@@ -38,14 +38,15 @@ const MIN_REFRESH_GAP_MS = 60 * 1000;
 /** 失败后的重试间隔（网络抖动 / 票据刚失效）。 */
 const RETRY_DELAY_MS = 5 * 60 * 1000;
 
+type RefreshReason = 'start' | 'credentials-ready' | 'timer';
+
 export class VipBadgeService {
   private readonly logger;
   private stopped = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
   /** 正在跑的那一轮（同一时刻只允许一个请求在飞）。 */
-  private inflight: Promise<void> | null = null;
-  /** 上一次真正发请求的时间（unix ms），用于最小间隔。 */
-  private lastAttemptAt = 0;
+  private inflight: Promise<boolean> | null = null;
+  private lastAttempt: { pid: number; at: number; succeeded: boolean } | null = null;
   /** 订阅 onlineCredentialsReady 的清理函数。 */
   private unsubscribe: (() => void) | null = null;
 
@@ -53,6 +54,7 @@ export class VipBadgeService {
     private readonly uin: string,
     private readonly nt: Pick<NtHelperBinding, 'ptFetchCredentials'>,
     private readonly accountConfig: AccountConfigService,
+    private readonly getReadyPid: () => number | null,
     /**
      * 账号级事件总线上的「凭据就绪」订阅；由 ctx 注入，避免本文件 import
      * app_context（那个模块会反向 import 到这里）。
@@ -83,33 +85,38 @@ export class VipBadgeService {
   }
 
   /** 刷新一次；最小间隔挡住短时间内重复触发，同一时刻只跑一个。 */
-  private refresh(reason: string): Promise<void> {
-    if (this.stopped || !this.allowOnline()) return Promise.resolve();
-    if (this.inflight) return this.inflight;
-    if (Date.now() - this.lastAttemptAt < MIN_REFRESH_GAP_MS) return Promise.resolve();
+  private async refresh(reason: RefreshReason): Promise<void> {
+    // 就绪事件可能在离线票据请求期间到达，等它结束再决定是否补刷。
+    if (reason === 'credentials-ready' && this.inflight) await this.inflight;
+    if (this.stopped || !this.allowOnline() || this.inflight) return;
+    const pid = this.getReadyPid() ?? 0;
+    if (!pid && reason !== 'start') return;
+    const seed = this.accountConfig.getRecord()?.loginPskey?.[VIP_PSKEY_DOMAIN];
+    if (!seed && !pid) return;
 
-    this.lastAttemptAt = Date.now();
-    this.inflight = this.doRefresh(reason).finally(() => {
-      this.inflight = null;
-    });
-    return this.inflight;
-  }
-
-  private async doRefresh(reason: string): Promise<void> {
-    const record = this.accountConfig.getRecord();
-    const seed = record?.loginPskey?.[VIP_PSKEY_DOMAIN];
-    const pid = record?.qqOnline && record.qqPid ? record.qqPid : 0;
-
-    // 既没有 seed 票据、也没有在线实例 —— 这一轮没票可用，等下一次时机。
-    if (!seed && pid <= 0) {
-      this.logger.debug('vip refresh skipped: no credentials', {
-        event: 'vip-skip-no-credential',
-        reason,
-      });
-      this.scheduleNext(RETRY_DELAY_MS);
+    const previous = this.lastAttempt;
+    const now = Date.now();
+    if (
+      previous &&
+      (previous.pid === pid || (previous.pid === 0 && previous.succeeded)) &&
+      now - previous.at < MIN_REFRESH_GAP_MS
+    ) {
       return;
     }
 
+    const attempt = { pid, at: now, succeeded: false };
+    this.lastAttempt = attempt;
+    this.inflight = this.doRefresh(reason, pid, seed);
+    try {
+      attempt.succeeded = await this.inflight;
+    } finally {
+      this.inflight = null;
+    }
+  }
+
+  private async doRefresh(reason: RefreshReason, pid: number, seed?: string): Promise<boolean> {
+    const isCurrent = () =>
+      !this.stopped && this.allowOnline() && (pid === 0 || this.getReadyPid() === pid);
     let vip: Awaited<ReturnType<typeof fetchAccountVipInfo>>;
     try {
       vip = await fetchAccountVipInfo({
@@ -118,12 +125,12 @@ export class VipBadgeService {
         pid,
         seedPskey: seed ? { [VIP_PSKEY_DOMAIN]: seed } : undefined,
         beforeRequest: () => {
-          if (this.stopped || !this.allowOnline()) throw new Error('当前来源未启用 QQ 在线能力');
+          if (!isCurrent()) throw new Error('QQ 会话已切换或当前来源未启用 QQ 在线能力');
         },
         onSeedInvalidated: (domain) => this.accountConfig.clearLoginPskey(domain),
       });
     } catch (error) {
-      if (this.stopped || !this.allowOnline()) return;
+      if (!isCurrent()) return false;
       // 票据被服务端判失效时，落盘那份一并作废：否则下次开账号还会先白失败一轮。
       // `fetchAccountVipInfo` 在离线分支不会触发失效回调（换不出新票），这里补一刀；
       // 在线分支它自己会调，重复删是同值幂等操作。
@@ -133,6 +140,7 @@ export class VipBadgeService {
           code: error.code ?? null,
         });
         this.accountConfig.clearLoginPskey(VIP_PSKEY_DOMAIN);
+        if (!pid) return false;
       }
       this.logger.warn('vip info fetch failed (non-fatal)', {
         event: 'vip-fetch-failed',
@@ -141,11 +149,11 @@ export class VipBadgeService {
         hasSeed: Boolean(seed),
         ...logErrorContext(error),
       });
-      this.scheduleNext(RETRY_DELAY_MS);
-      return;
+      if (pid) this.scheduleNext(RETRY_DELAY_MS);
+      return false;
     }
 
-    if (this.stopped || !this.allowOnline()) return;
+    if (!isCurrent()) return false;
     this.accountConfig.setVipInfo(vip);
     this.logger.info('refreshed account vip info', {
       event: 'vip-fetched',
@@ -158,6 +166,7 @@ export class VipBadgeService {
     });
     this.onChanged();
     this.scheduleNext(REFRESH_INTERVAL_MS);
+    return true;
   }
 
   private scheduleNext(ms: number): void {
@@ -165,12 +174,6 @@ export class VipBadgeService {
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(() => {
       this.timer = null;
-      // 定时器只在有在线实例时才有意义；离线时靠「凭据就绪」事件唤醒。
-      const record = this.accountConfig.getRecord();
-      if (!record?.qqOnline || !record.qqPid) {
-        this.scheduleNext(REFRESH_INTERVAL_MS);
-        return;
-      }
       void this.refresh('timer');
     }, ms);
   }

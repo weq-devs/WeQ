@@ -3015,6 +3015,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         String(session.context.uin),
         platform.native.ntHelper,
         accountConfig,
+        () => state.accountMonitor?.credentialsReadyPid ?? null,
         (handler) => {
           accountEventBus.on('onlineCredentialsReady', handler);
           return () => accountEventBus.off('onlineCredentialsReady', handler);
@@ -3960,6 +3961,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         String(session.context.uin),
         platform.native.ntHelper,
         accountConfig,
+        () => state.accountMonitor?.credentialsReadyPid ?? null,
         (handler) => {
           accountEventBus.on('onlineCredentialsReady', handler);
           return () => accountEventBus.off('onlineCredentialsReady', handler);

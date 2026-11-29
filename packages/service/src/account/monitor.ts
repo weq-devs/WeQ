@@ -159,6 +159,16 @@ export class AccountMonitorService {
     return this.stopped ? null : this.credentialIssueState;
   }
 
+  /** 仅返回已由当前监视器登记原生 SSO 会话的在线进程。 */
+  get credentialsReadyPid(): number | null {
+    if (this.ssoOwners.size === 0) return null;
+    const record = this.accountConfig.getRecord();
+    const pid = record?.qqOnline ? record.qqPid : null;
+    if (!pid) return null;
+    const owner = this.ssoOwners.get(pid);
+    return owner && this.ssoState(pid).owner === owner ? pid : null;
+  }
+
   /** 业务查询只等待会话登记，与后台采集合并，不附带 rkey / clientKey 网络请求。 */
   async ensureCredentialsReady(pid: number): Promise<void> {
     const generation = this.generation;

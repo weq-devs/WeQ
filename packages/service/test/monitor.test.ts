@@ -409,21 +409,25 @@ describe('account monitor authorization and SSO readiness', () => {
     f.monitor.start();
     await vi.advanceTimersByTimeAsync(0);
     expect(f.monitor.credentialsPending).toBe(true);
+    expect(f.monitor.credentialsReadyPid).toBeNull();
     expect(ready).not.toHaveBeenCalled();
     expect(f.record.session).toBeNull();
     scan.resolve(material);
     await flushPromises();
     expect(f.record.session).toMatchObject({ ...material, pid: 42 });
+    expect(f.monitor.credentialsReadyPid).toBeNull();
     expect(ready).not.toHaveBeenCalled();
     registration.resolve();
     await flushPromises();
     expect(ready).toHaveBeenCalledOnce();
     expect(f.monitor.credentialsPending).toBe(false);
+    expect(f.monitor.credentialsReadyPid).toBe(42);
     expect(tickets.rkeys).toHaveBeenCalledOnce();
     expect(f.config.setRkeys).not.toHaveBeenCalled();
     rkeys.resolve([]);
     await flushPromises();
     f.monitor.stop();
+    expect(f.monitor.credentialsReadyPid).toBeNull();
   });
   it('凭据登记成功后立即通知后台服务，失败与停止后不通知', async () => {
     const ready = vi.fn();
