@@ -4,6 +4,39 @@ import type { MailApi } from './api';
 import { mailBodyImages, mailDocument, mailExternalLink } from './content';
 import { useThemeStore } from '../../state/theme';
 
+function fitPortraitBody(frame: HTMLIFrameElement, doc: Document): (() => void) | undefined {
+  const view = frame.ownerDocument.defaultView;
+  const { body, documentElement } = doc;
+  if (!view?.ResizeObserver || !body || !documentElement) return;
+  const portrait = view.matchMedia('(orientation: portrait)');
+  const sizeProperty = '--weq-mail-document-height';
+  const update = (): void => {
+    if (!portrait.matches || frame.contentDocument !== doc) return;
+    const scrollbar = Math.max(0, frame.clientHeight - documentElement.clientHeight);
+    // Measure the content, not the viewport it is about to resize. Bound unusual viewport-sized HTML.
+    const height = Math.min(100_000, body.scrollHeight + scrollbar);
+    if (height > 0) frame.style.setProperty(sizeProperty, `${height}px`);
+  };
+  const observer = new view.ResizeObserver(update);
+  const sync = (): void => {
+    observer.disconnect();
+    if (portrait.matches) {
+      body.style.display = 'flow-root';
+      update();
+      observer.observe(body);
+    } else {
+      body.style.removeProperty('display');
+      frame.style.removeProperty(sizeProperty);
+    }
+  };
+  sync();
+  portrait.addEventListener('change', sync);
+  return () => {
+    observer.disconnect();
+    portrait.removeEventListener('change', sync);
+  };
+}
+
 export function MailBody({ html, api }: { html: string; api: MailApi }) {
   const [images, setImages] = useState(false);
   const [sources, setSources] = useState<Record<string, string>>({});
@@ -110,11 +143,12 @@ export function MailBody({ html, api }: { html: string; api: MailApi }) {
         sandbox="allow-same-origin"
         referrerPolicy="no-referrer"
         srcDoc={documentHtml}
-        onLoad={() => {
+        onLoad={({ currentTarget }) => {
           cleanup.current?.();
           applyTheme();
-          const doc = frame.current?.contentDocument;
+          const doc = currentTarget.contentDocument;
           if (!doc) return;
+          const stopFitting = fitPortraitBody(currentTarget, doc);
           const click = (event: MouseEvent): void => {
             const target = event.target as Element | null;
             const link = typeof target?.closest === 'function' ? target.closest('a') : null;
@@ -140,6 +174,7 @@ export function MailBody({ html, api }: { html: string; api: MailApi }) {
           };
           doc.addEventListener('error', imageFailed, true);
           cleanup.current = () => {
+            stopFitting?.();
             doc.removeEventListener('click', click);
             doc.removeEventListener('error', imageFailed, true);
           };

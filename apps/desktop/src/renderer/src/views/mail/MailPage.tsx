@@ -1334,7 +1334,7 @@ export function MailPage({
                   <span>正在读取邮件</span>
                 </div>
               ) : detail ? (
-                <>
+                <div className="weq-mail-reader-content" key={detail.id}>
                   <header className="weq-mail-message-heading">
                     <h2 data-privacy-sensitive>{detail.subject || '无主题'}</h2>
                     <div data-privacy-sensitive>
@@ -1443,7 +1443,7 @@ export function MailPage({
                       ))}
                     </div>
                   ) : null}
-                </>
+                </div>
               ) : selectedId ? (
                 <EmptyState
                   icon={<AlertCircle />}

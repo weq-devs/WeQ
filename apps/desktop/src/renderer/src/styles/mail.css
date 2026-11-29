@@ -431,6 +431,9 @@ html[data-theme='dark'] .weq-mail-workspace {
 .weq-mail-reader-tools .weq-mail-mobile-back {
   display: none;
 }
+.weq-mail-reader-content {
+  display: contents;
+}
 .weq-mail-message-heading {
   padding: 18px 22px 14px;
   max-height: 230px;
@@ -537,6 +540,25 @@ html[data-theme='dark'] .weq-mail-workspace {
   min-height: 0;
   border: none;
   background: transparent;
+}
+@media (orientation: portrait) {
+  .weq-mail-reader-content {
+    display: block;
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+  }
+  .weq-mail-reader-content :is(.weq-mail-message-heading, .weq-mail-attachments) {
+    max-height: none;
+    overflow: visible;
+  }
+  .weq-mail-reader-content .weq-mail-message-content {
+    min-height: 0;
+  }
+  .weq-mail-reader-content .weq-mail-body iframe {
+    flex: none;
+    height: var(--weq-mail-document-height, auto);
+  }
 }
 .weq-mail-attachments {
   padding: 10px 18px 14px;

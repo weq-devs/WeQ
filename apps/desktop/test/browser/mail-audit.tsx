@@ -106,9 +106,14 @@ const detail: MailDetail = {
   starred: true,
   hasAttachments: true,
   draft: false,
-  html: '<p>各位好：</p><p>原定周三上午十点的评审改为下午两点，会议地点不变。</p><p>请提前准备演示材料。</p>',
+  html:
+    '<p>各位好：</p><p>原定周三上午十点的评审改为下午两点，会议地点不变。</p>' +
+    '<p>请提前准备演示材料。</p>'.repeat(scenario === 'reader-scroll' ? 45 : 1),
   replyTo: null,
-  attachments: [],
+  attachments:
+    scenario === 'reader-scroll'
+      ? [{ id: 'fixture-file', name: '评审材料.txt', size: 12, available: true, big: false }]
+      : [],
 };
 
 const status =
