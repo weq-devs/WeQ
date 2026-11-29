@@ -12,6 +12,7 @@ export function ApiModelRow({
   settingId,
   lastError,
   indent,
+  description = '使用所选服务商与模型处理消息文本。',
   ...props
 }: {
   settingId: string;
@@ -21,13 +22,14 @@ export function ApiModelRow({
   label: string;
   disabled?: boolean;
   indent?: boolean;
+  description?: string;
 }) {
   return (
     <Row
       settingId={settingId}
       indent={indent}
       label="服务商与模型"
-      desc={`使用所选服务商与模型处理消息文本。${lastError ? ` 最近调用失败：${lastError}` : ''}`}
+      desc={`${description}${lastError ? ` 最近调用失败：${lastError}` : ''}`}
       control={<ApiModelSelect {...props} allowDefault />}
     />
   );

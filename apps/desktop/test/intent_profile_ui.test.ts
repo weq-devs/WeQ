@@ -188,7 +188,10 @@ describe('无证据的互动画像', () => {
       expect.objectContaining({ enabled: true }),
     );
     await dialog();
-    expect(fixture.useQuery.mock.calls.at(-1)?.[0].cachedOnly).toBeUndefined();
+    expect(fixture.useQuery).toHaveBeenLastCalledWith(
+      expect.objectContaining({ peerUid: 'u_synthetic', manual: true }),
+      expect.objectContaining({ enabled: true }),
+    );
     expect(fixture.setData).toHaveBeenCalledWith(
       expect.objectContaining({ cachedOnly: true }),
       null,

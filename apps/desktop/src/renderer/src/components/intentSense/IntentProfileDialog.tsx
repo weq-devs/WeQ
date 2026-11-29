@@ -134,8 +134,10 @@ export function IntentProfileDialog({
   const paused = restricted && status.data?.profileEngine === 'api';
   const utils = trpc.useUtils();
   const profileTarget = { peerUid, revision: status.data?.profileRevision };
+  const manualProfile = status.data?.profileMode === 'manual';
+  const activeProfileTarget = manualProfile ? { ...profileTarget, manual: true } : profileTarget;
   const profile = trpc.account.intentSense.getProfile.useQuery(
-    paused ? { ...profileTarget, cachedOnly: true } : profileTarget,
+    paused ? { ...profileTarget, cachedOnly: true } : activeProfileTarget,
     {
       enabled: active && Boolean(peerUid),
       refetchOnWindowFocus: false,
@@ -198,6 +200,8 @@ export function IntentProfileDialog({
                   manual: true,
                 });
                 utils.account.intentSense.getProfile.setData(profileTarget, result);
+                if (manualProfile)
+                  utils.account.intentSense.getProfile.setData(activeProfileTarget, result);
                 utils.account.intentSense.getProfile.setData(
                   { ...profileTarget, cachedOnly: true },
                   result,

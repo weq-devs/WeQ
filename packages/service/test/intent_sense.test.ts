@@ -1535,7 +1535,7 @@ describe('IntentSenseService', () => {
     });
   });
 
-  it('画像使用自己的 API、温度和样本，不依赖分析开关或分析 API', async () => {
+  it('意图感知关闭时，API 画像仍用自己的模型推断互动风格，情绪只读缓存', async () => {
     const fetch = vi.fn(async (_url: string, init: RequestInit) => {
       expect(JSON.parse(String(init.body))).toMatchObject({
         model: 'profile-model',
@@ -1547,12 +1547,8 @@ describe('IntentSenseService', () => {
             {
               message: {
                 content: JSON.stringify({
-                  emotions: [
-                    { index: 0, sentiment: 80, intensity: 60 },
-                    { index: 0, sentiment: 80, intensity: 60 },
-                    { index: 99, sentiment: -100, intensity: 100 },
-                    { index: 1, sentiment: 'bad', intensity: 50 },
-                  ],
+                  topics: ['合成话题'],
+                  emotions: [{ index: 0, sentiment: 80, intensity: 60 }],
                 }),
               },
             },
@@ -1581,16 +1577,124 @@ describe('IntentSenseService', () => {
       profileMinSamples: 1,
       profileTemperature: 0.6,
     });
-    const readAnalyses = vi.spyOn(svc, 'getMessageAnalyses');
     expect(await svc.getProfile('u_peer')).toMatchObject({
       engine: 'api',
-      analyzedSamples: 1,
-      affinity: expect.any(Number),
+      analyzedSamples: 0,
+      affinity: null,
+      topics: [{ topic: '合成话题' }],
     });
     expect(resolveEndpoint).toHaveBeenCalledWith({ providerId: 'profile', model: 'profile-model' });
     expect(svc.listMessageAnalyses('c2c', 'u_peer')).toEqual([]);
     expect(fetch).toHaveBeenCalledOnce();
-    expect(readAnalyses).not.toHaveBeenCalled();
+  });
+
+  it.each(['profile', 'analysis'] as const)(
+    'API 画像补齐与自动预填共用缓存，%s 先开始也只分析一次缺项',
+    async (first) => {
+      const release = Promise.withResolvers<void>();
+      const targets: string[][] = [];
+      const fetch = vi.fn(async (_url: string, init: RequestInit) => {
+        const request = JSON.parse(String(init.body));
+        if (request.model === 'profile-model') {
+          return Response.json({ choices: [{ message: { content: '{"topics":["合成话题"]}' } }] });
+        }
+        const input = JSON.parse(request.messages[1].content) as {
+          turns: [string, string][];
+          messages: { i: number; turn: number; context?: number[] }[];
+        };
+        targets.push(input.messages.map(({ turn }) => input.turns[turn]![1]));
+        if (targets.length > 1) {
+          expect(input.messages[0]?.context?.map((index) => input.turns[index]![1])).toContain(
+            '自己发言作为上文',
+          );
+          await release.promise;
+        }
+        const results = input.messages.map(({ i }) => ({
+          i,
+          intent: 'chat',
+          emotion: 'joy',
+          sentiment: 64,
+          intensity: 58,
+          confidence: 1,
+        }));
+        return Response.json({ choices: [{ message: { content: JSON.stringify({ results }) } }] });
+      });
+      vi.stubGlobal('fetch', fetch);
+      const messages = [textMsg(1n, 'u_peer', '第一个可复用的样本内容', 1000)];
+      const svc = new IntentSenseService(makeSession(messages), dir, {
+        resolveEndpoint: (ref) => ({
+          baseUrl: 'https://synthetic.invalid',
+          apiKey: 'synthetic',
+          model: ref.model,
+        }),
+      });
+      await svc.setConfig({
+        enabled: true,
+        engine: 'api',
+        providerRef: { providerId: 'analysis', model: 'analysis-model' },
+        profileEnabled: true,
+        profileEngine: 'api',
+        profileProviderRef: { providerId: 'profile', model: 'profile-model' },
+        profileMinSamples: 1,
+      });
+      await svc.ensureAnalysis('c2c', 'u_peer', 1);
+      messages.push(textMsg(2n, 'u_self', '自己发言作为上文', 1010));
+      messages.push(textMsg(3n, 'u_peer', '当前唯一缺少情绪分析的样本内容', 1020));
+      const profile = () => svc.getProfile('u_peer');
+      const analysis = () => svc.ensureAnalysis('c2c', 'u_peer', 1);
+      const running = first === 'profile' ? profile() : analysis();
+      await vi.waitFor(() => expect(targets).toHaveLength(2));
+      const queued = first === 'profile' ? analysis() : profile();
+      release.resolve();
+      const results = await Promise.all([running, queued]);
+      expect(results[first === 'profile' ? 0 : 1]).toMatchObject({
+        engine: 'api',
+        analyzedSamples: 2,
+        affinity: expect.any(Number),
+      });
+      expect(await profile()).toMatchObject({ analyzedSamples: 2 });
+      expect(targets).toEqual([['第一个可复用的样本内容'], ['当前唯一缺少情绪分析的样本内容']]);
+      expect(svc.listMessageAnalyses('c2c', 'u_peer').map(({ msgId }) => msgId)).toEqual([
+        '1',
+        '3',
+      ]);
+    },
+  );
+
+  it('意图感知设为手动时只有手动画像能补齐，并遵守会话开关', async () => {
+    const analyze = vi.fn(async () => ({
+      intent: 'chat' as const,
+      emotion: 'joy' as const,
+      sentiment: 63,
+      intensity: 55,
+      confidence: 1,
+    }));
+    const svc = new IntentSenseService(
+      makeSession([
+        textMsg(1n, 'u_peer', '合成样本内容', 1000),
+        textMsg(2n, 'u_self', '自己的最近一条消息', 1010),
+      ]),
+      dir,
+      { localEngine: makeLocalPort(analyze) },
+    );
+    await svc.setConfig({
+      enabled: true,
+      engine: 'local',
+      analysisMode: 'manual',
+      analyzeAfterSelf: false,
+      profileEnabled: true,
+      profileEngine: 'api',
+    });
+    expect(await svc.getProfile('u_peer')).toMatchObject({ analyzedSamples: 0 });
+    await svc.setConversationOverride('c2c', 'u_peer', false);
+    expect(await svc.getProfile('u_peer', { manual: true })).toMatchObject({ analyzedSamples: 0 });
+    expect(analyze).not.toHaveBeenCalled();
+    await svc.setConversationOverride('c2c', 'u_peer', null);
+    expect(await svc.getProfile('u_peer', { manual: true })).toMatchObject({ analyzedSamples: 1 });
+    await svc.setConversationOverride('c2c', 'u_peer', false);
+    expect(await svc.getProfile('u_peer')).toMatchObject({ analyzedSamples: 1 });
+    expect(analyze).toHaveBeenCalledOnce();
+    expect(analyze).toHaveBeenCalledWith('合成样本内容', expect.objectContaining({ mine: false }));
   });
 
   it('画像 API 默认等待 300 秒，保存与重开后不被旧上限截断', async () => {
@@ -1618,15 +1722,13 @@ describe('IntentSenseService', () => {
       'fetch',
       vi.fn(async () =>
         Response.json({
-          choices: [
-            { message: { content: '{"emotions":[{"index":0,"sentiment":60,"intensity":50}]}' } },
-          ],
+          choices: [{ message: { content: '{"topics":["合成话题"]}' } }],
         }),
       ),
     );
     const timeout = vi.spyOn(AbortSignal, 'timeout');
     try {
-      expect(await reopened.getProfile('u_peer')).toMatchObject({ analyzedSamples: 1 });
+      expect(await reopened.getProfile('u_peer')).toMatchObject({ engine: 'api' });
       expect(timeout).toHaveBeenCalledWith(timeoutSeconds * 1000);
     } finally {
       timeout.mockRestore();
@@ -1739,7 +1841,7 @@ describe('IntentSenseService', () => {
     expect(svc.getStatus().profileRevision).toBe(revision + 1);
   });
 
-  it('画像 API 失败冷却不会被保存意图设置清除，也不转用意图 API', async () => {
+  it('画像的互动风格 API 失败冷却不会被保存意图设置清除', async () => {
     const fetch = vi.fn(async () => new Response('synthetic failure', { status: 500 }));
     vi.stubGlobal('fetch', fetch);
     const svc = new IntentSenseService(
@@ -1760,7 +1862,7 @@ describe('IntentSenseService', () => {
       profileMinSamples: 1,
     });
     expect(await svc.getProfile('u_peer')).toMatchObject({ affinity: null, analyzedSamples: 0 });
-    await svc.setConfig({ enabled: true, analysisTemperature: 0.8 });
+    await svc.setConfig({ analysisTemperature: 0.8 });
     await svc.getProfile('u_peer');
     expect(fetch).toHaveBeenCalledOnce();
   });
@@ -1896,7 +1998,7 @@ describe('IntentSenseService', () => {
       );
       const ref = { providerId: 'synthetic-provider', model: 'synthetic-model' };
       await svc.setConfig({
-        enabled: true,
+        enabled: feature !== 'profile',
         engine: 'api',
         providerRef: ref,
         suggestionsEnabled: true,

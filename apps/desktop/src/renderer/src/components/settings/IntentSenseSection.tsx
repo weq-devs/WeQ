@@ -52,7 +52,7 @@ export function IntentSenseSection() {
         <>
           <Row
             settingId="intent-enabled"
-            desc="分析聊天消息的意图与情绪。"
+            desc="分析聊天消息的意图与情绪。API 画像也使用这里的分析设置补齐情绪结果。"
             control={
               <Toggle
                 label="启用意图感知"

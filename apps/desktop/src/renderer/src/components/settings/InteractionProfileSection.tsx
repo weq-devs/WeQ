@@ -71,6 +71,11 @@ export function InteractionProfileSection() {
                 : undefined
             }
             label="运行方式"
+            desc={
+              status.data?.profileEngine === 'api'
+                ? '好感度与情绪走势复用意图感知。会话允许分析时，用意图感知的设置补齐本次采样中的缺项。意图感知设为手动时，手动生成画像才补齐。'
+                : undefined
+            }
             control={
               <SegmentedControl
                 label="互动画像运行方式"
@@ -90,6 +95,7 @@ export function InteractionProfileSection() {
               settingId="profile-api-model"
               indent
               label="互动画像 API 模型"
+              description="推断 MBTI 倾向、互动风格和话题。"
               value={status.data.profileProviderRef}
               disabled={disabled}
               onChange={(profileProviderRef) => void patch({ profileProviderRef })}

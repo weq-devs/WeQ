@@ -470,6 +470,7 @@ function extractContextBefore(
   targetIndex: number,
   maxMessages: number,
   tuning: Pick<IntentTuning, 'contextGapMinutes' | 'contextSpanMinutes'>,
+  onPick?: (index: number) => void,
 ): IntentImageTurn[] {
   const target = rows[targetIndex];
   if (!target || targetIndex <= 0) return [];
@@ -507,6 +508,7 @@ function extractContextBefore(
       freshness,
       ...(prev.imageInput ? { imageInput: prev.imageInput } : {}),
     });
+    onPick?.(i);
     nextTime = prev.sendTime;
   }
   return picked.reverse();
@@ -684,6 +686,8 @@ export class IntentSenseService {
   private readonly analysisStores = new Map<string, JsonStore<CacheFile>>();
   /** 每会话在途 ensureAnalysis（去重并发）。 */
   private readonly inFlight = new Map<string, Promise<EnsureStats>>();
+  /** 画像与会话补齐串行读取同一份缓存，后到的批次只处理剩余缺项。 */
+  private readonly analysisBatchTails = new Map<string, Promise<EnsureStats>>();
   private readonly analyzedListeners = new Set<(e: IntentAnalyzedEvent) => void>();
   private readonly progressListeners = new Set<(e: IntentAnalysisProgress) => void>();
   private readonly analysisProgress = new Map<string, IntentAnalysisProgress>();
@@ -746,6 +750,8 @@ export class IntentSenseService {
       {
         localEngine: this.opts.localEngine,
         readAnalyses: (peerUid, msgIds) => this.getMessageAnalyses('c2c', peerUid, msgIds),
+        fillAnalyses: (peerUid, samples, automatic, isCurrent) =>
+          this.fillProfileAnalyses(peerUid, samples, automatic, isCurrent),
       },
     );
   }
@@ -1122,7 +1128,45 @@ export class IntentSenseService {
     const key = `${conversationKey(kind, conv)}:${revision}`;
     const running = this.inFlight.get(key);
     if (running) return running;
-    const task = this.runEnsure(kind, conv, limit, revision)
+    const task = this.queueAnalysisBatch(kind, conv, revision, () =>
+      this.runEnsure(kind, conv, limit, revision),
+    ).finally(() => this.inFlight.delete(key));
+    this.inFlight.set(key, task);
+    return task;
+  }
+
+  private async fillProfileAnalyses(
+    peerUid: string,
+    samples: Pick<SenseRow, 'msgId' | 'sendTime'>[],
+    automatic: boolean,
+    isCurrent: () => boolean,
+  ): Promise<void> {
+    const allowed = () =>
+      isCurrent() &&
+      this.effectiveFor('c2c', peerUid) &&
+      !(automatic && (this.config.analysisMode === 'manual' || automaticAiRestricted()));
+    if (!allowed()) return;
+    const revision = this.analysisRevision;
+    const targets = new Map(samples.map(({ msgId, sendTime }) => [msgId, sendTime]));
+    await this.queueAnalysisBatch('c2c', peerUid, revision, () =>
+      this.runEnsure('c2c', peerUid, this.config.profileMessages, revision, {
+        targets,
+        automatic,
+        allowed,
+      }),
+    );
+  }
+
+  private queueAnalysisBatch(
+    kind: IntentConversationKind,
+    conv: string,
+    revision: number,
+    run: () => Promise<EnsureStats>,
+  ): Promise<EnsureStats> {
+    const conversation = conversationKey(kind, conv);
+    const key = `${conversation}:${revision}`;
+    const previous = this.analysisBatchTails.get(key);
+    const task = (previous ? previous.then(run) : run())
       .catch((error): EnsureStats => {
         logger.warn('intent-sense ensureAnalysis failed', {
           event: 'intent-sense-ensure-failed',
@@ -1131,13 +1175,13 @@ export class IntentSenseService {
         return { cached: 0, analyzed: 0, failed: 0, error: String(error) };
       })
       .finally(() => {
-        const progress = this.analysisProgress.get(conversationKey(kind, conv));
+        const progress = this.analysisProgress.get(conversation);
         if (progress?.revision === revision) {
           this.emitAnalysisProgress({ ...progress, pendingIds: [] });
         }
-        this.inFlight.delete(key);
+        if (this.analysisBatchTails.get(key) === task) this.analysisBatchTails.delete(key);
       });
-    this.inFlight.set(key, task);
+    this.analysisBatchTails.set(key, task);
     return task;
   }
 
@@ -1325,50 +1369,87 @@ export class IntentSenseService {
     conv: string,
     limit: number,
     revision: number,
+    selection?: {
+      targets: ReadonlyMap<string, number>;
+      automatic: boolean;
+      allowed: () => boolean;
+    },
   ): Promise<EnsureStats> {
     const contextMessages = this.config.analysisContextMessages;
+    const automatic = selection?.automatic ?? true;
     const current = () => {
       this.syncDefaultModels();
       return (
         revision === this.analysisRevision &&
-        !(this.config.engine === 'api' && automaticAiRestricted())
+        !(automatic && this.config.engine === 'api' && automaticAiRestricted()) &&
+        (!selection || selection.allowed())
       );
     };
+    if (!current()) return { cached: 0, analyzed: 0, failed: 0, skipped: 'config-changed' };
     const cache = this.cacheFor(kind, conv);
     // 当用户切换到 api 引擎且未处于熔断期时，之前由 local 引擎产生的缓存不视为最终命中，允许升级重算为 api 结果
     const known = new Set(
       cache.data.results
-        .filter(
-          (r) =>
-            this.config.engine === 'local' ||
-            r.engine === 'api' ||
-            Date.now() < this.apiCooldownUntil,
+        .filter((r) =>
+          selection
+            ? !r.mine &&
+              selection.targets.get(r.msgId) === r.sendTime &&
+              Number.isFinite(r.sentiment) &&
+              Number.isFinite(r.intensity)
+            : this.config.engine === 'local' ||
+              r.engine === 'api' ||
+              Date.now() < this.apiCooldownUntil,
         )
         .map((r) => r.msgId),
     );
+    if (selection && known.size === selection.targets.size)
+      return { cached: known.size, analyzed: 0, failed: 0 };
     const rows = await this.loadMessages(
       kind,
       conv,
       limit + contextMessages,
       undefined,
       undefined,
-      'intent',
-      true,
+      selection ? undefined : 'intent',
+      automatic,
     );
     if (!current()) return { cached: 0, analyzed: 0, failed: 0, skipped: 'config-changed' };
-    if (rows.at(-1)?.mine && !this.config.analyzeAfterSelf)
+    if (!selection && rows.at(-1)?.mine && !this.config.analyzeAfterSelf)
       return { cached: 0, analyzed: 0, failed: 0, skipped: 'disabled' };
     const startIndex = Math.max(0, rows.length - limit);
-    const pending: Array<{ row: SenseRow; context: IntentImageTurn[] }> = [];
+    const pendingIndices: number[] = [];
     for (let idx = startIndex; idx < rows.length; idx++) {
       const r = rows[idx]!;
-      if (!known.has(r.msgId) && r.text) {
-        pending.push({
-          row: r,
-          context: extractContextBefore(rows, idx, contextMessages, this.config),
-        });
-      }
+      if (
+        !known.has(r.msgId) &&
+        r.text &&
+        (!selection || (!r.mine && selection.targets.get(r.msgId) === r.sendTime))
+      )
+        pendingIndices.push(idx);
     }
+    if (selection && this.opts.images && pendingIndices.length) {
+      const indices = new Set(pendingIndices);
+      for (const index of pendingIndices)
+        extractContextBefore(rows, index, contextMessages, this.config, (i) => indices.add(i));
+      const ordered = [...indices].sort((a, b) => a - b);
+      const prepared = await this.prepareImageRows(
+        ordered.map((i) => rows[i]!),
+        kind,
+        conv,
+        'intent',
+        { automatic },
+      );
+      if (!current()) return { cached: 0, analyzed: 0, failed: 0, skipped: 'config-changed' };
+      ordered.forEach((index, i) => {
+        rows[index] = prepared[i]!;
+      });
+    }
+    const pending = pendingIndices
+      .filter((index) => rows[index]!.text)
+      .map((index) => ({
+        row: rows[index]!,
+        context: extractContextBefore(rows, index, contextMessages, this.config),
+      }));
     let analyzed = 0;
     let peerAnalyzed = 0;
     let failed = 0;
@@ -1489,7 +1570,7 @@ export class IntentSenseService {
       }
     }
     return {
-      cached: rows.length - startIndex - pending.length,
+      cached: selection ? known.size : rows.length - startIndex - pending.length,
       analyzed,
       peerAnalyzed,
       failed,

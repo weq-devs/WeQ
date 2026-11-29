@@ -27,7 +27,7 @@ const MBTI_AXIS_LABELS: Record<MbtiDim['key'], [string, string]> = {
 const RADAR_AXES = ['主动性', '回应速度', '情绪外露', '话题广度', '正式度'] as const;
 type ProfileConfig = Pick<IntentSenseConfig, Extract<keyof IntentSenseConfig, `profile${string}`>>;
 
-/** 独立画像流水线：本地和统计模式只读复用意图情绪，不改写逐条分析缓存。 */
+/** 画像聚合复用意图情绪，API 模式可委托意图感知补齐缺项。 */
 export class InteractionProfileService {
   private profileRevision = 0;
   private profileApiCooldownUntil = 0;
@@ -52,6 +52,12 @@ export class InteractionProfileService {
     private readonly opts: {
       localEngine?: IntentLocalEnginePort | null;
       readAnalyses: (peerUid: string, msgIds: string[]) => IntentSenseResult[];
+      fillAnalyses: (
+        peerUid: string,
+        samples: Pick<SuggestionMessage, 'msgId' | 'sendTime'>[],
+        automatic: boolean,
+        isCurrent: () => boolean,
+      ) => Promise<void>;
     },
   ) {}
   private get config() {
@@ -87,10 +93,9 @@ export class InteractionProfileService {
         this.opts.localEngine?.forModel?.(this.config.profileLocalModelId) ?? this.opts.localEngine;
       if (!port?.ready) return null;
       try {
-        const dims = await port.inferMbti(peerTexts.slice(-this.config.profileSamples));
-        const samples = peerTexts.slice(-this.config.profileSamples);
+        const dims = await port.inferMbti(peerTexts);
         const emotions: NonNullable<ProfileHints['emotions']> = [];
-        for (const [index, text] of samples.entries()) {
+        for (const [index, text] of peerTexts.entries()) {
           if (revision !== this.profileRevision) return null;
           if (reused.has(index)) continue;
           const result = await port.analyze(text);
@@ -117,16 +122,12 @@ export class InteractionProfileService {
       return null;
     }
     const baseUrl = endpoint.baseUrl.replace(/\/+$/, '');
-    const sample = peerTexts
-      .slice(-this.config.profileSamples)
-      .map((t, i) => `${i}. ${t}`)
-      .join('\n');
+    const sample = peerTexts.join('\n');
     const system =
       '以下是一个人在私聊里的消息样本。基于这些消息推断其互动风格。只输出 JSON：' +
       '{"mbti":[{"key":"EI","leftPct":50},{"key":"SN","leftPct":50},{"key":"TF","leftPct":50},{"key":"JP","leftPct":50}],' +
       '"radar":[{"axis":"主动性","value":50},{"axis":"回应速度","value":50},{"axis":"情绪外露","value":50},{"axis":"话题广度","value":50},{"axis":"正式度","value":50}],' +
-      `"topics":["话题词"],"emotions":[{"index":0,"sentiment":0,"intensity":50}]}（topics 最多 ${this.config.profileModelTopics} 个）。` +
-      'emotions 按消息序号逐条返回，sentiment 为 -100 到 100 的情感倾向，intensity 为 0 到 100 的情绪强度。' +
+      `"topics":["话题词"]}（topics 最多 ${this.config.profileModelTopics} 个）。` +
       'leftPct 是左侧极（E/S/T/J）占比 0-100；radar value 0-100。不要输出其它内容。';
     try {
       const body = await requestApiJson<{
@@ -149,26 +150,6 @@ export class InteractionProfileService {
       ) as ProfileHints | null;
       if (!parsed || typeof parsed !== 'object') return null;
       const hints: ProfileHints = {};
-      if (Array.isArray(parsed.emotions)) {
-        const byIndex = new Map<number, NonNullable<ProfileHints['emotions']>[number]>();
-        for (const value of parsed.emotions) {
-          if (
-            !value ||
-            !Number.isInteger(value.index) ||
-            value.index < 0 ||
-            value.index >= Math.min(peerTexts.length, this.config.profileSamples) ||
-            !Number.isFinite(value.sentiment) ||
-            !Number.isFinite(value.intensity)
-          )
-            continue;
-          byIndex.set(value.index, {
-            index: value.index,
-            sentiment: clamp(value.sentiment, -100, 100),
-            intensity: clamp(value.intensity, 0, 100),
-          });
-        }
-        hints.emotions = [...byIndex.values()];
-      }
       if (Array.isArray(parsed.mbti)) {
         hints.mbti = parsed.mbti
           .filter(
@@ -236,10 +217,7 @@ export class InteractionProfileService {
     return task;
   }
 
-  private async computeProfile(
-    peerUid: string,
-    automatic?: boolean,
-  ): Promise<IntentProfile | null> {
+  private async computeProfile(peerUid: string, automatic = true): Promise<IntentProfile | null> {
     if (!this.config.profileEnabled) return null;
     const revision = this.profileRevision;
     const rows = await this.loadMessages('c2c', peerUid, this.config.profileMessages, automatic);
@@ -248,8 +226,8 @@ export class InteractionProfileService {
       return this.cached.get(peerUid) ?? null;
     if (!rows.some((row) => !row.mine && row.text)) return null;
     const samples = rows.filter((row) => !row.mine && row.text).slice(-this.config.profileSamples);
-    const reused = new Map<number, NonNullable<ProfileHints['emotions']>[number]>();
-    if (this.config.profileEngine !== 'api') {
+    const readEmotions = () => {
+      const reused = new Map<number, NonNullable<ProfileHints['emotions']>[number]>();
       const byId = new Map(
         this.opts
           .readAnalyses(
@@ -274,15 +252,31 @@ export class InteractionProfileService {
           });
         }
       }
-    }
-    const hints =
+      return reused;
+    };
+    let reused = readEmotions();
+    const apiProfile = this.config.profileEngine === 'api';
+    const missing = apiProfile ? samples.filter((_, index) => !reused.has(index)) : [];
+    const inference =
       samples.length >= this.config.profileMinSamples
-        ? await this.inferHints(
+        ? this.inferHints(
             samples.map((row) => row.text),
             reused,
           )
         : null;
+    const [hints] = await Promise.all([
+      inference,
+      missing.length
+        ? this.opts.fillAnalyses(
+            peerUid,
+            missing,
+            automatic,
+            () => revision === this.profileRevision,
+          )
+        : undefined,
+    ]);
     if (revision !== this.profileRevision) throw new Error('互动画像设置已更改，请重新读取');
+    if (apiProfile) reused = readEmotions();
     const byMsgId = new Map(
       [...reused.values(), ...(hints?.emotions ?? [])].map((result) => [
         samples[result.index]!.msgId,
