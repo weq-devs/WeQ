@@ -354,10 +354,11 @@ describe('tool_targets', () => {
     expect(exportEntryForWorkspace(ctx({ view: 'contacts' })).mode).toBe('contacts');
   });
 
-  it('设置 / 邮箱这类没有当前内容的页面回退到聊天消息的完整选择，按钮仍可点', () => {
-    for (const view of ['home', 'mail', 'annual', 'settings']) {
+  it('普通导出入口在没有当前内容时打开机器人的导出页', () => {
+    expect(initialExportMode()).toBe('persona-bot');
+    for (const view of ['home', 'messages', 'mail', 'annual', 'settings']) {
       const entry = exportEntryForWorkspace(ctx({ view }));
-      expect(entry.mode).toBe('full');
+      expect(entry.mode).toBe('persona-bot');
       expect(entry.selection).toBeUndefined();
     }
   });
@@ -398,7 +399,7 @@ describe('tool_targets', () => {
       group: null,
       members: [],
     };
-    // 聚合入口没有单一会话：进聊天消息面板自己挑，不再禁用。
+    // 聚合入口没有单一会话。
     expect(exportEntryForWorkspace(ctx({ conversation: merged })).selection).toBeUndefined();
   });
 

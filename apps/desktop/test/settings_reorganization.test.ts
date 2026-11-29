@@ -625,12 +625,12 @@ describe('设置归位后的实际页面', () => {
     }
   });
 
-  it('未指定入口时默认打开能力档位，普通页面导航不自动执行工具', () => {
+  it('未指定入口时默认打开首项「启动与退出」', () => {
     const f = mount();
     try {
-      expect(f.host.querySelector('.weq-settings-nav-item.is-active')?.textContent).toBe(
-        '能力档位',
-      );
+      const active = f.host.querySelector('.weq-settings-nav-item.is-active');
+      expect(active?.textContent).toBe('启动与退出');
+      expect(active).toBe(f.host.querySelector('.weq-settings-nav-item'));
       expect(f.onOpenMaintenance).not.toHaveBeenCalled();
     } finally {
       f.close();

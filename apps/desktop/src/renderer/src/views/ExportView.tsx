@@ -104,6 +104,7 @@ import { useViewState } from '../state/view';
 import { useWorkspaceMenu } from '../state/workspaceMenu';
 import { useExportCollections } from '../hooks/useExportCollections';
 import {
+  DEFAULT_EXPORT_MODE,
   fixedScopeSummary,
   initialContactScope,
   initialConversationIds,
@@ -142,7 +143,7 @@ interface ModeDef {
 const MODES: ModeDef[] = (
   [
     {
-      id: 'persona-bot',
+      id: DEFAULT_EXPORT_MODE,
       label: '克隆体机器人',
       short: '机器人',
       desc: 'OneBot 部署整包',

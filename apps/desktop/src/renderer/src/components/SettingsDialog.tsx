@@ -254,7 +254,7 @@ const SETTINGS_PAGE_RENDERERS: Record<
   feedback: () => <HelpSection page="feedback" />,
 };
 
-const DEFAULT_SETTINGS_PAGE: SettingsPageId = 'account';
+const DEFAULT_SETTINGS_PAGE: SettingsPageId = SETTINGS_NAV_GROUPS[0]?.sections[0] ?? 'startup';
 const ACCOUNT_ONLY_PAGE_DETAILS: Partial<Record<SettingsPageId, string>> = {
   credentials: '打开 QQ 账号后，可以查看和管理该账号的数据库密钥与会话密钥。',
   'qq-storage': '打开本机的 QQ 账号后，可以查看缓存占用、浏览和清理资源。',

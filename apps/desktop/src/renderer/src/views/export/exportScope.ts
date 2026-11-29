@@ -1,6 +1,8 @@
 import type { ContentSelection } from '../../../../shared/content_selection';
 import type { ExportMode } from './types';
 
+export const DEFAULT_EXPORT_MODE = 'persona-bot' satisfies ExportMode;
+
 /**
  * 导出面板顶部的「已按当前内容进入」摘要：把选区翻译成一句人话，
  * 让用户不用回头确认自己点的是哪个会话 / 空间 / 收藏。
@@ -60,7 +62,8 @@ export function fixedScopeSummary(selection: ContentSelection): string {
 }
 
 export function initialExportMode(selection?: ContentSelection): ExportMode {
-  switch (selection?.owner.kind) {
+  if (!selection) return DEFAULT_EXPORT_MODE;
+  switch (selection.owner.kind) {
     case 'mail-messages':
       return 'mail';
     case 'clone-messages':

@@ -19,6 +19,7 @@ import {
   type GeneratedContentIdentity,
 } from '../../../shared/content_selection';
 import type { ExportMode } from '../views/export/types';
+import { DEFAULT_EXPORT_MODE } from '../views/export/exportScope';
 import type { AnalysisTarget } from '../views/analysis/model';
 
 /** 消息页里当前会话的补充身份（由 MainView 提供）。 */
@@ -53,6 +54,8 @@ export interface ExportEntry {
   label: string;
 }
 
+const DEFAULT_EXPORT_ENTRY: ExportEntry = { mode: DEFAULT_EXPORT_MODE, label: '导出' };
+
 function generatedEntry(target: GeneratedContentIdentity, name: string): ExportEntry {
   return {
     mode: 'generated',
@@ -82,14 +85,13 @@ function guildEntry(nodeId?: string | null): ExportEntry {
 function feedEntry(feed: NonNullable<WorkspaceContext['officialFeed']>): ExportEntry {
   const { kind, title, conversationId } = feed;
   // AI 助手（小Q）暂无导出通道：导出面板不支持这种来源，退回通用入口。
-  if (kind === 'aiAssistant') return { mode: 'full', label: '导出聊天记录' };
-  if (!conversationId || conversationId.startsWith('merged:'))
-    return { mode: 'full', label: '导出聊天记录' };
+  if (kind === 'aiAssistant' || !conversationId || conversationId.startsWith('merged:'))
+    return DEFAULT_EXPORT_ENTRY;
   const ownerId =
     kind === 'service' && conversationId.startsWith('service:')
       ? conversationId.slice('service:'.length)
       : conversationId;
-  if (!ownerId) return { mode: 'full', label: '导出聊天记录' };
+  if (!ownerId) return DEFAULT_EXPORT_ENTRY;
   return {
     mode: 'full',
     label: `导出「${title}」`,
@@ -106,8 +108,7 @@ function feedEntry(feed: NonNullable<WorkspaceContext['officialFeed']>): ExportE
 }
 
 /**
- * 主按钮的导出目标。页面上没有「当前内容」（设置、邮箱、年度报告……）时退回
- * 聊天消息的完整选择界面 —— 主按钮任何时候都能点，选哪份内容交给面板。
+ * 主按钮的导出目标。页面未提供导出目标时，从导出面板的首项开始。
  */
 export function exportEntryForWorkspace(ctx: WorkspaceContext): ExportEntry {
   const conversation = ctx.conversation;
@@ -120,13 +121,8 @@ export function exportEntryForWorkspace(ctx: WorkspaceContext): ExportEntry {
       : { mode: 'generated', label: '导出 WeQ 助手会话' };
   if (ctx.view === 'messages' && ctx.specialChat === 'guild') return guildEntry(ctx.guildNodeId);
   if (ctx.view === 'messages' && ctx.officialFeed) return feedEntry(ctx.officialFeed);
-  if (ctx.view === 'messages' && conversation) {
-    const entry = exportEntryForConversation(conversation);
-    if (entry) return entry;
-    if (conversation.type === 'merged')
-      // 聚合入口没有单一会话：仍然进聊天消息面板，由面板里自己挑。
-      return { mode: 'full', label: '导出聊天记录' };
-  }
+  if (ctx.view === 'messages' && conversation)
+    return exportEntryForConversation(conversation) ?? DEFAULT_EXPORT_ENTRY;
   if (ctx.view === 'contacts') {
     // 联系人页进入的永远是联系人导出；当前选中的好友 / 群只改范围，不改种类，
     // 免得「点主按钮导出好友」变成导出群的成员名单。
@@ -164,7 +160,7 @@ export function exportEntryForWorkspace(ctx: WorkspaceContext): ExportEntry {
   if (ctx.view === 'agentlab' && ctx.virtual) {
     return generatedEntry({ ...ctx.virtual, sessionId: null }, ctx.virtual.name);
   }
-  return { mode: 'full', label: '导出聊天记录' };
+  return DEFAULT_EXPORT_ENTRY;
 }
 
 /** 单个真实会话 → 导出入口；克隆体 / 合并入口 / 不支持的会话返回 null。 */
