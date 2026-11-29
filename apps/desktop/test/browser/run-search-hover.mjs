@@ -55,7 +55,7 @@ try {
     await page.goto(
       `http://127.0.0.1:${server.httpServer.address().port}/test/browser/desktop-portrait.html`,
     );
-    await page.getByRole('button', { name: '返回会话列表', exact: true }).click();
+    await page.locator('.chat-header').getByRole('button', { name: '返回', exact: true }).click();
     const search = page.locator('.weq-mobile-header .weq-titlebar-search');
     const button = search.getByRole('button', { name: '全局搜索', exact: true });
     for (const width of [320, 600, 760]) {

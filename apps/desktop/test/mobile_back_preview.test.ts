@@ -13,6 +13,8 @@ it('设置详情拖动时只复制标题与页面列表，收尾恢复宿主原�
   </section>`;
   document.body.append(host);
   const target = host.firstElementChild as HTMLElement;
+  expect(createMobileBackPreview(target)).toBeUndefined();
+  target.dataset.mobileBackToDirectory = 'true';
   const destroy = createMobileBackPreview(target)!;
   const preview = host.querySelector<HTMLElement>('[data-mobile-back-preview]')!;
   expect(preview.inert).toBe(true);

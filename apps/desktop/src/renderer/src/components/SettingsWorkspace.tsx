@@ -165,6 +165,10 @@ function SettingsContent({
   const singleColumn = useMobileWebLayout();
   const [nav, setNav] = useState<HTMLElement | null>(null);
   const [mobileDetailOpen, setMobileDetailOpen] = useState(!singleColumn || hasExplicitTarget);
+  const [detailFromDirectory, setDetailFromDirectory] = useState(!hasExplicitTarget);
+  const [detailReturns, setDetailReturns] = useState<
+    Array<{ page: SettingsPageId; target: SettingsSearchTarget | null }>
+  >([]);
   const activePage = remote && !remoteSettingAvailable(activeId) ? DEFAULT_SETTINGS_PAGE : activeId;
   const snapshots = usePageSnapshotReset('workspace:main:设置');
   const activeKey = usePageSnapshotKey('settings:active');
@@ -212,18 +216,18 @@ function SettingsContent({
     [activeSnapshots, guard.drafts, snapshotDraft],
   );
   const switchSection = useCallback(
-    (section: SettingsPageId, showMobileDetail = true) => {
+    (section: SettingsPageId, showMobileDetail: boolean, fromDirectory: boolean) => {
       if (remote && !remoteSettingAvailable(section)) section = DEFAULT_SETTINGS_PAGE;
-      if (section === activeId) {
-        setMobileDetailOpen(showMobileDetail);
-        return;
-      }
-      requestNavigation(() => {
+      const apply = () => {
         if (section === 'model-usage')
           setLinkedTarget((current) => (current?.apiUsagePeriod ? null : current));
         setActiveId(section);
+        setDetailReturns([]);
+        setDetailFromDirectory(fromDirectory);
         setMobileDetailOpen(showMobileDetail);
-      });
+      };
+      if (section === activeId) apply();
+      else requestNavigation(apply);
     },
     [activeId, requestNavigation, setActiveId, remote],
   );
@@ -237,13 +241,16 @@ function SettingsContent({
       settingId,
     });
     requestNavigation(() => {
+      if (singleColumn && mobileDetailOpen) {
+        setDetailReturns((current) => [...current, { page: activePage, target: linkedTarget }]);
+      }
       setLinkedTarget({ ...next, ...options, revision: Date.now() });
       setActiveId(next.section);
       setMobileDetailOpen(true);
     });
   };
   const applyEntry = useEffectEvent((section: SettingsPageId, explicit: boolean) => {
-    switchSection(section, !singleColumn || explicit);
+    switchSection(section, !singleColumn || explicit, !explicit);
   });
   useEffect(() => {
     if (!open || !navigationGuard) return;
@@ -252,12 +259,6 @@ function SettingsContent({
       if (navigationGuard.current === requestNavigation) navigationGuard.current = null;
     };
   }, [open, navigationGuard, requestNavigation]);
-  useMobileBack(
-    Boolean(nav) && open && !closing && singleColumn && mobileDetailOpen,
-    () => requestNavigation(() => setMobileDetailOpen(false)),
-    30,
-    () => nav?.parentElement ?? null,
-  );
   useEffect(() => {
     if (!closing) return;
     // 子页先卸载并写回滚动快照，再统一清除，避免关闭后旧位置重新写入。
@@ -308,6 +309,37 @@ function SettingsContent({
       });
     else guard.requestClose();
   };
+  const previousDetail = singleColumn ? detailReturns.at(-1) : undefined;
+  const returnToDirectory =
+    singleColumn && mobileDetailOpen && detailFromDirectory && !previousDetail;
+  const backLabel = previousDetail
+    ? `返回${SETTINGS_PAGE_LABELS[previousDetail.page]}`
+    : returnToDirectory
+      ? '返回设置'
+      : beforeLogin
+        ? '关闭设置'
+        : '返回';
+  const back = () => {
+    if (previousDetail) {
+      requestNavigation(() => {
+        setDetailReturns((current) => current.slice(0, -1));
+        setActiveId(previousDetail.page);
+        setLinkedTarget(previousDetail.target);
+      });
+    } else if (returnToDirectory) {
+      requestNavigation(() => {
+        setLinkedTarget(null);
+        setMobileDetailOpen(false);
+      });
+    } else if (beforeLogin) requestClose();
+    else requestNavigation(onClose);
+  };
+  useMobileBack(
+    Boolean(nav) && open && !closing && singleColumn && mobileDetailOpen,
+    back,
+    30,
+    () => nav?.parentElement ?? null,
+  );
   const nativeCloseRef = useRef(requestClose);
   nativeCloseRef.current = requestClose;
   useEffect(() => {
@@ -326,12 +358,13 @@ function SettingsContent({
         title="设置"
         onClose={requestClose}
         onNavigate={onClose}
-        onBack={() => requestNavigation(onClose)}
+        onBack={back}
         standalone
       >
         <section
           className="weq-settings-dialog weq-mobile-settings"
           data-mobile-detail={mobileDetailOpen || undefined}
+          data-mobile-back-to-directory={returnToDirectory || undefined}
           role="region"
           aria-label="设置"
           onMouseDown={(e) => e.stopPropagation()}
@@ -340,15 +373,9 @@ function SettingsContent({
             {(!nativeWindow || mobileDetailOpen) && (
               <button
                 type="button"
-                aria-label={mobileDetailOpen ? '返回设置' : beforeLogin ? '关闭设置' : '返回'}
-                title={mobileDetailOpen ? '返回设置' : beforeLogin ? '关闭设置' : '返回'}
-                onClick={() =>
-                  mobileDetailOpen
-                    ? requestNavigation(() => setMobileDetailOpen(false))
-                    : beforeLogin
-                      ? requestClose()
-                      : mobileBack() || requestNavigation(onClose)
-                }
+                aria-label={backLabel}
+                title={backLabel}
+                onClick={() => mobileBack() || back()}
               >
                 <ArrowLeft size={22} />
               </button>
@@ -377,7 +404,7 @@ function SettingsContent({
                             type="button"
                             className={`weq-settings-nav-item${page === activePage ? ' is-active' : ''}`}
                             aria-current={page === activePage ? 'page' : undefined}
-                            onClick={() => switchSection(page)}
+                            onClick={() => switchSection(page, true, true)}
                           >
                             <span className="weq-settings-nav-icon" aria-hidden="true">
                               <SettingsPageIcon page={page} />

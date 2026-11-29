@@ -152,10 +152,9 @@ try {
             .getByRole('button', { name: '关闭数据库浏览', exact: true })
             .waitFor({ state: 'hidden' });
           assert.equal(await page.locator('.weq-settings-dialog').count(), 1);
-          const backToSettings = page.getByRole('button', { name: '返回设置', exact: true });
-          if (await backToSettings.isVisible()) {
-            await backToSettings.click();
-            await page.getByRole('button', { name: '返回', exact: true }).click();
+          const backFromSettings = page.getByRole('button', { name: '返回', exact: true });
+          if (await backFromSettings.isVisible()) {
+            await backFromSettings.click();
           } else {
             await page
               .locator('.weq-workspace-page')

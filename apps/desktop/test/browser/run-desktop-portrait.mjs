@@ -151,7 +151,10 @@ try {
         `${width}/${height}/${preset}/${theme}`,
       );
       if (width <= 760) {
-        await page.getByRole('button', { name: '返回会话列表', exact: true }).click();
+        await page
+          .locator('.chat-header')
+          .getByRole('button', { name: '返回', exact: true })
+          .click();
         await page.waitForFunction(
           () => !document.querySelector('.app-shell-root').hasAttribute('data-mobile-detail'),
         );
@@ -177,7 +180,10 @@ try {
         await page.waitForFunction(
           () => getComputedStyle(document.querySelector('.chat-main')).visibility === 'visible',
         );
-        await page.getByRole('button', { name: '返回会话列表', exact: true }).click();
+        await page
+          .locator('.chat-header')
+          .getByRole('button', { name: '返回', exact: true })
+          .click();
         await page
           .locator('.weq-mobile-tabs')
           .getByRole('button', { name: '更多', exact: true })

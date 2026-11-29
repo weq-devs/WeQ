@@ -13,6 +13,7 @@ import { useWorkspaceEntryBadges } from '../hooks/useWorkspaceEntryBadges';
 import { SelfProfileAvatar } from './SelfProfileAvatar';
 import type { ProfileGroup } from '../lib/profileNavigation';
 import type { MainView, User } from '../im-template/template/types';
+import type { ShellNavigation } from '../im-template/template/shellController';
 import { displayUserName } from '../im-template/template/user';
 import { TitleBarSearch } from './TitleBarSearch';
 import { DataSaverMenu } from './DataSaverMenu';
@@ -75,7 +76,7 @@ export function MobileWebNavigation({
   contactBadgeCount: number;
   mailBadgeCount?: number;
   mailBadgePending?: boolean;
-  onViewChange: (view: MainView) => void;
+  onViewChange: (view: MainView, navigation?: ShellNavigation) => void;
   onOpenSettings: () => void;
   onOpenDressUp: () => void;
   onOpenCollection: () => void;
@@ -89,7 +90,7 @@ export function MobileWebNavigation({
   viewChange.current = onViewChange;
   useEffect(() => {
     if (!mobile || mobileRootTab(view)) return;
-    // 父级数据刷新会更换回调，不能因此重登记并重复触发进出动画。
+    // 冷启动恢复的功能页没有进入记录，返回更多。用户实际打开的页面优先使用来源。
     return registerMobileBack({
       id: 'mobile-more-page',
       priority: 5,
@@ -131,13 +132,13 @@ export function MobileWebNavigation({
   const primary = tabs.some((entry) => entry.id === view && entry.id !== 'more');
   const active = primary ? view : view === 'home' ? undefined : 'more';
   const locateUnread = active === 'messages' && !mobilePage ? onMessageBadgeClick : undefined;
-  const select = (next: MainView) => {
+  const select = (next: MainView, navigation?: ShellNavigation) => {
     mobilePage?.close();
-    if (next !== view) onViewChange(next);
+    if (next !== view) onViewChange(next, navigation);
   };
-  const activate = (target: AppNavigationTarget) =>
+  const activate = (target: AppNavigationTarget, navigation?: 'open') =>
     activateNavigation(target, {
-      onViewChange: select,
+      onViewChange: (next) => select(next, navigation),
       onOpenCollection,
       onOpenDressUp,
       onOpenSettings,
@@ -184,7 +185,7 @@ export function MobileWebNavigation({
             key={id}
             type="button"
             aria-label={badge ? `${label}，${badge.description}` : undefined}
-            onClick={() => activate(target)}
+            onClick={() => activate(target, 'open')}
             onPointerEnter={() => {
               if (workspace) preloadWorkspace(workspace);
             }}

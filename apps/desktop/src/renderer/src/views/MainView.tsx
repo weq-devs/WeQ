@@ -147,7 +147,7 @@ import { grayTipOf } from '../im-template/template/messageRow.shared';
 import { useMailNavigation } from '../hooks/useMailNavigation';
 import { useMobilePageSettled } from '../hooks/useMobilePageSettled';
 import { useMobileWebLayout } from '../hooks/useMobileWebViewport';
-import { useMobileBack } from '../hooks/useMobileNavigation';
+import { mobileBack, useMobileBack } from '../hooks/useMobileNavigation';
 import { MobileSidebarPages } from '../components/MobileSidebarPages';
 import { withBrowserFile } from '../lib/browserFileUpload';
 import { stageAccountFile } from '../lib/accountFilePicker';
@@ -1754,7 +1754,7 @@ function MainWorkspace(): ReactElement {
       setSpecialChat('assistant');
       setArkFeedState(null);
       setConversationLocate({ id: `assistant:${sessionId}`, revision: Date.now() });
-      shell.switchView('messages');
+      shell.switchView('messages', 'detail');
     },
   );
   const locateConversationInView = useStableCallback(
@@ -3140,6 +3140,36 @@ function MainWorkspace(): ReactElement {
     }),
     [],
   );
+  const reopenSearchResult = useStableCallback(() => {
+    if (searchReturn.target) restoreGlobalSearch();
+  });
+  const captureMobileReturn = useStableCallback(() => {
+    const restoreList = captureConversationListPosition.current?.();
+    const fromSearch = returnFromSearchTarget.current;
+    return () => {
+      setMobileConversationList(mobileConversationList);
+      setConversationView(conversationView);
+      setRegularReturnScope(regularReturnScope);
+      setSearchViewOrigin(searchViewOrigin);
+      setSpecialChat(specialChat);
+      setArkFeedState(arkFeedState);
+      setAssistantSessionId(assistantSessionId);
+      setAssistantSearchTarget(assistantSearchTarget);
+      setGuildSearchTarget(guildSearchTarget);
+      setVirtualOpen(virtualOpen);
+      setCloneSearchTarget(cloneSearchTarget);
+      setGroupWorkspaceLocation(groupWorkspaceLocation);
+      setConversationLocate(null);
+      restoreList?.();
+      if (fromSearch) {
+        returnFromSearchTarget.current = false;
+        // 等来源页重新显示，搜索入口才能恢复结果和焦点。
+        requestAnimationFrame(() => {
+          if (messageScope === messageScopeRef.current) reopenSearchResult();
+        });
+      }
+    };
+  });
   const shell = useChatShellController({
     conversations: contactDirectoryConversations,
     contacts: profileContacts,
@@ -3149,6 +3179,7 @@ function MainWorkspace(): ReactElement {
     startupView,
     sidebarWidthStorageKey: 'weq.desktop.sidebarWidth.v2',
     history: shellHistory,
+    captureMobileReturn,
   });
 
   const channelActive = shell.view === 'channel' || shell.view === 'guild-direct';
@@ -3338,7 +3369,7 @@ function MainWorkspace(): ReactElement {
   );
   const mailOpenRef = useRef(shell.switchView);
   mailOpenRef.current = shell.switchView;
-  const openMailView = useCallback(() => mailOpenRef.current('mail'), []);
+  const openMailView = useCallback(() => mailOpenRef.current('mail', 'open'), []);
 
   // shell.activeConversation 只在主 conversations 列表里查找；隐藏会话和删除会话
   // 故意不进那份列表（见上方 conversations useMemo），所以查不到时兜底查
@@ -4148,7 +4179,7 @@ function MainWorkspace(): ReactElement {
             msgSeq: '',
             revision: crypto.randomUUID(),
           });
-          shell.switchView('messages');
+          shell.switchView('messages', 'detail');
           return;
         }
         if (
@@ -4163,7 +4194,7 @@ function MainWorkspace(): ReactElement {
             conversationId: row.id,
             title: conversationRowName(row),
           });
-          shell.switchView('messages');
+          shell.switchView('messages', 'detail');
           return;
         }
         // 真正切换到一个普通会话时才关闭 ARK Feed。
@@ -7236,7 +7267,7 @@ function MainWorkspace(): ReactElement {
           title: conversationRowName(feed),
           anchorId: messageId,
         });
-        shell.switchView('messages');
+        shell.switchView('messages', 'detail');
         return;
       }
       locateConversationInView(conv, searchTarget?.preferredView, Boolean(searchTarget));
@@ -7410,7 +7441,7 @@ function MainWorkspace(): ReactElement {
             msgSeq: '',
             revision: crypto.randomUUID(),
           });
-          shell.switchView('messages');
+          shell.switchView('messages', 'detail');
         } else {
           locateConversationInView(
             `virtual:${hit.target.kind}:${hit.target.ownerId}`,
@@ -7421,7 +7452,7 @@ function MainWorkspace(): ReactElement {
           setSpecialChat(null);
           setCloneSearchTarget(null);
           setVirtualOpen({ kind: hit.target.kind, id: hit.target.ownerId, revision: Date.now() });
-          shell.switchView('agentlab');
+          shell.switchView('agentlab', 'detail');
         }
         return;
       }
@@ -7454,11 +7485,11 @@ function MainWorkspace(): ReactElement {
                     }
                   : { kind: 'album', uin: target.uin, topicId: target.albumId },
             });
-            shell.switchView('qzone');
+            shell.switchView('qzone', 'open');
             break;
           case 'mailMessage':
             setMailOpenTarget({ id: target.id, folderId: target.folderId, revision });
-            shell.switchView('mail');
+            shell.switchView('mail', 'open');
             break;
           case 'guildMessage':
             setMobileConversationList(false);
@@ -7466,7 +7497,7 @@ function MainWorkspace(): ReactElement {
             setSpecialChat('guild');
             setArkFeedState(null);
             setGuildSearchTarget({ ...target, revision });
-            shell.switchView('messages');
+            shell.switchView('messages', 'detail');
             break;
           case 'marketEmoji':
             // 商城表情已并入个性装扮的「商城表情」页签，搜索直达该页签。
@@ -7484,7 +7515,7 @@ function MainWorkspace(): ReactElement {
       if (hit.category === 'collection') {
         setSearchDismissed(true);
         setCollectionSearchTarget({ cid: hit.cid, revision: Date.now() });
-        shell.switchView('collections');
+        shell.switchView('collections', 'open');
         return;
       }
       if (isGeneratedSearchHit(hit)) {
@@ -7497,7 +7528,7 @@ function MainWorkspace(): ReactElement {
           setMobileConversationList(false);
           setSpecialChat(null);
           setCloneSearchTarget({ ...hit });
-          shell.switchView('agentlab');
+          shell.switchView('agentlab', 'detail');
         }
         return;
       }
@@ -7518,7 +7549,7 @@ function MainWorkspace(): ReactElement {
               conversationId: id,
               title: hit.remark || hit.nick || hit.uin || hit.uid,
             });
-            shell.switchView('messages');
+            shell.switchView('messages', 'detail');
           } else {
             if (
               !conversations.some((row) => row.id === id) &&
@@ -11032,7 +11063,7 @@ function MainWorkspace(): ReactElement {
         revision: crypto.randomUUID(),
         catalog: { section: target.section, source: messageScope },
       });
-      shell.switchView('qzone');
+      shell.switchView('qzone', 'open');
     } else if (target.kind === 'self-qzone-albums') {
       setQzoneAlbumOpen(true);
     } else if (target.kind === 'task-tab') {
@@ -11047,12 +11078,14 @@ function MainWorkspace(): ReactElement {
     } else if (target.kind === 'conversation-view') {
       setSurfaceNavigation((value) => value + 1);
       setMobileConversationList(true);
-      switchConversationView(target.view);
-      shell.switchView('messages');
+      if (mobileLayout) changeConversationView(target.view, 'switch');
+      else switchConversationView(target.view);
+      shell.switchView('messages', 'detail');
     } else if (target.kind === 'conversation-directory') {
       flushAllDirtyDrafts();
       setSurfaceNavigation((value) => value + 1);
-      shell.setQuery('');
+      setMobileConversationList(true);
+      if (!mobileLayout) shell.setQuery('');
       changeConversationView(
         target.scope === 'virtual'
           ? 'clone'
@@ -11062,13 +11095,14 @@ function MainWorkspace(): ReactElement {
               ? 'all'
               : 'regular',
       );
-      shell.switchView('messages');
+      shell.switchView('messages', 'detail');
     } else if (target.kind === 'tool') {
       if (target.tool === 'assistant') {
         changeConversationView('assistant');
         setMobileConversationList(true);
-        shell.switchView('messages');
-        if (directoryAssistant.data?.[0]) openAssistantConversation(directoryAssistant.data[0].id);
+        const session = directoryAssistant.data?.[0];
+        if (session) openAssistantConversation(session.id);
+        else shell.switchView('messages', 'detail');
         return;
       }
       setToolSearchRequest((previous) => ({
@@ -11095,11 +11129,12 @@ function MainWorkspace(): ReactElement {
     } else {
       if (shell.view === 'messages' && target.view !== 'messages') flushAllDirtyDrafts();
       if (target.view === 'guild-direct') {
+        setMobileConversationList(true);
         changeConversationView('guild');
-        shell.switchView('messages');
+        shell.switchView('messages', 'detail');
         return;
       }
-      shell.switchView(target.view);
+      shell.switchView(target.view, 'open');
     }
   };
 
@@ -11271,12 +11306,13 @@ function MainWorkspace(): ReactElement {
             (person) => person.id === target.id || person.uid === target.id,
           );
           if (contact) shell.openContactDetails(contact, target.tab);
-          else shell.switchView('contacts');
+          else shell.switchView('contacts', 'open');
         } else if (target.kind === 'contact-notice') {
           shell.openContactNotice(target.notice);
         } else if (target.kind === 'assistant') {
           changeConversationView('assistant');
-          shell.switchView('messages');
+          setMobileConversationList(true);
+          shell.switchView('messages', 'detail');
         } else if (target.kind === 'generated-reply') {
           const { conversationKind: kind, conversationId: id, messageId } = target;
           const rowId = kind === 'assistant' ? `assistant:${id}` : `virtual:${kind}:${id}`;
@@ -11311,7 +11347,7 @@ function MainWorkspace(): ReactElement {
             setArkFeedState(null);
             setCloneSearchTarget(hit ?? null);
             setVirtualOpen({ kind, id, revision: Date.now() });
-            shell.switchView('agentlab');
+            shell.switchView('agentlab', 'detail');
           }
         } else if (target.kind === 'group') {
           if (target.memberSort) {
@@ -11345,7 +11381,7 @@ function MainWorkspace(): ReactElement {
             target: target.target,
             revision: crypto.randomUUID(),
           });
-          shell.switchView('qzone');
+          shell.switchView('qzone', 'open');
         } else if (target.kind === 'group-resource') {
           openGroupResourceWindow(target.request);
         }
@@ -11368,9 +11404,12 @@ function MainWorkspace(): ReactElement {
       ((shell.view === 'messages' && Boolean(specialChat || arkFeedState)) ||
         shell.view === 'agentlab'),
     () => setMobileConversationList(true),
-    10,
+    8,
     () => document.querySelector<HTMLElement>('.app-shell > .chat-main'),
   );
+  const backSpecialConversation = () => {
+    if (!mobileLayout || !mobileBack()) setMobileConversationList(true);
+  };
 
   const locateCalendarMessage: CalendarNavigate = (target, anchor, record) => {
     flushAllDirtyDrafts();
@@ -11386,7 +11425,7 @@ function MainWorkspace(): ReactElement {
         msgSeq: anchor.seq,
         revision: crypto.randomUUID(),
       });
-      shell.switchView('messages');
+      shell.switchView('messages', 'detail');
     } else if (target.kind === 'assistant') {
       changeConversationView('assistant');
       openAssistantConversation(target.conv, {
@@ -11414,7 +11453,7 @@ function MainWorkspace(): ReactElement {
         content: '',
         ts: anchor.time * 1000,
       });
-      shell.switchView('agentlab');
+      shell.switchView('agentlab', 'detail');
     } else if (target.kind === 'official' || target.kind === 'service') {
       changeConversationView(target.kind);
       setSpecialChat(null);
@@ -11424,7 +11463,7 @@ function MainWorkspace(): ReactElement {
         title: target.name,
         anchorId: anchor.id,
       });
-      shell.switchView('messages');
+      shell.switchView('messages', 'detail');
     } else {
       if (
         resolveWorkspaceFeature(
@@ -11540,7 +11579,7 @@ function MainWorkspace(): ReactElement {
             sidebarWidth={fullBleedView ? 0 : shell.sidebarWidth}
             settingsOpen={settingsOpen}
             mainOpen={
-              (!mobileLayout || !mobileConversationList) &&
+              (shell.view === 'contacts' || !mobileLayout || !mobileConversationList) &&
               (shell.mainOpen ||
                 shell.view === 'mail' ||
                 (shell.view === 'messages' && Boolean(arkFeedState)) ||
@@ -11566,7 +11605,7 @@ function MainWorkspace(): ReactElement {
             railFooterContent={<WorkspaceMenuButton />}
             friendNoticeCount={unreadMarkers.requests ? friendNoticeCount : 0}
             groupNoticeCount={unreadMarkers.requests ? groupNoticeCount : 0}
-            onViewChange={(view) =>
+            onViewChange={(view, navigation) =>
               settingsNavigation.navigate(() => {
                 if (view === 'guild-direct' || view === 'agentlab') {
                   setMobileConversationList(true);
@@ -11579,7 +11618,7 @@ function MainWorkspace(): ReactElement {
                 if (shell.view === 'messages' && view !== 'messages') {
                   flushAllDirtyDrafts();
                 }
-                shell.switchView(view);
+                shell.switchView(view, navigation);
               })
             }
             onGoHome={() =>
@@ -11599,7 +11638,7 @@ function MainWorkspace(): ReactElement {
               setSettingsOpen(true);
             }}
             onOpenCollection={() =>
-              settingsNavigation.navigate(() => shell.switchView('collections'))
+              settingsNavigation.navigate(() => shell.switchView('collections', 'open'))
             }
             onOpenWonderfulTools={() => {
               setSettingsSection('diagnostics');
@@ -11889,7 +11928,7 @@ function MainWorkspace(): ReactElement {
                       specialChat === 'assistant' &&
                       (!mobileLayout || !mobileConversationList)
                     }
-                    onBackToDirectory={() => setMobileConversationList(true)}
+                    onBackToDirectory={backSpecialConversation}
                     onSessionCreated={(id) => {
                       setAssistantSessionId(id);
                       void utils.account.listAssistantSessions.invalidate();
@@ -11898,7 +11937,14 @@ function MainWorkspace(): ReactElement {
                   />
                 ) : null}
                 <RetainedTabs snapshotKey="main" activeKey={shell.view}>
-                  <TabActivity active={!mobileLayout || fullBleedView || !mobileConversationList}>
+                  <TabActivity
+                    active={
+                      shell.view === 'contacts' ||
+                      !mobileLayout ||
+                      fullBleedView ||
+                      !mobileConversationList
+                    }
+                  >
                     {shell.view === 'messages' &&
                     specialChat === 'assistant' ? null : shell.view === 'messages' &&
                       specialChat === 'guild' ? (
@@ -11910,9 +11956,7 @@ function MainWorkspace(): ReactElement {
                         renderers={messageRenderers}
                         searchTarget={guildSearchTarget}
                         onActiveSessionChange={setActiveGuildNodeId}
-                        onClose={() => {
-                          setMobileConversationList(true);
-                        }}
+                        onClose={backSpecialConversation}
                       />
                     ) : shell.view === 'messages' && arkFeedState?.kind === 'aiAssistant' ? (
                       <AiAssistantConversationPane
@@ -11920,7 +11964,7 @@ function MainWorkspace(): ReactElement {
                         conversationId={arkFeedState.conversationId}
                         sessionId={arkFeedState.sessionId}
                         onBack={() => {
-                          if (mobileLayout) setMobileConversationList(true);
+                          if (mobileLayout) backSpecialConversation();
                           else setArkFeedState(null);
                         }}
                       />
@@ -11931,7 +11975,7 @@ function MainWorkspace(): ReactElement {
                         anchorId={arkFeedState.anchorId}
                         title={arkFeedState.title}
                         onBack={() => {
-                          if (mobileLayout) setMobileConversationList(true);
+                          if (mobileLayout) backSpecialConversation();
                           else setArkFeedState(null);
                         }}
                       />
@@ -11945,7 +11989,7 @@ function MainWorkspace(): ReactElement {
                           embedded
                           onBackToDirectory={() => {
                             if (mobileLayout) {
-                              setMobileConversationList(true);
+                              backSpecialConversation();
                               return;
                             }
                             setVirtualOpen(null);
@@ -11959,7 +12003,9 @@ function MainWorkspace(): ReactElement {
                         open
                         embedded
                         searchTarget={collectionSearchTarget}
-                        onClose={() => shell.switchView('messages')}
+                        onClose={() => {
+                          if (!mobileLayout || !mobileBack()) shell.switchView('messages');
+                        }}
                       />
                     ) : shell.view === 'qzone' ||
                       shell.view === 'mail' ||
@@ -12361,7 +12407,7 @@ function MainWorkspace(): ReactElement {
                   setVirtualOpen({ kind: 'persona', id, revision: Date.now() });
                   if (conversationView !== 'clone') changeConversationView('clone');
                   setSpecialChat(null);
-                  shell.switchView('agentlab');
+                  shell.switchView('agentlab', 'detail');
                 }}
                 currentConversation={
                   shell.view === 'messages' && !specialChat && !arkFeedState
@@ -13225,7 +13271,7 @@ function MainWorkspace(): ReactElement {
                       nickname,
                       revision: crypto.randomUUID(),
                     });
-                    shell.switchView('qzone');
+                    shell.switchView('qzone', 'open');
                   }}
                 >
                   <QzoneProfileContext.Provider
@@ -13274,7 +13320,7 @@ function MainWorkspace(): ReactElement {
                             target,
                             revision: crypto.randomUUID(),
                           });
-                          shell.switchView('qzone');
+                          shell.switchView('qzone', 'open');
                         }}
                       >
                         <ConversationDirectoryContext.Provider
@@ -13409,7 +13455,7 @@ function MainWorkspace(): ReactElement {
                               });
                               setSpecialChat(null);
                               setArkFeedState(null);
-                              shell.switchView('agentlab');
+                              shell.switchView('agentlab', 'detail');
                             },
                             onCreate: handleCreateClone,
                             onCreateGroup: handleCreateCloneGroup,

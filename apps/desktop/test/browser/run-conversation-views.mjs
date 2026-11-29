@@ -255,7 +255,10 @@ try {
       if (output)
         await page.screenshot({ path: resolve(output, `${width}-${theme}-assistant.png`) });
       if (width <= 720) {
-        await page.getByRole('button', { name: '返回会话列表', exact: true }).click();
+        await page
+          .locator('.chat-header')
+          .getByRole('button', { name: '返回', exact: true })
+          .click();
         await page.getByRole('button', { name: '会话视图', exact: true }).waitFor();
         assert.equal(
           await page.evaluate(() => window.conversationViewsQa.chat),

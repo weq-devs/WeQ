@@ -1,4 +1,6 @@
 import { useTabPanelMotion } from '../hooks/useTabPanelMotion';
+import { useMobileBack } from '../hooks/useMobileNavigation';
+import { useMobileWebLayout } from '../hooks/useMobileWebViewport';
 import { accountGatewayPath } from '../lib/accountGateway';
 import { filterByName } from '../lib/nameSearch';
 import { ToolbarLabel } from './CompactToolbar';
@@ -688,6 +690,15 @@ export function CollectionDialog({
     };
   }, [activity.enabled, searchTarget, searchRetry]);
   const [exportSelection, setExportSelection] = useState<{ cids?: string[] } | null>(null);
+  const collectionSurface = useRef<HTMLDivElement>(null);
+  const singleColumn = useMobileWebLayout();
+  const closeDetail = () => setSelected(null);
+  useMobileBack(
+    singleColumn && open && embedded && Boolean(selected),
+    closeDetail,
+    30,
+    () => collectionSurface.current,
+  );
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [detailReload, setDetailReload] = useState(0);
@@ -704,7 +715,7 @@ export function CollectionDialog({
   useEscapeToClose(() => {
     if (embedded) return;
     if (exportSelection) return;
-    if (selected) setSelected(null);
+    if (selected) closeDetail();
     else onClose();
   });
 
@@ -1077,6 +1088,7 @@ export function CollectionDialog({
 
   return (
     <div
+      ref={collectionSurface}
       className={embedded ? 'weq-content-collection' : 'weq-collection-layer'}
       role="presentation"
       onMouseDown={embedded ? undefined : closeFromScrim(onClose)}
@@ -1114,7 +1126,7 @@ export function CollectionDialog({
               <button
                 type="button"
                 className="weq-col-detail-back"
-                onClick={() => setSelected(null)}
+                onClick={closeDetail}
                 title="返回收藏"
               >
                 <ChevronLeft size={18} />

@@ -6,6 +6,7 @@ import { FormSelect } from '../components/FormSelect';
 import { SegmentedControl } from '../components/SegmentedControl';
 import { NumericText } from '../components/NumericText';
 import { EmptyState } from '../components/EmptyState';
+import { isSingleColumnLayout } from '../lib/responsiveLayout';
 import { QZONE_SECTION_FEATURES, type QzoneFeatureSection } from '@weq/service/feature-catalog';
 import {
   useCallback,
@@ -1180,6 +1181,7 @@ function SpaceContent({
   const handledMediaList = useRef<string | null>(null);
   type Pane = 'home' | 'posts' | 'blogs' | 'albums' | QzoneMorePane;
   const [pane, setPane] = useState<Pane>(publication ? 'posts' : 'home');
+  const [albumOrigin, setAlbumOrigin] = useState<Pane>('posts');
   const [shownPublication, setShownPublication] = useState(publication);
   const [refreshes, setRefreshes] = useState<Partial<Record<Pane, number>>>(() =>
     publication ? { posts: 1 } : {},
@@ -1191,18 +1193,22 @@ function SpaceContent({
       setRefreshes((current) => ({ ...current, posts: (current.posts ?? 0) + 1 }));
     }
   }
-  useMobileBack(
-    active && pane === 'albums',
-    () => setPane('posts'),
-    40,
-    () => document.querySelector<HTMLElement>('.weq-qzn-owner-space:not([hidden])'),
+  const closeAlbums = () => setPane(isSingleColumnLayout() ? albumOrigin : 'posts');
+  useMobileBack(active && pane === 'albums', closeAlbums, 40, () =>
+    document.querySelector<HTMLElement>('.weq-qzn-owner-space:not([hidden])'),
   );
   const [visitedAlbums, setVisitedAlbums] = useState(false);
   const navigationRef = useRef<HTMLElement>(null);
-  const openPane = useCallback((next: Pane) => {
-    if (next === 'albums') setVisitedAlbums(true);
-    setPane(next);
-  }, []);
+  const openPane = useCallback(
+    (next: Pane) => {
+      if (next === 'albums') {
+        if (pane !== 'albums') setAlbumOrigin(pane);
+        setVisitedAlbums(true);
+      }
+      setPane(next);
+    },
+    [pane],
+  );
   const openHomeDestination = (next: QzoneHomeDestination) => {
     openPane(next);
     navigationRef.current
@@ -1416,7 +1422,7 @@ function SpaceContent({
             selfUin={selfUin}
             hostUin={hostUin}
             albumRequest={albumRequest}
-            onClose={() => setPane('posts')}
+            onClose={closeAlbums}
           />
         </QzonePage>
       ) : null}

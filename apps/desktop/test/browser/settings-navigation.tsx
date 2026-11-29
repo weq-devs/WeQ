@@ -79,6 +79,13 @@ const SettingsEntry = location.search === '?default=1' ? LazySettingsDialog : Se
 function Fixture() {
   const [view, setView] = useState('settings');
   const [open, setOpen] = useState(true);
+  const [initialSection, setInitialSection] = useState(
+    location.search === '?default=1'
+      ? undefined
+      : location.search === '?display=1'
+        ? ('message-content' as const)
+        : ('onebot' as const),
+  );
   const navigation = useSettingsNavigation();
   return (
     <QueryClientProvider client={queryClient}>
@@ -92,7 +99,13 @@ function Fixture() {
               <button type="button" onClick={() => navigation.navigate(() => setView('messages'))}>
                 消息
               </button>
-              <button type="button" onClick={() => setOpen(true)}>
+              <button
+                type="button"
+                onClick={() => {
+                  setInitialSection(undefined);
+                  setOpen(true);
+                }}
+              >
                 打开设置
               </button>
             </nav>
@@ -102,13 +115,7 @@ function Fixture() {
             {open && (
               <SettingsEntry
                 open
-                initialSection={
-                  location.search === '?default=1'
-                    ? undefined
-                    : location.search === '?display=1'
-                      ? 'message-content'
-                      : 'onebot'
-                }
+                initialSection={initialSection}
                 onClose={() => setOpen(false)}
                 navigationGuard={navigation.guard}
                 onOpenMaintenance={(tool) => launchedTools.push(tool)}

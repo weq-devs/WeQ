@@ -22,7 +22,7 @@ export function ChatHeader({
         className="icon-button back-button"
         onClick={onBack}
         title="返回"
-        aria-label="返回会话列表"
+        aria-label="返回"
       >
         <ChevronLeft size={22} />
       </button>

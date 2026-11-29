@@ -29,9 +29,25 @@ const server = await createServer({
   server: { host: '127.0.0.1', port: 0, hmr: false, watch: null },
 });
 const settingsNav = (page) => page.locator('.weq-settings-nav');
-async function openSetting(page, name) {
+async function openSettingsDirectory(page) {
+  const nav = settingsNav(page);
+  if (await nav.isVisible()) return;
   const back = page.getByRole('button', { name: '返回设置', exact: true });
-  if (await back.isVisible()) await back.click();
+  if (await back.isVisible()) {
+    await back.click();
+  } else {
+    // 指定页直接打开，返回应回到调用页。再从普通入口打开目录。
+    await page
+      .locator('.weq-mobile-settings-header')
+      .getByRole('button', { name: '返回', exact: true })
+      .click();
+    await page.getByText('消息页面', { exact: true }).waitFor();
+    await page.getByRole('button', { name: '打开设置', exact: true }).click();
+  }
+  await nav.waitFor();
+}
+async function openSetting(page, name) {
+  await openSettingsDirectory(page);
   await settingsNav(page).getByRole('button', { name, exact: true }).click();
 }
 
@@ -122,7 +138,7 @@ try {
           (label.x + label.width <= controls.x || label.y + label.height <= controls.y),
       );
       if (width <= 760) {
-        await page.getByRole('button', { name: '返回设置', exact: true }).click();
+        await openSettingsDirectory(page);
         await page.mouse.move(0, 0);
         const nav = page.locator('.weq-settings-nav');
         const styles = await nav.locator('button').evaluateAll((buttons) =>
@@ -169,7 +185,7 @@ try {
         0,
       );
       assert.equal(await page.locator('.weq-settings-dialog > .weq-settings-close').count(), 0);
-      if (width <= 760) await page.getByRole('button', { name: '返回设置', exact: true }).click();
+      if (width <= 760) await openSettingsDirectory(page);
       assert.deepEqual(await nav.getByRole('heading', { level: 3 }).allTextContents(), [
         '通用',
         '外观',
@@ -372,7 +388,11 @@ try {
   await overviewEntry.waitFor();
   assert.equal(await defaultDetail.count(), 0);
   await overviewEntry.click();
-  await defaultDetail.getByRole('button', { name: /API 用量.*86,200 token/ }).waitFor();
+  const mobileUsage = defaultDetail.getByRole('button', { name: /API 用量.*86,200 token/ });
+  await mobileUsage.click();
+  await remotePage.getByRole('radio', { name: '近 24 小时' }).waitFor();
+  await remotePage.getByRole('button', { name: '返回总览', exact: true }).click();
+  await defaultDetail.waitFor();
   await backToSettings.waitFor();
   assert.equal(
     await defaultDetail

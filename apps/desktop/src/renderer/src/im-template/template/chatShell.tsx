@@ -1,6 +1,7 @@
 ﻿// @ts-nocheck
 import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import { useMobileWebLayout, useMobileWebViewport } from '../../hooks/useMobileWebViewport';
+import type { ShellNavigation } from './shellController';
 import { TitleBarSearch } from '../../components/TitleBarSearch';
 import {
   useWorkspaceMainPageOpen,
@@ -97,7 +98,7 @@ export function ChatShell({
   sidebarContent: ReactNode;
   mainContent: ReactNode;
   children?: ReactNode;
-  onViewChange: (view: MainView) => void;
+  onViewChange: (view: MainView, navigation?: ShellNavigation) => void;
   onOpenSettings: (tab?: SettingsTab) => void;
   onOpenCollection: () => void;
   onOpenDressUp: () => void;

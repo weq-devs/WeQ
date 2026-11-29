@@ -91,10 +91,51 @@ it('手机从通知进入资料并连续查看其他资料，逐级返回原来�
   expect(shell.state().contactNotice).toBeNull();
 });
 
+it('单栏功能页和会话逐层返回入口，切换主标签后清除原路径', () => {
+  vi.stubGlobal('matchMedia', (media: string) =>
+    Object.assign(new EventTarget(), { matches: media.includes('max-width'), media }),
+  );
+  const shell = mount();
+  act(() => shell.state().switchView('contacts'));
+  act(() => shell.state().setQuery('原搜索词'));
+  act(() => shell.state().switchView('qzone', 'open'));
+  act(() => shell.state().switchView('mail', 'open'));
+  act(() => shell.state().switchView('mail', 'open'));
+  act(() => shell.state().openConversation(group.id));
+  act(() => shell.state().backConversation());
+  expect(shell.state().view).toBe('mail');
+  act(() => expect(mobileBack()).toBe(true));
+  expect(shell.state().view).toBe('qzone');
+  act(() => expect(mobileBack()).toBe(true));
+  expect(shell.state().view).toBe('contacts');
+  expect(shell.state().query).toBe('原搜索词');
+  expect(mobileBack()).toBe(false);
+  act(() => shell.state().switchView('collections', 'open'));
+  act(() => shell.state().switchView('messages'));
+  expect(mobileBack()).toBe(false);
+});
+
+it('桌面窗口收窄后，旧的宽屏浏览历史监听不清除来源', () => {
+  let narrow = false;
+  vi.stubGlobal('matchMedia', (media: string) =>
+    Object.assign(new EventTarget(), { matches: narrow && media.includes('max-width'), media }),
+  );
+  const shell = mount(new Storage(), null, null, () => narrow);
+  narrow = true;
+  act(() => shell.state().switchView('contacts'));
+  act(() => shell.state().openConversation(group.id));
+  act(() => {
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    expect(mobileBack()).toBe(true);
+  });
+  expect(shell.state().view).toBe('contacts');
+});
+
 function mount(
   storage = new Storage(),
   scope: string | null = null,
   startupView: 'home' | 'messages' | null = null,
+  isMobileShell = noopChatShellHistoryAdapter.isMobileShell,
 ) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('localStorage', storage);
@@ -104,6 +145,7 @@ function mount(
   const contacts = [person];
   const conversations: GroupConversation[] = [];
   const read = vi.fn();
+  const history = { ...noopChatShellHistoryAdapter, isMobileShell };
   let current: ReturnType<typeof useChatShellController>;
   function Probe() {
     current = useChatShellController({
@@ -113,7 +155,7 @@ function mount(
       initialView: 'messages',
       startupView,
       sidebarWidthStorageKey: 'test-contact-workspace',
-      history: noopChatShellHistoryAdapter,
+      history,
       onReadConversation: read,
     });
     return null;

@@ -1,12 +1,13 @@
 /** 设置列表已在 DOM 内；仅复制轻量目录，不挂载第二套设置或读取业务数据。 */
 export function createMobileBackPreview(target: HTMLElement) {
-  if (!target.matches('.weq-mobile-settings[data-mobile-detail]')) return undefined;
+  if (!target.matches('.weq-mobile-settings[data-mobile-back-to-directory]')) return undefined;
   const parent = target.parentElement;
   const header = target.querySelector<HTMLElement>('.weq-mobile-settings-header');
   const nav = target.querySelector<HTMLElement>('.weq-settings-nav');
   if (!parent || !header || !nav) return undefined;
   const preview = target.cloneNode(false) as HTMLElement;
   preview.removeAttribute('data-mobile-detail');
+  preview.removeAttribute('data-mobile-back-to-directory');
   preview.dataset.mobileBackPreview = 'true';
   preview.inert = true;
   preview.setAttribute('aria-hidden', 'true');
