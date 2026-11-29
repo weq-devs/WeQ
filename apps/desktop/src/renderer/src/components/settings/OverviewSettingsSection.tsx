@@ -88,7 +88,12 @@ function Metric({
     </>
   );
   return onClick ? (
-    <button className="weq-overview-tile weq-overview-metric" type="button" onClick={onClick}>
+    <button
+      className="weq-overview-tile weq-overview-metric"
+      type="button"
+      title={description}
+      onClick={onClick}
+    >
       {contents}
     </button>
   ) : (
@@ -96,6 +101,25 @@ function Metric({
       {contents}
     </div>
   );
+}
+
+/** 页头下方的一行实时状态：能力档位 + 需要处理的事项数。 */
+function overviewSummary(
+  mode: QqCapabilityMode | undefined,
+  cards: CardStatus[],
+): { state: 'ok' | 'attention' | 'error'; text: string } {
+  const errors = cards.filter((card) => card.tone === 'error').length;
+  const attention = cards.filter((card) => card.tone === 'attention').length;
+  const state = errors ? 'error' : attention ? 'attention' : 'ok';
+  const note = errors
+    ? `${errors} 项需要处理`
+    : attention
+      ? `${attention} 项需要注意`
+      : '未发现需要注意的状态';
+  return {
+    state,
+    text: mode ? `QQ ${QQ_CAPABILITY_MODE_LABELS[mode]} · ${note}` : note,
+  };
 }
 
 function RuntimeMetric({ runtime, sampledAt }: { runtime?: Runtime; sampledAt: number }) {
@@ -313,11 +337,11 @@ export function OverviewSettingsSection({
   });
   const messages = statistics.data?.messages;
   const api = usage.data;
-  const cards = cardStatuses(
-    status.data,
-    capability.data ?? status.data?.capability.mode,
-    hasFeedbackDraft,
-  );
+  const mode = capability.data ?? status.data?.capability.mode;
+  const cards = cardStatuses(status.data, mode, hasFeedbackDraft);
+  const summary: { state: 'ok' | 'attention' | 'error'; text: string } = status.data
+    ? overviewSummary(mode, cards)
+    : { state: 'ok', text: status.isError ? '状态暂时无法读取' : '正在读取状态…' };
   const failed = [statistics, usage, status].filter((query) => query.isError);
   const messagesUnavailable = statistics.data ? '打开 QQ 数据源后查看' : '当前 QQ 数据源';
   const messageStart = messages?.startedAt
@@ -326,7 +350,17 @@ export function OverviewSettingsSection({
 
   return (
     <div className="weq-set weq-overview">
-      <SectionHeader title="总览" page="overview" pageReset={false} />
+      <SectionHeader
+        title="总览"
+        page="overview"
+        pageReset={false}
+        desc={
+          <span className="weq-overview-summary" data-state={summary.state}>
+            <span className="weq-overview-summary-dot" aria-hidden />
+            {summary.text}
+          </span>
+        }
+      />
       {failed.length ? (
         <QueryError
           message="部分总览数据暂时无法读取"
@@ -401,7 +435,9 @@ export function OverviewSettingsSection({
             data-tone={tone}
           >
             <span className="weq-overview-label">
-              <SettingsPageIcon page={page} />
+              <span className="weq-overview-icon">
+                <SettingsPageIcon page={page} />
+              </span>
               {label}
               <ChevronRight className="weq-overview-chevron" size={16} aria-hidden />
             </span>

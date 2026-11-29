@@ -1,8 +1,40 @@
 .weq-overview {
   container: settings-overview / inline-size;
-  gap: 16px;
+  gap: 18px;
 }
 
+/* 页头状态行：能力档位与需要注意的事项数，先于卡片给出结论。 */
+.weq-overview-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--weq-fg-secondary);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.weq-overview-summary-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 999px;
+  background: var(--weq-fg-muted);
+}
+
+.weq-overview-summary[data-state='attention'] .weq-overview-summary-dot {
+  background: var(--weq-accent-effective);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--weq-accent-effective) 20%, transparent);
+}
+
+.weq-overview-summary[data-state='error'] .weq-overview-summary-dot {
+  background: var(--weq-list-alert-ink);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--weq-list-alert-ink) 16%, transparent);
+}
+
+/*
+ * 统计条：四项数字连成一整条，用 1px 分隔线代替四张独立卡片，
+ * 与下方的功能状态卡片拉开层级。
+ */
 .weq-overview-metrics,
 .weq-overview-cards {
   display: grid;
@@ -11,6 +43,11 @@
 
 .weq-overview-metrics {
   grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 12px;
+  background: var(--weq-border-subtle);
+  overflow: hidden;
 }
 
 .weq-overview-cards {
@@ -35,7 +72,8 @@ button.weq-overview-tile:enabled {
   cursor: pointer;
   transition:
     border-color 120ms ease-out,
-    background-color 120ms ease-out;
+    background-color 120ms ease-out,
+    box-shadow 120ms ease-out;
 }
 
 button.weq-overview-tile:enabled:hover {
@@ -49,15 +87,28 @@ button.weq-overview-tile:focus-visible {
 }
 
 .weq-overview-metric {
-  min-height: 116px;
-  gap: 6px;
-  padding: 14px;
+  min-height: 112px;
+  gap: 0;
+  padding: 16px 18px 15px;
+  border: 0;
+  border-radius: 0;
+  /* 单元格要盖住分隔线底色，不能用半透明表面，否则整条会被底色调暗一档。 */
+  background: var(--weq-bg-surface);
+}
+
+button.weq-overview-metric:enabled:hover {
+  background: color-mix(in srgb, var(--weq-accent-effective) 5%, var(--weq-bg-surface));
 }
 
 .weq-overview-card {
-  min-height: 158px;
-  gap: 12px;
-  padding: 16px;
+  min-height: 124px;
+  gap: 0;
+  padding: 14px 16px 15px;
+  border-radius: 12px;
+}
+
+button.weq-overview-card:enabled:hover {
+  box-shadow: 0 12px 26px -22px color-mix(in srgb, var(--weq-accent-effective) 55%, #000);
 }
 
 .weq-overview-label {
@@ -74,9 +125,30 @@ button.weq-overview-tile:focus-visible {
   flex: none;
 }
 
+/* 功能状态卡片的小图标底座；统计条仍用裸图标，避免一行里出现四个色块。 */
+.weq-overview-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  border-radius: 8px;
+  color: var(--weq-accent-effective);
+  background: color-mix(in srgb, var(--weq-accent-effective) 10%, transparent);
+}
+
+.weq-overview-icon > svg {
+  flex: none;
+}
+
 .weq-overview-chevron {
   margin-inline-start: auto;
   color: var(--weq-fg-muted);
+  transition: transform 120ms ease-out;
+}
+
+button.weq-overview-tile:enabled:hover .weq-overview-chevron {
+  transform: translateX(2px);
 }
 
 .weq-overview-metric-value,
@@ -86,21 +158,28 @@ button.weq-overview-tile:focus-visible {
 }
 
 .weq-overview-metric-value {
-  font-size: 21px;
-  line-height: 28px;
+  margin-top: 12px;
+  font-size: 26px;
+  line-height: 30px;
+  letter-spacing: -0.02em;
 }
 
 .weq-overview-card-value {
   font-size: 19px;
   line-height: 26px;
+  letter-spacing: -0.01em;
+}
+
+.weq-overview-metric > .weq-overview-detail {
+  margin-top: 6px;
 }
 
 .weq-overview-card-content {
   display: flex;
-  flex: 1;
+  min-height: 48px;
   flex-direction: column;
-  justify-content: center;
-  gap: 5px;
+  gap: 4px;
+  margin-top: 18px;
 }
 
 .weq-overview-card-summary {
@@ -113,13 +192,14 @@ button.weq-overview-tile:focus-visible {
 .weq-overview-dots {
   display: inline-flex;
   flex: none;
-  gap: 5px;
+  align-items: center;
+  gap: 4px;
 }
 
 .weq-overview-dots > span {
-  width: 7px;
-  height: 7px;
-  border: 1px solid var(--weq-fg-muted);
+  width: 6px;
+  height: 6px;
+  border: 1px solid color-mix(in srgb, var(--weq-fg-muted) 62%, transparent);
   border-radius: 50%;
 }
 
@@ -134,13 +214,62 @@ button.weq-overview-tile:focus-visible {
   line-height: 18px;
 }
 
+/*
+ * 需要注意 / 异常：卡片本身带一层很浅的同色底，图标与说明同步变色。
+ * 强调色可由用户更换，浅色底统一由当前强调色派生。
+ */
+.weq-overview-card[data-tone='attention'] {
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 40%, var(--weq-border-strong));
+  background: color-mix(
+    in srgb,
+    var(--weq-accent-effective) 6.5%,
+    var(--weq-page-item, var(--weq-bg-surface))
+  );
+}
+
+.weq-overview-card[data-tone='attention'] .weq-overview-icon {
+  background: color-mix(in srgb, var(--weq-accent-effective) 20%, transparent);
+}
+
 .weq-overview-card[data-tone='attention'] .weq-overview-detail {
-  color: var(--weq-accent-ink, var(--weq-fg-primary));
+  color: var(--weq-warn-fg);
+}
+
+button.weq-overview-card[data-tone='attention']:enabled:hover {
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 55%, var(--weq-border-strong));
+  background: color-mix(
+    in srgb,
+    var(--weq-accent-effective) 10%,
+    var(--weq-page-item, var(--weq-bg-surface))
+  );
+}
+
+.weq-overview-card[data-tone='error'] {
+  border-color: color-mix(in srgb, var(--weq-list-alert-ink) 34%, var(--weq-border-strong));
+  background: color-mix(
+    in srgb,
+    var(--weq-list-alert-ink) 7%,
+    var(--weq-page-item, var(--weq-bg-surface))
+  );
+}
+
+.weq-overview-card[data-tone='error'] .weq-overview-icon {
+  color: var(--weq-list-alert-ink);
+  background: color-mix(in srgb, var(--weq-list-alert-ink) 13%, transparent);
 }
 
 .weq-overview-card[data-tone='error'] .weq-overview-detail,
 .weq-overview-card[data-tone='error'] .weq-overview-card-value {
-  color: var(--weq-fg-danger, var(--weq-list-alert-ink, var(--weq-fg-primary)));
+  color: var(--weq-list-alert-ink);
+}
+
+button.weq-overview-card[data-tone='error']:enabled:hover {
+  border-color: color-mix(in srgb, var(--weq-list-alert-ink) 55%, var(--weq-border-strong));
+  background: color-mix(
+    in srgb,
+    var(--weq-list-alert-ink) 10%,
+    var(--weq-page-item, var(--weq-bg-surface))
+  );
 }
 
 @container settings-overview (max-width: 735px) {
@@ -150,7 +279,7 @@ button.weq-overview-tile:focus-visible {
   }
 
   .weq-overview-card {
-    min-height: 118px;
+    min-height: 120px;
   }
 }
 
@@ -159,18 +288,22 @@ button.weq-overview-tile:focus-visible {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .weq-overview-card {
-    min-height: 88px;
-    gap: 4px;
-    padding: 12px;
-  }
-
   .weq-overview-metric {
-    min-height: 96px;
-    padding: 12px;
+    min-height: 100px;
+    padding: 14px;
   }
 
-  .weq-overview-metric-value,
+  .weq-overview-card {
+    min-height: 108px;
+    padding: 12px 14px 13px;
+  }
+
+  .weq-overview-metric-value {
+    margin-top: 8px;
+    font-size: 22px;
+    line-height: 26px;
+  }
+
   .weq-overview-card-value {
     font-size: 17px;
     line-height: 24px;
@@ -178,7 +311,12 @@ button.weq-overview-tile:focus-visible {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  button.weq-overview-tile:enabled {
+  button.weq-overview-tile:enabled,
+  .weq-overview-chevron {
     transition: none;
+  }
+
+  button.weq-overview-tile:enabled:hover .weq-overview-chevron {
+    transform: none;
   }
 }
