@@ -36,6 +36,7 @@ import { SetEmojiReactions, type ReactionInteraction } from '../../components/Se
 import { MessageIntentSense } from '../../components/intentSense/MessageIntentSense';
 import { useSelfBubble, useSelfPendant } from '../../hooks/useSelfPendant';
 import { useMessageRowDress } from '../../hooks/useMessageRowDress';
+import { isFileCardMessage } from '../../lib/plainBubble';
 import { MessageProvenance } from '../../components/MessageProvenance';
 import { MessageExpansion, MessageLayoutChange } from '../../components/MessageExpansion';
 import { OutgoingMessageName } from './outgoingMessageName';
@@ -321,9 +322,15 @@ function MessageBubbleBody({
   const pendantUrl = useSelfPendant();
   const selfBubbleId = useSelfBubble();
   const outgoingMetadata = Boolean(message.optimistic || message.outgoingId);
-  const decoration =
-    message.decoration ??
-    (mine && message.optimistic ? { bubbleId: selfBubbleId, fontId: 0, widgetId: 0 } : undefined);
+  // 文件卡保留普通气泡，但不套个性气泡：整条消息只有一个文件卡时，装扮一律不参与
+  // （连 `data-bubble` 也不挂，否则分组圆角和 retro 方框会跳过这条消息）。
+  const plainBubble = isFileCardMessage(message.qqElements);
+  const decoration = plainBubble
+    ? undefined
+    : (message.decoration ??
+      (mine && message.optimistic
+        ? { bubbleId: selfBubbleId, fontId: 0, widgetId: 0 }
+        : undefined));
   const dress = useMessageRowDress(decoration, bubbleRef, {
     mine,
     pending: outgoingMetadata,

@@ -165,9 +165,17 @@ const DESKTOP_BUBBLE_LAYOUT = {
 
 const STYLE_ID = 'weq-dress-skin';
 
-/** chat.css 里已声明「自带外观、不要气泡底」的消息类型(贴纸 / 独图 / 卡片 / 语音条)。 */
+/**
+ * 不参与个性气泡绘制的消息类型。
+ *
+ * 前四种在 chat.css 里已声明「自带外观、不要气泡底」(贴纸 / 独图 / 卡片 / 语音条)。
+ * `qq-plain-bubble` 不同：它**保留**普通气泡，只是不接受装扮——文件卡这类有自己
+ * 版式的卡片，九宫格底图会盖住卡片、并带来装扮的留白和文字色。装扮关闭后普通
+ * 气泡样式（`.message-content` 的底色/圆角）照常生效。
+ */
 const BUBBLE_CONTENT_EXCLUSIONS =
-  ':not(.sticker-only):not(.markdown-image-only):not(.qq-card-only):not(.qq-voice-only)';
+  ':not(.sticker-only):not(.markdown-image-only):not(.qq-card-only):not(.qq-voice-only)' +
+  ':not(.qq-plain-bubble)';
 
 /** 气泡本体(真正贴九宫格 / 排文字的那个元素,装扮属性都挂在它所在的行上)。 */
 export const BUBBLE_CONTENT = `.message-content${BUBBLE_CONTENT_EXCLUSIONS}`;

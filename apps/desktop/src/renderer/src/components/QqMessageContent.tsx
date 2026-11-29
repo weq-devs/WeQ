@@ -86,6 +86,8 @@ export interface CallConv {
 
 /** Element kinds that render as standalone, borderless media (no bubble). */
 const BORDERLESS_MEDIA = new Set(['pic', 'video', 'mface', 'bubbleVideo', 'emojiBounce']);
+/** 文件卡：保留普通气泡，但不套个性装扮气泡（`.mov` 附件走上面的视频分支）。 */
+const FILE_CARD_KINDS = new Set(['file', 'onlineFile', 'onlineFolder']);
 /** Element kinds handled by a dedicated media component. */
 const MEDIA_KINDS = new Set([
   'pic',
@@ -1173,10 +1175,18 @@ function QqMessageContentBody({
         </div>
       );
     }
-    // Lone file still sits in a normal bubble (a card, not a sticker).
+    // 文件卡仍留在普通气泡里（是一张卡片，不是贴纸）。只是不再套个性气泡：
+    // `qq-plain-bubble` 把文件卡从 BUBBLE_CONTENT 的装扮绘制里排除（见 dressSkin.ts），
+    // 否则九宫格底图会压在卡片上，还带来自定义留白和文字色。
     if (lone.type && MEDIA_KINDS.has(lone.type)) {
       return (
-        <div className={cn('message-content', 'qq-message-inline')}>
+        <div
+          className={cn(
+            'message-content',
+            'qq-message-inline',
+            FILE_CARD_KINDS.has(lone.type) && 'qq-plain-bubble',
+          )}
+        >
           <MediaNode element={lone} sendTimeMs={sendTimeMs} msgId={msgId} />
         </div>
       );
