@@ -414,6 +414,12 @@ export function QzoneSpaceHome({
       retry: false,
     },
   );
+  // 主页首次读取结束后才展示各来源的合并结果。缓存命中或首次失败后的重试期间保留已有内容。
+  const waitingForHome =
+    active &&
+    !query.data &&
+    !query.isFetched &&
+    (session.availabilityPending || (available && query.isInitialLoading));
   const { rows, postAlbums, feedFloor, blogFloor, shareFloor } = useMemo(
     () =>
       homeRows(query.data?.pages ?? [], blogIndex.items, shareIndex.items, hostUin, deletedPosts),
@@ -515,7 +521,9 @@ export function QzoneSpaceHome({
           onOpenPane={onOpenPane}
         />
       ) : null}
-      {!rows.length ? (
+      {waitingForHome ? (
+        <State loading error="" empty="" />
+      ) : !rows.length ? (
         !available ? (
           <State
             loading={blogIndex.loading || shareIndex.loading}
@@ -535,7 +543,7 @@ export function QzoneSpaceHome({
         <State loading={false} error={error} empty="" retry={retry} />
       ) : null}
       <div {...multi.rootProps} data-qzone-refresh-start="">
-        {rows.length ? (
+        {!waitingForHome && rows.length ? (
           <QzoneVirtualRows
             key={`${configId}:${hostUin}`}
             rows={virtualRows}
@@ -663,7 +671,7 @@ export function QzoneSpaceHome({
           主页分页未推进，请刷新核对。
         </p>
       ) : null}
-      {nextPage ? (
+      {!waitingForHome && nextPage ? (
         <QzoneAutoPage
           key={`${pages.length}:${blogIndex.pages}:${shareIndex.pageCount}`}
           loading={loading}

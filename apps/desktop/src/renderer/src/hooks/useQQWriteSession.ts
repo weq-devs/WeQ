@@ -72,6 +72,7 @@ export function useQQWriteSession(scope: string, passive = false) {
       state.source?.expectedAccountUin === binding.expectedAccountUin &&
       state.source.expectedAccountConfigId === binding.expectedAccountConfigId,
   );
+  const availabilityPending = config.isInitialLoading || access.isInitialLoading;
   const utils = trpc.useUtils();
 
   async function run(
@@ -241,5 +242,12 @@ export function useQQWriteSession(scope: string, passive = false) {
       if (mounted.current) setBusy(false);
     }
   }
-  return { binding, available, busy, run, result: null as { text: string; error: boolean } | null };
+  return {
+    binding,
+    available,
+    availabilityPending,
+    busy,
+    run,
+    result: null as { text: string; error: boolean } | null,
+  };
 }

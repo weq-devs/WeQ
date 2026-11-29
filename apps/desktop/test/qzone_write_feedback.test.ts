@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useInfiniteQuery } from '@tanstack/react-query';
 import { act, createElement as h, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -46,6 +46,8 @@ const state = vi.hoisted(() => ({
   albumDetail: vi.fn(),
   videos: vi.fn(),
   homePages: [] as { feeds: Record<string, unknown>[] }[],
+  homeQuery: vi.fn(),
+  homeAccess: { available: true, availabilityPending: false },
   offscreenTid: '',
   archiveState: vi.fn(),
   share: vi.fn(),
@@ -98,7 +100,7 @@ vi.mock('../src/renderer/src/lib/accountFilePicker', () => ({
 vi.mock('../src/renderer/src/hooks/useQQWriteSession', () => ({
   useQQWriteSession: () => ({
     binding: { expectedAccountUin: '10001', expectedAccountConfigId: state.configId },
-    available: true,
+    ...state.homeAccess,
     busy: false,
     result: null,
     run: async (
@@ -129,7 +131,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
     account: {
       getAccountConfig: { useQuery: () => ({ data: { uin: '10001', configId: state.configId } }) },
       qqActions: {
-        qzoneHome: { useInfiniteQuery: () => ({ data: { pages: state.homePages } }) },
+        qzoneHome: { useInfiniteQuery: state.homeQuery },
         qzoneSpaceProfile: { useQuery: state.spaceProfile },
         qzoneTextPostVisibility: { useQuery: state.postVisibility },
       },
@@ -262,6 +264,8 @@ beforeEach(() => {
   state.albumDetail.mockReset();
   state.videos.mockReset().mockResolvedValue({ items: [], next: null });
   state.homePages = [];
+  state.homeQuery.mockReset().mockImplementation(() => ({ data: { pages: state.homePages } }));
+  state.homeAccess = { available: true, availabilityPending: false };
   state.homeMetadata.mockReset().mockResolvedValue({ postCount: 1, photoCount: 0 });
   state.spaceProfile.mockReset().mockReturnValue({});
   state.albumPage.mockReset().mockResolvedValue({ albums: [], nextOffset: null, total: 0 });
@@ -1385,6 +1389,106 @@ it('主页先显示已读统计并在后台刷新，首次读取时保留统计�
   expect(stats().getAttribute('aria-busy')).toBe('false');
   await act(async () => refresh.resolve({ postCount: 726 }));
   await act(async () => vi.waitFor(() => expect(values()).toContain('726')));
+});
+
+type HomePage = (typeof state.homePages)[number];
+
+function mockHomeRead(read: () => Promise<HomePage>) {
+  state.homeQuery.mockImplementation(function useHomeQuery(
+    input: unknown,
+    { enabled }: { enabled: boolean },
+  ) {
+    return useInfiniteQuery({
+      queryKey: ['space-home', input],
+      queryFn: read,
+      enabled,
+      retry: false,
+    });
+  });
+  state.blogs.mockResolvedValue({
+    items: [
+      {
+        id: '1600000000',
+        title: '旧日志',
+        publishedAt: '',
+        summary: '',
+        images: [],
+        commentCount: 0,
+      },
+    ],
+    total: 1,
+    nextOffset: null,
+  });
+}
+
+it('主页等首屏动态再显示日志，重新打开时可立即显示缓存', async () => {
+  const first = Promise.withResolvers<HomePage>();
+  const refresh = Promise.withResolvers<HomePage>();
+  const read = vi.fn<() => Promise<HomePage>>().mockReturnValueOnce(first.promise);
+  read.mockReturnValue(refresh.promise);
+  mockHomeRead(read);
+  state.homeAccess = { available: false, availabilityPending: true };
+  const view = await mount(false, '主页', { timelineOnly: true });
+  const home = view.host.querySelector('.weq-qzn-home')!;
+  await act(async () =>
+    vi.waitFor(() =>
+      expect(home.querySelector('[aria-label="空间统计"]')?.textContent).toContain('日志1'),
+    ),
+  );
+  expect(home.textContent).not.toContain('旧日志');
+  expect(read).not.toHaveBeenCalled();
+
+  state.homeAccess = { available: true, availabilityPending: false };
+  view.update();
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(home.textContent).not.toContain('旧日志');
+
+  const tid = '112700000100000001000000';
+  const time = 1600000001;
+  const content = '最新说说';
+  state.detail.mockResolvedValue({
+    post: { tid, time, content, images: [], videos: [], isPrivate: false, commentNum: 0 },
+    contentHasMore: false,
+  });
+  const page = {
+    feeds: [
+      {
+        cell_common: { app_id: 311, time, union_id: { feed_id: tid } },
+        cell_user_info: { user: { uin: '10001' } },
+        cell_summary: { summary: [{ type: 0, content }] },
+      },
+    ],
+  };
+  await act(async () => first.resolve(page));
+  await act(async () =>
+    vi.waitFor(() => expect(home.querySelector('article')?.textContent).toContain(content)),
+  );
+  expect(home.textContent).toContain('旧日志');
+
+  await view.openPane('日志');
+  await view.openPane('主页');
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(view.host.querySelector('.weq-qzn-home article')?.textContent).toContain(content);
+  await act(async () => refresh.resolve(page));
+});
+
+it('主页首次读取失败时显示已读日志，重试期间保留日志', async () => {
+  const first = Promise.withResolvers<HomePage>();
+  const retry = Promise.withResolvers<HomePage>();
+  const read = vi.fn<() => Promise<HomePage>>().mockReturnValueOnce(first.promise);
+  read.mockReturnValue(retry.promise);
+  mockHomeRead(read);
+  const view = await mount(false, '主页', { timelineOnly: true });
+  await act(async () => first.reject(new Error('主页暂时不可用')));
+  const home = view.host.querySelector('.weq-qzn-home')!;
+  await act(async () => vi.waitFor(() => expect(home.textContent).toContain('旧日志')));
+  expect(home.textContent).toContain('主页暂时不可用');
+
+  const button = [...home.querySelectorAll('button')].find((item) => item.textContent === '重试')!;
+  await act(async () => button.click());
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(home.textContent).toContain('旧日志');
+  await act(async () => retry.resolve({ feeds: [] }));
 });
 
 it('主页内容统计可直接打开对应栏目，照片复用相册入口', async () => {
