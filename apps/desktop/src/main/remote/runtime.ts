@@ -244,12 +244,32 @@ export class RemoteRuntime {
   private networkStatus(tailscaleEnabled: boolean) {
     const network =
       this.server && tailscaleEnabled && this.state.fingerprint ? this.tailscaleState : this.state;
-    const addresses = remoteDirectAddresses(this.state.addresses ?? [], 'lan');
-    if (this.tailscaleState.state === 'online' && this.tailscaleState.address) {
-      const ip = new URL(this.tailscaleState.address).hostname;
-      addresses.push(`https://${ip}:7692`);
-    }
+    const { lan, system } = this.routeAddresses();
+    const addresses = [...lan, ...system];
     return { ...network, addresses, fingerprint: this.state.fingerprint };
+  }
+
+  private routeAddresses() {
+    const addresses = this.state.addresses ?? [];
+    const lan = remoteDirectAddresses(addresses, 'lan');
+    const embedded =
+      this.tailscaleState.state === 'online' ? this.tailscaleState.address : undefined;
+    const tailnet = embedded
+      ? [embedded.replace('http:', 'https:').replace(/:7691$/, ':7692')]
+      : [];
+    const system = remoteDirectAddresses([...tailnet, ...addresses], 'existing');
+    return { lan, system, embedded };
+  }
+
+  private connectionRoutes() {
+    const fingerprint = this.state.fingerprint;
+    if (!fingerprint) return undefined;
+    return { endpoints: this.routeEndpoints(this.routeAddresses()), fingerprint };
+  }
+
+  private routeEndpoints({ lan, system, embedded }: ReturnType<RemoteRuntime['routeAddresses']>) {
+    const tailnet = [...system.slice(0, 3), ...(embedded ? [embedded] : [])];
+    return [...lan.slice(0, 8 - tailnet.length), ...tailnet];
   }
 
   status() {
@@ -293,6 +313,7 @@ export class RemoteRuntime {
         this.pairing,
         this.web ?? undefined,
         this.config.readThemeAccent,
+        () => this.connectionRoutes(),
       );
       this.server = server;
       this.state = { state: 'starting' };
@@ -335,7 +356,7 @@ export class RemoteRuntime {
           if (
             event.state === 'online' &&
             (!event.fingerprint ||
-              !event.addresses?.every((value) =>
+              !(event.addresses ?? []).every((value) =>
                 /^https:\/\/(?:\d{1,3}\.){3}\d{1,3}:\d+$/.test(value),
               ))
           )
@@ -407,26 +428,25 @@ export class RemoteRuntime {
     const bootstrap = remoteInviteInput.parse(input);
     const authKey = bootstrap && 'authKey' in bootstrap ? bootstrap.authKey : undefined;
     const mode = bootstrap && 'mode' in bootstrap ? bootstrap.mode : undefined;
-    const state = this.status().network;
-    const own = this.tailscaleState.state === 'online' ? this.tailscaleState.address : undefined;
-    if ((authKey && (!own || !state.fingerprint)) || (mode === 'existing' && !own))
+    const fingerprint = this.state.fingerprint;
+    const { lan, system, embedded } = this.routeAddresses();
+    if (authKey && (!embedded || !fingerprint))
       throw new Error('请先启动并登录 WeQ 专用 Tailscale 服务。');
-    if (!state.fingerprint) throw new Error(mode ? '请先开启 Remote 连接。' : '请先完成网络登录。');
+    if (!fingerprint) throw new Error(mode ? '请先开启 Remote 连接。' : '请先完成网络登录。');
     const selected = bootstrap && 'endpoint' in bootstrap ? bootstrap.endpoint : undefined;
-    const addresses = state.addresses ?? [];
-    if (selected && !addresses.includes(selected)) throw new Error('所选网络地址已不可用。');
-    const lan = remoteDirectAddresses(addresses, 'lan').slice(0, 6);
-    const tailscale = [...(own ? [own] : []), ...remoteDirectAddresses(addresses, 'existing')];
-    // 带密钥的跨网配对使用内嵌入口，让首次配对完成入网，即使设备此刻也能直连局域网。
+    if (selected && !lan.includes(selected) && !system.includes(selected))
+      throw new Error('所选网络地址已不可用。');
+    if (mode === 'existing' && !system.length)
+      throw new Error('没有可用的 Tailscale 地址，请检查网络或启动 WeQ 专用 Tailscale 服务。');
     const endpoints = selected
       ? [selected]
       : mode === 'lan'
         ? lan
-        : mode === 'tailscale'
-          ? tailscale.slice(0, 1)
-          : mode === 'existing'
-            ? tailscale
-            : [...lan, ...tailscale];
+        : this.routeEndpoints({
+            lan,
+            system,
+            embedded: mode === 'existing' ? undefined : embedded,
+          });
     if (!endpoints.length)
       throw new Error('没有可用的连接地址，请检查网络或启动 WeQ 专用 Tailscale 服务。');
     const invite = this.pairing.invite();
@@ -435,7 +455,7 @@ export class RemoteRuntime {
     for (const address of [...new Set(endpoints)].slice(0, 8))
       url.searchParams.append('endpoint', address);
     url.searchParams.set('invitation', invite.secret);
-    url.searchParams.set('fingerprint', state.fingerprint!);
+    url.searchParams.set('fingerprint', fingerprint);
     if (authKey) {
       url.searchParams.set('authKey', authKey);
       url.searchParams.set('expiresAt', String(invite.expiresAt));

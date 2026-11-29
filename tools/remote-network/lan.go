@@ -14,9 +14,9 @@ import (
 	"math/big"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -75,31 +75,48 @@ func runLAN(ctx context.Context, dir string, port int, handler http.Handler, rea
 	server := &http.Server{Handler: restricted, TLSConfig: &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8192}
 	defer server.Close()
 	boundPort := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
-	addresses := []string{}
-	interfaces, err := net.InterfaceAddrs()
+	addresses, err := lanAddresses(boundPort)
 	if err != nil {
 		return err
 	}
-	for _, address := range interfaces {
-		ip, _, err := net.ParseCIDR(address.String())
-		if err == nil && ip.To4() != nil && !ip.IsLoopback() && ip.IsPrivate() {
-			addresses = append(addresses, "https://"+ip.String()+":"+boundPort)
-		}
-	}
-	sort.SliceStable(addresses, func(i, j int) bool {
-		return net.ParseIP(mustLANHost(addresses[i])).IsPrivate() && !net.ParseIP(mustLANHost(addresses[j])).IsPrivate()
-	})
 	digest := sha256.Sum256(cert.Certificate[0])
-	ready(event{State: "online", Addresses: addresses, Fingerprint: hex.EncodeToString(digest[:])})
+	fingerprint := hex.EncodeToString(digest[:])
+	ready(event{State: "online", Addresses: addresses, Fingerprint: fingerprint})
 	done := make(chan error, 1)
 	// ServeTLS 配置 ALPN 与 HTTP/2；手动 tls.Listen + Serve 不会完成这一步。
 	go func() { done <- server.ServeTLS(listener, "", "") }()
-	select {
-	case <-ctx.Done():
-		return nil
-	case err := <-done:
-		return err
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case err := <-done:
+			return err
+		case <-ticker.C:
+			if current, err := lanAddresses(boundPort); err == nil && !slices.Equal(addresses, current) {
+				addresses = current
+				ready(event{State: "online", Addresses: addresses, Fingerprint: fingerprint})
+			}
+		}
 	}
 }
 
-func mustLANHost(address string) string { value, _ := url.Parse(address); return value.Hostname() }
+func lanAddresses(port string) ([]string, error) {
+	interfaces, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil, err
+	}
+	var addresses []string
+	for _, address := range interfaces {
+		ip, _, err := net.ParseCIDR(address.String())
+		if err != nil {
+			continue
+		}
+		if ip = ip.To4(); ip != nil && (ip.IsPrivate() || (ip[0] == 100 && ip[1] >= 64 && ip[1] <= 127)) {
+			addresses = append(addresses, "https://"+ip.String()+":"+port)
+		}
+	}
+	sort.Strings(addresses)
+	return addresses, nil
+}

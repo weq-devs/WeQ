@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -87,18 +88,27 @@ func run() error {
 		} else if value.State == "login" {
 			value.AuthURL = lastAuthURL
 		}
-		if value.State == previous.State && value.AuthURL == previous.AuthURL && value.Address == previous.Address && value.Error == previous.Error {
+		if value.State == previous.State && value.AuthURL == previous.AuthURL && value.Address == previous.Address &&
+			value.Error == previous.Error && value.Fingerprint == previous.Fingerprint && slices.Equal(value.Addresses, previous.Addresses) {
 			return
 		}
 		_ = encoder.Encode(value)
 		previous = value
 	}
+	lanUpdates := make(chan event, 1)
 	if *mode == "lan" || *mode == "both" {
-		ready := make(chan event, 1)
 		failed := make(chan error, 1)
-		go func() { failed <- runLAN(ctx, *lanState, *lanPort, handler, func(value event) { ready <- value }) }()
+		go func() {
+			failed <- runLAN(ctx, *lanState, *lanPort, handler, func(value event) {
+				select {
+				case <-lanUpdates:
+				default:
+				}
+				lanUpdates <- value
+			})
+		}()
 		select {
-		case lan = <-ready:
+		case lan = <-lanUpdates:
 		case err := <-failed:
 			return err
 		case <-ctx.Done():
@@ -108,11 +118,17 @@ func run() error {
 			if err := encoder.Encode(lan); err != nil {
 				return err
 			}
-			select {
-			case err := <-failed:
-				return err
-			case <-ctx.Done():
-				return nil
+			for {
+				select {
+				case lan = <-lanUpdates:
+					if err := encoder.Encode(lan); err != nil {
+						return err
+					}
+				case err := <-failed:
+					return err
+				case <-ctx.Done():
+					return nil
+				}
 			}
 		}
 		lan.State = "starting"
@@ -212,6 +228,7 @@ func run() error {
 		select {
 		case <-ctx.Done():
 			return nil
+		case lan = <-lanUpdates:
 		case <-ticker.C:
 		}
 	}

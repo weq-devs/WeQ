@@ -131,7 +131,10 @@ describe('远程服务的故障关闭', () => {
         addresses: ['https://192.168.1.8:7691', 'https://100.64.0.99:7691'],
         fingerprint: 'f'.repeat(64),
       });
-      expect(runtime.status().network.addresses).toEqual(['https://192.168.1.8:7691']);
+      expect(runtime.status().network.addresses).toEqual([
+        'https://192.168.1.8:7691',
+        'https://100.64.0.99:7691',
+      ]);
       await runtime.setTailscaleEnabled(true);
       expect(launch).toHaveBeenCalledTimes(2);
       expect(children[0].kill).not.toHaveBeenCalled();
@@ -139,13 +142,15 @@ describe('远程服务的故障关闭', () => {
       expect(runtime.status().network.addresses).toEqual([
         'https://192.168.1.8:7691',
         'https://100.64.0.10:7692',
+        'https://100.64.0.99:7691',
       ]);
       const multi = new URL((await runtime.invite()).pairingURL);
       expect(multi.searchParams.get('v')).toBe('4');
       expect(multi.searchParams.getAll('endpoint')).toEqual([
         'https://192.168.1.8:7691',
-        'http://100.64.0.10:7691',
         'https://100.64.0.10:7692',
+        'https://100.64.0.99:7691',
+        'http://100.64.0.10:7691',
       ]);
       expect(
         new URL(
@@ -165,7 +170,10 @@ describe('远程服务的故障关闭', () => {
       expect(children[1].kill).toHaveBeenCalledOnce();
       expect(children[0].kill).not.toHaveBeenCalled();
       expect(runtime.status().enabled).toBe(true);
-      expect(runtime.status().network.addresses).toEqual(['https://192.168.1.8:7691']);
+      expect(runtime.status().network.addresses).toEqual([
+        'https://192.168.1.8:7691',
+        'https://100.64.0.99:7691',
+      ]);
       await expect(runtime.invite({ authKey: `tskey-auth-${'k'.repeat(40)}` })).rejects.toThrow(
         'Tailscale',
       );
@@ -206,7 +214,11 @@ describe('远程服务的故障关闭', () => {
       kill: () => true,
     }) as unknown as ChildProcessWithoutNullStreams;
     let launches = 0;
-    const launch = (() => (launches++ === 0 ? child : tailscaleChild)) as typeof spawn;
+    let backend = '';
+    const launch = ((_path: string, args: string[]) => {
+      backend = args[args.indexOf('--backend') + 1]!;
+      return launches++ === 0 ? child : tailscaleChild;
+    }) as typeof spawn;
     const runtime = new RemoteRuntime(launch);
     const dir = mkdtempSync(join(tmpdir(), 'weq-runtime-'));
     runtime.configure({ helper: process.execPath, stateDir: dir });
@@ -217,7 +229,7 @@ describe('远程服务的故障关闭', () => {
       child.stdout.emit(
         'data',
         Buffer.from(
-          `${JSON.stringify({ state: 'online', address: 'http://100.64.0.10:7691', addresses: ['https://192.168.1.8:7691', 'https://100.64.0.10:7692'], fingerprint: 'f'.repeat(64) })}\n`,
+          `${JSON.stringify({ state: 'online', addresses: ['https://192.168.1.8:7691', 'https://100.64.0.20:7691'], fingerprint: 'f'.repeat(64) })}\n`,
         ),
       );
       await setImmediate();
@@ -242,15 +254,20 @@ describe('远程服务的故障关闭', () => {
       const local = new URL((await runtime.invite({ mode: 'lan' })).pairingURL);
       expect(local.searchParams.getAll('endpoint')).toEqual(['https://192.168.1.8:7691']);
       const existing = new URL((await runtime.invite({ mode: 'existing' })).pairingURL);
-      expect(existing.searchParams.getAll('endpoint')).toEqual([
-        'http://100.64.0.10:7691',
+      const directAddresses = [
+        'https://192.168.1.8:7691',
         'https://100.64.0.10:7692',
-      ]);
+        'https://100.64.0.20:7691',
+      ];
+      expect(existing.searchParams.getAll('endpoint')).toEqual(directAddresses);
       expect(existing.searchParams.has('authKey')).toBe(false);
       const bootstrap = await runtime.invite({ mode: 'tailscale', authKey });
       const bootstrapURL = new URL(bootstrap.pairingURL);
       expect(bootstrapURL.searchParams.get('v')).toBe('4');
-      expect(bootstrapURL.searchParams.getAll('endpoint')).toEqual(['http://100.64.0.10:7691']);
+      expect(bootstrapURL.searchParams.getAll('endpoint')).toEqual([
+        ...directAddresses,
+        'http://100.64.0.10:7691',
+      ]);
       expect(bootstrapURL.searchParams.get('authKey')).toBe(authKey);
       expect(bootstrapURL.searchParams.get('expiresAt')).toBe(String(bootstrap.expiresAt));
       expect(JSON.stringify(runtime.status())).not.toContain(authKey);
@@ -269,6 +286,24 @@ describe('远程服务的故障关闭', () => {
       });
       runtime.pairing.decide(request.id, true);
       expect(runtime.status().devices).toHaveLength(1);
+      expect((await fetch(`${backend}/v1/status`)).status).toBe(401);
+      const readStatus = () =>
+        fetch(`${backend}/v1/status`, {
+          headers: { Authorization: `Bearer ${'a'.repeat(64)}` },
+        }).then((response) => response.json());
+      expect(await readStatus()).toHaveProperty('connectionRoutes', {
+        endpoints: [...directAddresses, 'http://100.64.0.10:7691'],
+        fingerprint: 'f'.repeat(64),
+      });
+      child.stdout.write(
+        `${JSON.stringify({ state: 'online', addresses: ['https://192.168.2.9:7691'], fingerprint: 'f'.repeat(64) })}\n`,
+      );
+      await setImmediate();
+      expect(await readStatus()).toHaveProperty('connectionRoutes.endpoints', [
+        'https://192.168.2.9:7691',
+        'https://100.64.0.10:7692',
+        'http://100.64.0.10:7691',
+      ]);
       const disconnected = vi.fn();
       runtime.pairing.watchWeb('a'.repeat(64), disconnected);
       await runtime.setMode('existing');

@@ -4,6 +4,11 @@ import type { RemoteWebGateway } from './web_gateway';
 import { observeRemoteRequest } from './device';
 import { normalizeHex } from '../../shared/theme_colors';
 
+export interface RemoteConnectionRoutes {
+  endpoints: string[];
+  fingerprint: string;
+}
+
 function bearer(req: IncomingMessage): string {
   const value = req.headers.authorization ?? '';
   return /^Bearer [a-f0-9]{64}$/.test(value) ? value.slice(7) : '';
@@ -14,6 +19,7 @@ export function createRemoteServer(
   web?: Pick<RemoteWebGateway, 'handle' | 'attach' | 'close'> &
     Partial<Pick<RemoteWebGateway, 'stableWebRelease' | 'webAccountEntry'>>,
   readThemeAccent?: () => string | undefined,
+  readConnectionRoutes?: () => RemoteConnectionRoutes | undefined,
 ) {
   let windowStart = Date.now();
   // 未授权请求与已授权设备分别计数，避免单个来源耗尽所有设备的限额。
@@ -99,6 +105,7 @@ export function createRemoteServer(
           webRelease,
           webAccountEntry: web?.webAccountEntry,
           themeAccent,
+          connectionRoutes: readConnectionRoutes?.(),
         });
       }
       return send(404, { error: '接口不存在。' });
