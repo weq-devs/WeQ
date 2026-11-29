@@ -37,6 +37,7 @@ import { createTemplateDemoData } from './support/templateDemoData';
 import { localBackgroundTasks } from '../src/renderer/src/state/backgroundTasks';
 
 const preferences = vi.hoisted(() => ({ revision: 0, values: {} as Record<string, unknown> }));
+const changeTaskArchive = vi.hoisted(() => vi.fn(async () => ({ changed: 1 })));
 // 深层组件的动态导入可能使用真实 tRPC 客户端；离线链路也返回同一份保存回执。
 vi.mock('@transport', async () => {
   const { observable } = await import('@trpc/server/observable');
@@ -80,6 +81,7 @@ vi.mock('../src/renderer/src/trpc/client', () => {
     client: {
       account: proxy(['account']),
       bootstrap: { notifyConfiguredEvent: { mutate: async () => false } },
+      taskArchive: { change: { mutate: changeTaskArchive } },
       clientState: {
         patch: {
           mutate: async (patch: Record<string, unknown>) => {
@@ -98,6 +100,7 @@ vi.mock('../src/renderer/src/trpc/client', () => {
 });
 
 beforeEach(() => {
+  changeTaskArchive.mockClear();
   preferences.values = {};
   acceptPreferences({
     epoch: 'menu-test',
@@ -243,6 +246,8 @@ it('合并转发恢复时只向尚未提交的会话发送，保留其他会话�
     { ...target, seq: '70' },
     { ...remaining, seq: '71' },
   ]);
+  expect(changeTaskArchive).toHaveBeenCalledOnce();
+  expect(changeTaskArchive).toHaveBeenCalledWith(expect.objectContaining({ action: 'record' }));
   expect(readForwardPlan(id, scope)).toBeUndefined();
 });
 
@@ -681,7 +686,10 @@ it('大量转发目标按窗口渲染，群助手保留内外已选群', () => {
   }
 });
 
-it.each([1, 2])('合并转发回执可打开本次选中的 %i 个会话', async (count) => {
+it.each([
+  [1, 'auto'],
+  [2, 'record'],
+] as const)('合并转发回执可打开本次选中的 %i 个会话', async (count, archiveAction) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.spyOn(window, 'focus').mockImplementation(() => {});
   const host = document.createElement('div');
@@ -741,6 +749,18 @@ it.each([1, 2])('合并转发回执可打开本次选中的 %i 个会话', async
 
     const record = localBackgroundTasks.snapshot().find((task) => task.kind === 'forward')!;
     expect(record).toMatchObject({ status: 'completed', forwardTargets: chosen });
+    expect(changeTaskArchive).toHaveBeenCalledOnce();
+    expect(changeTaskArchive).toHaveBeenCalledWith({
+      ...binding,
+      action: archiveAction,
+      tasks: [
+        {
+          id: `background:window:${record.id}`,
+          result: `completed:${record.updatedAt}`,
+          receipt: expect.objectContaining({ status: 'completed', forwardTargets: chosen }),
+        },
+      ],
+    });
     expect(useToast.getState().toasts).toEqual([]);
     const action = backgroundTaskNavigation(record)!;
     bindAccountState({ ...binding, expectedAccountConfigId: 'different' });

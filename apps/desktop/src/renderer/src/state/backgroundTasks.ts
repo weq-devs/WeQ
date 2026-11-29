@@ -57,13 +57,13 @@ function finishedForwardReceipt(id: string) {
   };
 }
 
-export async function recordForwardTask(id: string) {
+export async function recordForwardTask(id: string, action: 'record' | 'auto' = 'record') {
   const result = finishedForwardReceipt(id);
   if (!result) return;
   try {
     await client.taskArchive.change.mutate({
       ...result.binding,
-      action: 'record',
+      action,
       tasks: [result.task],
     });
     forgetWindowTask(id);

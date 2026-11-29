@@ -182,7 +182,7 @@ export async function runMergeForwardTask({
   rememberWindowTask(id);
   if (!canContinue) {
     deleteForwardPlan(id);
-    void recordForwardTask(id);
+    void recordForwardTask(id, status === 'completed' && targets.length === 1 ? 'auto' : 'record');
   }
   if ((status === 'failed' || (canContinue && problem)) && isCurrent())
     useToast.getState().push({

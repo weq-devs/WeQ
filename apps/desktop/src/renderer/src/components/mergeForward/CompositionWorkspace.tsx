@@ -493,7 +493,7 @@ function CompositionWorkspaceBody({
     if (result.sent.length === picked.length) {
       setSend(null);
       setStatus('已发送');
-      if (visibleRef.current && popup?.document.hasFocus() !== false)
+      if (picked.length > 1 && visibleRef.current && popup?.document.hasFocus() !== false)
         void acknowledgeForwardTask(result.taskId, popup?.document).catch(() => undefined);
     } else {
       setStatus('请在任务列表查看转发结果');

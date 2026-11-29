@@ -245,9 +245,10 @@ it('仅完整且有结果的任务接受已读自动归档', async () => {
 });
 
 it.each([
-  ['failed', 35],
-  ['cancelled', 0],
-] as const)('保存 %s 转发回执时保留实际进度 %i%%', async (status, progress) => {
+  ['failed', 35, 'record'],
+  ['cancelled', 0, 'record'],
+  ['completed', 100, 'auto'],
+] as const)('保存 %s 转发回执时保留实际进度 %i%%', async (status, progress, action) => {
   const id = 'background:window:forward';
   const result = `${status}:2`;
   const ref = {
@@ -259,17 +260,24 @@ it.each([
       name: '转发任务',
       status,
       progress,
+      forwardTargets: [{ id: 'group', name: '转发群', kind: 'group' as const, conv: '123' }],
       startedAt: 1,
       updatedAt: 2,
       finishedAt: 2,
     },
   };
-  expect((await change('record', ref)).changed).toBe(1);
-  expect((await caller.summaries(binding)).entries[id]?.snapshot).toMatchObject({
+  expect((await change(action, ref)).changed).toBe(1);
+  const entry = (await caller.summaries(binding)).entries[id];
+  expect(isTaskArchived(entry, result)).toBe(action === 'auto');
+  expect(entry?.snapshot).toMatchObject({
     status,
     progress,
   });
-  expect(await caller.detail({ ...binding, id, result })).toMatchObject({ status, progress });
+  expect(await caller.detail({ ...binding, id, result })).toMatchObject({
+    status,
+    progress,
+    forwardTargets: ref.receipt.forwardTargets,
+  });
 });
 
 it('归档完整保存结果但不清理产物，恢复抑制当前结果的自动归档，仅归档后才删除', async () => {
