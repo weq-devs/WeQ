@@ -79,7 +79,7 @@ it('日期按已验证的 Unix 秒与北京时间显示，业务枚举、零值�
   expect(fieldHistoryText('gender', 2)).toBe('女');
   expect(fieldHistoryText('role', 1)).toBe('群主');
   expect(fieldHistoryText('occupation', 13)).toBe('学生');
-  expect(fieldHistoryText('bloodType', 3)).toBe('O型');
+  expect(fieldHistoryText('bloodType', 3)).toBe('O 型');
   expect(fieldHistoryText('birthday', { birthMonth: 2, birthDay: 3 })).toBe('2 月 3 日');
   expect(fieldHistoryText('region', { country: '中国', province: '上海', city: '上海' })).toBe(
     '中国 · 上海',
