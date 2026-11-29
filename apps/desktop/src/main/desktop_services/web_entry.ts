@@ -27,6 +27,7 @@ const ACCOUNT_SELECT = '/_weq/select-account';
 const ACCOUNT_SWITCH = '/_weq/switch-account';
 const ACCOUNT_AVATAR = '/_weq/account-avatar';
 const LEAVE_ACCOUNT = '/_weq/leave-account';
+const CACHED_WORKSPACE = 'x-weq-cached-workspace';
 const BUSINESS_PATH = /^\/(?:trpc(?:[/-]|$)|_[a-z][a-z0-9-]*(?:\/|\?|$))/;
 const STATIC_PATH =
   /^\/(?:assets\/|src\/|node_modules\/|@[^/]+\/|favicon\.|robots\.txt|startup-theme\.js$|bundledDevClient\.mjs$)/;
@@ -509,6 +510,12 @@ export class DesktopWebEntry {
     if (this.paths.size > MAX_ACTIVE_ROUTES) this.removePath(this.paths.keys().next().value!);
     const location = `/_weq/account/${encodeURIComponent(configId)}/${id}/`;
     if (json) return respondSelectionJson(res, 200, { location });
+    if (
+      auth.remoteClient &&
+      selected.webRelease &&
+      selected.webRelease === req.headers[CACHED_WORKSPACE]
+    )
+      res.setHeader(CACHED_WORKSPACE, selected.webRelease);
     res.writeHead(303, { Location: location, 'Cache-Control': 'no-store' }).end();
   }
 
@@ -591,7 +598,12 @@ export class DesktopWebEntry {
         const preferred = url.searchParams.get('last');
         if (preferred) {
           if (allowed.some((account) => account.configId === preferred)) {
-            const active = await accounts.find(preferred).catch(() => undefined);
+            const candidate = req.headers[CACHED_WORKSPACE];
+            const cachedWebRelease =
+              typeof candidate === 'string' && /^[a-f\d]{64}$/.test(candidate)
+                ? candidate
+                : undefined;
+            const active = await accounts.find(preferred, cachedWebRelease).catch(() => undefined);
             if (active) return this.enterAccount(req, res, active);
           }
         } else if (allowed.length === 1) {

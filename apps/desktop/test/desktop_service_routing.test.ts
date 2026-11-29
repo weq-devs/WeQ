@@ -203,6 +203,9 @@ it('同一主进程的账号窗口各自注册，关闭 A 后 B 的地址和上�
   const registry = new DesktopServiceRegistry(root);
   const routes = new DesktopAccountRoutes(root, registry);
   const scopes = new Map<AccountRuntime, string>();
+  const release = 'f'.repeat(64);
+  const pendingRelease = Promise.withResolvers<string>();
+  const stableWebRelease = vi.fn(() => pendingRelease.promise);
   const core = {
     entry: () => ({
       handle: (_request: unknown, response: Parameters<typeof sendJson>[0]) => {
@@ -210,6 +213,7 @@ it('同一主进程的账号窗口各自注册，关闭 A 后 B 的地址和上�
       },
       attach: () => {},
       close: () => {},
+      stableWebRelease,
     }),
   } as unknown as WebCore;
   const register = (configId: string) => {
@@ -241,6 +245,15 @@ it('同一主进程的账号窗口各自注册，关闭 A 后 B 的地址和上�
   try {
     const a = (await routes.find('101'))!;
     const b = (await routes.find('202'))!;
+    expect(stableWebRelease).not.toHaveBeenCalled();
+    const preparing = await routes.find('101', release);
+    expect(preparing?.account).toEqual(a.account);
+    expect(preparing?.webRelease).toBeUndefined();
+    expect(stableWebRelease).toHaveBeenCalledTimes(1);
+    pendingRelease.resolve(release);
+    expect((await routes.find('101', release))?.webRelease).toBe(release);
+    expect(stableWebRelease).toHaveBeenCalledTimes(1);
+    expect((await routes.find('101', '0'.repeat(64)))?.webRelease).toBeUndefined();
     expect(await Promise.all([read(a), read(b)])).toEqual([{ account: '101' }, { account: '202' }]);
     stop.shift()?.();
     expect(await routes.find('101')).toBeUndefined();
@@ -248,6 +261,41 @@ it('同一主进程的账号窗口各自注册，关闭 A 后 B 的地址和上�
     expect(await read(b)).toEqual({ account: '202' });
   } finally {
     for (const close of stop) close();
+    rmSync(root, { force: true, recursive: true });
+  }
+});
+
+it('查到目标账号后不等待无关窗口响应', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'weq-account-find-'));
+  const registry = new DesktopServiceRegistry(root);
+  const slowReply = Promise.withResolvers<null>();
+  const stalled = await openControl(() => slowReply.promise);
+  const target = await openControl(() => ({
+    account: { configId: 'target', uin: '101', generation: 'fixture' },
+  }));
+  try {
+    await registry.publish(
+      `window-${process.pid}-00000000-0000-0000-0000-000000000001`,
+      stalled.endpoint,
+    );
+    await registry.publish(
+      `window-${process.pid}-00000000-0000-0000-0000-000000000002`,
+      target.endpoint,
+    );
+    const deadline = AbortSignal.timeout(900);
+    const matched = await Promise.race([
+      new DesktopAccountRoutes(root, registry).find('target'),
+      new Promise<never>((_, reject) => {
+        deadline.addEventListener('abort', () => reject(new Error('目标账号仍在等待无关窗口')), {
+          once: true,
+        });
+      }),
+    ]);
+    expect(matched?.account.configId).toBe('target');
+  } finally {
+    slowReply.resolve(null);
+    target.close();
+    stalled.close();
     rmSync(root, { force: true, recursive: true });
   }
 });
@@ -771,16 +819,27 @@ it('远程页面只打开已授权账号，选择失败和服务重启后可重�
     expect(staleWrite.status).toBe(409);
     expect(staleWrite.headers.has('x-weq-account-selection')).toBe(false);
     expect(worker.open).not.toHaveBeenCalled();
-    const resume = (configId: string) =>
-      fetch(`${base}/_weq/accounts?resume=1&last=${configId}`, { redirect: 'manual' });
+    const release = 'f'.repeat(64);
+    const resumedAccount = (await worker.find('202'))!;
+    const resume = (configId: string, cached?: string) =>
+      fetch(`${base}/_weq/accounts?resume=1&last=${configId}`, {
+        redirect: 'manual',
+        headers: cached ? { 'x-weq-cached-workspace': cached } : undefined,
+      });
     const resumed = await resume('202');
     expect(resumed.status).toBe(303);
     expect(resumed.headers.get('location')).toMatch(/^\/_weq\/account\/202\//);
+    expect(resumed.headers.has('x-weq-cached-workspace')).toBe(false);
+    worker.find.mockResolvedValueOnce({ ...resumedAccount, webRelease: release });
+    expect((await resume('202', release)).headers.get('x-weq-cached-workspace')).toBe(release);
+    expect(worker.find).toHaveBeenLastCalledWith('202', release);
+    worker.find.mockResolvedValueOnce({ ...resumedAccount, webRelease: release });
+    expect((await resume('202', '0'.repeat(64))).headers.has('x-weq-cached-workspace')).toBe(false);
     worker.find.mockResolvedValueOnce(undefined);
     expect((await resume('303')).status).toBe(200);
     grant = ['101'];
     worker.find.mockClear();
-    const revoked = await resume('202');
+    const revoked = await resume('202', release);
     expect(revoked.status).toBe(200);
     expect(await revoked.text()).not.toContain('账号 202');
     expect(worker.find).not.toHaveBeenCalled();

@@ -45,7 +45,10 @@ interface ParticipantState {
   remote: ServiceEndpoint;
   mcp: ServiceEndpoint;
   assignedUin?: string;
+  webRelease?: string;
 }
+
+type WindowLookup = { configId: string; cachedWebRelease?: string };
 
 export async function registerAccountWorker(options: {
   registry: DesktopServiceRegistry;
@@ -93,12 +96,35 @@ export async function registerAccountWorker(options: {
         };
       },
     });
+    let release: string | undefined;
+    let preparingRelease = false;
+    const workspaceRelease = () => {
+      if (!release && !preparingRelease) {
+        const prepared = application.stableWebRelease?.();
+        if (prepared) {
+          preparingRelease = true;
+          void prepared
+            .then(
+              (version) => {
+                release = version;
+              },
+              () => {},
+            )
+            .finally(() => {
+              preparingRelease = false;
+            });
+        }
+      }
+      return release;
+    };
     const server = createServer(
       runtime.bind((req: IncomingMessage, res: import('node:http').ServerResponse) => {
         if (!allowed(req)) {
           res.writeHead(401).end();
           return;
         }
+        // 正常交付网页时顺带准备摘要，账号查找只读取已就绪的结果。
+        if (remoteClient && req.method === 'GET' && req.url === '/') workspaceRelease();
         withWebAccountRoute(req.headers[PRIVATE_WEB_ROUTE_HEADER], () =>
           application.handle(req, res),
         );
@@ -109,6 +135,7 @@ export async function registerAccountWorker(options: {
       application.attach(server);
       return {
         endpoint: { port, token },
+        workspaceRelease,
         close: () => {
           application.close();
           stopPrivate(server);
@@ -199,14 +226,24 @@ export async function registerAccountWorker(options: {
     cleanup.push(() => stopPrivate(mcp));
     const control = await openControl(
       runtime.bind((method: string, input: unknown) => {
-        if (method === 'state')
+        if (method === 'state') {
+          const account = current();
+          const lookup = input as Partial<WindowLookup> | null | undefined;
+          const release =
+            account &&
+            account.configId === lookup?.configId &&
+            typeof lookup?.cachedWebRelease === 'string'
+              ? remote.workspaceRelease()
+              : undefined;
           return {
-            account: current(),
+            account,
             browser: browser.endpoint,
             remote: remote.endpoint,
             mcp: { port: mcpPort, token: mcpToken },
             assignedUin: options.assignedUin,
+            webRelease: release === lookup?.cachedWebRelease ? release : undefined,
           };
+        }
         if (method === 'open') return options.launch(configIdSchema.parse(input));
         if (method === 'openHere') return options.openHere(configIdSchema.parse(input));
         if (method === 'reveal') return options.reveal();
@@ -241,18 +278,14 @@ export class DesktopAccountRoutes {
     private readonly registry: DesktopServiceRegistry,
   ) {}
 
+  private async readWindow(control: ServiceEndpoint, signal: AbortSignal, lookup?: WindowLookup) {
+    return { ...(await callControl<ParticipantState>(control, 'state', lookup, signal)), control };
+  }
+
   async windows() {
     const endpoints = await this.registry.participants();
     const results = await Promise.allSettled(
-      endpoints.map(async (control) => ({
-        ...(await callControl<ParticipantState>(
-          control,
-          'state',
-          undefined,
-          AbortSignal.timeout(1200),
-        )),
-        control,
-      })),
+      endpoints.map((control) => this.readWindow(control, AbortSignal.timeout(1200))),
     );
     return results.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []));
   }
@@ -268,9 +301,21 @@ export class DesktopAccountRoutes {
     );
   }
 
-  async find(configId: string): Promise<RoutedAccount | undefined> {
-    const match = (await this.windows()).find((window) => window.account?.configId === configId);
-    return match?.account ? { ...match, account: match.account } : undefined;
+  async find(configId: string, cachedWebRelease?: string): Promise<RoutedAccount | undefined> {
+    const endpoints = await this.registry.participants();
+    const cancel = new AbortController();
+    const signal = AbortSignal.any([cancel.signal, AbortSignal.timeout(1200)]);
+    try {
+      return await Promise.any(
+        endpoints.map(async (control) => {
+          const window = await this.readWindow(control, signal, { configId, cachedWebRelease });
+          if (window.account?.configId !== configId) throw new Error('账号窗口不匹配。');
+          return { ...window, account: window.account };
+        }),
+      ).catch(() => undefined);
+    } finally {
+      cancel.abort();
+    }
   }
 
   open(configId: string): Promise<RoutedAccount> {
