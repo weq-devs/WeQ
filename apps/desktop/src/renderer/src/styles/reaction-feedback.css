@@ -3,6 +3,7 @@
   place-items: center;
   min-width: 12px;
   height: 18px;
+  overflow: clip;
 }
 
 .msg-reaction-count-value,

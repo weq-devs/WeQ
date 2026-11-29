@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { SetEmojiItem } from '@weq/codec';
 import { useToastApi } from '../components/Toast.shared';
 
@@ -14,6 +14,7 @@ interface ReactionTask extends PendingReactionFeedback {
   scope: string;
   messageId: string;
   snapshot: SetEmojiItem[];
+  onConfirmed?: (remaining: SetEmojiItem | undefined) => void;
 }
 
 /** 写入回执不等于本地消息已刷新；加载反馈覆盖两者之间的同步空档。 */
@@ -40,13 +41,20 @@ export function useReactionFeedback(
   }, [scope]);
 
   const begin = useCallback(
-    (messageId: string, code: string, isSet: boolean, snapshot: SetEmojiItem[] = []) => {
+    (
+      messageId: string,
+      code: string,
+      isSet: boolean,
+      snapshot: SetEmojiItem[] = [],
+      onConfirmed?: ReactionTask['onConfirmed'],
+    ) => {
       const task: ReactionTask = {
         scope: currentScope.current,
         messageId,
         code,
         isSet,
         snapshot: snapshot.map((item) => ({ ...item })),
+        onConfirmed,
       };
       active.current = task;
       setState({ task, acknowledged: false });
@@ -62,8 +70,8 @@ export function useReactionFeedback(
   );
 
   const pending = state?.task.scope === scope ? state.task : null;
-  useEffect(() => {
-    if (!pending || !state?.acknowledged) return;
+  useLayoutEffect(() => {
+    if (!pending || !state?.acknowledged || active.current !== pending) return;
     const message = messages.find((row) => row.id === pending.messageId);
     if (!message) return;
     const item = message.setEmojiList?.find((row) => row.emojiId === pending.code);
@@ -72,7 +80,11 @@ export function useReactionFeedback(
     const confirmed = pending.isSet
       ? Boolean(item?.isSelfSet)
       : !item?.isSelfSet && (Boolean(item) || (previous?.setNum ?? 0) <= 1);
-    if (confirmed) clear(pending);
+    if (confirmed) {
+      // 待同步的表情节点仍在，先取走动效所需的画面，再清除加载状态。
+      clear(pending);
+      pending.onConfirmed?.(item);
+    }
   }, [pending, state?.acknowledged, messages, clear]);
 
   useEffect(() => {

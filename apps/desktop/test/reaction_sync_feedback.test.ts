@@ -66,9 +66,10 @@ afterEach(() => {
 describe('贴表情等待消息读回', () => {
   it('发送结束后保持加载，数秒后读回自己的新回应才结束', () => {
     const render = fixture();
+    const confirmed = vi.fn();
     let task: ReturnType<typeof feedback.begin>;
     act(() => {
-      task = feedback.begin('m1', '76', true, before);
+      task = feedback.begin('m1', '76', true, before, confirmed);
     });
     act(() => task.acknowledge());
     act(() => vi.advanceTimersByTime(3000));
@@ -78,10 +79,13 @@ describe('贴表情等待消息读回', () => {
     expect(document.querySelector('[aria-busy="true"]')?.getAttribute('aria-label')).toBe(
       '正在贴表情 76',
     );
-    render([...before, { emojiId: '76', setNum: 1, isSelfSet: true }]);
+    expect(confirmed).not.toHaveBeenCalled();
+    const added = { emojiId: '76', setNum: 1, isSelfSet: true };
+    render([...before, added]);
     expect(feedback.pending).toBeNull();
     expect(document.querySelector('[aria-busy="true"]')).toBeNull();
     act(() => vi.advanceTimersByTime(REACTION_SYNC_TIMEOUT_MS));
+    expect(confirmed.mock.calls).toEqual([[added]]);
     expect(warn).not.toHaveBeenCalled();
   });
 
@@ -103,30 +107,35 @@ describe('贴表情等待消息读回', () => {
 
   it('只有自己贴过时，撤回后空列表是有效结果；读回早于回执也能接上', () => {
     const render = fixture();
+    const confirmed = vi.fn();
     let task: ReturnType<typeof feedback.begin>;
     act(() => {
-      task = feedback.begin('m1', '14', false, [{ ...before[0]!, setNum: 1 }]);
+      task = feedback.begin('m1', '14', false, [{ ...before[0]!, setNum: 1 }], confirmed);
     });
     render([]);
     expect(feedback.pending).not.toBeNull();
+    expect(confirmed).not.toHaveBeenCalled();
     act(() => task.acknowledge());
     expect(feedback.pending).toBeNull();
+    expect(confirmed.mock.calls).toEqual([[undefined]]);
   });
 
   it('失败立即清除；同步超时单独提示，不谎称发送失败', () => {
     fixture();
+    const confirmed = vi.fn();
     let task: ReturnType<typeof feedback.begin>;
     act(() => {
-      task = feedback.begin('m1', '76', true, before);
+      task = feedback.begin('m1', '76', true, before, confirmed);
     });
     act(() => task.cancel());
     expect(feedback.pending).toBeNull();
     act(() => {
-      task = feedback.begin('m1', '76', true, before);
+      task = feedback.begin('m1', '76', true, before, confirmed);
     });
     act(() => task.acknowledge());
     act(() => vi.advanceTimersByTime(REACTION_SYNC_TIMEOUT_MS));
     expect(feedback.pending).toBeNull();
+    expect(confirmed).not.toHaveBeenCalled();
     expect(warn).toHaveBeenCalledWith(expect.objectContaining({ title: '表情回应同步较慢' }));
   });
 

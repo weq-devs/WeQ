@@ -28,7 +28,14 @@
  * 求表达式(这也是挂件列表排除第 9 款的原因,见 dressup 路由的 EXCLUDED_WIDGETS)。
  */
 
-import { useEffect, useRef, useState, type CSSProperties, type ReactElement } from 'react';
+import {
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactElement,
+} from 'react';
 import { screenWidgetAssetsPath, screenWidgetUrl } from '../lib/resourceUrl';
 import { widenLottie } from '../lib/widenLottie';
 import { useLottiePlayback } from '../hooks/useLottiePlayback';
@@ -40,6 +47,7 @@ export function ChatBackdrop({
   widgetId,
   backgroundOpacity,
   widgetOpacity,
+  onWidgetReady,
   backgroundFollowsGlobal = true,
   widgetFollowsGlobal = true,
 }: {
@@ -51,6 +59,7 @@ export function ChatBackdrop({
   widgetId: string;
   backgroundOpacity: number;
   widgetOpacity: number;
+  onWidgetReady?: (ready: boolean) => void;
   backgroundFollowsGlobal?: boolean;
   widgetFollowsGlobal?: boolean;
 }): ReactElement | null {
@@ -83,7 +92,7 @@ export function ChatBackdrop({
           ) : null}
         </div>
       ) : null}
-      {widgetId ? <ScreenWidget widgetId={widgetId} /> : null}
+      {widgetId ? <ScreenWidget widgetId={widgetId} onReady={onWidgetReady} /> : null}
     </div>
   );
 }
@@ -105,16 +114,20 @@ export function ScreenWidget({
   widgetId,
   className = 'weq-chat-widget',
   preserveCanvas = false,
+  onReady,
 }: {
   widgetId: string;
   /** 容器类名。预览格要自己的尺寸/圆角,所以可换。 */
   className?: string;
   /** 缩略图使用原画布，聊天区域则按可用宽度扩展。 */
   preserveCanvas?: boolean;
+  onReady?: (ready: boolean) => void;
 }): ReactElement {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const bindAnimation = useLottiePlayback(containerRef);
   const [aspect, setAspect] = useState(0);
+  const needsReady = Boolean(onReady);
+  const reportReady = useEffectEvent((ready: boolean) => onReady?.(ready));
 
   // 量容器比例。**量化到 0.1 档 + 50ms debounce** 再进 state:
   // - 量化:窗口拖动时逐像素变化不触发重建。
@@ -173,8 +186,31 @@ export function ScreenWidget({
           // 所以挂件的视觉大小与加宽前一致。
           rendererSettings: { preserveAspectRatio: 'xMidYMid meet' },
         });
+        if (needsReady) {
+          // SVG 播放器可能先挂载首帧，再加载首帧引用的图片。
+          const assets = (data as { assets?: { p?: string }[] }).assets;
+          let imagesReady = !assets?.some((asset) => asset.p);
+          let frameReady = false;
+          const checkReady = () => {
+            if (!destroyed && frameReady && imagesReady) reportReady(true);
+          };
+          const reportFailure = () => {
+            if (!destroyed) reportReady(false);
+          };
+          anim.addEventListener('DOMLoaded', () => {
+            frameReady = true;
+            checkReady();
+          });
+          anim.addEventListener('loaded_images', () => {
+            imagesReady = true;
+            checkReady();
+          });
+          anim.addEventListener('error', reportFailure);
+          anim.addEventListener('data_failed', reportFailure);
+        }
         bindAnimation(anim);
       } catch {
+        if (!destroyed && needsReady) reportReady(false);
         loading.abort();
         // 挂件是纯装饰,拉不到就当没有 —— 背景底图本身不受影响。
       }
@@ -186,7 +222,7 @@ export function ScreenWidget({
       bindAnimation();
       anim?.destroy();
     };
-  }, [widgetId, aspect, bindAnimation, preserveCanvas]);
+  }, [widgetId, aspect, bindAnimation, preserveCanvas, needsReady]);
 
   return <div className={className} ref={containerRef} />;
 }

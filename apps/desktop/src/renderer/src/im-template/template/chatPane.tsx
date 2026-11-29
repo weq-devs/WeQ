@@ -252,7 +252,7 @@ export type BubbleVideoSendPayload = {
   /** 泡泡模板名；缺省用协议层的 `video_penguin_dance`。 */
   templateName?: string;
 };
-import { ComposerQuoteBar, type ComposerQuote } from './composerQuote';
+import { animateComposerQuote, ComposerQuoteBar, type ComposerQuote } from './composerQuote';
 import { useClosingContent } from '../../hooks/useClosingContent';
 import { composerQuoteToken, quoteBlockReason, quoteFromMessage } from './composerQuote.shared';
 import type { LocationCardPayload } from './locationCardPanel';
@@ -336,6 +336,7 @@ import { AvatarContextMenu, type AvatarContextMenuState } from './avatarContextM
 import { useGroupMemberUnmute } from '../../hooks/useGroupMemberUnmute';
 import { ReactionPicker } from './reactionPicker';
 import { useReactionFeedback } from '../../hooks/useReactionFeedback';
+import { animateReactionConfirmation } from '../../components/SetEmojiReactions';
 import type { MessageContextMenuState, MessageDetailsSelection } from './messageContextMenu';
 import { messageCardElements } from './messageContextMenu.shared';
 import { isForceClick, runForceClick } from '../../lib/forceClick';
@@ -1109,6 +1110,7 @@ function ChatPaneContent({
   // 右键「引用」挂上的待发送引用：显示在输入框上方，与「只能单独发」的卡片互斥。
   const [pendingQuote, setPendingQuote] = useState<ComposerQuote | null>(null);
   const displayedQuote = useClosingContent(pendingQuote, conversation?.id);
+  const composerQuoteBarRef = useRef<HTMLDivElement>(null);
   const pendingQuoteRef = useRef(pendingQuote);
   pendingQuoteRef.current = pendingQuote;
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
@@ -3351,11 +3353,7 @@ function ChatPaneContent({
   function openReactionPicker(message: Message, returnFocusTo: HTMLElement | null) {
     setContextMenu(null);
     if (messageReactionBlockedReason(message)) return;
-    const idSelector = message.id.replace(/["\\]/g, '\\$&');
-    const el = messageScrollRef.current?.querySelector<HTMLElement>(
-      `[data-message-id="${idSelector}"]`,
-    );
-    const rect = el?.getBoundingClientRect();
+    const rect = renderedMessage(message.id)?.getBoundingClientRect();
     setReactionPicker({
       message,
       originElement: returnFocusTo,
@@ -3364,6 +3362,12 @@ function ChatPaneContent({
         : window.innerWidth / 2 - 160,
       y: rect ? Math.min(rect.bottom + 6, Math.max(8, window.innerHeight - 340)) : 120,
     });
+  }
+
+  function renderedMessage(id: string) {
+    return messageScrollRef.current?.querySelector<HTMLElement>(
+      `[data-message-id="${CSS.escape(id)}"]`,
+    );
   }
 
   function chooseReaction(code: string) {
@@ -3402,7 +3406,15 @@ function ChatPaneContent({
       return;
     reactionRequestPending.current = true;
     const scope = actionScope;
-    const feedback = reactionFeedback.begin(message.id, code, isSet, current.setEmojiList);
+    const feedback = reactionFeedback.begin(
+      message.id,
+      code,
+      isSet,
+      current.setEmojiList,
+      (item) => {
+        animateReactionConfirmation(renderedMessage(message.id), code, isSet, Boolean(item));
+      },
+    );
     setMessageReaction.mutate(
       {
         ...recallBinding,
@@ -4041,6 +4053,7 @@ function ChatPaneContent({
     if (!quote) {
       return;
     }
+    const replacing = Boolean(pendingQuoteRef.current);
 
     // 在点击或松手事件内露出正文并聚焦，下一帧聚焦可能无法唤起软键盘。
     flushSync(() => {
@@ -4062,6 +4075,11 @@ function ChatPaneContent({
     const editor = currentComposerEditor();
     if (editor?.contentEditable !== 'true') return;
     focusComposerEnd(editor);
+    animateComposerQuote(
+      composerQuoteBarRef.current,
+      renderedMessage(message.id)?.querySelector<HTMLElement>('.message-content'),
+      replacing,
+    );
 
     if (conversation.type === 'group' && preferenceValue('autoMentionOnQuote')) {
       const self = new Set(selfIdentityValues(user));
@@ -7900,7 +7918,11 @@ function ChatPaneContent({
           ) : null}
           {displayedQuote ? (
             <div className="composer-quote-slot" inert={!pendingQuote}>
-              <ComposerQuoteBar quote={displayedQuote} onRemove={removeQuote} />
+              <ComposerQuoteBar
+                quote={displayedQuote}
+                panelRef={composerQuoteBarRef}
+                onRemove={removeQuote}
+              />
             </div>
           ) : null}
           {composerFontAvailable && fontOpen && !mobileComposerExpanded ? (

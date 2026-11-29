@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { DressConversationEntry, DressConversationSlot, DressMallItem } from '@weq/service';
 import { type client, trpc } from '../trpc/client';
 import { accountBinding } from '../lib/clientPreferences';
@@ -32,6 +32,33 @@ type OverrideInput = Parameters<typeof client.account.dressup.setConversationOve
 type OverrideChange = {
   [K in DressConversationSlot]: Pick<Extract<OverrideInput, { slot: K }>, 'slot' | 'value'>;
 }[DressConversationSlot];
+type CommitResult = { entry?: DressConversationEntry };
+
+function dressPreview(
+  entry: DressConversationEntry | undefined,
+  slot: DressConversationSlot,
+  qqBackground: string,
+) {
+  const backdrop = resolveChatBackdrop(undefined, qqBackground, entry);
+  const call = slot === 'callbg' ? entry?.callbg : undefined;
+  const poster = call && call !== 'off' ? dressUrl(call.imageUrl) : '';
+  const image = slot === 'background' ? backdrop.imageUrl : poster;
+  const video =
+    slot === 'background'
+      ? backdrop.videoUrl
+      : call && call !== 'off'
+        ? dressUrl(call.videoUrl)
+        : '';
+  const widget = slot === 'screen' ? backdrop.widgetId : '';
+  const key = video
+    ? `video:${video}`
+    : image
+      ? `image:${image}`
+      : widget
+        ? `widget:${widget}`
+        : '';
+  return { backdrop, image, video, widget, key };
+}
 
 function CallBackgroundPicker({
   online,
@@ -145,21 +172,22 @@ function ConversationDressRow({
   qqBackground: string;
   online: boolean;
   busy: boolean;
-  onSave: (change: OverrideChange) => Promise<boolean>;
-  onOpacity: (slot: 'background' | 'screen', opacity: number) => Promise<boolean>;
-  onPick: () => Promise<boolean>;
+  onSave: (change: OverrideChange) => Promise<CommitResult | null>;
+  onOpacity: (slot: 'background' | 'screen', opacity: number) => Promise<CommitResult | null>;
+  onPick: () => Promise<CommitResult | null>;
 }) {
   const id = useId();
   const previewRef = useRef<HTMLDivElement>(null);
   const [choosing, setChoosing] = useState(false);
+  const [changedAsset, setChangedAsset] = useState('');
   const value = entry[slot];
   const selection = value && value !== 'off' ? value : undefined;
   const mode = choosing || selection ? 'custom' : value === 'off' ? 'off' : 'global';
   const label = LABELS[slot];
-  const call = slot === 'callbg' ? entry.callbg : undefined;
   const background = slot === 'background' ? entry.background : undefined;
   const screen = slot === 'screen' ? entry.screen : undefined;
-  const backdrop = resolveChatBackdrop(undefined, qqBackground, entry);
+  const { backdrop, image, video, widget, key: asset } = dressPreview(entry, slot, qqBackground);
+  const revealPending = !choosing && Boolean(asset) && changedAsset === asset;
   const opacity =
     background && background !== 'off'
       ? background.opacity
@@ -167,8 +195,86 @@ function ConversationDressRow({
         ? screen.opacity
         : 1;
 
+  const reveal = useCallback(
+    (ready: boolean) => {
+      if (!revealPending) return;
+      setChangedAsset((current) => (current === asset ? '' : current));
+      const preview = previewRef.current;
+      const media = preview?.querySelector(':scope > :is(img, video, .weq-chat-backdrop)');
+      const motion = preview?.ownerDocument.defaultView?.matchMedia(
+        '(prefers-reduced-motion: reduce)',
+      );
+      if (!ready || !media?.animate || !motion || motion.matches) return;
+
+      const animation = media.animate(
+        [{ clipPath: 'inset(0 100% 0 0)' }, { clipPath: 'inset(0)' }],
+        { duration: 240, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'backwards' },
+      );
+      const cancelWhenReduced = () => {
+        if (motion.matches) animation.cancel();
+      };
+      const release = () => motion.removeEventListener('change', cancelWhenReduced);
+      motion.addEventListener('change', cancelWhenReduced);
+      void animation.finished.then(release, release);
+    },
+    [asset, revealPending],
+  );
+
+  useLayoutEffect(() => {
+    const preview = previewRef.current;
+    if (!revealPending || !preview) return;
+    if (preview.ownerDocument.defaultView?.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      reveal(false);
+      return;
+    }
+    if (widget) return;
+    let active = true;
+    const finish = (ready: boolean) => {
+      if (!active) return;
+      active = false;
+      reveal(ready);
+    };
+    const ready = () => finish(true);
+    const failed = () => finish(false);
+
+    const player = video ? preview.querySelector('video') : null;
+    if (player) {
+      if (player.error) failed();
+      else if (player.readyState >= player.HAVE_CURRENT_DATA) ready();
+      else {
+        player.addEventListener('loadeddata', ready, { once: true });
+        player.addEventListener('canplay', ready, { once: true });
+        player.addEventListener('error', failed, { once: true });
+      }
+      return () => {
+        active = false;
+        player.removeEventListener('loadeddata', ready);
+        player.removeEventListener('canplay', ready);
+        player.removeEventListener('error', failed);
+      };
+    }
+
+    if (image) {
+      // 聊天底图由 CSS 绘制，预览只有在相同资源解码后才揭开。
+      const displayedImage = preview.querySelector('img');
+      const decoded = displayedImage ?? preview.ownerDocument.createElement('img');
+      if (!displayedImage) decoded.src = image;
+      void decoded.decode().then(ready, failed);
+    } else failed();
+    return () => {
+      active = false;
+    };
+  }, [image, reveal, revealPending, video, widget]);
+
+  function applySelection(result: CommitResult | null) {
+    if (!result) return;
+    const next = dressPreview(result.entry, slot, qqBackground).key;
+    setChangedAsset(next === asset ? '' : next);
+    setChoosing(false);
+  }
+
   async function save(change: OverrideChange) {
-    if (await onSave(change)) setChoosing(false);
+    applySelection(await onSave(change));
   }
 
   return (
@@ -192,26 +298,33 @@ function ConversationDressRow({
       </div>
       {selection && !choosing ? (
         <>
-          <div className="weq-cvs-dress-preview" ref={previewRef}>
-            {call && call !== 'off' ? (
-              call.videoUrl ? (
+          <div
+            className="weq-cvs-dress-preview"
+            ref={previewRef}
+            data-reveal-pending={revealPending || undefined}
+          >
+            {slot === 'callbg' ? (
+              video ? (
                 <video
-                  src={dressUrl(call.videoUrl)}
-                  poster={dressUrl(call.imageUrl) || undefined}
+                  key={asset}
+                  src={video}
+                  poster={image || undefined}
                   autoPlay
                   muted
                   loop
                   playsInline
                 />
               ) : (
-                <ShimmerImage src={dressUrl(call.imageUrl)} alt="" />
+                <ShimmerImage key={asset} src={image} alt="" />
               )
             ) : (
               <ChatBackdrop
+                key={asset}
                 {...backdrop}
-                imageUrl={slot === 'background' ? backdrop.imageUrl : ''}
-                videoUrl={slot === 'background' ? backdrop.videoUrl : ''}
-                widgetId={slot === 'screen' ? backdrop.widgetId : ''}
+                imageUrl={image}
+                videoUrl={video}
+                widgetId={widget}
+                onWidgetReady={slot === 'screen' ? reveal : undefined}
                 backgroundFollowsGlobal
                 widgetFollowsGlobal
               />
@@ -256,7 +369,7 @@ function ConversationDressRow({
                 className="weq-set-btn"
                 disabled={busy}
                 onClick={async () => {
-                  if (await onPick()) setChoosing(false);
+                  applySelection(await onPick());
                 }}
               >
                 选择图片或视频
@@ -322,28 +435,28 @@ export function ConversationDressSettings({
     if (loaded) initialRow.current?.scrollIntoView?.({ block: 'nearest' });
   }, [loaded, initialSlot, showCallBackground]);
   const target = { ...binding.current, kind, conv, title: title.trim().slice(0, 256) || conv };
-  const entry = state.data?.conversationOverrides?.[`${kind}:${conv}`] ?? target;
+  const conversationKey = `${kind}:${conv}`;
+  const entry = state.data?.conversationOverrides?.[conversationKey] ?? target;
   const slots: DressConversationSlot[] = showCallBackground
     ? ['callbg', 'background', 'screen']
     : ['background', 'screen'];
 
   async function commit(
     run: () => Promise<Record<string, DressConversationEntry> | null>,
-  ): Promise<boolean> {
-    if (saving.current) return false;
+  ): Promise<CommitResult | null> {
+    if (saving.current) return null;
     saving.current = true;
     setBusy(true);
     try {
       const result = await run();
-      if (!result) return false;
-      if (accountBinding() === binding.current)
-        utils.account.dressup.getState.setData(undefined, (current) =>
-          current ? { ...current, conversationOverrides: result } : current,
-        );
-      return true;
+      if (!result || accountBinding() !== binding.current) return null;
+      utils.account.dressup.getState.setData(undefined, (current) =>
+        current ? { ...current, conversationOverrides: result } : current,
+      );
+      return { entry: result[conversationKey] };
     } catch (error) {
       dialog.error('保存会话装扮失败', error instanceof Error ? error.message : String(error));
-      return false;
+      return null;
     } finally {
       saving.current = false;
       setBusy(false);
@@ -363,7 +476,7 @@ export function ConversationDressSettings({
   return (
     <div className="weq-cvs-dress">
       {slots.map((slot) => (
-        <div key={slot} ref={slot === initialSlot ? initialRow : undefined}>
+        <div key={`${conversationKey}:${slot}`} ref={slot === initialSlot ? initialRow : undefined}>
           <ConversationDressRow
             slot={slot}
             entry={entry}

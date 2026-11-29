@@ -30,6 +30,41 @@
 .weq-mf-slot.is-sorting .weq-mf-row {
   opacity: 0.45;
 }
+.weq-mf-preview.is-node-sorting > .weq-mf-slot {
+  position: relative;
+}
+.weq-mf-preview.is-node-sorting > .weq-mf-slot > .weq-mf-insert {
+  visibility: hidden;
+}
+.weq-mf-slot > .weq-composition-drop-line.is-sort-marker {
+  position: absolute;
+  z-index: 1;
+  top: -3px;
+  right: 0;
+  left: 0;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--weq-accent-effective);
+  pointer-events: none;
+}
+.weq-mf-slot > .weq-composition-drop-line.is-sort-marker-end {
+  top: auto;
+  bottom: -3px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .weq-mf-preview > .weq-mf-slot > .weq-mf-row {
+    transition:
+      background 140ms ease,
+      translate 160ms cubic-bezier(0.16, 1, 0.3, 1),
+      opacity 140ms ease;
+  }
+  .weq-mf-slot[data-sort-edge='above']:not(.is-sorting) > .weq-mf-row {
+    translate: 0 -7px;
+  }
+  .weq-mf-slot[data-sort-edge='below']:not(.is-sorting) > .weq-mf-row {
+    translate: 0 7px;
+  }
+}
 html[data-theme='dark'] .weq-mf-sort-handle:hover:not(:disabled) {
   background: color-mix(in srgb, var(--weq-accent-effective) 20%, transparent);
 }

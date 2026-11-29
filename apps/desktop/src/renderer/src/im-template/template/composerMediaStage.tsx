@@ -7,8 +7,9 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { useTabActive } from '../../components/RetainedTabs.shared';
 import { Flame, FolderOpen, Sparkles, X } from 'lucide-react';
-import type { ReactNode } from 'react';
+import type { ReactNode, RefObject } from 'react';
 import { MediaPreview } from '../../components/lazyMainPanels';
+import { allowsLayoutMotion, layoutMotionTiming } from '../../lib/layoutMotion';
 import { cn } from './classNames';
 import {
   attachmentKindText,
@@ -28,17 +29,131 @@ export function ComposerMediaStage({
   onRemove: (id: string) => void;
   panelRef?: RefObject<HTMLDivElement | null>;
 }) {
+  const tray = useRef<HTMLDivElement>(null);
+  const tabActive = useTabActive();
+  const seen = useRef(new Set<string>());
+  const beforeRemove = useRef<Map<string, { left: number; visible: boolean }> | null>(null);
+  const slides = useRef(new Map<HTMLElement, Animation>());
+  const entrances = useRef(new Map<HTMLElement, Animation>());
+
+  useLayoutEffect(() => {
+    const root = tray.current;
+    if (!root) return;
+    const added = attachments.filter((item) => !seen.current.has(item.id));
+    seen.current = new Set(attachments.map((item) => item.id));
+    const previous = beforeRemove.current;
+    beforeRemove.current = null;
+    if (
+      (!added.length && !previous) ||
+      !tabActive ||
+      !allowsLayoutMotion(root) ||
+      !root.clientWidth
+    )
+      return;
+
+    const cards = new Map(
+      Array.from(
+        root.querySelectorAll<HTMLElement>(':scope > [data-composer-attachment]'),
+        (card) => [card.dataset.composerAttachment, card],
+      ),
+    );
+    if (previous) {
+      for (const animation of slides.current.values()) animation.cancel();
+      slides.current.clear();
+      // 删除靠近滚动末尾的卡片时，浏览器可能同时收窄可滚范围。
+      const bounds = root.getBoundingClientRect();
+      const shifts = [...previous].flatMap(([id, old]) => {
+        const card = cards.get(id);
+        if (!card?.animate) return [];
+        const rect = card.getBoundingClientRect();
+        if (!old.visible && (rect.left >= bounds.right || rect.right <= bounds.left)) return [];
+        const offset = old.left - (rect.left - bounds.left);
+        return Math.abs(offset) >= 1 ? [{ card, offset }] : [];
+      });
+      for (const { card, offset } of shifts) {
+        const animation = card.animate(
+          [{ translate: `${offset}px 0` }, { translate: 'none' }],
+          layoutMotionTiming,
+        );
+        slides.current.set(card, animation);
+        animation.onfinish = () => slides.current.delete(card);
+      }
+    }
+
+    for (const [index, attachment] of added.entries()) {
+      const card = cards.get(attachment.id);
+      const last = index === added.length - 1;
+      const animation = card?.animate?.(
+        last
+          ? [
+              { opacity: 0.65, transform: 'translateY(7px)', easing: layoutMotionTiming.easing },
+              { opacity: 1, transform: 'translateY(-1.5px)', offset: 0.64, easing: 'ease-out' },
+              { opacity: 1, transform: 'none' },
+            ]
+          : [
+              { opacity: 0.72, transform: 'translateY(5px)' },
+              { opacity: 1, transform: 'none' },
+            ],
+        {
+          ...layoutMotionTiming,
+          delay: Math.min(index, 3) * 24,
+          duration: last ? 205 : layoutMotionTiming.duration,
+          easing: last ? 'linear' : layoutMotionTiming.easing,
+          fill: 'backwards',
+        },
+      );
+      if (!card || !animation) continue;
+      entrances.current.set(card, animation);
+      animation.onfinish = () => entrances.current.delete(card);
+    }
+  }, [attachments, tabActive]);
+
+  useLayoutEffect(() => {
+    const activeSlides = slides.current;
+    const activeEntrances = entrances.current;
+    return () => {
+      for (const animation of [...activeSlides.values(), ...activeEntrances.values()])
+        animation.cancel();
+      activeSlides.clear();
+      activeEntrances.clear();
+    };
+  }, [tabActive]);
+
+  function removeAttachment(id: string) {
+    const root = tray.current;
+    if (root && tabActive && allowsLayoutMotion(root)) {
+      const bounds = root.getBoundingClientRect();
+      const previous = new Map<string, { left: number; visible: boolean }>();
+      for (const card of root.querySelectorAll<HTMLElement>(
+        ':scope > [data-composer-attachment]',
+      )) {
+        const key = card.dataset.composerAttachment;
+        if (!key || key === id) continue;
+        const rect = card.getBoundingClientRect();
+        previous.set(key, {
+          left: rect.left - bounds.left,
+          visible: rect.left < bounds.right && rect.right > bounds.left,
+        });
+      }
+      beforeRemove.current = previous;
+    }
+    onRemove(id);
+  }
+
   return (
     <div
       className={cn('composer-media-tray')}
-      ref={panelRef}
+      ref={(element) => {
+        tray.current = element;
+        if (panelRef) panelRef.current = element;
+      }}
       aria-label={`待发送附件 ${attachments.length} 项`}
     >
       {attachments.map((attachment) => (
         <ComposerMediaItem
           key={attachment.id}
           attachment={attachment}
-          onRemove={() => onRemove(attachment.id)}
+          onRemove={() => removeAttachment(attachment.id)}
         />
       ))}
     </div>
@@ -66,6 +181,7 @@ function ComposerMediaItem({
   return (
     <>
       <ComposerSingleCard
+        attachmentId={attachment.id}
         kind={attachment.kind}
         name={attachment.name}
         meta={attachmentMetaText(attachment)}
@@ -169,6 +285,7 @@ export function ComposerSuperEmojiStage({
  * 右上角移除。视频 / 文件和超级表情共用这一张。
  */
 function ComposerSingleCard({
+  attachmentId,
   kind,
   thumb,
   name,
@@ -178,6 +295,7 @@ function ComposerSingleCard({
   onThumbClick,
   onRemove,
 }: {
+  attachmentId?: string;
   kind: string;
   thumb: ReactNode;
   name: string;
@@ -190,7 +308,11 @@ function ComposerSingleCard({
 }) {
   const thumbClass = cn('composer-single-thumb');
   return (
-    <div className={cn('composer-single-card', `is-${kind}`)} title={name}>
+    <div
+      className={cn('composer-single-card', `is-${kind}`)}
+      data-composer-attachment={attachmentId}
+      title={name}
+    >
       {onThumbClick ? (
         <button type="button" className={thumbClass} aria-label={thumbTitle} onClick={onThumbClick}>
           {thumb}

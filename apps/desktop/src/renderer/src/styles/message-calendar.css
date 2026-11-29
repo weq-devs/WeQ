@@ -67,13 +67,29 @@ html[data-theme='dark'] .weq-density-calendar {
   padding: 4px;
   font-size: 12px;
 }
-.weq-density-calendar-grid {
+.weq-density-calendar-grid,
+.weq-density-calendar-weekdays {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: var(--weq-calendar-gap, 4px);
 }
+.weq-density-calendar-weekdays {
+  margin-bottom: var(--weq-calendar-gap, 4px);
+}
+.weq-density-calendar-stage {
+  position: relative;
+}
+.weq-density-calendar-stage:has(.weq-density-calendar-exit:not(:empty)) {
+  overflow: clip;
+  overflow-clip-margin: 3px;
+}
+.weq-density-calendar-exit {
+  position: absolute;
+  inset: 0 0 auto;
+  pointer-events: none;
+}
 .weq-density-calendar-grid > button,
-.weq-density-calendar-grid > span:not(.weq-density-weekday) {
+.weq-density-calendar-grid > span {
   height: var(--weq-calendar-cell-height, 44px);
   min-width: 0;
 }

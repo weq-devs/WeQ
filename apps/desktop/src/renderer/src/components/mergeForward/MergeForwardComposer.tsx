@@ -33,6 +33,7 @@ import {
   type DragEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { allowsLayoutMotion, RowLayoutMotion, visibleLayoutRows } from '../../lib/layoutMotion';
 import { useRenderDocument } from '../../lib/renderDocument';
 import { useSurfaceOutside } from '../../lib/surfaceOutside';
 import {
@@ -151,6 +152,11 @@ const SEG_ORDER: MfSegKind[] = [
 ];
 
 const NODE_DRAG_TYPE = 'application/x-weq-composition-node';
+const SORT_SLOT_SELECTOR = ':scope > [data-composition-slot]';
+
+function visibleSortSlots(preview: HTMLElement) {
+  return visibleLayoutRows(preview, SORT_SLOT_SELECTOR, (slot) => slot.dataset.compositionSlot);
+}
 
 /**
  * 一条消息里能**叠加**的段：真实 QQ 消息能共存的就这几类。
@@ -221,8 +227,53 @@ export function MergeForwardComposer({
   const [dressFor, setDressFor] = useState<string | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
   const [sortAt, setSortAt] = useState<number | null>(null);
+  const previewRef = useRef<HTMLDivElement>(null);
+  const [sortMotion] = useState(() => new RowLayoutMotion());
+  const pendingSort = useRef<{
+    nodes: MfNode[];
+    id: string;
+    before: ReturnType<typeof visibleSortSlots> | null;
+    scrollTop: number;
+    focus: HTMLButtonElement | null;
+    settle: number;
+  } | null>(null);
 
   const nodes = draft.nodes;
+  useLayoutEffect(() => {
+    return () => sortMotion.stop();
+  }, [sortMotion]);
+
+  useLayoutEffect(() => {
+    const preview = previewRef.current;
+    const sort = pendingSort.current;
+    if (!sort || !preview) return;
+    pendingSort.current = null;
+    if (sort.nodes !== nodes) return;
+    sortMotion.stop();
+    const { focus } = sort;
+    if (focus?.isConnected) {
+      if (ownerDocument.activeElement === ownerDocument.body) focus.focus({ preventScroll: true });
+
+      if (ownerDocument.activeElement === focus) {
+        const bounds = preview.getBoundingClientRect();
+        const rect = focus.getBoundingClientRect();
+        if (rect.top < bounds.top) preview.scrollTop += rect.top - bounds.top;
+        if (rect.bottom > bounds.bottom) preview.scrollTop += rect.bottom - bounds.bottom;
+      }
+    }
+
+    if (!sort.before || !allowsLayoutMotion(preview)) return;
+    const currentScrollTop = preview.scrollTop;
+    for (const [id, row] of visibleSortSlots(preview)) {
+      const previous = sort.before.get(id);
+      const offset =
+        id === sort.id && sort.settle
+          ? sort.settle
+          : previous && previous.top + sort.scrollTop - row.top - currentScrollTop;
+      if (offset) sortMotion.shift(row.element, offset, preview.clientHeight);
+    }
+  }, [nodes, ownerDocument, sortMotion]);
+
   const progressIdentity = useRef<{ id: string; time: number } | null>(null);
   useEffect(() => {
     if (!onProgress) return;
@@ -272,11 +323,35 @@ export function MergeForwardComposer({
     const slot = (event.target instanceof ElementClass ? event.target : null)?.closest<HTMLElement>(
       '[data-composition-index]',
     );
-    if (!slot || !event.currentTarget.contains(slot)) return nodes.length;
-    const rect = slot.getBoundingClientRect();
-    return (
-      Number(slot.dataset.compositionIndex) + (event.clientY > rect.top + rect.height / 2 ? 1 : 0)
-    );
+    if (slot?.parentElement === event.currentTarget) {
+      const rect = slot.getBoundingClientRect();
+      return (
+        Number(slot.dataset.compositionIndex) + (event.clientY > rect.top + rect.height / 2 ? 1 : 0)
+      );
+    }
+    for (const row of event.currentTarget.querySelectorAll<HTMLElement>(SORT_SLOT_SELECTOR)) {
+      if (event.clientY < row.getBoundingClientRect().top)
+        return Number(row.dataset.compositionIndex);
+    }
+    return nodes.length;
+  }
+
+  function reorder(id: string, slot: number, handle?: HTMLButtonElement): void {
+    const next = moveCompositionNode(nodes, id, slot);
+    if (next === nodes) return;
+    const preview = previewRef.current;
+    if (preview) {
+      const from = nodes.findIndex((node) => node.id === id);
+      pendingSort.current = {
+        nodes: next,
+        id,
+        before: allowsLayoutMotion(preview) ? visibleSortSlots(preview) : null,
+        scrollTop: preview.scrollTop,
+        focus: handle && ownerDocument.activeElement === handle ? handle : null,
+        settle: handle ? 0 : slot > from ? -9 : 9,
+      };
+    }
+    commit(next);
   }
 
   function startInsert(at: number): void {
@@ -363,7 +438,8 @@ export function MergeForwardComposer({
   return (
     <div className="weq-mf-composer">
       <div
-        className="weq-mf-preview"
+        ref={previewRef}
+        className={cn('weq-mf-preview', dragging && 'is-node-sorting')}
         onDragOver={(event) => {
           if (!dragging || editor || !event.dataTransfer?.types.includes(NODE_DRAG_TYPE)) return;
           event.preventDefault();
@@ -383,8 +459,7 @@ export function MergeForwardComposer({
             return;
           event.preventDefault();
           event.stopPropagation();
-          const next = moveCompositionNode(nodes, dragging, sortSlot(event));
-          if (next !== nodes) commit(next);
+          reorder(dragging, sortSlot(event));
           setDragging(null);
           setSortAt(null);
         }}
@@ -401,8 +476,14 @@ export function MergeForwardComposer({
             key={node.id}
             className={cn('weq-mf-slot', dragging === node.id && 'is-sorting')}
             data-composition-index={index}
+            data-composition-slot={node.id}
+            data-sort-edge={sortAt === index ? 'below' : sortAt === index + 1 ? 'above' : undefined}
           >
-            {(sortAt ?? dropAt) === index ? <div className="weq-composition-drop-line" /> : null}
+            {(sortAt ?? dropAt) === index ? (
+              <div
+                className={cn('weq-composition-drop-line', sortAt !== null && 'is-sort-marker')}
+              />
+            ) : null}
             {!editor && index === 0 ? <InsertButton onClick={() => startInsert(0)} /> : null}
 
             {/* 新消息插在这一行前面：只有「插到末尾」时才会走列表外的那个编辑器，
@@ -463,6 +544,7 @@ export function MergeForwardComposer({
                     draggable={!editor}
                     onDragStart={(event) => {
                       event.stopPropagation();
+                      sortMotion.stop();
                       event.dataTransfer.setData(NODE_DRAG_TYPE, node.id);
                       event.dataTransfer.effectAllowed = 'move';
                       setDragging(node.id);
@@ -475,12 +557,11 @@ export function MergeForwardComposer({
                     onKeyDown={(event) => {
                       if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
                       event.preventDefault();
-                      const next = moveCompositionNode(
-                        nodes,
+                      reorder(
                         node.id,
                         event.key === 'ArrowUp' ? index - 1 : index + 2,
+                        event.currentTarget,
                       );
-                      if (next !== nodes) commit(next);
                     }}
                   >
                     <GripVertical size={14} />
@@ -496,9 +577,14 @@ export function MergeForwardComposer({
             {!editor || editor.nodeId !== null || editor.at !== index + 1 ? (
               <InsertButton onClick={() => startInsert(index + 1)} />
             ) : null}
+            {sortAt === nodes.length && index === nodes.length - 1 ? (
+              <div className="weq-composition-drop-line is-sort-marker is-sort-marker-end" />
+            ) : null}
           </div>
         ))}
-        {(sortAt ?? dropAt) === nodes.length ? <div className="weq-composition-drop-line" /> : null}
+        {sortAt === null && dropAt === nodes.length ? (
+          <div className="weq-composition-drop-line" />
+        ) : null}
 
         {editor && editor.nodeId === null && editor.at >= nodes.length ? (
           <NodeEditor

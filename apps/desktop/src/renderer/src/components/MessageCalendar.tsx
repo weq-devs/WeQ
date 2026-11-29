@@ -3,6 +3,7 @@ import { NumericText } from './NumericText';
 import {
   memo,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -63,10 +64,72 @@ export const MessageCalendar = memo(function MessageCalendar({
   const days = suppliedDays ?? noDays;
   const [localMonth, setLocalMonth] = useState((start || beijingDay()).slice(0, 7));
   const month = controlledMonth ?? localMonth;
-  const setMonth = (value: string) => {
+  const gridRef = useRef<HTMLDivElement>(null);
+  const outgoingRef = useRef<HTMLDivElement>(null);
+  const requestedTurn = useRef<{
+    month: string;
+    direction: -1 | 1;
+    outgoing: HTMLDivElement;
+  } | null>(null);
+  const setMonth = (value: string, direction?: -1 | 1) => {
+    requestedTurn.current = null;
+    const grid = gridRef.current;
+    const motion = grid?.ownerDocument.defaultView?.matchMedia('(prefers-reduced-motion: reduce)');
+    if (direction && grid?.animate && motion && !motion.matches) {
+      // 保存旧日期区的画面。真实日期按钮随月份立刻切换，离场副本不参与交互。
+      const outgoing = grid.cloneNode(true) as HTMLDivElement;
+      for (const element of outgoing.querySelectorAll('[id]')) element.removeAttribute('id');
+      requestedTurn.current = { month: value, direction, outgoing };
+    }
     setLocalMonth(value);
     onMonthChange?.(value);
   };
+  useLayoutEffect(() => {
+    const turn = requestedTurn.current;
+    requestedTurn.current = null;
+    const grid = gridRef.current;
+    const exitLayer = outgoingRef.current;
+    if (turn?.month !== month || !grid?.animate || !exitLayer) return;
+    const motion = grid.ownerDocument.defaultView?.matchMedia('(prefers-reduced-motion: reduce)');
+    if (!motion || motion.matches) return;
+
+    const offset = turn.direction * 24;
+    const easing = 'cubic-bezier(0.22, 1, 0.36, 1)';
+    const exitDuration = 85;
+    exitLayer.append(turn.outgoing);
+    const exit = turn.outgoing.animate(
+      [
+        { transform: 'translateX(0)', opacity: 1 },
+        { transform: `translateX(${-offset}px)`, opacity: 0 },
+      ],
+      { duration: exitDuration, easing, fill: 'forwards' },
+    );
+    const enter = grid.animate(
+      [
+        { transform: `translateX(${offset}px)`, opacity: 0, pointerEvents: 'none' },
+        { pointerEvents: 'auto', offset: 0.4 },
+        { transform: 'translateX(0)', opacity: 1 },
+      ],
+      { duration: 140, delay: exitDuration, easing, fill: 'backwards' },
+    );
+    const release = () => {
+      motion.removeEventListener('change', cancelWhenReduced);
+      turn.outgoing.remove();
+    };
+    const cancelWhenReduced = () => {
+      if (!motion.matches) return;
+      enter.cancel();
+      exit.cancel();
+      release();
+    };
+    motion.addEventListener('change', cancelWhenReduced);
+    void enter.finished.then(release, release);
+    return () => {
+      release();
+      enter.cancel();
+      exit.cancel();
+    };
+  }, [month]);
   const initialized = useRef(false);
   useEffect(() => {
     if (initialized.current || loading) return;
@@ -94,9 +157,9 @@ export const MessageCalendar = memo(function MessageCalendar({
   const years = [
     ...new Set([...(yearOptions ?? []), ...days.map((day) => day.day.slice(0, 4)), String(year)]),
   ].sort();
-  function move(delta: number) {
+  function move(delta: -1 | 1) {
     initialized.current = true;
-    setMonth(new Date(Date.UTC(year, mon - 1 + delta, 1)).toISOString().slice(0, 7));
+    setMonth(new Date(Date.UTC(year, mon - 1 + delta, 1)).toISOString().slice(0, 7), delta);
   }
   return (
     <div className="weq-density-calendar">
@@ -136,98 +199,103 @@ export const MessageCalendar = memo(function MessageCalendar({
         </button>
         {trailing}
       </div>
-      <div className="weq-density-calendar-grid" aria-busy={loading}>
+      <div className="weq-density-calendar-weekdays">
         {WEEKDAYS.map((day) => (
           <span key={day} className="weq-density-weekday">
             {day}
           </span>
         ))}
-        {Array.from({ length: cellCount }, (_, index) => {
-          const date = index - leadingDays + 1;
-          const key = `${month}-${index}`;
-          if (date < 1 || date > length) return <span key={key} />;
-          const day = `${month}-${String(date).padStart(2, '0')}`;
-          const future = Boolean(maxDay && day > maxDay);
-          const beforeStart = Boolean(minDay && day < minDay);
-          const outside = future || beforeStart;
-          const unavailable = beforeStart || (dateOnly && future);
-          const reason = dayStatus?.[day]?.reason;
-          const paused = dayStatus?.[day]?.paused;
-          const count = counts.get(day) ?? 0;
-          const pending = dayStatus ? !dayStatus[day]?.complete : loading && !counts.has(day);
-          const selected = day === start || day === end;
-          const inRange = Boolean(start && end && day >= start && day <= end);
-          const countText =
-            outside || reason
-              ? ''
-              : pending
-                ? count > 0
-                  ? `${compactCount.format(count)}+`
-                  : paused
-                    ? '暂停'
-                    : '…'
-                : count || suppliedDays || dayStatus
-                  ? compactCount.format(count)
-                  : '';
-          return (
-            <button
-              {...dayProps?.(day)}
-              type="button"
-              key={key}
-              data-density={messageDensity(count, maxCount)}
-              className={`${selected && !outside ? 'is-selected' : ''} ${inRange && !outside ? 'is-range' : ''} ${outside ? 'is-future' : ''}`}
-              aria-pressed={(selected || inRange) && !outside}
-              aria-label={
-                unavailable
-                  ? `${day}，不在可选范围内`
-                  : dateOnly
-                    ? day
-                    : future
-                      ? `${day}，未来日期不统计`
-                      : reason
-                        ? `${day}，${reason}`
-                        : paused
-                          ? `${day}，统计已暂停`
-                          : pending
-                            ? count > 0
-                              ? `${day}，已计 ${count} 条，尚未完成`
-                              : `${day}，消息数量统计中`
-                            : `${day}，${count} 条消息`
-              }
-              title={
-                unavailable
-                  ? `${day}（北京时间）：不在可选范围内`
-                  : dateOnly
-                    ? `${day}（北京时间）`
-                    : future
-                      ? `${day}（北京时间）：未来日期不统计`
-                      : reason
-                        ? `${day}（北京时间）：${reason}`
-                        : paused
-                          ? `${day}（北京时间）：统计已暂停`
-                          : pending
-                            ? count > 0
-                              ? `${day}（北京时间）：已计 ${count.toLocaleString('zh-CN')} 条，尚未完成`
-                              : `${day}（北京时间）：消息数量统计中`
-                            : `${day}（北京时间）：${count.toLocaleString('zh-CN')} 条`
-              }
-              disabled={outside || busy || (!allowEmpty && (loading || !count))}
-              onClick={() => {
-                initialized.current = true;
-                onPick(day);
-              }}
-            >
-              <span>
-                <span className="weq-number weq-number-inherit">{date}</span>
-              </span>
-              {dateOnly ? null : (
-                <small>
-                  <NumericText>{countText}</NumericText>
-                </small>
-              )}
-            </button>
-          );
-        })}
+      </div>
+      <div className="weq-density-calendar-stage">
+        <div className="weq-density-calendar-exit" ref={outgoingRef} aria-hidden="true" inert />
+        <div className="weq-density-calendar-grid" ref={gridRef} aria-busy={loading}>
+          {Array.from({ length: cellCount }, (_, index) => {
+            const date = index - leadingDays + 1;
+            const key = `${month}-${index}`;
+            if (date < 1 || date > length) return <span key={key} />;
+            const day = `${month}-${String(date).padStart(2, '0')}`;
+            const future = Boolean(maxDay && day > maxDay);
+            const beforeStart = Boolean(minDay && day < minDay);
+            const outside = future || beforeStart;
+            const unavailable = beforeStart || (dateOnly && future);
+            const reason = dayStatus?.[day]?.reason;
+            const paused = dayStatus?.[day]?.paused;
+            const count = counts.get(day) ?? 0;
+            const pending = dayStatus ? !dayStatus[day]?.complete : loading && !counts.has(day);
+            const selected = day === start || day === end;
+            const inRange = Boolean(start && end && day >= start && day <= end);
+            const countText =
+              outside || reason
+                ? ''
+                : pending
+                  ? count > 0
+                    ? `${compactCount.format(count)}+`
+                    : paused
+                      ? '暂停'
+                      : '…'
+                  : count || suppliedDays || dayStatus
+                    ? compactCount.format(count)
+                    : '';
+            return (
+              <button
+                {...dayProps?.(day)}
+                type="button"
+                key={key}
+                data-density={messageDensity(count, maxCount)}
+                className={`${selected && !outside ? 'is-selected' : ''} ${inRange && !outside ? 'is-range' : ''} ${outside ? 'is-future' : ''}`}
+                aria-pressed={(selected || inRange) && !outside}
+                aria-label={
+                  unavailable
+                    ? `${day}，不在可选范围内`
+                    : dateOnly
+                      ? day
+                      : future
+                        ? `${day}，未来日期不统计`
+                        : reason
+                          ? `${day}，${reason}`
+                          : paused
+                            ? `${day}，统计已暂停`
+                            : pending
+                              ? count > 0
+                                ? `${day}，已计 ${count} 条，尚未完成`
+                                : `${day}，消息数量统计中`
+                              : `${day}，${count} 条消息`
+                }
+                title={
+                  unavailable
+                    ? `${day}（北京时间）：不在可选范围内`
+                    : dateOnly
+                      ? `${day}（北京时间）`
+                      : future
+                        ? `${day}（北京时间）：未来日期不统计`
+                        : reason
+                          ? `${day}（北京时间）：${reason}`
+                          : paused
+                            ? `${day}（北京时间）：统计已暂停`
+                            : pending
+                              ? count > 0
+                                ? `${day}（北京时间）：已计 ${count.toLocaleString('zh-CN')} 条，尚未完成`
+                                : `${day}（北京时间）：消息数量统计中`
+                              : `${day}（北京时间）：${count.toLocaleString('zh-CN')} 条`
+                }
+                disabled={outside || busy || (!allowEmpty && (loading || !count))}
+                onClick={() => {
+                  initialized.current = true;
+                  onPick(day);
+                }}
+              >
+                <span>
+                  <span className="weq-number weq-number-inherit">{date}</span>
+                </span>
+                {dateOnly ? null : (
+                  <small>
+                    <NumericText>{countText}</NumericText>
+                  </small>
+                )}
+              </button>
+            );
+          })}
+        </div>
       </div>
       <div className="weq-density-calendar-status" role="status">
         {statusText ?? (

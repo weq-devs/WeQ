@@ -940,6 +940,29 @@ button.composer-single-thumb {
   background: var(--weq-accent-effective, #0099ff);
 }
 
+.message-content:has(> .weq-quote-source-mark) {
+  position: relative;
+}
+
+.weq-quote-source-mark {
+  position: absolute;
+  inset-block-start: 5px;
+  inset-inline-start: 3px;
+  width: 3px;
+  height: min(22px, calc(100% - 10px));
+  border-radius: 2px;
+  background: var(--weq-accent-effective, #0099ff);
+  box-shadow: 0 0 0 1px color-mix(in srgb, currentColor 32%, transparent);
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .weq-quote-source-mark {
+    display: none;
+  }
+}
+
 .composer-quote-body {
   display: flex;
   min-width: 0;

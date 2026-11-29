@@ -26,8 +26,65 @@
 
 import { X } from 'lucide-react';
 import type { RefObject } from 'react';
+import { prefersReducedMotion, surfaceMotionTiming } from '../../lib/surfaceMotion';
 import { cn } from './classNames';
 import type { ComposerQuote } from './composerQuote.shared';
+
+/** 从原消息接到输入框；换引用时只移动摘要，取消按钮留在原处。 */
+export function animateComposerQuote(
+  bar: HTMLElement | null,
+  source: HTMLElement | null | undefined,
+  replacing: boolean,
+) {
+  if (!bar?.animate || prefersReducedMotion(bar)) return;
+  const body = bar.querySelector('.composer-quote-body');
+  const rail = bar.querySelector('.composer-quote-rail');
+  const id = 'weq-composer-quote';
+  for (const element of [body, rail]) {
+    for (const animation of element?.getAnimations() ?? []) {
+      if (animation.id === id) animation.cancel();
+    }
+  }
+
+  if (source) {
+    source.querySelector('.weq-quote-source-mark')?.remove();
+    const mark = source.ownerDocument.createElement('span');
+    mark.className = 'weq-quote-source-mark';
+    mark.setAttribute('aria-hidden', 'true');
+    source.append(mark);
+    const pulse = mark.animate(
+      [
+        { opacity: 0.4, transform: 'scaleY(0.55)' },
+        { opacity: 0.95, transform: 'scaleY(1)', offset: 0.32 },
+        { opacity: 0, transform: 'scaleY(0.85)' },
+      ],
+      { duration: 230, easing: 'ease-out' },
+    );
+    void pulse.finished.then(
+      () => mark.remove(),
+      () => mark.remove(),
+    );
+  }
+
+  if (!replacing) {
+    rail?.animate(
+      [
+        { transform: 'scaleY(0.55)' },
+        { transform: 'scaleY(1.09)', offset: 0.65 },
+        { transform: 'none' },
+      ],
+      { id, duration: 245, easing: surfaceMotionTiming.easing },
+    );
+  }
+  body?.animate(
+    [
+      { opacity: 0.7, transform: replacing ? 'translateX(8px)' : 'translateY(-5px)' },
+      { opacity: 1, transform: replacing ? 'translateX(-1px)' : 'translateY(1px)', offset: 0.66 },
+      { opacity: 1, transform: 'none' },
+    ],
+    { id, duration: 250, easing: surfaceMotionTiming.easing },
+  );
+}
 
 /**
  * 输入框上方那条引用条：左侧一根强调色竖条 + 昵称 + 单行摘要 + 取消。

@@ -137,6 +137,12 @@ html[data-theme='dark'] .weq-conversation-settings-pane .weq-cvs-dialog {
   object-fit: contain;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .weq-cvs-dress-preview[data-reveal-pending] > :is(img, video, .weq-chat-backdrop) {
+    clip-path: inset(0 100% 0 0);
+  }
+}
+
 .weq-cvs-dress-row > .weq-dress-opacity {
   width: 100%;
   margin: 0;
