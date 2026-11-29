@@ -1161,26 +1161,6 @@ export function draftToSendNodes(draft: MfDraft, kind?: 'c2c' | 'group'): SendFo
   return sendable.map((node) => nodeToSendNode(node, kind));
 }
 
-/** 「复制 JSON」用的可读载荷（协议发送形状；校验不过时给出原因而不是抛错）。 */
-export function draftToJson(draft: MfDraft): string {
-  try {
-    return JSON.stringify(
-      {
-        title: draft.title || draftTitle(draft.nodes),
-        nodes: draftToSendNodes(draft),
-      },
-      null,
-      2,
-    );
-  } catch (error) {
-    return JSON.stringify(
-      { error: error instanceof Error ? error.message : String(error) },
-      null,
-      2,
-    );
-  }
-}
-
 // ─────────────────────── 本库原始 wire 元素 → 分段 ───────────────────────
 
 /** `{type:'Buffer', data:[...]}` 盒子 → hex 字符串（其它原样返回）。 */

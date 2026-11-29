@@ -68,6 +68,8 @@ import { grayTipOf } from '../../im-template/template/messageRow.shared';
 import { FaceEmoji } from '../FaceEmoji';
 import { FacePicker } from '../compose/FacePicker';
 import { QqAvatar } from '../QqAvatar';
+import { TimeLabel } from '../TimeLabel';
+import { NumericText } from '../NumericText';
 import { WindowedList } from '../WindowedList';
 import { useToast } from '../Toast.shared';
 import { useMsgDecoration } from '../../hooks/useMsgDecoration';
@@ -203,6 +205,7 @@ export function MergeForwardComposer({
   senderMode,
   onProgress,
   dropAt,
+  readOnly = false,
 }: {
   draft: MfDraft;
   onChange: (draft: MfDraft) => void;
@@ -213,6 +216,7 @@ export function MergeForwardComposer({
   senderMode: 'conversation' | 'global';
   onProgress?: (draft: MfDraft | null) => void;
   dropAt?: number | null;
+  readOnly?: boolean;
 }): ReactElement {
   const ownerDocument = useRenderDocument();
   const NodeClass = ownerDocument.defaultView?.Node ?? Node;
@@ -227,6 +231,20 @@ export function MergeForwardComposer({
   const [dressFor, setDressFor] = useState<string | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
   const [sortAt, setSortAt] = useState<number | null>(null);
+  // 回到预览时收起编辑浮层，复用消息列表和滚动容器。
+  const [wasReadOnly, setWasReadOnly] = useState(readOnly);
+  if (wasReadOnly !== readOnly) {
+    setWasReadOnly(readOnly);
+    if (readOnly) {
+      setEditor(null);
+      setPickerFor(null);
+      setMenu(null);
+      setError(null);
+      setDressFor(null);
+      setDragging(null);
+      setSortAt(null);
+    }
+  }
   const previewRef = useRef<HTMLDivElement>(null);
   const [sortMotion] = useState(() => new RowLayoutMotion());
   const pendingSort = useRef<{
@@ -441,7 +459,13 @@ export function MergeForwardComposer({
         ref={previewRef}
         className={cn('weq-mf-preview', dragging && 'is-node-sorting')}
         onDragOver={(event) => {
-          if (!dragging || editor || !event.dataTransfer?.types.includes(NODE_DRAG_TYPE)) return;
+          if (
+            readOnly ||
+            !dragging ||
+            editor ||
+            !event.dataTransfer?.types.includes(NODE_DRAG_TYPE)
+          )
+            return;
           event.preventDefault();
           event.stopPropagation();
           event.dataTransfer.dropEffect = 'move';
@@ -455,7 +479,12 @@ export function MergeForwardComposer({
             setSortAt(null);
         }}
         onDrop={(event) => {
-          if (!dragging || editor || event.dataTransfer?.getData(NODE_DRAG_TYPE) !== dragging)
+          if (
+            readOnly ||
+            !dragging ||
+            editor ||
+            event.dataTransfer?.getData(NODE_DRAG_TYPE) !== dragging
+          )
             return;
           event.preventDefault();
           event.stopPropagation();
@@ -467,7 +496,7 @@ export function MergeForwardComposer({
         {nodes.length === 0 && !editor ? (
           <div className="weq-mf-preview-empty">
             <ImageIcon size={26} strokeWidth={1.5} />
-            <span>还没有消息，点下面「插入消息」拼一条。</span>
+            <span>{readOnly ? '暂无预览消息' : '还没有消息，点下面「插入消息」拼一条。'}</span>
           </div>
         ) : null}
 
@@ -479,12 +508,14 @@ export function MergeForwardComposer({
             data-composition-slot={node.id}
             data-sort-edge={sortAt === index ? 'below' : sortAt === index + 1 ? 'above' : undefined}
           >
-            {(sortAt ?? dropAt) === index ? (
+            {!readOnly && (sortAt ?? dropAt) === index ? (
               <div
                 className={cn('weq-composition-drop-line', sortAt !== null && 'is-sort-marker')}
               />
             ) : null}
-            {!editor && index === 0 ? <InsertButton onClick={() => startInsert(0)} /> : null}
+            {!readOnly && !editor && index === 0 ? (
+              <InsertButton onClick={() => startInsert(0)} />
+            ) : null}
 
             {/* 新消息插在这一行前面：只有「插到末尾」时才会走列表外的那个编辑器，
                 插在中间 / 开头时必须在这里就地画出来，否则按钮藏了、面板却没出现。 */}
@@ -527,6 +558,7 @@ export function MergeForwardComposer({
             ) : (
               <PreviewRow
                 node={node}
+                readOnly={readOnly}
                 onChangeTime={(time) =>
                   commit(nodes.map((item) => (item.id === node.id ? { ...item, time } : item)))
                 }
@@ -574,7 +606,7 @@ export function MergeForwardComposer({
               />
             )}
 
-            {!editor || editor.nodeId !== null || editor.at !== index + 1 ? (
+            {!readOnly && (!editor || editor.nodeId !== null || editor.at !== index + 1) ? (
               <InsertButton onClick={() => startInsert(index + 1)} />
             ) : null}
             {sortAt === nodes.length && index === nodes.length - 1 ? (
@@ -582,7 +614,7 @@ export function MergeForwardComposer({
             ) : null}
           </div>
         ))}
-        {sortAt === null && dropAt === nodes.length ? (
+        {!readOnly && sortAt === null && dropAt === nodes.length ? (
           <div className="weq-composition-drop-line" />
         ) : null}
 
@@ -605,7 +637,7 @@ export function MergeForwardComposer({
           />
         ) : null}
 
-        {!editor ? (
+        {!readOnly && !editor ? (
           <CompositionButton
             type="button"
             className="weq-mf-add"
@@ -668,6 +700,7 @@ function InsertButton({ onClick }: { onClick: () => void }): ReactElement {
 /** 一行预览消息：头像 + 昵称 + 时间 + 气泡（带装扮）。 */
 function PreviewRow({
   node,
+  readOnly,
   onChangeTime,
   onChangeSeq,
   onOpen,
@@ -677,6 +710,7 @@ function PreviewRow({
   dragHandle,
 }: {
   node: MfNode;
+  readOnly: boolean;
   onChangeTime: (time: number) => void;
   onChangeSeq: (seq: number | undefined) => void;
   onOpen: () => void;
@@ -695,6 +729,7 @@ function PreviewRow({
       ? activeWidget
       : null);
   const name = node.sender?.name || node.sender?.uin || '未知用户';
+  const avatar = <QqAvatar uin={node.sender?.uin} size={40} className="weq-mf-avatar-img" />;
   return (
     <div
       ref={rowRef}
@@ -705,40 +740,57 @@ function PreviewRow({
       data-fontfx={fontFxAttr}
       data-widget={widget?.animated ? widget.itemId : undefined}
       data-record-widget={node.decoration?.widgetId || undefined}
-      onContextMenu={(event) => {
-        event.preventDefault();
-        onContextMenu(event.clientX, event.clientY);
-      }}
+      onContextMenu={
+        readOnly
+          ? undefined
+          : (event) => {
+              event.preventDefault();
+              onContextMenu(event.clientX, event.clientY);
+            }
+      }
     >
-      <CompositionButton
-        type="button"
-        className="weq-forward-avatar weq-mf-avatar"
-        title="点击 / 右键修改发送人"
-        onClick={onAvatar}
-        onContextMenu={(event) => {
-          event.preventDefault();
-          onAvatar();
-        }}
-      >
-        <QqAvatar uin={node.sender?.uin} size={40} className="weq-mf-avatar-img" />
-      </CompositionButton>
+      {readOnly ? (
+        <span className="weq-forward-avatar">{avatar}</span>
+      ) : (
+        <CompositionButton
+          type="button"
+          className="weq-forward-avatar weq-mf-avatar"
+          title="点击 / 右键修改发送人"
+          onClick={onAvatar}
+          onContextMenu={(event) => {
+            event.preventDefault();
+            onAvatar();
+          }}
+        >
+          {avatar}
+        </CompositionButton>
+      )}
       <div className="weq-forward-row-main weq-mf-row-main">
         <div className="weq-forward-row-meta weq-mf-row-meta">
-          {dragHandle}
+          {readOnly ? null : dragHandle}
           <span className="weq-forward-row-name weq-mf-row-name">{name}</span>
-          <NodeTimeInput time={node.time} onChange={onChangeTime} />
-          <NodeSeqInput seq={node.msgSeq} onChange={onChangeSeq} />
-          <CompositionButton type="button" className="weq-mf-row-edit" onClick={onOpen}>
-            <Pencil size={12} /> 编辑
-          </CompositionButton>
-          <CompositionButton
-            type="button"
-            className={cn('weq-mf-row-dress', node.decoration && 'is-on')}
-            title="编辑装扮（气泡 / 挂件 / 字体）"
-            onClick={onEditDress}
-          >
-            <Sparkles size={12} /> 装扮
-          </CompositionButton>
+          {readOnly ? (
+            <>
+              <TimeLabel value={node.time * 1000} className="weq-mf-row-detail" tabbable={false} />
+              <NodeSeqInput seq={node.msgSeq} />
+            </>
+          ) : (
+            <>
+              <NodeTimeInput time={node.time} onChange={onChangeTime} />
+              <NodeSeqInput seq={node.msgSeq} onChange={onChangeSeq} />
+              <CompositionButton type="button" className="weq-mf-row-edit" onClick={onOpen}>
+                <Pencil size={12} /> 编辑
+              </CompositionButton>
+              <CompositionButton
+                type="button"
+                className={cn('weq-mf-row-dress', node.decoration && 'is-on')}
+                title="编辑装扮（气泡 / 挂件 / 字体）"
+                onClick={onEditDress}
+              >
+                <Sparkles size={12} /> 装扮
+              </CompositionButton>
+            </>
+          )}
         </div>
         <div className="weq-forward-bubble weq-mf-bubble qq-bubble-shell">
           <NodeBubble node={node} />
@@ -753,9 +805,16 @@ function NodeSeqInput({
   onChange,
 }: {
   seq?: number;
-  onChange: (seq: number | undefined) => void;
+  onChange?: (seq: number | undefined) => void;
 }): ReactElement | null {
   if (!useContext(ShowMessageSeqContext)) return null;
+  if (!onChange) {
+    return seq === undefined ? null : (
+      <span className="weq-mf-row-detail">
+        <NumericText>{`seq ${seq}`}</NumericText>
+      </span>
+    );
+  }
   return (
     <label className="weq-mf-field weq-mf-seq">
       <span>seq</span>

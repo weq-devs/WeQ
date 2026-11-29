@@ -42,6 +42,7 @@ import {
 import { compositionPopupOptions } from '../src/main/composition_window';
 import { NodeTimeInput } from '../src/renderer/src/components/mergeForward/NodeTimeInput';
 import { MergeForwardComposer } from '../src/renderer/src/components/mergeForward/MergeForwardComposer';
+import { MergeForwardDialog } from '../src/renderer/src/components/mergeForward/MergeForwardDialog';
 import { ShowMessageSeqContext } from '../src/renderer/src/components/MessageProvenance.shared';
 import {
   nodeTimeValue,
@@ -268,6 +269,52 @@ function button(host: ParentNode, name: string) {
   if (!found) throw new Error(`按钮不存在：${name}`);
   return found;
 }
+
+it('合并转发先显示只读预览，退出编辑后保留已修改的标题', async () => {
+  const persist = vi.fn();
+  const f = mount(
+    createElement(MergeForwardDialog, {
+      initialDraft: initial,
+      self,
+      senderMode: 'conversation',
+      targets: [],
+      binding: null,
+      sendAvailable: false,
+      onClose: vi.fn(),
+      onPersist: persist,
+      onForward: vi.fn(),
+    }),
+  );
+  try {
+    const dialog = document.querySelector('[aria-labelledby="weq-mf-title"]')!;
+    const mode = button(dialog, '编辑模式');
+    expect(mode.getAttribute('aria-pressed')).toBe('false');
+    expect(dialog.textContent).toContain(initial.title);
+    expect(dialog.textContent).toContain('合成正文');
+    expect(dialog.querySelector('input')).toBeNull();
+
+    act(() => mode.click());
+    expect(mode.getAttribute('aria-pressed')).toBe('true');
+    const title = dialog.querySelector<HTMLInputElement>('input[aria-label="聊天记录标题"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+        title,
+        '修改后的记录',
+      );
+      title.dispatchEvent(new Event('input', { bubbles: true }));
+      button(dialog, '编辑').click();
+    });
+    expect(dialog.querySelector('textarea')).not.toBeNull();
+
+    act(() => mode.click());
+    expect(dialog.querySelector('input, textarea')).toBeNull();
+    expect(dialog.textContent).toContain('修改后的记录');
+    await act(async () => button(dialog, '保存为合成记录').click());
+    expect(persist).toHaveBeenCalledWith({ ...initial, title: '修改后的记录' });
+  } finally {
+    f.close();
+  }
+});
 
 describe('合成工作窗口', () => {
   it('按消息元数据设置显示序号编辑，留空后省略 seq 并保留引用正文', () => {

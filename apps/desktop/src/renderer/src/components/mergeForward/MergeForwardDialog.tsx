@@ -4,7 +4,7 @@ import { CompositionButton } from './CompositionButton';
  * MergeForwardDialog —— 合并转发的使用场景之一：在聊天里多选消息后「合并转发」。
  *
  * 两步：
- *   1. `edit`     —— 预览 + 编辑（核心组件 {@link MergeForwardComposer}）；
+ *   1. `draft`    —— 默认预览，可切换到编辑模式；
  *   2. `targets`  —— 选择要转发到的会话（多选）。
  *
  * 「转发」按钮只在 QQ 在线且已注入时可点（与输入框的发送键同一条件）；不在线时
@@ -15,21 +15,18 @@ import { CompositionButton } from './CompositionButton';
  */
 
 import { useMemo, useState, type ReactElement } from 'react';
-import { ArrowLeft, ClipboardCopy, Save, Share2, X } from 'lucide-react';
+import { ArrowLeft, Pencil, Save, Share2, X } from 'lucide-react';
 import { Modal } from '../Dialog';
 import { AvatarPicture } from '../AvatarPicture';
 import { useToast } from '../Toast.shared';
-import { copyTextToClipboard } from '../../im-template/template/clipboard';
 import { isSingleColumnLayout } from '../../lib/responsiveLayout';
 import { runMergeForwardTask, type SendMergeForward } from './mergeForwardTask';
 import { accountBinding } from '../../lib/clientPreferences';
 import { MergeForwardComposer } from './MergeForwardComposer';
 import { MergeForwardTargets } from './MergeForwardTargets';
-import { senderAvatarUrl } from './model';
 import type { MfPerson } from './SenderPicker';
-import { draftTitle, draftToJson, type MfDraft, type MfTarget } from './model';
+import { draftTitle, senderAvatarUrl, type MfDraft, type MfTarget } from './model';
 import type { CompositionBinding } from './workspaceModel';
-import { cn } from '../../im-template/template/classNames';
 
 export function MergeForwardDialog({
   initialDraft,
@@ -60,22 +57,14 @@ export function MergeForwardDialog({
 }): ReactElement {
   const pushToast = useToast((s) => s.push);
   const [draft, setDraft] = useState<MfDraft>(initialDraft);
-  const [step, setStep] = useState<'edit' | 'targets'>('edit');
+  const [step, setStep] = useState<'draft' | 'targets'>('draft');
+  const [editing, setEditing] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [sending, setSending] = useState(false);
   const [attempted, setAttempted] = useState<Set<string>>(new Set());
 
   const title = useMemo(() => draft.title || draftTitle(draft.nodes), [draft]);
   const hasMessages = draft.nodes.length > 0;
-
-  async function copyJson(): Promise<void> {
-    const ok = await copyTextToClipboard(draftToJson(draft));
-    pushToast(
-      ok
-        ? { tone: 'success', title: '已复制 JSON', message: `${draft.nodes.length} 条预览消息` }
-        : { tone: 'error', title: '复制失败', message: '剪贴板不可用' },
-    );
-  }
 
   async function persist(): Promise<void> {
     await onPersist(draft);
@@ -138,8 +127,8 @@ export function MergeForwardDialog({
             <CompositionButton
               type="button"
               className="weq-mf-icon-btn"
-              title="返回编辑"
-              onClick={() => setStep('edit')}
+              title={editing ? '返回编辑' : '返回预览'}
+              onClick={() => setStep('draft')}
             >
               <ArrowLeft size={18} />
             </CompositionButton>
@@ -147,7 +136,11 @@ export function MergeForwardDialog({
             <AvatarPicture className="weq-mf-head-avatar" src={senderAvatarUrl(self.uin)} />
           )}
           <div className="weq-mf-head-title">
-            {step === 'edit' ? (
+            {step === 'targets' ? (
+              <strong id="weq-mf-title">
+                选择会话（<span className="weq-number weq-number-inherit">{selected.size}</span>）
+              </strong>
+            ) : editing ? (
               <input
                 id="weq-mf-title"
                 className="weq-mf-title-input"
@@ -157,13 +150,13 @@ export function MergeForwardDialog({
                 aria-label="聊天记录标题"
               />
             ) : (
-              <strong id="weq-mf-title">
-                选择会话（<span className="weq-number weq-number-inherit">{selected.size}</span>）
+              <strong id="weq-mf-title" className="weq-mf-title-preview" title={title}>
+                {title}
               </strong>
             )}
             <span className="weq-mf-head-sub">
-              {step === 'edit' ? (
-                <NumericText>{`${draft.nodes.length} 条预览消息 · 右键可修改`}</NumericText>
+              {step === 'draft' ? (
+                <NumericText>{`${draft.nodes.length} 条预览消息${editing ? ' · 右键可修改' : ''}`}</NumericText>
               ) : (
                 '可多选，确认后一起转发'
               )}
@@ -180,13 +173,14 @@ export function MergeForwardDialog({
         </header>
 
         <div className="weq-mf-body">
-          {step === 'edit' ? (
+          {step === 'draft' ? (
             <MergeForwardComposer
               draft={draft}
               onChange={setDraft}
               self={self}
               members={members}
               senderMode={senderMode}
+              readOnly={!editing}
             />
           ) : (
             <MergeForwardTargets
@@ -198,20 +192,21 @@ export function MergeForwardDialog({
         </div>
 
         <footer className="weq-mf-foot">
-          <div className="weq-mf-foot-group">
-            <CompositionButton
-              type="button"
-              className="weq-mf-soft"
-              onClick={() => void copyJson()}
-            >
-              <ClipboardCopy size={15} /> 复制 JSON
-            </CompositionButton>
-            {step === 'edit' ? (
+          {step === 'draft' ? (
+            <div className="weq-mf-foot-group">
+              <CompositionButton
+                type="button"
+                className="weq-mf-soft"
+                aria-pressed={editing}
+                onClick={() => setEditing((current) => !current)}
+              >
+                <Pencil size={15} /> 编辑模式
+              </CompositionButton>
               <CompositionButton type="button" className="weq-mf-soft" onClick={onClose}>
                 取消
               </CompositionButton>
-            ) : null}
-          </div>
+            </div>
+          ) : null}
           <div className="weq-mf-foot-group weq-mf-foot-actions">
             <CompositionButton
               type="button"
@@ -222,7 +217,7 @@ export function MergeForwardDialog({
             >
               <Save size={15} /> 保存为合成记录
             </CompositionButton>
-            {step === 'edit' ? (
+            {step === 'draft' ? (
               <CompositionButton
                 type="button"
                 className="weq-mf-primary"
@@ -236,7 +231,7 @@ export function MergeForwardDialog({
             ) : (
               <CompositionButton
                 type="button"
-                className={cn('weq-mf-primary')}
+                className="weq-mf-primary"
                 data-weq-dialog-confirm
                 disabled={!sendAvailable || sending || selected.size === 0}
                 disabledReason={
