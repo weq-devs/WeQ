@@ -30,7 +30,7 @@ export function weqDefaultsPaths(config: UserConfig) {
   });
 }
 
-/** 恢复全局设置并安排下次启动的欢迎引导。 */
+/** 替换全局设置，保留身份及数据字段。 */
 export function weqDefaultsConfig(current: UserConfig, choice: WeqDefaultsChoice): UserConfig {
   const settings = globalSettingsDefaults(current.settings, DEFAULT_APP_SETTINGS, choice);
   const previous = current.settings;
@@ -65,7 +65,6 @@ export function weqDefaultsConfig(current: UserConfig, choice: WeqDefaultsChoice
     settings,
     settingsRevision,
     performanceRecordingResetRevision: settingsRevision,
-    welcomeResetRevision: settingsRevision,
     globalClientPreferencesMigrated: true,
     desktopPreferencesSeeded: true,
     sharedPreferencesMigration: current.sharedPreferencesMigration ?? {

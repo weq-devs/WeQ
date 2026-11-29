@@ -1,7 +1,7 @@
 /**
  * 首次运行引导 —— 欢迎使用 WeQ 说明框.
  *
- * 首次打开账号后弹出一次。恢复全局默认设置后的下次启动可在打开账号前显示。
+ * 由调用方决定挂载场景，按全局确认记录判断是否显示。
  * 用户必须点击「开始使用」才能关闭（无 ESC / 点遮罩关闭），确认后写入全局配置
  * `welcomeAcknowledged=true` + `welcomePolicyVersion`，之后不再出现。
  *
@@ -34,18 +34,11 @@ const MEMORY_SCAN_FEATURES: ReadonlyArray<{ title: string; desc: string }> = [
   { title: '群相册 / 空间 / 装扮', desc: '配合 rKey、ClientKey 等凭证查看在线内容' },
 ];
 
-export function WelcomeDialog({
-  beforeAccount = false,
-}: {
-  beforeAccount?: boolean;
-}): ReactElement | null {
-  const ack = trpc.bootstrap.getWelcomeAcknowledged.useQuery(
-    beforeAccount ? { beforeAccount } : undefined,
-    {
-      refetchOnWindowFocus: false,
-      staleTime: Infinity,
-    },
-  );
+export function WelcomeDialog(): ReactElement | null {
+  const ack = trpc.bootstrap.getWelcomeAcknowledged.useQuery(undefined, {
+    refetchOnWindowFocus: false,
+    staleTime: Infinity,
+  });
   const acknowledge = trpc.bootstrap.acknowledgeWelcome.useMutation();
   const utils = trpc.useUtils();
   // Hide immediately on confirm even before the persist round-trips, so the

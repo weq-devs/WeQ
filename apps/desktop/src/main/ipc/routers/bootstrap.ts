@@ -2384,12 +2384,9 @@ export const bootstrapRouter = router({
 
   // ---- first-run onboarding (欢迎使用) ----
 
-  /** 登录前只显示全局恢复后安排在本次启动的欢迎框。 */
-  getWelcomeAcknowledged: procedure
-    .input(z.object({ beforeAccount: z.boolean() }).optional())
-    .query(({ input }) =>
-      requireBootstrap().userConfig.isWelcomeAcknowledged(input?.beforeAccount),
-    ),
+  getWelcomeAcknowledged: procedure.query(() => {
+    return requireBootstrap().userConfig.isWelcomeAcknowledged();
+  }),
 
   /**
    * Mark the first-run 欢迎使用 dialog as confirmed (persists to config.json).

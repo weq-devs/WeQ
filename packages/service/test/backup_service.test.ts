@@ -414,49 +414,32 @@ it.each([false, true])('恢复所有账号偏好，API 清除选择=%s，数据�
     expect(readFileSync(join(f.cache, name))).toEqual(before[index]);
 });
 
-it.each([false, true])(
-  '全局恢复后等到下次启动才显示欢迎框，清空账号列表=%s',
-  (clearAccountList) => {
-    const f = fixture();
-    f.config.acknowledgeWelcome({ allowMemoryScan: false });
-    f.config.acknowledgeJoinGroupPrompt();
-    const saved = f.config.listAccountConfigs()[0]!;
-    const staticId = '10001_abcdef01';
-    const importedData = join(f.root, 'imported-data');
-    write(join(f.root, 'config', 'accounts', `${staticId}.json`), {
-      ...saved,
-      configId: staticId,
-      static: true,
-      dataDir: importedData,
-    });
-    const preserved = [
-      join(importedData, 'messages.db'),
-      join(f.cache, 'agentlab', saved.configId, 'assistant_sessions.json'),
-      join(f.root, 'config', 'accounts', staticId, 'draft-media', 'example.png'),
-    ];
-    for (const path of preserved) write(path, { original: path });
-    expect(f.config.isWelcomeAcknowledged(true)).toBe(true);
+it.each([false, true])('全局恢复保留账号数据，清空账号列表=%s', (clearAccountList) => {
+  const f = fixture();
+  const saved = f.config.listAccountConfigs()[0]!;
+  const staticId = '10001_abcdef01';
+  const importedData = join(f.root, 'imported-data');
+  write(join(f.root, 'config', 'accounts', `${staticId}.json`), {
+    ...saved,
+    configId: staticId,
+    static: true,
+    dataDir: importedData,
+  });
+  const preserved = [
+    join(importedData, 'messages.db'),
+    join(f.cache, 'agentlab', saved.configId, 'assistant_sessions.json'),
+    join(f.root, 'config', 'accounts', staticId, 'draft-media', 'example.png'),
+  ];
+  for (const path of preserved) write(path, { original: path });
 
-    f.service.stageDefaults(undefined, { clearAccountList });
-    expect(applyPendingWeqBackupRestore(f.root, f.cache)?.status).toBe('applied');
-    f.config.reload();
-    expect(f.config.listAccountConfigs()).toHaveLength(clearAccountList ? 0 : 2);
-    for (const path of preserved)
-      expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ original: path });
-    expect(f.config.isWelcomeAcknowledged(true)).toBe(true);
-    expect(f.config.isWelcomeAcknowledged()).toBe(true);
-    f.config.acknowledgeWelcome({ allowMemoryScan: true });
-    expect(f.config.getSetting('autoAttachQq')).toBe(false);
-
-    const restarted = new UserConfigService(f.platform);
-    expect(restarted.isWelcomeAcknowledged(true)).toBe(false);
-    expect(restarted.isWelcomeAcknowledged()).toBe(false);
-    expect(restarted.isJoinGroupPromptAcknowledged()).toBe(true);
-    restarted.acknowledgeWelcome({ allowMemoryScan: false });
-    expect(restarted.isWelcomeAcknowledged()).toBe(true);
-    expect(new UserConfigService(f.platform).isWelcomeAcknowledged()).toBe(true);
-  },
-);
+  f.service.stageDefaults(undefined, { clearAccountList });
+  expect(applyPendingWeqBackupRestore(f.root, f.cache)?.status).toBe('applied');
+  expect(new UserConfigService(f.platform).listAccountConfigs()).toHaveLength(
+    clearAccountList ? 0 : 2,
+  );
+  for (const path of preserved)
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ original: path });
+});
 
 it('目录与连接逐项选择，先在旧缓存根恢复偏好；普通配置缺字段也能恢复', () => {
   const f = fixture();

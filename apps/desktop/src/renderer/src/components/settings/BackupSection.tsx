@@ -384,8 +384,7 @@ export function BackupSection({ api = backupApi }: { api?: BackupApi }) {
         },
         defaults: {
           title: '恢复全局默认设置？',
-          message:
-            '将关闭当前账号并刷新各端界面。下次启动 WeQ 时会重新显示欢迎界面。请先保存正在编辑的内容。',
+          message: '将关闭当前账号并刷新各端界面，无需重启 WeQ。请先保存正在编辑的内容。',
           action: defaultsInfo?.logPrune ? '恢复并删除' : '确认恢复默认',
           progress: '正在恢复…',
         },

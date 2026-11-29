@@ -39,8 +39,6 @@ import { DbRepairWindowHost } from './components/DbRepairWindow';
 import { CaptureWindowHost } from './components/CaptureWindow';
 import { LogPerformanceWindowHost } from './components/LogPerformanceWindow';
 import { DatabaseBrowserWindowHost } from './components/DatabaseBrowserWindow';
-import { WelcomeDialog } from './components/WelcomeDialog';
-import { JoinGroupDialog } from './components/JoinGroupDialog';
 import { CloseConfirmDialog } from './components/CloseConfirmDialog';
 import { RestrictedModeHost } from './components/RestrictedMode';
 import { DesktopOnly } from './lib/target';
@@ -313,12 +311,6 @@ function WorkspaceApp(): ReactElement {
                 </Suspense>
               </ContentSelectionProvider>
             )}
-            {!switching && (view === 'main' || homeStage !== 'booting') ? (
-              <WelcomeDialog beforeAccount={view !== 'main'} />
-            ) : null}
-            {/* 「加入交流群」引导 —— 与上面是接力关系：欢迎框确认后才轮到它，
-                自身决定是否显示（见 JoinGroupDialog 的判据）。 */}
-            {view === 'main' ? <JoinGroupDialog /> : null}
             <RemoteDataCacheDialog />
             <DialogHost />
             <ClientDocumentPreview />
