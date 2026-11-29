@@ -173,7 +173,7 @@ function ScopedMemberList({
       : (query.data?.pages.flatMap((page) => page.members) ?? []).map((row) => ({
           ...previewMemberView(row, ownerUid),
           remark: row.remark,
-          displayName: row.remark?.trim() || row.nick || row.uin || row.uid,
+          displayName: row.remark?.trim() || row.nick,
         })),
   )
     .filter(
@@ -304,7 +304,7 @@ function ScopedMemberList({
                 seed={member.identityValue}
               />
               <span>
-                <strong>{displayUserName(member)}</strong>
+                <strong>{member.displayName}</strong>
                 <small>
                   <NumericText>{member.identityValue}</NumericText>
                   {member.role === 'owner' ? ' · 群主' : member.role === 'admin' ? ' · 管理员' : ''}

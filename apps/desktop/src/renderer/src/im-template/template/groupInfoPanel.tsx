@@ -31,7 +31,6 @@ import type { GroupMemberSearchView } from '../../hooks/useGroupMemberSearch';
 import { useGroupEntranceQuestion, useGroupReadScope } from '../../hooks/useGroupProfile';
 import type { GroupConversationView } from './conversationDetailsTypes';
 import { useEventContextValue } from '../../hooks/useEventContextValue';
-import { displayUserName } from './user';
 import { cn } from './classNames';
 import { FEATURE_ICONS } from '../../lib/featureIcons.shared';
 import { OverlayScrollbar } from '../../components/OverlayScrollbar';
@@ -75,6 +74,8 @@ const GroupMemberRow = memo(function GroupMemberRow({
   events: GroupMemberEvents;
 }) {
   const chatShortcut = useContext(ProfileChatShortcutContext);
+  const name = member.displayName;
+  const profileLabel = name ? `查看 ${name} 的资料` : '查看成员资料';
   return (
     <div
       className={cn(
@@ -87,8 +88,8 @@ const GroupMemberRow = memo(function GroupMemberRow({
       role={events.open ? 'button' : undefined}
       data-weq-force-click={events.open ? 'profile' : undefined}
       tabIndex={events.open ? 0 : undefined}
-      title={events.open ? `查看 ${displayUserName(member)} 的资料` : undefined}
-      aria-label={events.open ? `查看 ${displayUserName(member)} 的资料` : undefined}
+      title={events.open ? profileLabel : undefined}
+      aria-label={events.open ? profileLabel : undefined}
       aria-description={detail?.text}
       onContextMenu={events.menu ? (event) => events.menu?.(event, member) : undefined}
       onClick={
@@ -124,7 +125,7 @@ const GroupMemberRow = memo(function GroupMemberRow({
     >
       <div className={cn('member-avatar-wrap', member.clone && 'weq-clone-member-avatar')}>
         <Avatar
-          name={displayUserName(member)}
+          name={name}
           avatarUrl={member.avatarUrl}
           seed={member.identityValue}
           resolution="small"
@@ -133,8 +134,8 @@ const GroupMemberRow = memo(function GroupMemberRow({
       </div>
       <span className="member-name-text">
         <span className="member-name-with-badge">
-          <span className="member-display-name" title={displayUserName(member)}>
-            {displayUserName(member)}
+          <span className="member-display-name" title={name || undefined}>
+            {name}
           </span>
           <GroupMessageBadge
             member={{

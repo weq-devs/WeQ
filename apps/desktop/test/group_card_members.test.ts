@@ -11,6 +11,7 @@ const mock = vi.hoisted(() => ({
   scope: 'source-a',
   list: vi.fn(),
   ordered: vi.fn(),
+  levelInfo: vi.fn(),
   search: vi.fn(),
   profiles: vi.fn(),
 }));
@@ -19,6 +20,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
     account: {
       listGroupMembers: { query: mock.list },
       groupMemberRoster: { query: mock.ordered },
+      getGroupMemberLevelInfo: { query: mock.levelInfo },
       searchGroupMembers: { query: mock.search },
       getProfilesByUids: { query: mock.profiles },
     },
@@ -91,6 +93,7 @@ function fixture(kind: 'members' | 'friends' = 'members', complete = true, conve
     members: [{ member: wire(1), displayName: '成员1', sortDetail: null }],
   }));
   mock.search.mockReset().mockResolvedValue({ members: [], total: 0 });
+  mock.levelInfo.mockReset().mockResolvedValue(null);
   mock.profiles.mockReset().mockResolvedValue([]);
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const host = document.createElement('div');
@@ -163,6 +166,36 @@ it('成员名单按当前账号分页读取，点击头像与名称整体打开�
   expect(open.mock.calls[0][0].id).toBe('u_1');
   expect(close).not.toHaveBeenCalled();
 });
+it.each([
+  [null, 'Lv1'],
+  [' 新人 ', '新人'],
+])('零或空等级的成员显示最低档头衔（配置：%s）', async (levelName, expected) => {
+  const { host, render } = fixture();
+  mock.levelInfo.mockResolvedValue(levelName && { levelConfigs: [{ level: 1, levelName }] });
+  mock.ordered.mockResolvedValue({
+    total: 5,
+    members: [
+      { ...wire(1), card: '', nick: '' },
+      { ...wire(2), memberLevel: null },
+      { ...wire(3), customTitle: '专属头衔' },
+      { ...wire(4), adminFlag: 1 },
+      { ...wire(5), memberLevel: 8 },
+    ].map((member) => ({ member, sortDetail: null })),
+  });
+
+  render();
+  await until(() => mock.levelInfo.mock.calls.length === 1);
+  await until(() => host.querySelector('.member-badge')?.textContent === expected);
+  expect([...host.querySelectorAll('.member-badge')].map((badge) => badge.textContent)).toEqual([
+    expected,
+    expected,
+    '专属头衔',
+    '管理员',
+    'Lv8',
+  ]);
+  expect(host.querySelector('.member-display-name')?.textContent).toBe('');
+});
+
 it('好友名单继续读取空候选页，按原始页推进游标并按 UID 或 QQ 号识别好友', async () => {
   const { host, render } = fixture('friends');
   mock.list.mockImplementation(async ({ offset }) =>

@@ -14,6 +14,7 @@ import type { GroupMemberWire } from '../../../../main/ipc/serde';
 import {
   GROUP_MEMBER_SORTS,
   compareGroupMemberValues,
+  displayGroupMemberName,
   groupMemberCollator,
   groupMemberDefaultDescending,
   isGroupMemberOnlineSort,
@@ -102,6 +103,24 @@ function ScopedGroupRosterPanel({
     },
     refetchInterval: (data) => (data?.pages[0]?.preparing ? 500 : false),
   });
+  const knownFirstLevel = conversation.group.levelConfigs?.find(({ level }) => level === 1);
+  const knownFirstLevelName = knownFirstLevel?.name.trim();
+  const levelInfo = useQuery({
+    ...PROFILE_QUERY_OPTIONS,
+    queryKey: ['group-member-level-info', key, conversation.id],
+    queryFn: () =>
+      client.account.getGroupMemberLevelInfo.query({ ...binding!, groupCode: conversation.id }),
+    enabled:
+      enabled &&
+      !knownFirstLevelName &&
+      Boolean(
+        query.data?.pages.some((page) => page.members.some(({ member }) => !member.memberLevel)),
+      ),
+  });
+  const firstLevelName =
+    knownFirstLevelName ||
+    levelInfo.data?.levelConfigs.find(({ level }) => level === 1)?.levelName.trim() ||
+    'Lv1';
   const status = useQuery({
     queryKey: ['group-member-order-task', key, startedTask?.id],
     queryFn: () =>
@@ -165,22 +184,32 @@ function ScopedGroupRosterPanel({
     >();
     const owner = query.data?.pages[0]?.ownerUid ?? ownerUid;
     for (const page of query.data?.pages ?? []) {
-      for (const { member: row, displayName, isBot, sortDetail } of page.members) {
+      for (const { member: row, remark, nick, isBot, sortDetail } of page.members) {
         if (result.has(row.uid)) continue;
         const member = mapMember?.(row) ?? previewMemberView(row, owner);
         result.set(row.uid, {
           member: {
             ...member,
-            displayName,
+            displayName: displayGroupMemberName(row.card, remark, nick, ''),
             kind: isBot ? 'bot' : member.kind,
             role: owner === row.uid ? 'owner' : member.role,
+            levelName: row.memberLevel ? member.levelName : firstLevelName,
           },
           sortDetail,
         });
       }
     }
     return [...result.values()];
-  }, [generatedMembers, keyword, query.data, mapMember, ownerUid, sort, descending]);
+  }, [
+    generatedMembers,
+    keyword,
+    query.data,
+    mapMember,
+    ownerUid,
+    sort,
+    descending,
+    firstLevelName,
+  ]);
   const visibleRows = pendingSearch ? [] : rows;
   const members = useMemo(() => visibleRows.map((row) => row.member), [visibleRows]);
   const details = useMemo(

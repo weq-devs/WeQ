@@ -5235,11 +5235,13 @@ export const accountRouter = router({
 
   /** Get group member level definitions. */
   getGroupMemberLevelInfo: directoryProcedure
-    .input(z.object({ groupCode: z.string().min(1) }))
-    .query(async ({ input }) => {
-      const info = await requireServices().groupInfo.getMemberLevelInfo(BigInt(input.groupCode));
-      return info ? groupMemberLevelInfoToWire(info) : null;
-    }),
+    .input(exportAccountBindingInput.extend({ groupCode: z.string().min(1) }))
+    .query(({ input }) =>
+      scopedGroupRead(input, async (services) => {
+        const info = await services.groupInfo.getMemberLevelInfo(BigInt(input.groupCode));
+        return info ? groupMemberLevelInfoToWire(info) : null;
+      }),
+    ),
 
   recordedGroupSenderNames: procedure
     .input(recordedSenderNamesInput.extend({ groupCode: z.string().regex(/^[1-9]\d{0,19}$/) }))
