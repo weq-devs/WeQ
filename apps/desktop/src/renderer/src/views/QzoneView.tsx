@@ -2677,6 +2677,7 @@ function PostActionsBody({
           selfUin={selfUin}
           hostUin={hostUin}
           tid={post.tid}
+          originalPost={post.repost}
           previousContent={post.content ?? ''}
           onClose={() => setForwardOpen(false)}
         >

@@ -8,6 +8,7 @@ export function QzonePostForwardDialog({
   selfUin,
   hostUin,
   tid,
+  originalPost,
   previousContent,
   onClose,
   children,
@@ -15,6 +16,7 @@ export function QzonePostForwardDialog({
   selfUin: string;
   hostUin: string;
   tid: string;
+  originalPost?: { uin: string; tid: string };
   previousContent: string;
   onClose: () => void;
   children: ReactNode;
@@ -27,6 +29,9 @@ export function QzonePostForwardDialog({
       disabled={action.disabled}
       submit={async (reason) => {
         const sentAt = Math.floor(Date.now() / 1000);
+        const sources = [{ uin: hostUin, tid }];
+        // QQ 会把多次转发的新说说直接关联到最初的原帖。
+        if (originalPost?.uin && originalPost.tid) sources.push(originalPost);
         let accepted = false;
         const completed = await action.perform(
           async (binding) => {
@@ -49,13 +54,17 @@ export function QzonePostForwardDialog({
                 offset: 0,
                 requestId: crypto.randomUUID(),
               });
-              return page.list.some(
-                (entry) =>
+              return page.list.some((entry) => {
+                const { repost } = entry;
+                return (
+                  Boolean(entry.tid) &&
+                  !(hostUin === selfUin && entry.tid === tid) &&
                   entry.time >= sentAt - 5 &&
                   entry.content === reason &&
-                  entry.repost?.uin === hostUin &&
-                  entry.repost.tid === tid,
-              );
+                  repost !== undefined &&
+                  sources.some((source) => source.uin === repost.uin && source.tid === repost.tid)
+                );
+              });
             },
             readbackSuccessText: '转发已完成',
           },

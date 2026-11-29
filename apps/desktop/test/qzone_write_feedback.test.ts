@@ -995,6 +995,57 @@ it('转发弹窗上方预填引用并将光标定位开头，下方保留原动�
   expect(await state.readback!()).toBe(true);
 });
 
+it('转发已有转发的说说时，按 QQ 读回的最初原帖确认新说说', async () => {
+  const time = Math.floor(Date.now() / 1000);
+  const original = {
+    tid: 'original',
+    uin: '10002',
+    nickname: '原作者',
+    content: '原始正文',
+    images: [],
+    videos: [],
+  };
+  const source = {
+    tid: 'previous-forward',
+    content: '',
+    time,
+    images: [],
+    videos: [],
+    isPrivate: false,
+    commentNum: 0,
+    repost: original,
+  };
+  const page = { total: 1, nickname: '合成空间', list: [source] };
+  state.posts.mockResolvedValue(page);
+  const view = await mount();
+  const forward = [...view.host.querySelectorAll<HTMLButtonElement>('[title="转发"]')].find(
+    (button) => !button.closest('[aria-label="原帖"]'),
+  );
+  await act(async () => forward!.click());
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>('.weq-qzn-forward-dialog .weq-qzn-primary')!.click(),
+  );
+  expect(state.forward).toHaveBeenCalledOnce();
+  expect(state.forward).toHaveBeenCalledWith(
+    expect.objectContaining({ hostUin: '10001', tid: source.tid, reason: '' }),
+  );
+  expect(await state.readback!()).toBe(false);
+
+  const forwarded = { ...source, tid: 'new-forward' };
+  state.posts.mockResolvedValueOnce({
+    ...page,
+    list: [
+      { ...forwarded, repost: { ...original, tid: 'unrelated' } },
+      { ...forwarded, tid: 'different-reason', content: '其他转发语' },
+      { ...forwarded, tid: 'old-forward', time: time - 60 },
+    ],
+  });
+  expect(await state.readback!()).toBe(false);
+
+  state.posts.mockResolvedValueOnce({ ...page, list: [forwarded] });
+  expect(await state.readback!()).toBe(true);
+});
+
 it('可见动态自动读取转发数量，悬停复用名单而不发起转发', async () => {
   const view = await mount();
   const button = view.host.querySelector<HTMLButtonElement>('[title="转发"]')!;
