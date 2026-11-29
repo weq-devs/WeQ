@@ -10,6 +10,7 @@ import { NumericText } from '../NumericText';
 import {
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -28,6 +29,7 @@ import { INTENT_TUNING, MAX_INTENT_CONTEXT_MESSAGES } from '@weq/service/intent-
 import type { Message } from '../../im-template/template/types';
 import { formatSuggestionAge } from '../../lib/suggestionExpiry';
 import { useAutomaticAiRestricted } from '../../lib/dataSaver';
+import { prefersReducedMotion } from '../../lib/surfaceMotion';
 import '../../styles/intent-sense.css';
 
 export function IntentSuggestionBar({
@@ -179,22 +181,97 @@ export function IntentSuggestionBar({
     if (suggestions.data) void history.refetch();
   }, [suggestions.data, history.refetch]);
   // 空结果或停止本轮都不清空候选；时间限制只在进入会话时应用。
-  const currentRound =
+  const latestRound =
     previous?.scope === scope
       ? previous.round
       : ((replyAllowed ? suggestions.data : undefined) ?? recent);
+  const trackRef = useRef<HTMLDivElement>(null);
+  const exitRef = useRef<Animation | null>(null);
+  const [pointerInBar, setPointerInBar] = useState(false);
+  const [presentation, setPresentation] = useState<{
+    scope: string;
+    round: ReplySuggestionHistoryEntry;
+    enter: boolean;
+  } | null>(null);
+  const currentRound = presentation?.scope === scope ? presentation.round : undefined;
+  const pendingRound =
+    latestRound?.suggestions.length && latestRound.id !== currentRound?.id
+      ? latestRound
+      : undefined;
+  const restoring = !currentRound && pendingRound !== undefined && pendingRound.id === recent?.id;
+  useLayoutEffect(() => {
+    if (!active) {
+      setPresentation(null);
+      setPointerInBar(false);
+      return;
+    }
+    const track = trackRef.current;
+    if (!track || !pendingRound || pointerInBar) return;
+    const show = (enter: boolean) => setPresentation({ scope, round: pendingRound, enter });
+    const canAnimate = typeof track.animate === 'function' && !prefersReducedMotion(track);
+    if (!currentRound || !canAnimate) {
+      show(canAnimate && !restoring);
+      return;
+    }
+
+    // 离场结束前仍渲染旧候选。鼠标移回或离开会话时，取消离场并恢复原位。
+    const exit = track.animate(
+      [{ transform: 'translateX(0)' }, { transform: 'translateX(-100%)' }],
+      {
+        duration: 260,
+        easing: 'ease-in-out',
+        fill: 'forwards',
+      },
+    );
+    exitRef.current = exit;
+    void exit.finished.then(
+      () => {
+        if (exitRef.current === exit && exit.playState === 'finished') show(true);
+      },
+      () => {},
+    );
+    return () => {
+      exitRef.current = null;
+      exit.cancel();
+    };
+  }, [active, currentRound, pendingRound, pointerInBar, restoring, scope]);
+  useLayoutEffect(() => {
+    const track = trackRef.current;
+    if (!track || !currentRound) return;
+    track.scrollLeft = 0;
+    if (!presentation?.enter || prefersReducedMotion(track)) return;
+    const distance = track.clientWidth;
+    const entries = Array.from(track.querySelectorAll('.weq-int-suggest-pill'), (pill, index) =>
+      pill.animate(
+        [
+          {
+            transform: `translateX(${distance}px)`,
+            easing: 'cubic-bezier(0.35, 0.1, 0.37, 1)',
+          },
+          { transform: 'translateX(-9px)', offset: 0.74, easing: 'ease-in-out' },
+          { transform: 'translateX(3px)', offset: 0.89, easing: 'ease-out' },
+          { transform: 'translateX(0)' },
+        ],
+        { duration: 760, delay: Math.min(index, 3) * 28, fill: 'backwards' },
+      ),
+    );
+    return () => {
+      for (const entry of entries) entry.cancel();
+    };
+  }, [currentRound, presentation?.enter]);
+
   const list = currentRound?.suggestions ?? [];
   const loading =
     stopped !== messageContext &&
     ((!manual && !upToDate && replyAllowed && suggestions.isFetching) || busy);
   const archivedRound = loading
-    ? currentRound
+    ? latestRound
     : archived?.scope === scope
       ? archived.round
       : undefined;
   useEffect(() => {
-    if (loading && currentRound) setArchived({ scope, round: currentRound });
-  }, [loading, currentRound, scope]);
+    if (loading && latestRound) setArchived({ scope, round: latestRound });
+  }, [loading, latestRound, scope]);
   // 旧候选可能比历史查询先到。生成过程中也可以立即在历史栏使用它。
   const archivedWhileFetching =
     archivedRound &&
@@ -205,6 +282,7 @@ export function IntentSuggestionBar({
   const showStop = loading && actionHovered;
   const showStart = !loading && (manual || stopped === messageContext);
   const currentTarget = currentRound?.target;
+  const waitingForPointer = pointerInBar && !!pendingRound;
   const error =
     refreshError?.context === requestContext.current
       ? refreshError.message
@@ -244,7 +322,6 @@ export function IntentSuggestionBar({
           ? '暂无推荐回复'
           : '等待对方新消息';
   const visible = active;
-  const trackRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const track = trackRef.current;
     if (!visible || !track) return;
@@ -283,7 +360,7 @@ export function IntentSuggestionBar({
           <ReplySuggestionHistory
             key={`${kind}:${conv}`}
             history={history}
-            currentRoundId={currentRound?.id === archivedRound?.id ? undefined : currentRound?.id}
+            currentRoundId={latestRound?.id === archivedRound?.id ? undefined : latestRound?.id}
             archivedWhileFetching={archivedWhileFetching}
             onDetails={(id, anchor) => setDetail({ scope, id, anchor })}
             onInsert={onInsert}
@@ -291,7 +368,18 @@ export function IntentSuggestionBar({
           />
         </div>
       ) : null}
-      <div className="weq-int-suggest-bar" aria-busy={loading}>
+      <div
+        className="weq-int-suggest-bar"
+        aria-busy={loading}
+        onPointerEnter={(event) => {
+          if (event.pointerType !== 'mouse') return;
+          exitRef.current?.cancel();
+          setPointerInBar(true);
+        }}
+        onPointerLeave={(event) => {
+          if (event.pointerType === 'mouse') setPointerInBar(false);
+        }}
+      >
         <button
           type="button"
           className="weq-int-suggest-refresh weq-int-suggest-locate"
@@ -307,44 +395,52 @@ export function IntentSuggestionBar({
             ? '正在生成推荐回复…'
             : error
               ? `推荐回复失败：${error}`
-              : list.length
-                ? '推荐回复已更新'
-                : emptyText}
+              : waitingForPointer
+                ? '移开鼠标后显示新推荐回复'
+                : list.length
+                  ? '推荐回复已更新'
+                  : emptyText}
         </span>
-        <div key={`${kind}:${conv}`} ref={trackRef} className="weq-int-suggest-track">
-          {loading && list.length === 0 ? (
-            <span className="weq-int-suggest-empty">正在生成推荐回复</span>
-          ) : expiredAge !== null ? (
-            <span className="weq-int-suggest-empty weq-int-suggest-expired" title={emptyText}>
-              <span className="weq-int-suggest-expired-label">上次推荐已过期</span>
-              <span className="weq-int-suggest-expired-age">
-                {' '}
-                · <NumericText>{expiredAge}</NumericText>前
+        <div className="weq-int-suggest-viewport">
+          <div key={`${kind}:${conv}`} ref={trackRef} className="weq-int-suggest-track">
+            {waitingForPointer && list.length === 0 ? (
+              <span className="weq-int-suggest-empty">移开鼠标后显示推荐回复</span>
+            ) : loading && list.length === 0 ? (
+              <span className="weq-int-suggest-empty">正在生成推荐回复</span>
+            ) : expiredAge !== null ? (
+              <span className="weq-int-suggest-empty weq-int-suggest-expired" title={emptyText}>
+                <span className="weq-int-suggest-expired-label">上次推荐已过期</span>
+                <span className="weq-int-suggest-expired-age">
+                  {' '}
+                  · <NumericText>{expiredAge}</NumericText>前
+                </span>
               </span>
-            </span>
-          ) : list.length === 0 ? (
-            <span className="weq-int-suggest-empty" title={error ?? emptyText}>
-              {emptyText}
-            </span>
-          ) : (
-            list.map((s) => (
-              <button
-                key={`${s.tone ?? ''}:${s.text}`}
-                type="button"
-                className="weq-int-suggest-pill"
-                title={`${s.tone ? `[${s.tone}] ` : ''}${s.text}\n点击填入输入框`}
-                onClick={() => onInsert(s.text)}
-              >
-                {s.tone ? <span className="weq-int-suggest-tone">{s.tone}</span> : null}
-                <span className="weq-int-suggest-text">{s.text}</span>
-              </button>
-            ))
-          )}
-          {error && list.length > 0 ? (
-            <span className="weq-int-suggest-error" title={error}>
-              更新失败
-            </span>
-          ) : null}
+            ) : list.length === 0 ? (
+              <span className="weq-int-suggest-empty" title={error ?? emptyText}>
+                {emptyText}
+              </span>
+            ) : (
+              <div className="weq-int-suggest-round">
+                {list.map((s) => (
+                  <button
+                    key={`${s.tone ?? ''}:${s.text}`}
+                    type="button"
+                    className="weq-int-suggest-pill"
+                    title={`${s.tone ? `[${s.tone}] ` : ''}${s.text}\n点击填入输入框`}
+                    onClick={() => onInsert(s.text)}
+                  >
+                    {s.tone ? <span className="weq-int-suggest-tone">{s.tone}</span> : null}
+                    <span className="weq-int-suggest-text">{s.text}</span>
+                  </button>
+                ))}
+                {error ? (
+                  <span className="weq-int-suggest-error" title={error}>
+                    更新失败
+                  </span>
+                ) : null}
+              </div>
+            )}
+          </div>
         </div>
         <div className="weq-int-suggest-actions">
           <button

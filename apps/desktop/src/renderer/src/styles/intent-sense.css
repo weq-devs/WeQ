@@ -633,10 +633,14 @@ html[data-theme='dark'] .weq-affinity-pill.tier-unrated {
   color: var(--weq-accent-effective, #12a8ff);
 }
 
+.weq-int-suggest-viewport {
+  min-width: 0;
+  overflow: clip;
+}
+
 .weq-int-suggest-track {
   display: flex;
   align-items: center;
-  gap: 5px;
   flex: 1 1 auto;
   min-width: 0;
   overflow-x: auto;
@@ -649,6 +653,17 @@ html[data-theme='dark'] .weq-affinity-pill.tier-unrated {
 
 .weq-int-suggest-track::-webkit-scrollbar {
   display: none;
+}
+
+.weq-int-suggest-round {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  width: max-content;
+  min-width: 100%;
+  /* 候选动效不扩大横向滚动范围。 */
+  overflow: clip;
 }
 
 .weq-int-suggest-pill {
