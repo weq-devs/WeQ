@@ -2,7 +2,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { OverviewStatistics } from '../src/main/overview_statistics';
 
 let directory: string;
@@ -135,5 +135,49 @@ it('代理和本地数据库消息共用去重，不统计旧消息和本人回�
     });
   } finally {
     restarted.close();
+  }
+});
+
+it('收发统计写入后只通知变化的数据源，重复记录和取消订阅不发通知', () => {
+  vi.useFakeTimers();
+  const statistics = new OverviewStatistics(directory, clock);
+  try {
+    const changed = vi.fn(() => statistics.snapshot('source-a').messages);
+    const otherSource = vi.fn();
+    const unsubscribe = statistics.onMessagesChanged('source-a', changed);
+    statistics.onMessagesChanged('source-b', otherSource);
+    statistics.receive(
+      'source-a',
+      { uin: '10001' },
+      {
+        kind: 'c2c',
+        conv: 'u_friend',
+        msgSeq: '1',
+        senderUid: 'u_friend',
+        senderUin: '10002',
+        sendTime: String(wall / 1000),
+      },
+    );
+    statistics.send('source-a', 'receipt-1');
+    expect(changed).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1000);
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(changed).toHaveReturnedWith(
+      expect.objectContaining({ received: 1, sent: 1, received24h: 1, sent24h: 1 }),
+    );
+    expect(otherSource).not.toHaveBeenCalled();
+
+    statistics.send('source-a', 'receipt-1');
+    vi.advanceTimersByTime(1000);
+    expect(changed).toHaveBeenCalledTimes(1);
+
+    unsubscribe();
+    statistics.send('source-a', 'receipt-2');
+    vi.advanceTimersByTime(1000);
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(statistics.snapshot('source-a').messages?.sent).toBe(2);
+  } finally {
+    statistics.close();
+    vi.useRealTimers();
   }
 });

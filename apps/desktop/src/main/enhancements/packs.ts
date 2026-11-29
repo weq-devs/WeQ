@@ -245,7 +245,7 @@ export class EnhancementPacks {
       known: this.receiptsLoaded,
       packs: this.definitions
         .filter((pack) => pack.enabled !== false)
-        .map(({ id }) => {
+        .map(({ id, name }) => {
           const listed = this.listedAvailability.get(id);
           const installedVersion = this.installedVersions.get(id);
           const latestVersion = this.releases.get(id)?.release.contentVersion;
@@ -262,6 +262,7 @@ export class EnhancementPacks {
               ));
           return {
             id,
+            name,
             installed,
             updateAvailable,
             preparing: this.pending.has(id),

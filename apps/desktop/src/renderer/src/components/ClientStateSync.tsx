@@ -70,6 +70,7 @@ function invalidateSettingsChange(utils: SettingsUtils, change?: SettingsChange)
   }
   if (!change) {
     // 恢复、配置重读和旧宿主未提供字段时，保留完整校准。
+    void utils.bootstrap.getOverviewStatus.invalidate();
     invalidateModelSettings(utils);
     void utils.bootstrap.localModelResources.invalidate();
     void utils.bootstrap.getLocalEngine.invalidate();
@@ -86,6 +87,22 @@ function invalidateSettingsChange(utils: SettingsUtils, change?: SettingsChange)
   const { fields, groups, clientFields } = change;
   const models = fields.includes('agentLab');
   const notifications = fields.includes('notificationEvents');
+  if (
+    fields.some((field) =>
+      [
+        'qqCapabilityMode',
+        'agentLab',
+        'modelResources',
+        'mcp',
+        'oneBotByUin',
+        'updateCheckPrerelease',
+      ].includes(field),
+    ) ||
+    groups.includes('intent') ||
+    groups.includes('antiRecall')
+  ) {
+    void utils.bootstrap.getOverviewStatus.invalidate();
+  }
   if (models) invalidateModelSettings(utils);
   if (fields.includes('modelResources') || fields.includes('ocr')) {
     void utils.bootstrap.localModelResources.invalidate();

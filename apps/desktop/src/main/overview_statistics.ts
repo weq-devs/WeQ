@@ -53,6 +53,7 @@ export class OverviewStatistics {
   private pendingTime = 0;
   private readonly launchedAt: number;
   private pending = new Map<string, MessageObservation>();
+  private readonly messageListeners = new Map<string, Set<() => void>>();
   private flushTimer?: ReturnType<typeof setTimeout>;
   private readonly checkpoints: ReturnType<typeof setInterval>;
 
@@ -218,6 +219,17 @@ export class OverviewStatistics {
     this.queue({ source, direction: 'sent', identity, at });
   }
 
+  onMessagesChanged(source: string, listener: () => void): () => void {
+    const listeners = this.messageListeners.get(source) ?? new Set<() => void>();
+    listeners.add(listener);
+    this.messageListeners.set(source, listeners);
+    return () => {
+      listeners.delete(listener);
+      if (!listeners.size && this.messageListeners.get(source) === listeners)
+        this.messageListeners.delete(source);
+    };
+  }
+
   private queue(observation: MessageObservation) {
     const key = JSON.stringify([observation.source, observation.direction, observation.identity]);
     if (!this.pending.has(key)) this.pending.set(key, observation);
@@ -235,16 +247,26 @@ export class OverviewStatistics {
       INSERT OR IGNORE INTO message_observations (source, direction, identity, observed_at)
       VALUES (?, ?, ?, ?)
     `);
+    const changed = new Set<string>();
     db.exec('BEGIN IMMEDIATE');
     try {
       for (const { source, direction, identity, at } of this.pending.values()) {
-        insert.run(source, direction, createHash('sha256').update(identity).digest(), at);
+        const { changes } = insert.run(
+          source,
+          direction,
+          createHash('sha256').update(identity).digest(),
+          at,
+        );
+        if (changes && this.messageListeners.has(source)) changed.add(source);
       }
       db.exec('COMMIT');
       this.pending.clear();
     } catch (error) {
       db.exec('ROLLBACK');
       throw error;
+    }
+    for (const source of changed) {
+      for (const listener of this.messageListeners.get(source) ?? []) listener();
     }
   }
 
@@ -292,6 +314,7 @@ export class OverviewStatistics {
   close() {
     clearInterval(this.checkpoints);
     clearTimeout(this.flushTimer);
+    this.messageListeners.clear();
     if (this.clockOwner) this.runBackground(() => this.checkpoint());
     this.runBackground(() => this.flush());
     this.clockOwner?.close();

@@ -1,5 +1,10 @@
 import { useContext, useEffect, useState, type ReactNode } from 'react';
 import { formatDate, formatRelativeTime } from '@weq/time';
+import {
+  QQ_CAPABILITY_MODES,
+  QQ_CAPABILITY_MODE_LABELS,
+  type QqCapabilityMode,
+} from '@weq/service/qq-capability-mode';
 import { ArrowDownLeft, ArrowUpRight, ChevronRight, Clock3 } from 'lucide-react';
 import type { inferRouterOutputs } from '@trpc/server';
 import type { AppRouter } from '../../../../shared/router';
@@ -17,11 +22,14 @@ type Bootstrap = inferRouterOutputs<AppRouter>['bootstrap'];
 type Status = Bootstrap['getOverviewStatus'];
 type Runtime = Bootstrap['getOverviewStatistics']['runtime'];
 type Tone = 'attention' | 'error';
+type StatusDot = { label: string; filled: boolean };
 type CardStatus = {
   page: SettingsPageId;
   label: string;
   value: string;
   detail?: string;
+  dots?: StatusDot[];
+  dotsLabel?: string;
   tone?: Tone;
   target?: SettingsPageId;
   settingId?: string;
@@ -31,6 +39,14 @@ const number = new Intl.NumberFormat('zh-CN');
 const refreshing = {
   refetchInterval: 10000,
   refetchIntervalInBackground: false,
+  refetchOnMount: 'always' as const,
+  refetchOnWindowFocus: 'always' as const,
+};
+const recallLabels = {
+  off: '已关闭',
+  weq: '仅在 WeQ 中保留',
+  proxy: 'QQ 代理拦截',
+  database: '数据库拦截',
 };
 
 function duration(total: number) {
@@ -107,7 +123,11 @@ function emptyCard(page: SettingsPageId, label: string): CardStatus {
   return { page, label, value: '—' };
 }
 
-function cardStatuses(data: Status | undefined, hasFeedbackDraft: boolean): CardStatus[] {
+function cardStatuses(
+  data: Status | undefined,
+  mode: QqCapabilityMode | undefined,
+  hasFeedbackDraft: boolean,
+): CardStatus[] {
   const capability = emptyCard('account', '能力档位');
   const recall = emptyCard('anti-recall', '防撤回');
   const ai = emptyCard('agentlab', 'AI 功能');
@@ -123,30 +143,38 @@ function cardStatuses(data: Status | undefined, hasFeedbackDraft: boolean): Card
     detail: '可附运行环境与日志',
   };
   const cards = [capability, recall, ai, remote, mcp, oneBot, packs, version, feedback];
+  if (mode) {
+    capability.value = QQ_CAPABILITY_MODE_LABELS[mode];
+    capability.dots = QQ_CAPABILITY_MODES.map((option) => ({
+      label: QQ_CAPABILITY_MODE_LABELS[option],
+      filled: mode === option,
+    }));
+    const current = data?.capability;
+    if (current?.mode !== mode) {
+      capability.detail = '正在确认模式是否生效…';
+      capability.tone = 'attention';
+    } else if (current.source === 'none') capability.detail = '尚未打开 QQ 账号';
+    else if (current.source === 'static') capability.detail = '当前数据源为离线快照';
+    else if (current.pending) {
+      capability.detail = {
+        login: '等待登录 QQ',
+        credentials: '需要配置登录凭据',
+        authorization: '等待 QQ 读取授权',
+        proxy: '等待 QQ 连接代理',
+      }[current.pending];
+      capability.tone = 'attention';
+    } else if (mode === 'complete' && current.proxyConnected) capability.detail = 'QQ 代理已连接';
+    else if (current.onlineReady) capability.detail = '在线能力就绪';
+    else capability.detail = mode === 'read-only' ? '浏览、搜索与导出' : '读取本机 QQ 的更新';
+  }
   if (!data) return cards;
-  const { mode, source, onlineReady, proxyConnected, pending } = data.capability;
-  capability.value = { 'read-only': '只读', local: '本地', online: '在线', complete: '完整' }[mode];
-  if (source === 'none') capability.detail = '尚未打开 QQ 账号';
-  else if (source === 'static') capability.detail = '当前数据源为离线快照';
-  else if (pending) {
-    capability.detail = {
-      login: '等待登录 QQ',
-      credentials: '需要配置登录凭据',
-      authorization: '等待 QQ 读取授权',
-      proxy: '等待 QQ 连接代理',
-    }[pending];
-    capability.tone = 'attention';
-  } else if (mode === 'complete' && proxyConnected) capability.detail = 'QQ 代理已连接';
-  else if (onlineReady) capability.detail = '在线能力就绪';
-  else capability.detail = mode === 'read-only' ? '浏览、搜索与导出' : '读取本机 QQ 的更新';
 
   const protection = data.antiRecall;
-  recall.value = {
-    off: '已关闭',
-    weq: '仅在 WeQ 中保留',
-    proxy: 'QQ 代理拦截',
-    database: '数据库拦截',
-  }[protection.method];
+  recall.value = recallLabels[protection.method];
+  recall.dots = Object.entries(recallLabels).map(([method, label]) => ({
+    label,
+    filled: method === protection.method,
+  }));
   const scope = protection.scope === 'all' ? '全部会话' : `指定 ${protection.selectedCount} 个会话`;
   recall.detail = {
     off: '消息按 QQ 正常流程撤回',
@@ -164,13 +192,14 @@ function cardStatuses(data: Status | undefined, hasFeedbackDraft: boolean): Card
   if (['waiting-proxy', 'no-conversations', 'not-installed', 'restart'].includes(protection.state))
     recall.tone = 'attention';
 
-  const enabled = [
-    data.ai.enabled.replySuggestions ? '推荐回复' : '',
-    data.ai.enabled.intentSense ? '意图感知' : '',
-    data.ai.enabled.interactionProfile ? '互动画像' : '',
-  ].filter(Boolean);
-  ai.value = `已开启 ${enabled.length} / 3 项`;
-  ai.detail = enabled.join('、') || '推荐回复、意图感知、互动画像';
+  ai.dots = [
+    { label: '推荐回复', filled: data.ai.enabled.replySuggestions },
+    { label: '意图感知', filled: data.ai.enabled.intentSense },
+    { label: '互动画像', filled: data.ai.enabled.interactionProfile },
+  ];
+  const enabled = ai.dots.filter((dot) => dot.filled).map((dot) => dot.label);
+  ai.value = `已开启 ${enabled.length} / ${ai.dots.length} 项`;
+  ai.detail = enabled.join('、') || ai.dots.map((dot) => dot.label).join('、');
   if (data.ai.missing) {
     ai.target = data.ai.missing;
     ai.settingId = data.ai.missingSettingId ?? undefined;
@@ -180,6 +209,7 @@ function cardStatuses(data: Status | undefined, hasFeedbackDraft: boolean): Card
       'interaction-profile': '互动画像待选模型',
     }[ai.target];
     ai.tone = 'attention';
+    ai.dotsLabel = `已开启 ${enabled.join('、')}`;
   }
 
   const phone = data.remote;
@@ -222,11 +252,16 @@ function cardStatuses(data: Status | undefined, hasFeedbackDraft: boolean): Card
   if (bot.state === 'error') oneBot.tone = 'error';
 
   const enhancement = data.enhancements;
-  packs.value = enhancement.known
-    ? enhancement.installedCount
-      ? `已安装 ${enhancement.installedCount} 个`
-      : '未安装'
-    : '状态暂不可用';
+  packs.value = '状态暂不可用';
+  if (enhancement.known) {
+    packs.value = `已安装 ${enhancement.installedCount} / ${enhancement.packs.length} 个`;
+    packs.dots = enhancement.packs.map(({ name, installed }) => ({
+      label: name,
+      filled: installed,
+    }));
+    const installed = packs.dots.filter((dot) => dot.filled).map((dot) => dot.label);
+    if (installed.length) packs.dotsLabel = `已安装 ${installed.join('、')}`;
+  }
   if (enhancement.activeCount) packs.detail = `${enhancement.activeCount} 个正在处理`;
   else if (enhancement.pausedCount) packs.detail = `${enhancement.pausedCount} 个等待继续`;
   else if (enhancement.updateCount) packs.detail = `${enhancement.updateCount} 个可更新`;
@@ -259,13 +294,30 @@ export function OverviewSettingsSection({
 }) {
   const active = useTabActive();
   const navigate = useContext(SettingsNavigateContext);
+  const utils = trpc.useUtils();
   const options = { ...refreshing, enabled: active };
   const statistics = trpc.bootstrap.getOverviewStatistics.useQuery(undefined, options);
   const usage = trpc.bootstrap.getApiUsageSummary.useQuery(undefined, options);
   const status = trpc.bootstrap.getOverviewStatus.useQuery(undefined, options);
+  const capability = trpc.bootstrap.getSettings.useQuery(undefined, {
+    enabled: active,
+    refetchOnMount: 'always',
+    select: (settings) => settings.qqCapabilityMode,
+  });
+  trpc.bootstrap.onOverviewMessagesChanged.useSubscription(undefined, {
+    enabled: active,
+    onData: async () => {
+      await utils.bootstrap.getOverviewStatistics.cancel();
+      await utils.bootstrap.getOverviewStatistics.invalidate();
+    },
+  });
   const messages = statistics.data?.messages;
   const api = usage.data;
-  const cards = cardStatuses(status.data, hasFeedbackDraft);
+  const cards = cardStatuses(
+    status.data,
+    capability.data ?? status.data?.capability.mode,
+    hasFeedbackDraft,
+  );
   const failed = [statistics, usage, status].filter((query) => query.isError);
   const messagesUnavailable = statistics.data ? '打开 QQ 数据源后查看' : '当前 QQ 数据源';
   const messageStart = messages?.startedAt
@@ -339,7 +391,7 @@ export function OverviewSettingsSection({
         />
       </section>
       <section className="weq-overview-cards" aria-label="功能状态">
-        {cards.map(({ page, label, value, detail, tone, target, settingId }) => (
+        {cards.map(({ page, label, value, detail, dots, dotsLabel, tone, target, settingId }) => (
           <button
             key={page}
             className="weq-overview-tile weq-overview-card"
@@ -354,9 +406,23 @@ export function OverviewSettingsSection({
               <ChevronRight className="weq-overview-chevron" size={16} aria-hidden />
             </span>
             <span className="weq-overview-card-content">
-              <strong className="weq-overview-card-value">
-                <NumericText>{value}</NumericText>
-              </strong>
+              <span className="weq-overview-card-summary">
+                <strong className="weq-overview-card-value">
+                  <NumericText>{value}</NumericText>
+                </strong>
+                {dots?.length ? (
+                  <span
+                    className="weq-overview-dots"
+                    role={dotsLabel ? 'img' : undefined}
+                    aria-label={dotsLabel}
+                    aria-hidden={dotsLabel ? undefined : true}
+                  >
+                    {dots.map(({ label, filled }) => (
+                      <span key={label} title={label} data-filled={filled || undefined} />
+                    ))}
+                  </span>
+                ) : null}
+              </span>
               {detail ? (
                 <span className="weq-overview-detail">
                   <NumericText>{detail}</NumericText>

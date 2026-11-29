@@ -50,7 +50,14 @@ seedMobileSurfaceData({
     onebot: { state: 'ready', runningCount: 2, connectionCount: 1, failedCount: 0 },
     enhancements: {
       known: true,
-      installedCount: 4,
+      installedCount: 3,
+      packs: [
+        { id: 'text', name: '本地文字识别', installed: true },
+        { id: 'voice', name: '本地语音转写', installed: false },
+        { id: 'intent', name: '本地意图与画像', installed: false },
+        { id: 'dress', name: '装扮离线索引', installed: true },
+        { id: 'market-emoji', name: '商城表情目录', installed: true },
+      ],
       updateCount: 2,
       activeCount: 0,
       pausedCount: 0,

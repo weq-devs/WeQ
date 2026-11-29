@@ -27,7 +27,12 @@ export function useQqCapabilityChange(mode: QqCapabilityMode | undefined) {
         if (!accepted) return;
         result = await change.mutateAsync({ mode: next, disconnectProxy: true });
       }
-      if (result.status === 'saved' && result.proxyError) setError(result.proxyError);
+      if (result.status === 'saved') {
+        utils.bootstrap.getSettings.setData(undefined, (settings) =>
+          settings ? { ...settings, qqCapabilityMode: result.mode } : settings,
+        );
+        if (result.proxyError) setError(result.proxyError);
+      }
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
     } finally {

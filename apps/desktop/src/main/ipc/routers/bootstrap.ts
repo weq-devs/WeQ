@@ -434,6 +434,10 @@ const configuredNotificationKeys = new Set<string>();
 
 const qqCapabilityChanges = new Set<string>();
 
+function overviewMessageSource(ctx: ReturnType<typeof getAppContext>) {
+  return ctx.accountIsStatic ? undefined : ctx.services?.accountConfig.getRecord()?.configId;
+}
+
 async function setQqCapabilityMode(mode: QqCapabilityMode, disconnectProxy = false) {
   const { userConfig, qqSyncRoot: root } = requireBootstrap();
   if (qqCapabilityChanges.has(root)) throw new Error('正在切换 QQ 能力档位，请稍候。');
@@ -482,11 +486,19 @@ export const bootstrapRouter = router({
   getOverviewStatistics: procedure.query(() => {
     const statistics = overviewStatistics();
     if (!statistics) throw new Error('暂时无法读取使用统计。');
+    return statistics.snapshot(overviewMessageSource(getAppContext()));
+  }),
+
+  onOverviewMessagesChanged: procedure.subscription(() => {
     const ctx = getAppContext();
-    const source = ctx.accountIsStatic
-      ? undefined
-      : ctx.services?.accountConfig.getRecord()?.configId;
-    return statistics.snapshot(source);
+    const services = ctx.services;
+    const source = overviewMessageSource(ctx);
+    return observable<true>((emit) => {
+      if (!source) return;
+      return overviewStatistics()?.onMessagesChanged(source, () => {
+        if (ctx.services === services && overviewMessageSource(ctx) === source) emit.next(true);
+      });
+    });
   }),
 
   /** 共享资源目录：只引用现有下载器，不另建模型副本。 */

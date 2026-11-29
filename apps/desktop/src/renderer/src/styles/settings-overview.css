@@ -103,6 +103,31 @@ button.weq-overview-tile:focus-visible {
   gap: 5px;
 }
 
+.weq-overview-card-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+
+.weq-overview-dots {
+  display: inline-flex;
+  flex: none;
+  gap: 5px;
+}
+
+.weq-overview-dots > span {
+  width: 7px;
+  height: 7px;
+  border: 1px solid var(--weq-fg-muted);
+  border-radius: 50%;
+}
+
+.weq-overview-dots > [data-filled] {
+  border-color: var(--weq-accent-effective);
+  background-color: var(--weq-accent-effective);
+}
+
 .weq-overview-detail {
   color: var(--weq-fg-secondary);
   font-size: 12px;

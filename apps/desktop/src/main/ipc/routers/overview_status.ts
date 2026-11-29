@@ -205,7 +205,7 @@ function enhancementStatus({ enhancements }: Bootstrap) {
     if (pack.paused || task?.status === 'paused') pausedCount++;
     else if (pack.preparing) activeCount++;
   }
-  return { known, installedCount, updateCount, activeCount, pausedCount };
+  return { known, packs, installedCount, updateCount, activeCount, pausedCount };
 }
 
 function versionStatus(settings: Settings) {

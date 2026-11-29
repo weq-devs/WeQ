@@ -77,6 +77,9 @@ export function useEnhancementUpdates(open = openSettings) {
     const subscription = client.bootstrap.onEnhancementStateChanged.subscribe(undefined, {
       onData: (change) => {
         void refreshPacks();
+        if (change.kind === 'resources' || change.kind === 'check') {
+          void utils.bootstrap.getOverviewStatus.invalidate();
+        }
         if (change.kind !== 'snapshot' && change.kind !== 'resources') return;
         const id = 'id' in change ? change.id : undefined;
         if (!id || id === 'text' || id === 'voice' || id === 'intent') {
