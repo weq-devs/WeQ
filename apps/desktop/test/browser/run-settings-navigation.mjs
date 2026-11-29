@@ -12,6 +12,7 @@ const server = await createServer({
   configFile: false,
   root,
   cacheDir: resolve(root, 'node_modules/.vite-settings-navigation'),
+  optimizeDeps: { entries: ['test/browser/settings-navigation.html'] },
   plugins: [react(), tailwind()],
   define: { 'import.meta.env.VITE_WEQ_TARGET': JSON.stringify('web') },
   resolve: {
@@ -54,6 +55,36 @@ try {
   );
   const output = process.env.WEQ_SETTINGS_ARTIFACTS;
   if (output) await mkdir(output, { recursive: true });
+  await page.setViewportSize({ width: 1180, height: 760 });
+  await page.goto(
+    `http://127.0.0.1:${server.httpServer.address().port}/test/browser/settings-navigation.html?default=1`,
+    { waitUntil: 'commit' },
+  );
+  const overview = page.locator('[data-settings-page="overview"]');
+  const apiMetric = overview.getByRole('button', { name: /API 用量.*86,200 token/ });
+  await apiMetric.waitFor({ timeout: 45000 });
+  assert.equal(await overview.getByRole('button').count(), 10);
+  const overviewLayout = await overview.evaluate((body) => {
+    const stats = body.querySelector('.weq-overview-metrics');
+    const cards = [...body.querySelectorAll('.weq-overview-card')];
+    return {
+      columns: cards.filter((card) => card.offsetTop === cards[0].offsetTop).length,
+      metrics: getComputedStyle(stats).gridTemplateColumns.split(' ').length,
+      remaining: body.getBoundingClientRect().bottom - cards.at(-1).getBoundingClientRect().bottom,
+    };
+  });
+  assert.equal(overviewLayout.columns, 3);
+  assert.equal(overviewLayout.metrics, 4);
+  assert(
+    overviewLayout.remaining >= 8 && overviewLayout.remaining <= 110,
+    `默认窗口第三排下方余量为 ${overviewLayout.remaining}px`,
+  );
+  if (output) await page.screenshot({ path: resolve(output, 'settings-overview-1180.png') });
+  await overview.getByRole('button', { name: /AI 功能.*已开启 2 \/ 3 项/ }).waitFor();
+  await apiMetric.click();
+  const rolling = page.getByRole('radio', { name: '近 24 小时' });
+  await rolling.waitFor();
+  assert.equal(await rolling.getAttribute('aria-checked'), 'true');
   let cases = 0;
   for (const width of [1180, 390]) {
     for (const theme of ['light', 'dark']) {
@@ -143,9 +174,9 @@ try {
         '通用',
         '外观',
         '聊天',
+        'QQ',
         'AI',
         '服务',
-        'QQ',
         '应用',
         '关于',
       ]);
@@ -309,7 +340,10 @@ try {
       await editor.getByRole('button', { name: '取消', exact: true }).click();
       await modal.getByRole('button', { name: '放弃修改', exact: true }).click();
       await editor.waitFor({ state: 'detached' });
-      await page.getByRole('button', { name: '消息', exact: true }).click();
+      await page
+        .getByRole('navigation', { name: '测试导航' })
+        .getByRole('button', { name: '消息', exact: true })
+        .click();
       await page.getByText('消息页面', { exact: true }).waitFor();
       assert.equal(await page.locator('.weq-settings-dialog').count(), 0);
       await page.getByRole('button', { name: '打开设置', exact: true }).click();
@@ -329,10 +363,16 @@ try {
   await remotePage.goto(
     `http://127.0.0.1:${server.httpServer.address().port}/test/browser/settings-navigation.html?default=1`,
   );
-  const defaultDetail = remotePage.locator('[data-settings-page="account"]');
+  const defaultDetail = remotePage.locator('[data-settings-page="overview"]');
   const backToSettings = remotePage.getByRole('button', { name: '返回设置', exact: true });
-  await settingsNav(remotePage).waitFor();
-  await defaultDetail.waitFor({ state: 'hidden' });
+  await defaultDetail.getByRole('button', { name: /API 用量.*86,200 token/ }).waitFor();
+  await backToSettings.waitFor();
+  assert.equal(
+    await defaultDetail
+      .locator('.weq-overview-cards')
+      .evaluate((grid) => getComputedStyle(grid).gridTemplateColumns.split(' ').length),
+    1,
+  );
   await remotePage.setViewportSize(landscape);
   await defaultDetail.waitFor();
   await remotePage.setViewportSize(portrait);
@@ -369,7 +409,7 @@ try {
   }
   await remotePage.close();
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({ cases, remoteCases: 3, errors }));
+  console.log(JSON.stringify({ cases, remoteCases: 3, overview: overviewLayout, errors }));
 } finally {
   await browser?.close();
   await server.close();

@@ -36,18 +36,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
               : {
                   period: '7d',
                   range: { since: 1794000000000, until: 1794500000000 },
-                  ledgers: [
-                    {
-                      source: 'account',
-                      retainedCalls: 5000,
-                      limit: 5000,
-                      atCapacity: true,
-                      firstRecordAt: 1794000000000,
-                      lastRecordAt: 1794500000000,
-                    },
-                  ],
-                  accountCalls: state.known + state.unknown,
-                  globalCalls: 0,
+                  history: { firstRecordAt: 1794000000000, legacyMayBeIncomplete: true },
                   totalCalls: state.empty ? 0 : state.known + state.unknown,
                   knownCalls: state.known,
                   totalTokens: state.tokens,
@@ -162,8 +151,8 @@ it('部分请求有 usage 时展示已知量与覆盖次数，记录保留范围
   const host = fixture();
   expect(host.querySelectorAll('.weq-usage-summary dd')[0].textContent).toBe('12');
   expect(host.textContent).toContain('1 / 2');
-  expect(host.textContent).toContain('5000');
-  expect(host.textContent).toContain('已达保留上限');
+  expect(host.textContent).toContain('本机 WeQ 的所有账号与应用请求');
+  expect(host.textContent).toContain('更早的记录可能缺失');
 });
 
 it('查询失败独立显示错误与重试，不显示首次使用空状态', () => {

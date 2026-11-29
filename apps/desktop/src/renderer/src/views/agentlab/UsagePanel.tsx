@@ -18,6 +18,7 @@ import type { inferRouterOutputs } from '@trpc/server';
 import type { AppRouter } from '../../../../shared/router';
 import { trpc } from '../../trpc/client';
 import { useQQAutoRefresh } from '../../hooks/useQQAutoRefresh';
+import { useViewState } from '../../state/view';
 import { SegmentedControl } from '../../components/SegmentedControl';
 import { Card, QueryError } from '../../components/settings/controls';
 import '../../styles/api-usage.css';
@@ -29,7 +30,7 @@ const PERIODS: Array<{ value: Period; label: string }> = [
   { value: '24h', label: '近 24 小时' },
   { value: '7d', label: '近 7 天' },
   { value: '30d', label: '近 30 天' },
-  { value: 'retained', label: '全部保留记录' },
+  { value: 'retained', label: '全部记录' },
 ];
 const PAGE_SIZE = 50;
 const numberFormat = new Intl.NumberFormat('zh-CN');
@@ -359,7 +360,8 @@ function UsageCells({
   );
 }
 function PersonaUsage({ rows }: { rows: UsageStats['byPersona'] }): ReactElement {
-  const refresh = useQQAutoRefresh(true, { onlineOnly: false });
+  const openedAccount = useViewState((state) => Boolean(state.openedUin));
+  const refresh = useQQAutoRefresh(openedAccount, { onlineOnly: false });
   const personas = trpc.account.listAgentLabPersonas.useQuery(undefined, refresh);
   const names = new Map((personas.data ?? []).map((p) => [p.id, p.name]));
   return (
@@ -367,7 +369,7 @@ function PersonaUsage({ rows }: { rows: UsageStats['byPersona'] }): ReactElement
       {rows.map((row) => (
         <tr key={row.personaId}>
           <th scope="row">
-            {names.get(row.personaId) ?? '已删除或不可用的克隆'}
+            {names.get(row.personaId) ?? '克隆体'}
             <small>{row.personaId}</small>
           </th>
           <UsageCells row={row} />
@@ -383,16 +385,7 @@ export function UsageReport({ data: d }: { data: UsageStats }): ReactElement {
   const clones = d.byPersona.filter(
     (row) => !['__assistant__', '__unassigned__'].includes(row.personaId),
   );
-  const firstRecord = d.ledgers.reduce<number | null>(
-    (first, ledger) =>
-      ledger.firstRecordAt === null
-        ? first
-        : first === null
-          ? ledger.firstRecordAt
-          : Math.min(first, ledger.firstRecordAt),
-    null,
-  );
-  const start = d.range.since ?? firstRecord;
+  const start = d.range.since ?? d.history.firstRecordAt;
   const points =
     d.period === '24h' ? d.byHour : d.byDay.map((day) => ({ ...day, hour: day.day.slice(5) }));
   const success =
@@ -403,35 +396,22 @@ export function UsageReport({ data: d }: { data: UsageStats }): ReactElement {
         <div className="weq-usage-scope">
           <p>
             {start === null ? (
-              '暂无保留记录'
+              '暂无记录'
             ) : (
               <NumericText>{`${formatDateTime(start)} 至 ${formatDateTime(d.range.until)}（北京时间）`}</NumericText>
             )}
           </p>
-          <p>
-            当前账号 <span className="weq-number weq-number-inherit">{d.accountCalls}</span> 次 ·
-            应用全局 <span className="weq-number weq-number-inherit">{d.globalCalls}</span>{' '}
-            次（模型测试与语音服务）
-          </p>
+          <p>本机 WeQ 的所有账号与应用请求</p>
         </div>
         <details className="weq-usage-retention">
-          <summary>
-            每份账本最多保留{' '}
-            <span className="weq-number weq-number-inherit">{d.ledgers[0]?.limit ?? 5000}</span> 条
-            {d.ledgers.some((ledger) => ledger.atCapacity) ? ' · 已达保留上限' : ''}
-          </summary>
-          {d.ledgers.map((ledger) => (
-            <p key={ledger.source}>
-              {ledger.source === 'account' ? '当前账号' : '应用全局'}：保留{' '}
-              <span className="weq-number weq-number-inherit">{ledger.retainedCalls}</span> /{' '}
-              <span className="weq-number weq-number-inherit">{ledger.limit}</span> 条
-              {ledger.firstRecordAt !== null ? (
-                <NumericText>{`，最早 ${formatDateTime(ledger.firstRecordAt)}`}</NumericText>
-              ) : null}
-              {ledger.atCapacity ? '。已达保留上限，可能已有更早记录被移出。' : '。'}
+          <summary>统计说明</summary>
+          {d.history.firstRecordAt !== null ? (
+            <p>
+              <NumericText>{`最早记录 ${formatDateTime(d.history.firstRecordAt)}`}</NumericText>
             </p>
-          ))}
-          <p>总量仅汇总保留记录；本地推理不计入。未知用量不按零估算，token 不换算费用。</p>
+          ) : null}
+          {d.history.legacyMayBeIncomplete ? <p>旧版达到过保留上限，更早的记录可能缺失。</p> : null}
+          <p>API 请求记录持续保留。本地推理、未知 token 用量不计入 token 总数。</p>
         </details>
         {d.totalCalls === 0 ? (
           <p className="weq-set-note">所选时段暂无 API 请求</p>
@@ -585,14 +565,14 @@ export function UsageReport({ data: d }: { data: UsageStats }): ReactElement {
   );
 }
 
-export function UsagePanel(): ReactElement {
-  const [period, setPeriod] = useState<Period>('7d');
+export function UsagePanel({ initialPeriod = '7d' }: { initialPeriod?: Period }): ReactElement {
+  const [period, setPeriod] = useState<Period>(initialPeriod);
   const autoRefresh = useQQAutoRefresh(true, { onlineOnly: false });
   const stats = trpc.account.getAgentLabTokenStats.useQuery(
     { period },
     {
       ...autoRefresh,
-      refetchInterval: autoRefresh.enabled ? 5000 : false,
+      refetchInterval: autoRefresh.enabled && period !== 'retained' ? 5000 : false,
       refetchIntervalInBackground: false,
     },
   );

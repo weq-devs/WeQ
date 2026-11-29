@@ -559,7 +559,21 @@ export class MessageSendService {
     private readonly activeDressFontId?: () => number | undefined,
     private readonly sendWithDressFont: () => boolean = () => false,
     private readonly listSystemFaces?: () => Promise<readonly { id: number; desc: string }[]>,
+    private readonly recordSent?: (identity?: string) => void,
   ) {}
+
+  private recordConfirmed(
+    scene: SendScene,
+    destination: string,
+    receipt?: Pick<SendMessageReceipt, 'random' | 'groupSequence' | 'privateSequence'>,
+  ) {
+    const sequence = scene === 'group' ? receipt?.groupSequence : receipt?.privateSequence;
+    this.recordSent?.(
+      receipt?.random && sequence
+        ? JSON.stringify([scene, destination, sequence, receipt.random])
+        : undefined,
+    );
+  }
 
   private async checkGroupTarget(target: ResolvedSendTarget, uploadFile = false): Promise<void> {
     if (target.scene !== 'group' || !this.authorizeGroup) return;
@@ -980,6 +994,7 @@ export class MessageSendService {
     const result = await SendAiVoice.invoke(this.nt, pid, { groupCode, voiceId, text });
     const info = result.audio?.node?.fileInfo;
     const ok = SendAiVoice.isOk(result);
+    if (ok) this.recordConfirmed('group', groupText);
     logger.info(ok ? `AI 声聊已合成并发送: ${voiceId}` : `AI 声聊返回 retCode=${result.retCode}`, {
       event: 'send-ai-voice',
       groupId: groupText,
@@ -1045,6 +1060,7 @@ export class MessageSendService {
         onUploaded: params.onUploaded,
         log: (message) => logger.info(message, { event: 'device-file-upload' }),
       });
+      if (result.sent) this.recordConfirmed('c2c', deviceUid, result.receipt);
       return {
         ok: result.sent,
         peerType: 'c2c',
@@ -1085,6 +1101,7 @@ export class MessageSendService {
         onProgress: params.onProgress,
         onUploaded: params.onUploaded,
       });
+      if (result.published) this.recordConfirmed('group', String(target.uin));
       logger.info(
         result.fastUpload
           ? `群文件秒传命中（服务端已有同 md5 资源，未上传字节）: ${result.fileName}`
@@ -1154,6 +1171,7 @@ export class MessageSendService {
     );
 
     const receipt = result.receipt;
+    if (result.sent) this.recordConfirmed('c2c', target.uid, receipt);
     return {
       ok: result.sent,
       peerType: target.peerType,
@@ -1213,12 +1231,23 @@ export class MessageSendService {
     this.assertWritable();
     const target = this.resolveTarget(params.targetId, params.peerType, true);
     await this.checkGroupTarget(target, true);
-    return publishForwardedFile(
+    const result = await publishForwardedFile(
       guardedNative(this.nt, params.beforeSend),
       this.resolvePid(),
       target.scene === 'group' ? { groupId: target.uin } : { userUid: target.uid },
       params.file,
     );
+    if (result.ok) {
+      if (target.scene === 'group') this.recordConfirmed('group', String(target.uin));
+      else if ('random' in result) {
+        this.recordConfirmed('c2c', target.uid, {
+          random: result.random ?? 0,
+          privateSequence: result.privateSequence ?? 0,
+          groupSequence: 0,
+        });
+      }
+    }
+    return result;
   }
 
   /**
@@ -1349,6 +1378,7 @@ export class MessageSendService {
       throw error;
     });
 
+    if (receipt.ok) this.recordConfirmed(receipt.scene, target.uid || String(target.uin), receipt);
     const uploads = receipt.uploads;
     for (const report of uploads) {
       logger.info(
@@ -1486,6 +1516,7 @@ export class MessageSendService {
       ...(target.scene === 'c2c' && target.uid ? { userUid: target.uid } : {}),
     });
     const receipt = result.receipt;
+    if (receipt.ok) this.recordConfirmed(receipt.scene, target.uid || String(target.uin), receipt);
     return {
       ok: receipt.ok,
       peerType: target.peerType,

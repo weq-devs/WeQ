@@ -3,17 +3,71 @@ import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { PageSnapshots } from '../../src/renderer/src/components/PageSnapshots';
 import { SettingsDialog } from '../../src/renderer/src/components/SettingsDialog';
+import { SettingsDialog as LazySettingsDialog } from '../../src/renderer/src/components/lazyWorkspaces';
 import { DialogHost } from '../../src/renderer/src/components/Dialog';
 import { WorkspacePages, WorkspaceContent } from '../../src/renderer/src/components/WorkspacePages';
 import { useSettingsNavigation } from '../../src/renderer/src/hooks/useSettingsNavigation';
 import { ensureThemeInitialized, useThemeStore } from '../../src/renderer/src/state/theme';
+import { seedMobileSurfaceData } from './mobile-surfaces.stub';
 import '../../src/renderer/src/styles/index.css';
 import '../../src/renderer/src/styles/mobile-web.css';
 
 ensureThemeInitialized();
+seedMobileSurfaceData({
+  'bootstrap.getOverviewStatistics': {
+    runtime: { totalSeconds: 1_052_307, counting: true, startedAt: Date.UTC(2026, 10, 29) },
+    messages: {
+      received: 18426,
+      sent: 2107,
+      received24h: 286,
+      sent24h: 32,
+      lastReceivedAt: Date.now(),
+    },
+  },
+  'bootstrap.getApiUsageSummary': {
+    totalTokens: 1_286_200,
+    recentTokens: 86_200,
+    totalCalls: 400,
+    recentCalls: 42,
+    unknownCalls: 0,
+    recentUnknownCalls: 0,
+  },
+  'bootstrap.getOverviewStatus': {
+    capability: {
+      mode: 'complete',
+      source: 'live',
+      onlineReady: true,
+      proxyConnected: true,
+      pending: null,
+    },
+    antiRecall: { method: 'database', scope: 'selected', selectedCount: 8, state: 'active' },
+    ai: {
+      enabled: { replySuggestions: true, intentSense: false, interactionProfile: true },
+      missing: null,
+    },
+    remote: { state: 'ready', pairedCount: 2, pendingCount: 0, lastSeenAt: Date.now() - 180000 },
+    mcp: { state: 'listening', port: 8060 },
+    onebot: { state: 'ready', runningCount: 2, connectionCount: 1, failedCount: 0 },
+    enhancements: {
+      known: true,
+      installedCount: 4,
+      updateCount: 2,
+      activeCount: 0,
+      pausedCount: 0,
+    },
+    version: {
+      version: '2.8.0',
+      prerelease: false,
+      latest: '2.9.0',
+      state: 'available',
+      progress: null,
+    },
+  },
+});
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 const launchedTools: string[] = [];
 Object.assign(window, { settingsNavigationQa: { theme: useThemeStore, launchedTools } });
+const SettingsEntry = location.search === '?default=1' ? LazySettingsDialog : SettingsDialog;
 
 function Fixture() {
   const [view, setView] = useState('settings');
@@ -39,7 +93,7 @@ function Fixture() {
               <p>消息页面</p>
             </WorkspaceContent>
             {open && (
-              <SettingsDialog
+              <SettingsEntry
                 open
                 initialSection={
                   location.search === '?default=1'

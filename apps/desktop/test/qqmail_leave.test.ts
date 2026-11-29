@@ -3,7 +3,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient } from '@tanstack/react-query';
 vi.mock('../src/renderer/src/trpc/client', () => ({
   client: {},
-  trpc: { account: ['account'], mail: ['mail'] },
+  trpc: {
+    account: ['account'],
+    mail: ['mail'],
+    bootstrap: {
+      getOverviewStatistics: ['bootstrap', 'getOverviewStatistics'],
+      getOverviewStatus: ['bootstrap', 'getOverviewStatus'],
+    },
+  },
 }));
 vi.mock('@trpc/react-query', () => ({ getQueryKey: (value: unknown) => value }));
 import { purgeAccountQueries } from '../src/renderer/src/lib/leaveAccount';
@@ -12,15 +19,21 @@ import { useDialog } from '../src/renderer/src/components/Dialog.shared';
 
 afterEach(() => vi.restoreAllMocks());
 describe('邮箱离开账号保护', () => {
-  it('账号与邮箱缓存一并清理，保留全局设置缓存', () => {
+  it('清理与账号有关的缓存，保留全局设置与 API 用量', () => {
     const client = new QueryClient();
     client.setQueryData(['account', 'profile'], 'fixture');
     client.setQueryData(['mail', 'status'], 'fixture');
+    client.setQueryData(['bootstrap', 'getOverviewStatistics'], 'old');
+    client.setQueryData(['bootstrap', 'getOverviewStatus'], 'old');
     client.setQueryData(['bootstrap', 'settings'], 'keep');
+    client.setQueryData(['bootstrap', 'getApiUsageSummary'], 'keep');
     purgeAccountQueries(client);
     expect(client.getQueryData(['account', 'profile'])).toBeUndefined();
     expect(client.getQueryData(['mail', 'status'])).toBeUndefined();
+    expect(client.getQueryData(['bootstrap', 'getOverviewStatistics'])).toBeUndefined();
+    expect(client.getQueryData(['bootstrap', 'getOverviewStatus'])).toBeUndefined();
     expect(client.getQueryData(['bootstrap', 'settings'])).toBe('keep');
+    expect(client.getQueryData(['bootstrap', 'getApiUsageSummary'])).toBe('keep');
     client.clear();
   });
   it('没有写信时不打扰，未保存或提交期间允许用户取消离开', async () => {

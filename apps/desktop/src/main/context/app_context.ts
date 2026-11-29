@@ -43,6 +43,7 @@ import {
 } from './account_runtime';
 import { createContactsExportDeps } from './export_contacts';
 import { createDbChangeNotification } from '../db_change_notification';
+import { overviewStatistics } from '../overview_statistics';
 import { withAccountInstance } from '../account_instance_scope';
 import { ConversationInteractionBadges } from './conversation_interactions';
 import { webNotices, type WebNoticeEvent, type WebNoticePayload } from '../web/notices';
@@ -613,6 +614,7 @@ function cancelAnnualReportWarmup(): void {
 function mountDbWatch(session: AccountSession): void {
   const state = runtimeState();
   if (runtimeState().dbWatchHandle) return;
+  const watchedSince = Math.floor(Date.now() / 1000) * 1000;
   const isCurrent = () => getAppContext().account === session;
   let groupRoleNotices: Set<string> | undefined;
   getAppContext().services?.interactionBadges.requestScan();
@@ -704,6 +706,33 @@ function mountDbWatch(session: AccountSession): void {
     onNewMessages: async (change: NewMessages) => {
       const ctx = getAppContext();
       if (ctx.account !== session) return;
+      const source = ctx.accountIsStatic
+        ? undefined
+        : ctx.services?.accountConfig.getRecord()?.configId;
+      const statistics = overviewStatistics();
+      if (statistics && source) {
+        const self = { uid: session.selfUid, uin: session.context.uin };
+        for (const row of change.c2c) {
+          if (isStoredIncomingMessage(row))
+            statistics.receive(
+              source,
+              self,
+              { ...row, kind: 'c2c', conv: row.targetUid },
+              change.file.at,
+              watchedSince,
+            );
+        }
+        for (const row of change.group) {
+          if (isStoredIncomingMessage(row))
+            statistics.receive(
+              source,
+              self,
+              { ...row, kind: 'group', conv: row.targetGroupCode },
+              change.file.at,
+              watchedSince,
+            );
+        }
+      }
       session.groupMsgs.observeSenderNameMessages(change.group);
       ctx.services?.contactDirectory?.prioritizeGroupTimes(
         change.group.map((message) => message.targetGroupCode),
@@ -785,6 +814,17 @@ function mountDbWatch(session: AccountSession): void {
     ),
   );
   state.releaseUnreadWatch = getAppContext().services?.unreadInfo.attachMessageFileWatch();
+}
+
+function isStoredIncomingMessage(row: {
+  elements: readonly { kind: string }[];
+  msgType?: bigint;
+  subType?: bigint;
+}): boolean {
+  if (row.msgType === 1n && row.subType === 1n) return false;
+  return (
+    !row.elements.length || row.elements.some((element) => !element.kind.startsWith('grayTip'))
+  );
 }
 
 /** Stop watching the current account db, if any. */
@@ -1622,6 +1662,8 @@ function unavailableContext(nativeError: NativeInitError | null, reason: string)
   };
 }
 
+const hostApiUsageStores = new Map<string, TokenUsageStore>();
+
 export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext {
   const state = runtimeState();
   if (state.cached) return state.cached;
@@ -1806,10 +1848,16 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
 
   const linkPreview = new LinkPreviewService(userConfig);
   state.bootstrapCacheRoot = userConfig.cacheBaseDir();
-  const apiUsage = new TokenUsageStore(
-    join(userConfig.cacheDir('api_usage'), 'global.json'),
-    hostRoot !== undefined,
-  );
+  const apiUsage =
+    hostApiUsageStores.get(qqSyncRoot) ??
+    new TokenUsageStore(join(qqSyncRoot, 'api-usage', 'requests.sqlite'), {
+      legacyCacheRoots: () => {
+        const { effective, override, default: standard } = userConfig.getCacheDirInfo();
+        return override ? [effective, standard, override] : [effective, standard];
+      },
+      onWriteError: (error) => logger.warn('API 用量记录写入失败', logErrorContext(error)),
+    });
+  hostApiUsageStores.set(qqSyncRoot, apiUsage);
   const localModels = createLocalModelResources(platform, userConfig);
 
   const bootstrap: BootstrapServices = {
@@ -2114,10 +2162,9 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       // Built before the services literal so AgentLab can reuse the same media
       // pipeline (媒体寻址 + rkey 补全) for 表情包/语音.
       const fileSearch = new FileSearchService(session, platform);
-      // Shared token-accounting + conversation stores, used by BOTH the clone
-      // service and the WeQ assistant so usage stats + chat history are unified.
+      // 克隆和助手共用宿主 API 账本，对话仍按账号保存。
       const agentlabRoot = userConfig.cacheDir(join('agentlab', exportConfigId));
-      const tokenUsage = new TokenUsageStore(join(agentlabRoot, 'usage.json'));
+      const tokenUsage = bootstrap.apiUsage;
       const conversations = new ConversationStore(join(agentlabRoot, 'conversations.json'));
       const resolveAgentEndpoint = (
         ref: import('@weq/agentlab').AgentLabModelSelection,
@@ -2260,6 +2307,12 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         onLiveMessages: (messages) => {
           if (this.account !== session) return;
           const incoming = messages.filter((row) => row.senderUid !== session.selfUid);
+          const statistics = overviewStatistics();
+          if (statistics) {
+            const self = { uid: session.selfUid, uin: session.context.uin };
+            const at = Date.now();
+            for (const row of incoming) statistics.receive(exportConfigId, self, row, at);
+          }
           state.groupKeyword?.observeLiveText(incoming);
           const byConversation = new Map<string, LiveMessage[]>();
           for (const row of messages) {
@@ -2897,6 +2950,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             );
           },
           () => emojiService.listSystemFaces(),
+          (identity) => overviewStatistics()?.send(exportConfigId, identity),
         ),
         interaction: new InteractionService(platform.native.ntHelper, session, resolveOnlinePid),
         groupModeration: new GroupModerationService(
@@ -3043,6 +3097,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         accountUin: session.context.uin,
         dataDir: metadata.dataDir ?? null,
       });
+      overviewStatistics()?.startSource(exportConfigId);
 
       // Watch this account's nt_msg.db only when 实时消息 is enabled. Toggling
       // it later is handled live by `applyRealtime` (no re-open needed).
@@ -3284,7 +3339,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       });
       const fileSearch = new FileSearchService(session, staticPlatform);
       const agentlabRoot = userConfig.cacheDir(join('agentlab', exportConfigId));
-      const tokenUsage = new TokenUsageStore(join(agentlabRoot, 'usage.json'));
+      const tokenUsage = bootstrap.apiUsage;
       const conversations = new ConversationStore(join(agentlabRoot, 'conversations.json'));
       const resolveAgentEndpoint = (
         ref: import('@weq/agentlab').AgentLabModelSelection,

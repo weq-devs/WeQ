@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { UserConfigService } from '../src/bootstrap/user_config';
+import { listStorageDataFiles } from '../src/bootstrap/storage_usage';
 
 const roots: string[] = [];
 function fixture() {
@@ -30,6 +31,28 @@ afterEach(() => {
 });
 
 describe('WeQ 存储管理', () => {
+  it('应用 API 账本和旧版迁移原件不提供清理，克隆数据仍可独立清理', async () => {
+    const f = fixture();
+    const global = f.file('api-usage/requests.sqlite', 6);
+    const legacy = f.file('cache/api_usage/global.json', 7);
+    const account = f.file('cache/agentlab/10001/usage.json', 8);
+    const conversations = f.file('cache/agentlab/10001/conversations.json', 9);
+    const items = await f.service.listStorageUsage();
+    expect(items.find((item) => item.path === join(global, '..'))).toMatchObject({
+      bytes: 6,
+      clearable: false,
+    });
+    expect(items.find((item) => item.path === join(legacy, '..'))).toMatchObject({
+      bytes: 7,
+      clearable: false,
+    });
+    const clone = items.find((item) => item.path === join(f.root, 'cache/agentlab'))!;
+    expect(clone).toMatchObject({ bytes: 9, clearable: true, cleanupKind: 'business-data' });
+    expect((await listStorageDataFiles(clone.path)).files).toEqual([conversations]);
+    await f.service.clearCache(items.map(({ id }) => id));
+    for (const path of [global, legacy, account]) expect(existsSync(path)).toBe(true);
+  });
+
   it('独立修复缓存持久化、单独统计且不进入普通清理，原位置不自动迁移', async () => {
     const f = fixture();
     const cache = join(f.root, 'repair-custom');

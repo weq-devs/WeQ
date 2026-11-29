@@ -87,7 +87,7 @@ import {
   PRIVATE_PTT_RKEY_TYPE,
   GROUP_PTT_RKEY_TYPE,
 } from './media_download';
-import { TokenUsageStore, type TokenStats, type ApiUsagePeriod } from './agentlab_usage';
+import { TokenUsageStore } from './agentlab_usage';
 import { ConversationStore, type ConversationTurn } from './agentlab_conversation';
 import {
   AgentLabSessionStore,
@@ -494,7 +494,7 @@ export class AgentLabService extends EventEmitter {
   ) {
     super();
     this.store = new AgentLabStore(rootDir);
-    this.usage = usageStore ?? new TokenUsageStore(join(rootDir, 'usage.json'));
+    this.usage = usageStore ?? new TokenUsageStore(join(rootDir, 'usage.sqlite'));
     this.conversations =
       conversationStore ?? new ConversationStore(join(rootDir, 'conversations.json'));
     this.memories = new MemoryStore(join(rootDir, 'memories.json'));
@@ -1366,11 +1366,6 @@ export class AgentLabService extends EventEmitter {
     return false;
   }
 
-  /** 通用 API 用量页；按范围合并当前账号与应用全局请求。 */
-  getTokenStats(global?: TokenUsageStore, period?: ApiUsagePeriod): TokenStats {
-    return this.usage.getStats(global, period);
-  }
-
   /** 与某克隆体的历史对话（持久化，刷新不丢）。 */
   getConversation(personaId: string): ConversationTurn[] {
     this.mergePersonaConversations(personaId);
@@ -1386,7 +1381,7 @@ export class AgentLabService extends EventEmitter {
     } satisfies CloneConversationEvent);
   }
 
-  /** 共用图片请求仍计入当前账号，并保留场景与克隆体归属。 */
+  /** 图片请求计入宿主全局账本，保留使用场景与克隆体。 */
   recordImageUsage(usage: AgentLabUsage, context: { feature: string; personaId?: string }): void {
     this.usage.record({
       ...usage,

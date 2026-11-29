@@ -74,6 +74,7 @@ import { randomBytes } from 'node:crypto';
 import { isIP } from 'node:net';
 import type { ControlOneBotListener, ControlOneBotConfig as OneBotConfig } from '@weqbot/control';
 import { botRuntime } from '../../bot_runtime';
+import { overviewStatistics } from '../../overview_statistics';
 import { suggestOneBotPort } from '../../bot_runtime/onebot_port';
 import { maintainDesktopStorage } from '../../desktop_storage';
 import { withAccountInstance } from '../../account_instance_scope';
@@ -151,6 +152,7 @@ import {
 import { normalizeQqDataRoot } from '@weq/platform';
 import { intentSenseModelProcedures, isIntentModelDownloading } from './intent_sense';
 import { enhancementProcedures } from './enhancements';
+import { overviewStatus } from './overview_status';
 import { startEnhancementDownloads } from '../../enhancements/tasks';
 import { ENHANCEMENT_PACK_IDS } from '../../../shared/enhancement_manifest';
 import { assertRuntimeFilesIdle, runtimeFileBusyPaths } from '../../context/runtime_files';
@@ -466,9 +468,26 @@ async function setQqCapabilityMode(mode: QqCapabilityMode, disconnectProxy = fal
 }
 
 export const bootstrapRouter = router({
+  getApiUsageSummary: procedure.query(async () => {
+    const { apiUsage } = requireBootstrap();
+    await apiUsage.migrateLegacy();
+    return apiUsage.getSummary();
+  }),
   ...backupProcedures,
   ...intentSenseModelProcedures,
   ...enhancementProcedures,
+
+  getOverviewStatus: procedure.query(({ ctx }) => overviewStatus(!ctx.authorize)),
+
+  getOverviewStatistics: procedure.query(() => {
+    const statistics = overviewStatistics();
+    if (!statistics) throw new Error('暂时无法读取使用统计。');
+    const ctx = getAppContext();
+    const source = ctx.accountIsStatic
+      ? undefined
+      : ctx.services?.accountConfig.getRecord()?.configId;
+    return statistics.snapshot(source);
+  }),
 
   /** 共享资源目录：只引用现有下载器，不另建模型副本。 */
   localModelResources: procedure.query(() => {

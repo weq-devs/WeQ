@@ -54,6 +54,7 @@ import {
 import { createNodeCollector } from '@weq/service/performance-node';
 import { performanceDatabaseDetails } from '@weq/desktop/main/performance_database';
 import { getBackupContext } from '@weq/desktop/main/context/backup_context';
+import { startOverviewStatistics } from '@weq/desktop/main/overview_statistics';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -136,6 +137,8 @@ async function main(): Promise<void> {
 
   setHost(createWebHost({ exportDir: EXPORT_DIR, version: VERSION }));
   setAccountInstanceScope(new AccountInstances(desktopRoot));
+  const statistics = startOverviewStatistics(DATA_DIR);
+  process.once('exit', () => statistics.close());
   initAppContext(DATA_DIR);
   const intentEngine = getIntentSenseLocalEngine();
   setIntentSenseLocalEngine(intentEngine);

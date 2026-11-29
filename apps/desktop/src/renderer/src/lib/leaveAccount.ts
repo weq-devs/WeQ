@@ -33,7 +33,12 @@ import { recentMessageCacheTag } from './recentMessageCache';
 export function purgeAccountQueries(queryClient: QueryClient): void {
   queryClient.removeQueries({ queryKey: resolvedProfilesKey });
   queryClient.removeQueries({ queryKey: [recentMessageCacheTag] });
-  for (const accountKey of [getQueryKey(trpc.account), getQueryKey(trpc.mail)]) {
+  for (const accountKey of [
+    getQueryKey(trpc.account),
+    getQueryKey(trpc.mail),
+    getQueryKey(trpc.bootstrap.getOverviewStatistics),
+    getQueryKey(trpc.bootstrap.getOverviewStatus),
+  ]) {
     void queryClient.cancelQueries({ queryKey: accountKey });
     queryClient.removeQueries({ queryKey: accountKey });
   }

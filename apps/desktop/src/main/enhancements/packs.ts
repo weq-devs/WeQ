@@ -122,6 +122,16 @@ export class EnhancementPacks {
   private readonly removed = new Set<EnhancementPackId>();
   private readonly installed = new Set<EnhancementPackId>();
   private receipts: Partial<Record<EnhancementPackId, string>> = {};
+  private receiptsLoaded = false;
+  private readonly listedAvailability = new Map<
+    EnhancementPackId,
+    {
+      installed: boolean;
+      installedVersion?: string;
+      latestVersion?: string;
+      updateAvailable: boolean;
+    }
+  >();
   private queue = Promise.resolve();
   private removalQueue = Promise.resolve();
   private writes = Promise.resolve();
@@ -174,6 +184,7 @@ export class EnhancementPacks {
                 this.updatedAt.set(id, receipt.updatedAt);
             }
           }
+        this.receiptsLoaded = true;
       })
       .catch(() => {});
   }
@@ -228,10 +239,43 @@ export class EnhancementPacks {
     return this.definitions.some((pack) => pack.id === id && pack.enabled !== false);
   }
 
+  /** 读取安装回执和后台已经确认的状态，不检查或重新扫描组件文件。 */
+  overviewStatus() {
+    return {
+      known: this.receiptsLoaded,
+      packs: this.definitions
+        .filter((pack) => pack.enabled !== false)
+        .map(({ id }) => {
+          const listed = this.listedAvailability.get(id);
+          const installedVersion = this.installedVersions.get(id);
+          const latestVersion = this.releases.get(id)?.release.contentVersion;
+          const installed =
+            !this.removed.has(id) &&
+            (this.installed.has(id) || Boolean(this.receipts[id]) || listed?.installed === true);
+          const updateAvailable =
+            installed &&
+            (Boolean(installedVersion && latestVersion && installedVersion !== latestVersion) ||
+              Boolean(
+                listed?.updateAvailable &&
+                  listed.installedVersion === installedVersion &&
+                  listed.latestVersion === latestVersion,
+              ));
+          return {
+            id,
+            installed,
+            updateAvailable,
+            preparing: this.pending.has(id),
+            paused: this.operations.get(id)?.paused === true,
+          };
+        }),
+    };
+  }
+
   async list() {
     await this.loaded;
     await Promise.all([...this.components.values()].map((component) => component.inspect?.()));
     const enabled = this.definitions.filter((pack) => pack.enabled !== false);
+    this.receiptsLoaded = true;
     return enabled.map((pack) => {
       const components = pack.components.map((id) => this.components.get(id)!);
       const states = components.map((component) => component.state());
@@ -248,6 +292,16 @@ export class EnhancementPacks {
         this.receipts[pack.id] === this.identity(pack);
       const downloaded = !this.removed.has(pack.id) && states.every((state) => state.ready);
       const installed = this.hasInstallation(pack, states);
+      const updateAvailable =
+        installed &&
+        (states.some((state) => state.updateAvailable || !state.ready) ||
+          (!!version && !!selected && version !== selected.release.contentVersion));
+      this.listedAvailability.set(pack.id, {
+        installed,
+        installedVersion: version,
+        latestVersion: selected?.release.contentVersion,
+        updateAvailable,
+      });
       const displayedBytes = states.map((state, index) =>
         installed
           ? (this.activatingSizes.get(components[index]!.id) ??
@@ -276,10 +330,7 @@ export class EnhancementPacks {
         minWeqVersion: selected?.release.minWeqVersion ?? null,
         requiresWeqUpdate:
           !!selected?.requiresWeqUpdate || states.some((state) => state.requiresWeqUpdate),
-        updateAvailable:
-          installed &&
-          (states.some((state) => state.updateAvailable || !state.ready) ||
-            (!!version && !!selected && version !== selected.release.contentVersion)),
+        updateAvailable,
         blocker: selected?.blocker ?? states.find((state) => state.blocker)?.blocker ?? null,
         fullDownloadBytes: selected ? releaseDownloadBytes(selected.release) : null,
         downloadBytes: states.reduce((sum, state) => sum + state.downloadBytes, 0),
@@ -639,6 +690,7 @@ export class EnhancementPacks {
         .get(id)
         ?.cleanup?.()
         .catch(() => {});
+    this.listedAvailability.delete(pack.id);
     this.operations.set(pack.id, { phase: 'ready', received: total, total });
   }
 
@@ -780,6 +832,7 @@ export class EnhancementPacks {
           ]),
         );
         await writeFileAtomic(path, JSON.stringify(saved));
+        this.receiptsLoaded = true;
         if (time) {
           if (time.field === 'installedAt') this.updatedAt.delete(time.id);
           this[time.field].set(time.id, time.at);

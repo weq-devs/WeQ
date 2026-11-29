@@ -49,7 +49,7 @@ import '../styles/settings-navigation.css';
 import '../styles/mobile-web.css';
 import '../styles/app-search.css';
 
-const DEFAULT_SETTINGS_PAGE: SettingsPageId = SETTINGS_NAV_GROUPS[0]?.sections[0] ?? 'startup';
+const DEFAULT_SETTINGS_PAGE: SettingsPageId = 'overview';
 
 export type SettingsWorkspaceProps = {
   open: boolean;
@@ -81,6 +81,7 @@ export type SettingsPageContentProps = Pick<
   requestClose: () => void;
   onOpenMaintenance: NonNullable<SettingsWorkspaceProps['onOpenMaintenance']>;
   onOpenRecalls: NonNullable<SettingsWorkspaceProps['onOpenRecalls']>;
+  hasFeedbackDraft?: boolean;
 };
 
 export function SettingsWorkspace({
@@ -161,7 +162,7 @@ function SettingsContent({
   const locked = useAppLock((state) => state.locked);
   const singleColumn = useMobileWebLayout();
   const [nav, setNav] = useState<HTMLElement | null>(null);
-  const [mobileDetailOpen, setMobileDetailOpen] = useState(Boolean(initialSection || searchTarget));
+  const [mobileDetailOpen, setMobileDetailOpen] = useState(true);
   const activePage = remote && !remoteSettingAvailable(activeId) ? DEFAULT_SETTINGS_PAGE : activeId;
   const snapshots = usePageSnapshotReset('workspace:main:设置');
   const activeKey = usePageSnapshotKey('settings:active');
@@ -174,6 +175,7 @@ function SettingsContent({
     }
   }, [open, activeKey, activeId, notificationToast]);
   const activeSnapshots = usePageSnapshotReset('workspace:main:设置', `settings:${activeId}`);
+  const feedbackSnapshots = usePageSnapshotReset('workspace:main:设置', 'settings:feedback');
   const [closing, setClosing] = useState(false);
   const guard = useDraftClose(() => setClosing(true), null);
   const alive = useRef(open);
@@ -215,19 +217,25 @@ function SettingsContent({
         return;
       }
       requestNavigation(() => {
+        if (section === 'model-usage')
+          setLinkedTarget((current) => (current?.apiUsagePeriod ? null : current));
         setActiveId(section);
         setMobileDetailOpen(true);
       });
     },
     [activeId, requestNavigation, setActiveId, remote],
   );
-  const navigateToSetting: SettingsPageContentProps['navigateToSetting'] = (section, settingId) => {
+  const navigateToSetting: SettingsPageContentProps['navigateToSetting'] = (
+    section,
+    settingId,
+    options,
+  ) => {
     const next = resolveSettingsTarget({
       section: section as SectionId,
       settingId,
     });
     requestNavigation(() => {
-      setLinkedTarget({ ...next, revision: Date.now() });
+      setLinkedTarget({ ...next, ...options, revision: Date.now() });
       setActiveId(next.section);
       setMobileDetailOpen(true);
     });
@@ -274,10 +282,8 @@ function SettingsContent({
   }, [guard.drafts, snapshotDraft]);
 
   useEffect(() => {
-    if (!open) return;
-    if (initialSection || searchTarget) switchSectionRef.current(target.section);
-    else setMobileDetailOpen(false);
-  }, [open, initialSection, searchTarget, target]);
+    if (open) switchSectionRef.current(target.section);
+  }, [open, target]);
 
   useEffect(() => {
     // 多栏始终显示当前详情，回到单栏时继续显示同一页。
@@ -358,8 +364,10 @@ function SettingsContent({
                 if (!pages.length) return null;
                 return (
                   <div className="weq-settings-nav-group" key={id}>
-                    <h3 className="weq-settings-nav-group-title">{label}</h3>
-                    <ul aria-label={label}>
+                    {id === 'overview' ? null : (
+                      <h3 className="weq-settings-nav-group-title">{label}</h3>
+                    )}
+                    <ul aria-label={id === 'overview' ? undefined : label}>
                       {pages.map((page) => (
                         <li key={page}>
                           <button
@@ -408,6 +416,7 @@ function SettingsContent({
                 recallDetails={recallDetails}
                 onCloseRecalls={onCloseRecalls}
                 isCurrentSource={isCurrentSource}
+                hasFeedbackDraft={activePage === 'overview' && feedbackSnapshots.hasDrafts()}
               />
             </TabActivity>
           </div>

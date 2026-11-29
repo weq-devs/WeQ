@@ -10,6 +10,7 @@ import {
   MENU_BADGE_SETTINGS,
 } from '../client_preferences';
 export const SETTINGS_PAGE_LABELS = {
+  overview: '总览',
   'contact-card': '联系人名片',
   appearance: '主题与布局',
   global: '通知与提醒',
@@ -90,6 +91,7 @@ export const SETTINGS_GROUPS: Array<{
   sections: SettingsPageId[];
   sidebar?: false;
 }> = [
+  { id: 'overview', label: '总览', sections: ['overview'] },
   {
     id: 'general',
     label: '通用',
@@ -172,7 +174,7 @@ export interface SettingsScope {
 }
 
 export function settingsScopeFor(section: SectionId): SettingsScope | null {
-  if (section === 'model-usage') return { label: '当前账号' };
+  if (section === 'model-usage') return { label: '应用全局' };
   // 混合作用域的页面在具体分区标注，不用页头把全局项误标为当前账号。
   return null;
 }
@@ -256,6 +258,13 @@ interface ItemRedirect {
 }
 
 export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
+  {
+    id: 'overview-statistics',
+    section: 'overview',
+    label: '使用统计',
+    aliases: ['累计运行', '消息收发统计'],
+    from: ['overview'],
+  },
   { id: 'notification-events', section: 'global', label: '事件通知', from: ['global'] },
   ...NOTIFICATION_EVENTS.filter(
     (event) => !['directMessage', 'mail', 'recall', 'runtime', 'databaseDamage'].includes(event),
@@ -1407,5 +1416,6 @@ export function settingsGroupFor(section: SectionId) {
 export function settingsPagePath(page: SettingsPageId): string[] {
   const group = settingsGroupFor(page);
   const label = SETTINGS_PAGE_LABELS[page];
+  if (group.id === 'overview') return ['设置', label];
   return group.sidebar === false ? [label, '设置'] : ['设置', group.label, label];
 }

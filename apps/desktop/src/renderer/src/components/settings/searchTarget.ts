@@ -8,6 +8,7 @@ export const REVEAL_SETTING_EVENT = 'weq-reveal-setting';
 
 export interface SettingsSearchTarget extends SettingsTarget {
   revision: number;
+  apiUsagePeriod?: '24h';
   recordId?: string;
   conversation?: NotificationConversation;
 }

@@ -1,16 +1,12 @@
 import { calendarParts, calendarStart, formatDate } from '@weq/time';
-/**
- * API 用量账本：账号请求与应用全局请求独立落盘，读取时按时间范围合并。
- *
- * 同一实际请求按 requestId 更新状态与用量，保留服务商快照和功能归属。
- * 每份账本只保留最近 MAX_RECORDS 条；统计显式返回保留范围，不冒充历史累计。
- */
-
-import { JsonStore } from '../common/json_store';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
+import { readFile, readdir } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { dirname, join, resolve } from 'node:path';
+import type { DatabaseSync, StatementSync } from 'node:sqlite';
 import type { AgentLabUsage } from '@weq/agentlab';
-import { dirname, resolve } from 'node:path';
 import { classifyApiUsage } from './api_usage_categories';
-import { withSharedConfigLock } from '../bootstrap/shared_config_lock';
 
 export interface TokenUsageRecord extends AgentLabUsage {
   ts: number;
@@ -22,23 +18,26 @@ export interface TokenUsageRecord extends AgentLabUsage {
 
 export type ApiUsagePeriod = '24h' | '7d' | '30d' | 'retained';
 
-interface UsageLedger {
-  source: 'account' | 'global';
-  retainedCalls: number;
-  limit: number;
-  atCapacity: boolean;
+interface UsageHistory {
   firstRecordAt: number | null;
-  lastRecordAt: number | null;
+  legacyMayBeIncomplete: boolean;
+}
+
+export interface ApiUsageSummary {
+  totalTokens: number;
+  recentTokens: number;
+  totalCalls: number;
+  recentCalls: number;
+  unknownCalls: number;
+  recentUnknownCalls: number;
 }
 
 export interface TokenStats {
   totalTokens: number;
   totalCalls: number;
-  globalCalls: number;
-  accountCalls: number;
   period: ApiUsagePeriod;
   range: { since: number | null; until: number };
-  ledgers: UsageLedger[];
+  history: UsageHistory;
   knownCalls: number;
   unknownCalls: number;
   promptUnknownCalls: number;
@@ -72,14 +71,13 @@ export interface TokenStats {
   >;
   /** 最近 7／30 天的已知 token、请求与未知次数，包含北京时间的空白天。 */
   byDay: Array<UsageBucket & { day: string }>;
-  /** 最近 24 个小时桶（含当前小时），空白小时补零。 */
+  /** 滚动 24 小时按整点分桶，空白小时补零。 */
   byHour: Array<UsageBucket & { hour: string }>;
 }
 
-const MAX_RECORDS = 5000;
-// 同一进程切回账号时复用在途请求持有的账本，弱引用避免常驻所有历史账号。
-const stores = new Map<string, WeakRef<JsonStore<TokenUsageRecord[]>>>();
-/** 没有归属克隆体的记录（如 WeQ 助手）在统计里的占位键。 */
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
+const LEGACY_RECORD_LIMIT = 5000;
 const ASSISTANT_KEY = '__assistant__';
 
 function tokenCount(value: unknown): number | null {
@@ -105,6 +103,7 @@ function normalizeRecord(raw: unknown): TokenUsageRecord | null {
   const value = raw as TokenUsageRecord;
   return {
     ...value,
+    ts: Math.trunc(value.ts),
     promptTokens: tokenCount(value.promptTokens),
     completionTokens: tokenCount(value.completionTokens),
     totalTokens: tokenCount(value.totalTokens),
@@ -118,98 +117,301 @@ function normalizeRecord(raw: unknown): TokenUsageRecord | null {
   };
 }
 
+interface TokenUsageOptions {
+  legacyCacheRoots?: () => readonly string[];
+  legacyFile?: string;
+  onWriteError?: (error: unknown) => void;
+}
+
+const COUNTS = `
+  COALESCE(SUM(total_tokens), 0) AS tokens,
+  COUNT(*) AS calls,
+  COUNT(*) - COUNT(total_tokens) AS unknownCalls
+`;
+
+/** 一个宿主共享同一份请求账本；汇总与每条请求的 upsert 在同一事务内完成。 */
 export class TokenUsageStore {
-  private store: JsonStore<TokenUsageRecord[]>;
-  private readonly key: string;
+  private database?: DatabaseSync;
+  private upsert?: StatementSync;
+  private migration?: Promise<void>;
+  private lastWarningAt?: number;
 
   constructor(
-    filePath: string,
-    private readonly shared = false,
-  ) {
-    const key = resolve(filePath);
-    this.key = key;
-    for (const [path, ref] of stores) if (!ref.deref()) stores.delete(path);
-    this.store = (!shared && stores.get(key)?.deref()) || this.readStore();
-    if (!shared) stores.set(key, new WeakRef(this.store));
+    private readonly path: string,
+    private readonly options: TokenUsageOptions = {},
+  ) {}
+
+  private db(): DatabaseSync {
+    if (this.database) return this.database;
+    const { DatabaseSync } = createRequire(import.meta.url)(
+      'node:sqlite',
+    ) as typeof import('node:sqlite');
+    mkdirSync(dirname(this.path), { recursive: true, mode: 0o700 });
+    const db = new DatabaseSync(this.path);
+    try {
+      db.exec(`
+        PRAGMA busy_timeout = 1000;
+        PRAGMA journal_mode = WAL;
+        CREATE TABLE IF NOT EXISTS api_usage (
+          id TEXT PRIMARY KEY NOT NULL,
+          ts INTEGER NOT NULL,
+          model TEXT NOT NULL,
+          kind TEXT NOT NULL,
+          scope TEXT NOT NULL,
+          feature TEXT,
+          persona_id TEXT,
+          provider_id TEXT,
+          provider_name TEXT,
+          prompt_tokens INTEGER,
+          completion_tokens INTEGER,
+          total_tokens INTEGER,
+          status TEXT NOT NULL,
+          writer_pid INTEGER
+        );
+        CREATE INDEX IF NOT EXISTS api_usage_recent ON api_usage (ts, total_tokens);
+        CREATE INDEX IF NOT EXISTS api_usage_pending
+          ON api_usage (writer_pid) WHERE status = 'pending';
+        CREATE TABLE IF NOT EXISTS api_usage_lifetime (
+          id INTEGER PRIMARY KEY CHECK(id = 1),
+          calls INTEGER NOT NULL,
+          tokens INTEGER NOT NULL,
+          unknown_calls INTEGER NOT NULL
+        );
+        INSERT OR IGNORE INTO api_usage_lifetime VALUES (1, 0, 0, 0);
+        CREATE TRIGGER IF NOT EXISTS api_usage_insert AFTER INSERT ON api_usage BEGIN
+          UPDATE api_usage_lifetime SET
+            calls = calls + 1,
+            tokens = tokens + COALESCE(NEW.total_tokens, 0),
+            unknown_calls = unknown_calls + (NEW.total_tokens IS NULL)
+          WHERE id = 1;
+        END;
+        CREATE TRIGGER IF NOT EXISTS api_usage_update
+        AFTER UPDATE OF total_tokens ON api_usage
+        WHEN OLD.total_tokens IS NOT NEW.total_tokens BEGIN
+          UPDATE api_usage_lifetime SET
+            tokens = tokens + COALESCE(NEW.total_tokens, 0) - COALESCE(OLD.total_tokens, 0),
+            unknown_calls = unknown_calls + (NEW.total_tokens IS NULL) - (OLD.total_tokens IS NULL)
+          WHERE id = 1;
+        END;
+        CREATE TABLE IF NOT EXISTS api_usage_imports (
+          source TEXT NOT NULL,
+          fingerprint TEXT NOT NULL,
+          may_be_incomplete INTEGER NOT NULL,
+          PRIMARY KEY (source, fingerprint)
+        );
+      `);
+      this.upsert = db.prepare(`
+        INSERT INTO api_usage VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          scope = CASE WHEN excluded.writer_pid IS NULL THEN api_usage.scope ELSE excluded.scope END,
+          feature = COALESCE(excluded.feature, api_usage.feature),
+          persona_id = COALESCE(excluded.persona_id, api_usage.persona_id),
+          provider_id = COALESCE(excluded.provider_id, api_usage.provider_id),
+          provider_name = COALESCE(excluded.provider_name, api_usage.provider_name),
+          ${['prompt_tokens', 'completion_tokens', 'total_tokens']
+            .map(
+              (column) => `
+            ${column} = CASE
+              WHEN excluded.writer_pid IS NOT NULL
+                OR (api_usage.status = 'interrupted' AND excluded.status <> 'interrupted')
+              THEN COALESCE(excluded.${column}, api_usage.${column})
+              ELSE COALESCE(api_usage.${column}, excluded.${column})
+            END
+          `,
+            )
+            .join(',')},
+          status = CASE
+            WHEN excluded.status IN ('pending', 'interrupted') AND api_usage.status <> 'pending'
+              THEN api_usage.status
+            WHEN excluded.writer_pid IS NULL AND api_usage.writer_pid IS NOT NULL
+              THEN api_usage.status
+            ELSE excluded.status
+          END,
+          writer_pid = COALESCE(excluded.writer_pid, api_usage.writer_pid)
+        WHERE excluded.writer_pid IS NOT NULL OR api_usage.writer_pid IS NULL
+      `);
+      this.database = db;
+      return db;
+    } catch (error) {
+      db.close();
+      throw error;
+    }
   }
 
-  private readStore(): JsonStore<TokenUsageRecord[]> {
-    return new JsonStore(this.key, () => [], {
-      normalize: (raw) => {
-        if (!Array.isArray(raw)) throw new Error('API 用量记录格式无效');
-        return raw
-          .map(normalizeRecord)
-          .filter((r): r is TokenUsageRecord => r !== null)
-          .slice(-MAX_RECORDS)
-          .map((r) =>
-            !this.shared && r.status === 'pending' ? { ...r, status: 'interrupted' as const } : r,
-          );
-      },
-    });
-  }
-
-  private get records(): TokenUsageRecord[] {
-    return this.store.data;
-  }
-
-  private set records(next: TokenUsageRecord[]) {
-    this.store.data = next;
+  private write(id: string, value: TokenUsageRecord, writerPid: number | null): void {
+    this.db();
+    const providerId =
+      typeof value.providerId === 'string' && value.providerId.trim() ? value.providerId : null;
+    this.upsert!.run(
+      id,
+      value.ts,
+      value.model,
+      value.kind,
+      value.scope,
+      typeof value.feature === 'string' ? value.feature : null,
+      typeof value.personaId === 'string' ? value.personaId : null,
+      providerId,
+      providerId && typeof value.providerName === 'string' ? value.providerName : null,
+      value.promptTokens,
+      value.completionTokens,
+      value.totalTokens,
+      value.status ?? 'success',
+      writerPid,
+    );
   }
 
   record(entry: TokenUsageRecord): void {
-    if (this.shared) {
-      try {
-        withSharedConfigLock(dirname(this.key), () => {
-          this.store = this.readStore();
-          this.recordInStore(entry);
-        });
-      } catch {
-        // API 用量记录沿用尽力保存，锁或磁盘故障不影响实际请求。
-      }
-      return;
-    }
-    this.recordInStore(entry);
-  }
-
-  private recordInStore(entry: TokenUsageRecord): void {
     const value = normalizeRecord(entry);
     if (!value) return;
-    const previous = value.requestId
-      ? this.records.findIndex((r) => r.requestId === value.requestId)
-      : -1;
-    if (previous >= 0) {
-      const old = this.records[previous]!;
-      this.records[previous] = {
-        ...old,
-        ...value,
-        ts: old.ts,
-        status: old.status !== 'pending' && value.status === 'pending' ? old.status : value.status,
-        promptTokens: value.promptTokens ?? old.promptTokens,
-        completionTokens: value.completionTokens ?? old.completionTokens,
-        totalTokens: value.totalTokens ?? old.totalTokens,
-      };
-    } else this.records.push(value);
-    if (this.records.length > MAX_RECORDS) {
-      this.records = this.records.slice(this.records.length - MAX_RECORDS);
+    try {
+      this.write(`request:${value.requestId || randomUUID()}`, value, process.pid);
+    } catch (error) {
+      const now = Date.now();
+      if (this.lastWarningAt === undefined || now - this.lastWarningAt >= 60_000) {
+        this.lastWarningAt = now;
+        this.options.onWriteError?.(error);
+      }
     }
-    this.persist();
   }
 
-  getStats(
-    global?: TokenUsageStore,
-    period: ApiUsagePeriod = 'retained',
-    now = Date.now(),
-  ): TokenStats {
+  private transaction<T>(db: DatabaseSync, begin: 'BEGIN' | 'BEGIN IMMEDIATE', run: () => T): T {
+    db.exec(begin);
     try {
-      if (this.shared) this.store = this.readStore();
-      if (global?.shared) global.store = global.readStore();
-      this.store.assertReadable();
-      global?.store.assertReadable();
-    } catch {
-      throw new Error('API 用量记录读取失败，原始记录已保留');
+      const result = run();
+      db.exec('COMMIT');
+      return result;
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
     }
-    const globalRecords = global && global.store !== this.store ? global.records : [];
-    const nowHour = Math.floor(now / 3_600_000);
+  }
+
+  /** 原账本只读；恢复流程换入新档后，下次进程启动可重新合并。 */
+  migrateLegacy(): Promise<void> {
+    this.migration ??= this.migrateLegacyFiles().catch((error: unknown) => {
+      this.migration = undefined;
+      throw new Error('旧版 API 用量记录读取失败，原始记录已保留', { cause: error });
+    });
+    return this.migration;
+  }
+
+  invalidateLegacyMigration(): void {
+    this.migration = undefined;
+  }
+
+  private async migrateLegacyFiles(): Promise<void> {
+    const roots = new Set((this.options.legacyCacheRoots?.() ?? []).map((root) => resolve(root)));
+    const single = this.options.legacyFile;
+    if (single) await this.importLegacy('standalone', single);
+    for (const root of roots) {
+      await this.importLegacy('global', join(root, 'api_usage', 'global.json'));
+      const agentlab = join(root, 'agentlab');
+      const accounts = await readdir(agentlab, { withFileTypes: true }).catch((error) => {
+        if (error.code === 'ENOENT') return [];
+        throw error;
+      });
+      for (const account of accounts)
+        if (account.isDirectory())
+          await this.importLegacy(
+            `account:${account.name}`,
+            join(agentlab, account.name, 'usage.json'),
+          );
+    }
+  }
+
+  private async importLegacy(source: string, path: string): Promise<void> {
+    const contents = await readFile(path, 'utf8').catch((error) => {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    });
+    if (contents === null) return;
+    const fingerprint = hash(contents);
+    const db = this.db();
+    if (
+      db
+        .prepare('SELECT 1 FROM api_usage_imports WHERE source = ? AND fingerprint = ?')
+        .get(source, fingerprint)
+    )
+      return;
+    const rows: unknown = JSON.parse(contents);
+    if (!Array.isArray(rows)) throw new Error('API 用量记录格式无效');
+    const occurrences = new Map<string, number>();
+    for (let start = 0; start < rows.length; start += 256) {
+      this.transaction(db, 'BEGIN IMMEDIATE', () => {
+        for (const raw of rows.slice(start, start + 256)) {
+          const value = normalizeRecord(raw);
+          if (!value) continue;
+          if (value.status === 'pending') value.status = 'interrupted';
+          if (value.requestId) {
+            this.write(`request:${value.requestId}`, value, null);
+          } else {
+            // 无 ID 的旧记录保留同账本内的重数，重复导入或搬迁同一账本时仍能去重。
+            const key = legacyRecordKey(value);
+            const occurrence = (occurrences.get(key) ?? 0) + 1;
+            occurrences.set(key, occurrence);
+            this.write(`legacy:${source}:${key}:${occurrence}`, value, null);
+          }
+        }
+      });
+      if (start + 256 < rows.length) await new Promise<void>((done) => setImmediate(done));
+    }
+    db.prepare('INSERT OR IGNORE INTO api_usage_imports VALUES (?, ?, ?)').run(
+      source,
+      fingerprint,
+      Number(rows.length >= LEGACY_RECORD_LIMIT),
+    );
+  }
+
+  getSummary(now = Date.now()): ApiUsageSummary {
+    const db = this.db();
+    return this.transaction(db, 'BEGIN', () => {
+      const totals = db
+        .prepare(
+          'SELECT tokens, calls, unknown_calls AS unknownCalls FROM api_usage_lifetime WHERE id = 1',
+        )
+        .get() as unknown as UsageBucket;
+      const recent = db
+        .prepare(`
+          SELECT ${COUNTS} FROM api_usage WHERE ts > ? AND ts <= ?
+      `)
+        .get(now - DAY_MS, now) as unknown as UsageBucket;
+      return {
+        totalTokens: totals.tokens,
+        recentTokens: recent.tokens,
+        totalCalls: totals.calls,
+        recentCalls: recent.calls,
+        unknownCalls: totals.unknownCalls,
+        recentUnknownCalls: recent.unknownCalls,
+      };
+    });
+  }
+
+  private interruptExitedWriters(db: DatabaseSync): void {
+    const writers = db
+      .prepare(`
+      SELECT DISTINCT writer_pid FROM api_usage WHERE status = 'pending' AND writer_pid <> ?
+    `)
+      .all(process.pid) as Array<{ writer_pid: number }>;
+    for (const { writer_pid } of writers) {
+      try {
+        process.kill(writer_pid, 0);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ESRCH')
+          db.prepare(
+            "UPDATE api_usage SET status = 'interrupted' WHERE status = 'pending' AND writer_pid = ?",
+          ).run(writer_pid);
+      }
+    }
+  }
+
+  getStats(period: ApiUsagePeriod = 'retained', now = Date.now()): TokenStats {
+    const db = this.db();
+    this.interruptExitedWriters(db);
+    return this.transaction(db, 'BEGIN', () => this.readStats(db, period, now));
+  }
+
+  private readStats(db: DatabaseSync, period: ApiUsagePeriod, now: number): TokenStats {
+    const nowHour = Math.floor(now / HOUR_MS);
     const date = calendarParts(now)!;
     const todayStart = calendarStart(date.year, date.month, date.day);
     const days = period === '7d' ? 7 : 30;
@@ -217,19 +419,60 @@ export class TokenUsageStore {
       period === 'retained'
         ? null
         : period === '24h'
-          ? (nowHour - 23) * 3_600_000
-          : todayStart - (days - 1) * 86_400_000;
-    const inRange = (r: TokenUsageRecord): boolean =>
-      (since === null || r.ts >= since) && r.ts <= now;
-    const records = [...this.records, ...globalRecords].filter(inRange);
-    const seen = new Map<string, TokenUsageRecord>();
-    const unique = records.filter((r) => !r.requestId);
-    for (const record of records) if (record.requestId) seen.set(record.requestId, record);
-    unique.push(...seen.values());
-    const globalIds = new Set(globalRecords.filter(inRange));
-    const globalCalls = unique.filter((r) => globalIds.has(r)).length;
-    const ledgers = [ledger('account', this.records)];
-    if (global && global.store !== this.store) ledgers.push(ledger('global', globalRecords));
+          ? now - DAY_MS
+          : todayStart - (days - 1) * DAY_MS;
+    const start = since === null ? Number.MIN_SAFE_INTEGER : since + Number(period === '24h');
+    const end = since === null ? Number.MAX_SAFE_INTEGER : now;
+    const history: UsageHistory = {
+      firstRecordAt:
+        (db.prepare('SELECT ts FROM api_usage ORDER BY ts LIMIT 1').get()?.ts as
+          | number
+          | undefined) ?? null,
+      legacyMayBeIncomplete: Boolean(
+        db.prepare('SELECT 1 FROM api_usage_imports WHERE may_be_incomplete = 1 LIMIT 1').get(),
+      ),
+    };
+    const stats = db
+      .prepare(`
+      SELECT
+        ${COUNTS},
+        COALESCE(SUM(prompt_tokens), 0) AS promptTokens,
+        COALESCE(SUM(completion_tokens), 0) AS completionTokens,
+        COUNT(*) - COUNT(prompt_tokens) AS promptUnknownCalls,
+        COUNT(*) - COUNT(completion_tokens) AS completionUnknownCalls,
+        COUNT(CASE WHEN status = 'failed' THEN 1 END) AS failedCalls,
+        COUNT(CASE WHEN status = 'cancelled' THEN 1 END) AS cancelledCalls,
+        COUNT(CASE WHEN status = 'pending' THEN 1 END) AS pendingCalls,
+        COUNT(CASE WHEN status = 'interrupted' THEN 1 END) AS interruptedCalls
+      FROM api_usage WHERE ts BETWEEN ? AND ?
+    `)
+      .get(start, end) as unknown as UsageBucket &
+      Pick<
+        TokenStats,
+        | 'promptTokens'
+        | 'completionTokens'
+        | 'promptUnknownCalls'
+        | 'completionUnknownCalls'
+        | 'failedCalls'
+        | 'cancelledCalls'
+        | 'pendingCalls'
+        | 'interruptedCalls'
+      >;
+    const groups = db
+      .prepare(`
+      SELECT ${COUNTS}, model, kind, scope, feature, persona_id AS personaId,
+             provider_id AS providerId, provider_name AS providerName, MAX(ts) AS latest
+      FROM api_usage WHERE ts BETWEEN ? AND ?
+      GROUP BY model, kind, scope, feature, persona_id, provider_id, provider_name
+      ORDER BY latest
+    `)
+      .iterate(start, end) as Iterable<
+      UsageBucket &
+        Pick<
+          TokenUsageRecord,
+          'model' | 'kind' | 'scope' | 'feature' | 'personaId' | 'providerId' | 'providerName'
+        >
+    >;
     const byModel = new Map<string, UsageBucket>();
     const models = new Map<string, Omit<TokenStats['byModel'][number], keyof UsageBucket>>();
     const byPersona = new Map<string, UsageBucket>();
@@ -244,37 +487,12 @@ export class TokenUsageStore {
       }
     >();
     const byCategory = new Map<string, UsageBucket>();
-    const byDayMap = new Map<string, UsageBucket>();
-    const byHourMap = new Map<string, UsageBucket>();
-    let totalTokens = 0;
-    let promptTokens = 0;
-    let completionTokens = 0;
-    let unknownCalls = 0;
-    let promptUnknownCalls = 0;
-    let completionUnknownCalls = 0;
-    let failedCalls = 0;
-    let cancelledCalls = 0;
-    let pendingCalls = 0;
-    let interruptedCalls = 0;
-
-    for (const r of unique) {
-      const tokens = r.totalTokens ?? 0;
-      const unknown = r.totalTokens === null;
-      totalTokens += tokens;
-      promptTokens += r.promptTokens ?? 0;
-      completionTokens += r.completionTokens ?? 0;
-      unknownCalls += Number(unknown);
-      promptUnknownCalls += Number(r.promptTokens === null);
-      completionUnknownCalls += Number(r.completionTokens === null);
-      failedCalls += Number(r.status === 'failed');
-      cancelledCalls += Number(r.status === 'cancelled');
-      pendingCalls += Number(r.status === 'pending');
-      interruptedCalls += Number(r.status === 'interrupted');
+    for (const r of groups) {
       const providerId =
         typeof r.providerId === 'string' && r.providerId.trim() ? r.providerId : null;
       const providerKind = r.kind === 'speech' ? 'tts' : 'model';
       const modelKey = JSON.stringify([providerKind, providerId, r.model]);
-      bump(byModel, modelKey, tokens, unknown);
+      bump(byModel, modelKey, r);
       models.set(modelKey, {
         key: modelKey,
         model: r.model,
@@ -285,11 +503,10 @@ export class TokenUsageStore {
       bump(
         byPersona,
         r.personaId ?? (r.scope === 'assistant' ? ASSISTANT_KEY : '__unassigned__'),
-        tokens,
-        unknown,
+        r,
       );
-      bump(byScope, r.scope, tokens, unknown);
-      bump(byFeature, r.feature ?? r.scope, tokens, unknown);
+      bump(byScope, r.scope, r);
+      bump(byFeature, r.feature ?? r.scope, r);
       const { category, categoryLabel, feature, featureLabel } = classifyApiUsage(r);
       let group = categories.get(category);
       if (!group) {
@@ -297,44 +514,37 @@ export class TokenUsageStore {
         categories.set(category, group);
       }
       group.labels.set(feature, featureLabel);
-      bump(group.features, feature, tokens, unknown);
-      bump(byCategory, category, tokens, unknown);
-      bump(byDayMap, formatDate(r.ts), tokens, unknown);
-      bump(byHourMap, String(Math.floor(r.ts / 3_600_000)), tokens, unknown);
+      bump(group.features, feature, r);
+      bump(byCategory, category, r);
     }
 
-    const byDay: TokenStats['byDay'] = [];
-    for (let i = days - 1; i >= 0; i -= 1) {
-      const day = formatDate(todayStart - i * 86_400_000);
-      byDay.push({ day, ...(byDayMap.get(day) ?? emptyBucket()) });
-    }
-
-    // 小时桶使用实际时间戳归组，标签统一北京时间。
+    // 仅聚合可见的趋势范围；滚动区间首尾均可能是未满一小时的桶。
+    const firstDay = todayStart - (days - 1) * DAY_MS;
+    const dayBuckets = this.trend(db, Math.max(firstDay, start), now, firstDay, DAY_MS);
+    const byDay: TokenStats['byDay'] = Array.from({ length: days }, (_, index) => {
+      return {
+        day: formatDate(firstDay + index * DAY_MS),
+        ...(dayBuckets.get(index) ?? emptyBucket()),
+      };
+    });
+    const hourStart = now - DAY_MS;
+    const firstHour = Math.floor(hourStart / HOUR_MS);
+    const hourly = this.trend(db, Math.max(hourStart, start), now, firstHour * HOUR_MS, HOUR_MS);
     const byHour: TokenStats['byHour'] = [];
-    for (let i = 23; i >= 0; i -= 1) {
-      const h = nowHour - i;
-      const label = `${String(calendarParts(h * 3_600_000)!.hour).padStart(2, '0')}:00`;
-      byHour.push({ hour: label, ...(byHourMap.get(String(h)) ?? emptyBucket()) });
+    for (let h = firstHour; h <= nowHour; h += 1) {
+      const label = `${String(calendarParts(h * HOUR_MS)!.hour).padStart(2, '0')}:00`;
+      byHour.push({ hour: label, ...(hourly.get(h - firstHour) ?? emptyBucket()) });
     }
 
+    const { tokens, calls, ...counts } = stats;
     return {
-      totalTokens,
-      totalCalls: unique.length,
-      globalCalls,
-      accountCalls: unique.length - globalCalls,
+      ...counts,
+      totalTokens: tokens,
+      totalCalls: calls,
       period,
       range: { since, until: now },
-      ledgers,
-      knownCalls: unique.length - unknownCalls,
-      unknownCalls,
-      promptUnknownCalls,
-      completionUnknownCalls,
-      failedCalls,
-      cancelledCalls,
-      pendingCalls,
-      interruptedCalls,
-      promptTokens,
-      completionTokens,
+      history,
+      knownCalls: calls - counts.unknownCalls,
       byModel: toSorted(byModel).map(([key, v]) => ({ ...models.get(key)!, ...v })),
       byPersona: toSorted(byPersona).map(([personaId, v]) => ({ personaId, ...v })),
       byScope: toSorted(byScope).map(([scope, v]) => ({ scope, ...v })),
@@ -357,8 +567,20 @@ export class TokenUsageStore {
     };
   }
 
-  private persist(): void {
-    this.store.save();
+  private trend(
+    db: DatabaseSync,
+    start: number,
+    end: number,
+    anchor: number,
+    unit: number,
+  ): Map<number, UsageBucket> {
+    const rows = db
+      .prepare(`
+      SELECT CAST((ts - ?) / ? AS INTEGER) AS bucket, ${COUNTS}
+      FROM api_usage WHERE ts BETWEEN ? AND ? GROUP BY bucket
+    `)
+      .all(anchor, unit, start, end) as unknown as Array<UsageBucket & { bucket: number }>;
+    return new Map(rows.map(({ bucket, ...counts }) => [bucket, counts]));
   }
 }
 
@@ -368,36 +590,40 @@ interface UsageBucket {
   unknownCalls: number;
 }
 
-function bump(map: Map<string, UsageBucket>, key: string, tokens: number, unknown: boolean): void {
-  const cur = map.get(key);
-  if (cur) {
-    cur.tokens += tokens;
-    cur.calls += 1;
-    cur.unknownCalls += Number(unknown);
-  } else {
-    map.set(key, { tokens, calls: 1, unknownCalls: Number(unknown) });
-  }
+function bump(map: Map<string, UsageBucket>, key: string, row: UsageBucket): void {
+  const cur = map.get(key) ?? emptyBucket();
+  cur.tokens += row.tokens;
+  cur.calls += row.calls;
+  cur.unknownCalls += row.unknownCalls;
+  map.set(key, cur);
 }
 
 function emptyBucket(): UsageBucket {
   return { tokens: 0, calls: 0, unknownCalls: 0 };
 }
 
-function ledger(source: UsageLedger['source'], records: TokenUsageRecord[]): UsageLedger {
-  let firstRecordAt: number | null = null;
-  let lastRecordAt: number | null = null;
-  for (const record of records) {
-    firstRecordAt = firstRecordAt === null ? record.ts : Math.min(firstRecordAt, record.ts);
-    lastRecordAt = lastRecordAt === null ? record.ts : Math.max(lastRecordAt, record.ts);
-  }
-  return {
-    source,
-    retainedCalls: records.length,
-    limit: MAX_RECORDS,
-    atCapacity: records.length >= MAX_RECORDS,
-    firstRecordAt,
-    lastRecordAt,
-  };
+function hash(value: string): string {
+  return createHash('sha256').update(value).digest('hex');
+}
+
+function legacyRecordKey(value: TokenUsageRecord): string {
+  return hash(
+    JSON.stringify([
+      value.ts,
+      value.model,
+      value.kind,
+      value.scope,
+      value.feature,
+      value.personaId,
+      value.providerId,
+      value.providerName,
+      value.status,
+      value.promptTokens,
+      value.completionTokens,
+      value.totalTokens,
+      value.stream,
+    ]),
+  );
 }
 
 function toSorted(map: Map<string, UsageBucket>): Array<[string, UsageBucket]> {

@@ -241,8 +241,7 @@ export class RemoteRuntime {
       throw new Error(this.tailscaleState.error ?? 'Tailscale 服务未能启动，请稍后重试。');
   }
 
-  status() {
-    const { enabled: configuredEnabled, tailscaleEnabled } = this.preferences();
+  private networkStatus(tailscaleEnabled: boolean) {
     const network =
       this.server && tailscaleEnabled && this.state.fingerprint ? this.tailscaleState : this.state;
     const addresses = remoteDirectAddresses(this.state.addresses ?? [], 'lan');
@@ -250,6 +249,11 @@ export class RemoteRuntime {
       const ip = new URL(this.tailscaleState.address).hostname;
       addresses.push(`https://${ip}:7692`);
     }
+    return { ...network, addresses, fingerprint: this.state.fingerprint };
+  }
+
+  status() {
+    const { enabled: configuredEnabled, tailscaleEnabled } = this.preferences();
     return {
       available: this.config !== null,
       helperInstalled: !!this.config && existsSync(this.config.helper),
@@ -257,9 +261,21 @@ export class RemoteRuntime {
       configuredEnabled,
       mode: this.mode,
       tailscaleEnabled,
-      network: { ...network, addresses, fingerprint: this.state.fingerprint },
+      network: this.networkStatus(tailscaleEnabled),
       ...this.pairing.snapshot(),
     };
+  }
+
+  overviewStatus() {
+    const preferences = this.preferences();
+    const network = this.networkStatus(preferences.tailscaleEnabled);
+    let state: 'unavailable' | 'off' | 'ready' | 'starting' | 'error' = 'off';
+    if (this.server && (network.state === 'online' || network.addresses.length)) state = 'ready';
+    else if (network.state === 'error') state = 'error';
+    else if (!this.config || !existsSync(this.config.helper)) state = 'unavailable';
+    else if (this.starting || this.server) state = 'starting';
+    else if (preferences.enabled) state = 'error';
+    return { state, ...this.pairing.deviceSummary() };
   }
 
   async start(defaultAccountConfigId?: string | null): Promise<void> {

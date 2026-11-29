@@ -109,6 +109,7 @@ export function applyBackupLive(
         const result = applyLiveBackupContext();
         if (result.needsRecovery) blockRuntimeForBackupRecovery(result.error || '恢复回滚尚未完成');
         if (result.status !== 'applied') throw new Error(result.error || '恢复未应用');
+        ctx.bootstrap?.apiUsage.invalidateLegacyMigration();
         if (files.ok && ctx.platform) {
           const mode = files.config.getSetting('qqCapabilityMode');
           if (mode === 'read-only' || oldMode === 'read-only') {

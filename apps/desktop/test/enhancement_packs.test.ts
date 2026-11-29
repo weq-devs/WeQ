@@ -110,6 +110,29 @@ it('一个包失败仍继续其余包；实际加载失败不发布就绪，重�
   expect((await f.packs.list()).find((pack) => pack.id === 'text')!.ready).toBe(true);
 });
 
+it('总览使用已知安装及更新状态，读取时不扫描或校验组件', async () => {
+  const f = await fixture();
+  f.packs.start(['text']);
+  await f.packs.wait();
+  f.state.get('text-model')!.updateAvailable = true;
+  await f.packs.list();
+  const model = f.components.get('text-model')!;
+  const componentStatus = vi.spyOn(model, 'state');
+  const inspect = vi.fn(async () => {});
+  model.inspect = inspect;
+  expect(f.packs.overviewStatus()).toMatchObject({
+    known: true,
+    packs: [{ id: 'text', installed: true, updateAvailable: true }, {}, {}],
+  });
+  expect(componentStatus).not.toHaveBeenCalled();
+  expect(inspect).not.toHaveBeenCalled();
+  await f.packs.remove('text');
+  expect(f.packs.overviewStatus().packs[0]).toMatchObject({
+    installed: false,
+    updateAvailable: false,
+  });
+});
+
 it('排队的包可独立删除，不会启动后续包或中断前一个包', async () => {
   const f = await fixture();
   f.packs.start(['text', 'intent', 'dress']);

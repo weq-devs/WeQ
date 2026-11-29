@@ -19,7 +19,7 @@ describe('远程服务的故障关闭', () => {
         name: '合成手机',
         tokenHash: 'a'.repeat(64),
         approvedAt: 1,
-        lastSeenAt: null,
+        lastSeenAt: 2,
         scope: 'web:access',
       },
     ];
@@ -44,6 +44,12 @@ describe('远程服务的故障关闭', () => {
         enabled: false,
         mode: 'lan',
         tailscaleEnabled: false,
+      });
+      expect(runtime.overviewStatus()).toEqual({
+        state: 'off',
+        pairedCount: 1,
+        pendingCount: 0,
+        lastSeenAt: 2,
       });
       expect(JSON.parse(readFileSync(path, 'utf8'))).toMatchObject({
         claims,

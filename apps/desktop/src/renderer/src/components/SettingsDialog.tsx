@@ -109,6 +109,7 @@ import {
 } from './settings/UnreadBadgeSettings';
 import { ContactCardSettings } from './settings/ContactCardSettings';
 import { useRemoteClient } from '../lib/remoteClient';
+import { OverviewSettingsSection } from './settings/OverviewSettingsSection';
 
 import {
   SettingsWorkspace,
@@ -123,8 +124,12 @@ const SETTINGS_PAGE_RENDERERS: Record<
   (
     onOpenMaintenance: (tool: MaintenanceTool) => void,
     target?: SettingsSearchTarget | null,
+    hasFeedbackDraft?: boolean,
   ) => ReactNode
 > = {
+  overview: (_, __, hasFeedbackDraft) => (
+    <OverviewSettingsSection hasFeedbackDraft={hasFeedbackDraft} />
+  ),
   startup: () => <StartupSection />,
   appearance: () => <AppearanceSection page="appearance" />,
   home: () => <HomeSettingsSection />,
@@ -159,7 +164,9 @@ const SETTINGS_PAGE_RENDERERS: Record<
       </div>
     </>
   ),
-  'model-usage': () => <ModelUsageSection />,
+  'model-usage': (_, target) => (
+    <ModelUsageSection initialPeriod={target?.apiUsagePeriod} key={target?.apiUsagePeriod} />
+  ),
   account: () => <AccountBasicsSection />,
   'long-term-authorization': () => (
     <div className="weq-set">
@@ -235,7 +242,6 @@ const SETTINGS_PAGE_RENDERERS: Record<
 const ACCOUNT_ONLY_PAGE_DETAILS: Partial<Record<SettingsPageId, string>> = {
   credentials: '打开 QQ 账号后，可以查看和管理该账号的数据库密钥与会话密钥。',
   'qq-storage': '打开本机的 QQ 账号后，可以查看缓存占用、浏览和清理资源。',
-  'model-usage': '打开 QQ 账号后，可以查看该账号和应用全局的模型请求、用量与请求记录。',
   onebot: '打开 QQ 账号后，可以为该账号配置 OneBot 连接，并查看服务状态。',
 };
 
@@ -268,6 +274,7 @@ export function SettingsPageContent({
   recallDetails,
   onCloseRecalls,
   isCurrentSource,
+  hasFeedbackDraft,
 }: SettingsPageContentProps) {
   const beforeLogin = useContext(BeforeLoginSettingsContext);
   const accountOnlyDetail = beforeLogin ? ACCOUNT_ONLY_PAGE_DETAILS[activePage] : undefined;
@@ -340,6 +347,7 @@ export function SettingsPageContent({
                   SETTINGS_PAGE_RENDERERS[activePage](
                     onOpenMaintenance,
                     linkedTarget ?? searchTarget,
+                    hasFeedbackDraft,
                   )
                 )}
               </SettingsNavigateContext.Provider>
@@ -395,11 +403,11 @@ function DiagnosticsSettingsSection({
   );
 }
 
-function ModelUsageSection(): ReactElement {
+function ModelUsageSection({ initialPeriod }: { initialPeriod?: '24h' }): ReactElement {
   return (
     <div className="weq-set weq-settings-model-usage">
       <SectionHeader title="API 用量" page="model-usage" />
-      <UsagePanel />
+      <UsagePanel initialPeriod={initialPeriod} />
     </div>
   );
 }

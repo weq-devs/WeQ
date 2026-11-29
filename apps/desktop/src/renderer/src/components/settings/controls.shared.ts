@@ -7,6 +7,7 @@
 
 import { createContext } from 'react';
 import type { SettingsScope } from './navigation';
+import type { SettingsSearchTarget } from './searchTarget';
 import '../../styles/settings-query.css';
 import '../../styles/settings-controls.css';
 
@@ -26,5 +27,10 @@ export const SaveStatusSlotContext = createContext<{ take: () => HTMLElement | n
  * 不提供时（例如单测直接渲染某个 section）为 `null`，调用方应自行降级。
  */
 export const SettingsNavigateContext = createContext<
-  ((section: string, settingId?: string) => void) | null
+  | ((
+      section: string,
+      settingId?: string,
+      options?: Pick<SettingsSearchTarget, 'apiUsagePeriod'>,
+    ) => void)
+  | null
 >(null);

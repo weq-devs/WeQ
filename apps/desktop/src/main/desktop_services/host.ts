@@ -176,6 +176,8 @@ async function runDesktopServices(
     if (method === 'web.status') return web.status();
     if (method === 'web.token') return web.accessToken();
     if (method === 'remote.status') return remote.status();
+    if (method === 'settings.overviewServices')
+      return { remote: remote.overviewStatus(), mcp: mcpStatus() };
     if (method === 'remote.preferences') return remote.preferences();
     if (method === 'remote.accounts') return accounts.list();
     if (method === 'mcp.status') return mcpStatus();
@@ -298,6 +300,7 @@ type RemoteStatus = ReturnType<RemoteRuntime['status']>;
 let desktopServices:
   | {
       getEndpoint: () => Promise<ServiceEndpoint>;
+      peekEndpoint: () => Promise<ServiceEndpoint | null>;
       state?: WebStatus;
       remote?: RemoteStatus;
       mcp?: { running: boolean; port: number | null };
@@ -330,6 +333,10 @@ export function connectDesktopServices(
       }
     : undefined;
   desktopServices = {
+    async peekEndpoint() {
+      if (lifetime.signal.aborted) return null;
+      return hosted?.endpoint ?? registry.endpoint('service');
+    },
     async getEndpoint() {
       lifetime.signal.throwIfAborted();
       if (hosted) return hosted.endpoint;
@@ -424,6 +431,23 @@ export function hostedMcpRunning(): boolean | undefined {
 
 export function hasDesktopServices(): boolean {
   return desktopServices !== undefined;
+}
+
+export type DesktopOverviewServices = {
+  remote: ReturnType<RemoteRuntime['overviewStatus']>;
+  mcp: { running: boolean; port: number | null };
+};
+
+/** 仅查询已经发布的桌面服务端点，打开总览不参与常驻服务的启动或选主。 */
+export async function inspectDesktopOverviewServices(): Promise<DesktopOverviewServices | null> {
+  const endpoint = await desktopServices?.peekEndpoint();
+  if (!endpoint) return null;
+  return callControl<DesktopOverviewServices>(
+    endpoint,
+    'settings.overviewServices',
+    undefined,
+    AbortSignal.timeout(750),
+  ).catch(() => null);
 }
 
 export async function desktopMcpStatus(): Promise<{ running: boolean; port: number | null }> {

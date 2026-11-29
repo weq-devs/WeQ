@@ -799,7 +799,7 @@ it('缺失的非默认缓存根不创建替代目录，且错误不计作导入�
   expect(existsSync(missing)).toBe(false);
 });
 
-it('由真实存储服务写出的完整克隆／助手数据可往返，不复制一套伪造存储格式', () => {
+it('由真实存储服务写出的完整克隆／助手数据与旧版用量可往返', async () => {
   const f = fixture(),
     sourceRoot = join(f.root, 'source-agentlab'),
     source = join(sourceRoot, '10001');
@@ -858,16 +858,22 @@ it('由真实存储服务写出的完整克隆／助手数据可往返，不复�
     `synthetic-group:${session.id}`,
     message,
   );
-  const usage = new TokenUsageStore(join(source, 'usage.json'));
-  usage.record({
-    model: 'synthetic-model',
-    kind: 'chat',
-    scope: '合成场景',
-    ts: 1,
-    promptTokens: 1,
-    completionTokens: 2,
-    totalTokens: 3,
-  });
+  const usage = new TokenUsageStore(join(source, 'usage.sqlite'));
+  // 旧版备份中的账号用量仍可恢复，随后并入宿主全局账本。
+  writeFileSync(
+    join(source, 'usage.json'),
+    JSON.stringify([
+      {
+        model: 'synthetic-model',
+        kind: 'chat',
+        scope: '合成场景',
+        ts: 1,
+        promptTokens: 1,
+        completionTokens: 2,
+        totalTokens: 3,
+      },
+    ]),
+  );
   const assistant = new AssistantService(
     source,
     () => {
@@ -944,7 +950,10 @@ it('由真实存储服务写出的完整克隆／助手数据可往返，不复�
   expect(new AgentLabSessionStore(join(destination, 'sessions.json')).list(item.id)[0]?.id).toBe(
     session.id,
   );
-  const restoredUsage = new TokenUsageStore(join(destination, 'usage.json'));
+  const restoredUsage = new TokenUsageStore(join(f.root, 'restored-usage.sqlite'), {
+    legacyFile: join(destination, 'usage.json'),
+  });
+  await restoredUsage.migrateLegacy();
   expect(restoredUsage.getStats()).toMatchObject({ totalTokens: 3, totalCalls: 1 });
   const restoredAssistant = new AssistantService(
     destination,

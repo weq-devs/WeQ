@@ -1,0 +1,159 @@
+.weq-overview {
+  container: settings-overview / inline-size;
+  gap: 16px;
+}
+
+.weq-overview-metrics,
+.weq-overview-cards {
+  display: grid;
+  gap: 12px;
+}
+
+.weq-overview-metrics {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.weq-overview-cards {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.weq-overview-tile {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: stretch;
+  border: 1px solid var(--weq-border-strong);
+  border-radius: 8px;
+  background: var(--weq-page-item, var(--weq-bg-surface));
+  color: var(--weq-fg-primary);
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+button.weq-overview-tile:enabled {
+  cursor: pointer;
+  transition:
+    border-color 120ms ease-out,
+    background-color 120ms ease-out;
+}
+
+button.weq-overview-tile:enabled:hover {
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 45%, var(--weq-border-strong));
+  background: var(--weq-page-hover);
+}
+
+button.weq-overview-tile:focus-visible {
+  outline: 2px solid var(--weq-accent-effective);
+  outline-offset: -2px;
+}
+
+.weq-overview-metric {
+  min-height: 116px;
+  gap: 6px;
+  padding: 14px;
+}
+
+.weq-overview-card {
+  min-height: 158px;
+  gap: 12px;
+  padding: 16px;
+}
+
+.weq-overview-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--weq-fg-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.weq-overview-label > svg {
+  flex: none;
+}
+
+.weq-overview-chevron {
+  margin-inline-start: auto;
+  color: var(--weq-fg-muted);
+}
+
+.weq-overview-metric-value,
+.weq-overview-card-value {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.weq-overview-metric-value {
+  font-size: 21px;
+  line-height: 28px;
+}
+
+.weq-overview-card-value {
+  font-size: 19px;
+  line-height: 26px;
+}
+
+.weq-overview-card-content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  gap: 5px;
+}
+
+.weq-overview-detail {
+  color: var(--weq-fg-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.weq-overview-card[data-tone='attention'] .weq-overview-detail {
+  color: var(--weq-accent-ink, var(--weq-fg-primary));
+}
+
+.weq-overview-card[data-tone='error'] .weq-overview-detail,
+.weq-overview-card[data-tone='error'] .weq-overview-card-value {
+  color: var(--weq-fg-danger, var(--weq-list-alert-ink, var(--weq-fg-primary)));
+}
+
+@container settings-overview (max-width: 735px) {
+  .weq-overview-metrics,
+  .weq-overview-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .weq-overview-card {
+    min-height: 118px;
+  }
+}
+
+@container settings-overview (max-width: 475px) {
+  .weq-overview-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .weq-overview-card {
+    min-height: 88px;
+    gap: 4px;
+    padding: 12px;
+  }
+
+  .weq-overview-metric {
+    min-height: 96px;
+    padding: 12px;
+  }
+
+  .weq-overview-metric-value,
+  .weq-overview-card-value {
+    font-size: 17px;
+    line-height: 24px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button.weq-overview-tile:enabled {
+    transition: none;
+  }
+}

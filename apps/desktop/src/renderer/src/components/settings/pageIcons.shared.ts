@@ -19,6 +19,7 @@ import {
   House,
   HelpCircle,
   KeyRound,
+  LayoutDashboard,
   MessageSquareReply,
   MessagesSquare,
   MonitorSmartphone,
@@ -47,6 +48,7 @@ import type { FeatureIcon } from '../../lib/featureIcons';
 import type { SettingsPageId } from './navigation';
 
 export const SETTINGS_PAGE_ICONS = {
+  overview: LayoutDashboard,
   'contact-card': ContactRound,
   backup: ArchiveRestore,
   global: Bell,

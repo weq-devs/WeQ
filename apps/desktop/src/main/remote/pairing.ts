@@ -342,6 +342,23 @@ export class RemotePairing {
     };
   }
 
+  deviceSummary() {
+    const now = this.now();
+    let pairedCount = 0;
+    let pendingCount = 0;
+    let lastSeenAt: number | null = null;
+    for (const claim of this.claims.values()) {
+      if (claim.approvedAt === null) {
+        if (claim.expiresAt > now) pendingCount++;
+        continue;
+      }
+      pairedCount++;
+      if (claim.lastSeenAt !== null && (lastSeenAt === null || claim.lastSeenAt > lastSeenAt))
+        lastSeenAt = claim.lastSeenAt;
+    }
+    return { pairedCount, pendingCount, lastSeenAt };
+  }
+
   snapshot() {
     this.prune();
     const attempt = this.pairingAttempt;

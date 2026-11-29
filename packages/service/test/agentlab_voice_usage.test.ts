@@ -21,9 +21,8 @@ it.each([true, false])(
   async (success) => {
     const root = mkdtempSync(join(tmpdir(), 'weq-clone-voice-usage-'));
     roots.push(root);
-    const usage = new TokenUsageStore(join(root, 'account.json'));
-    const global = new TokenUsageStore(join(root, 'global.json'));
-    const tts = new TtsService((u) => global.record({ ...u, ts: u.startedAt!, scope: 'tts' }));
+    const usage = new TokenUsageStore(join(root, 'usage.sqlite'));
+    const tts = new TtsService((u) => usage.record({ ...u, ts: u.startedAt!, scope: 'tts' }));
     const persona = makeBackupPersona();
     persona.voice = { providerId: 'fixture', mode: 'preset', voice: 'fixture' };
     const runtime = new AgentRuntime({
@@ -67,13 +66,11 @@ it.each([true, false])(
     );
     const result = await runtime.synthesizeVoice(persona, '合成文本');
     expect(result === null).toBe(!success);
-    expect(global.getStats().totalCalls).toBe(0);
-    const stats = usage.getStats(global);
+    const stats = usage.getStats();
     expect(stats).toMatchObject({
       totalCalls: 1,
       unknownCalls: 1,
       failedCalls: success ? 0 : 1,
-      globalCalls: 0,
     });
     expect(stats.byCategory).toEqual([
       {

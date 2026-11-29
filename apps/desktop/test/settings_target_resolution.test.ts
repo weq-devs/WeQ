@@ -31,6 +31,7 @@ describe('设置重构的规范目标与旧入口分流', () => {
 
   it('各设置组按指定顺序展示，各设置页只出现一次', () => {
     expect(SETTINGS_NAV_GROUPS.map((group) => group.label)).toEqual([
+      '总览',
       '通用',
       '外观',
       '聊天',

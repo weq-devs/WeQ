@@ -1,9 +1,8 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { beginApiUsage } from '@weq/agentlab';
-import { JsonStore } from '../src/common/json_store';
 import { TokenUsageStore, type TokenUsageRecord } from '../src/account/agentlab_usage';
 
 const dirs: string[] = [];
@@ -14,9 +13,10 @@ afterEach(() => {
 function fixture(seed?: unknown[]) {
   const dir = mkdtempSync(join(tmpdir(), 'weq-api-usage-'));
   dirs.push(dir);
-  const path = join(dir, 'usage.json');
-  if (seed) writeFileSync(path, JSON.stringify(seed));
-  return { path, store: new TokenUsageStore(path) };
+  const path = join(dir, 'requests.sqlite');
+  const legacyFile = join(dir, 'usage.json');
+  if (seed) writeFileSync(legacyFile, JSON.stringify(seed));
+  return { path, legacyFile, store: new TokenUsageStore(path, { legacyFile }) };
 }
 const entry: TokenUsageRecord = {
   ts: 1_790_000_000_000,
@@ -31,7 +31,7 @@ const entry: TokenUsageRecord = {
   totalTokens: null,
 };
 
-it('满额账本处理两千帧流式输出只落盘开始、真实用量和结束三次', () => {
+it('账本处理两千帧流式输出只写入开始、真实用量和结束三次', async () => {
   const f = fixture(
     Array.from({ length: 4999 }, (_, index) => ({
       ...entry,
@@ -39,7 +39,8 @@ it('满额账本处理两千帧流式输出只落盘开始、真实用量和结�
       status: 'success',
     })),
   );
-  const saves = vi.spyOn(JsonStore.prototype, 'save');
+  await f.store.migrateLegacy();
+  const saves = vi.spyOn(f.store, 'record');
   const usage = beginApiUsage(
     {
       baseUrl: 'https://fixture.invalid',
@@ -55,9 +56,11 @@ it('满额账本处理两千帧流式输出只落盘开始、真实用量和结�
   usage.report({ usage: { prompt_tokens: 10, completion_tokens: 2000, total_tokens: 2010 } });
   usage.finish('success');
   expect(saves).toHaveBeenCalledTimes(3);
-  const rows = JSON.parse(readFileSync(f.path, 'utf8'));
-  expect(rows).toHaveLength(5000);
-  expect(rows.at(-1)).toMatchObject({ status: 'success', totalTokens: 2010 });
+  expect(f.store.getStats()).toMatchObject({
+    totalCalls: 5000,
+    pendingCalls: 0,
+    totalTokens: 2010,
+  });
 });
 
 it('同一请求的 pending、usage、结束与重复回调只计一次，重试独立计数', () => {
@@ -90,7 +93,6 @@ it('同一请求的 pending、usage、结束与重复回调只计一次，重试
     failedCalls: 1,
   });
   expect(new TokenUsageStore(f.path).getStats()).toMatchObject({ totalCalls: 2, totalTokens: 12 });
-  expect(JSON.parse(readFileSync(f.path, 'utf8'))).toHaveLength(2);
 });
 
 it('失败、取消与缺 usage 分开计数，本地推理不写 API 账本', () => {
@@ -118,8 +120,9 @@ it('失败、取消与缺 usage 分开计数，本地推理不写 API 账本', (
   expect(f.store.getStats().byPersona[0]?.personaId).not.toBe('__assistant__');
 });
 
-it('进程重启后未结束请求标为中断，保留未知费用，不继续显示进行中', () => {
+it('旧账本未结束的请求迁移为中断，保留未知用量', async () => {
   const f = fixture([entry]);
+  await f.store.migrateLegacy();
   expect(f.store.getStats()).toMatchObject({
     totalCalls: 1,
     pendingCalls: 0,
@@ -136,7 +139,6 @@ it('切回同一来源时在途回调与新会话共享账本，不将仍在运�
   reopened.record({ ...entry, requestId: 'new-session', status: 'success', totalTokens: 5 });
   f.store.record({ ...entry, status: 'success', totalTokens: 12 });
   expect(reopened.getStats()).toMatchObject({ totalCalls: 2, totalTokens: 17, pendingCalls: 0 });
-  expect(JSON.parse(readFileSync(f.path, 'utf8'))).toHaveLength(2);
 });
 
 it('总量和输入的真实零值不丢失，缺少的输出仍为未知', () => {
@@ -151,36 +153,41 @@ it('总量和输入的真实零值不丢失，缺少的输出仍为未知', () =
   });
 });
 
-it('旧账目仍读取，非法计数不会污染汇总；账号账本互不混合，全局测试独立合并', () => {
-  const a = fixture([
-      {
-        ...entry,
-        requestId: undefined,
-        status: undefined,
-        promptTokens: 4,
-        completionTokens: 2,
-        totalTokens: 6,
-      },
-      { ...entry, requestId: 'bad', totalTokens: -3 },
-    ]),
-    b = fixture(),
-    global = fixture();
-  const reloaded = new TokenUsageStore(a.path);
-  b.store.record({ ...entry, totalTokens: 100 });
-  global.store.record({
-    ...entry,
-    requestId: 'global-test',
-    scope: 'connection-test',
-    feature: 'connection-test',
-    status: 'success',
-  });
-  expect(reloaded.getStats(global.store)).toMatchObject({
-    totalCalls: 3,
-    globalCalls: 1,
-    totalTokens: 6,
-    unknownCalls: 2,
-  });
-  expect(b.store.getStats()).toMatchObject({ totalCalls: 1, totalTokens: 100 });
+it('合并各账号、应用全局与旧缓存，重复迁移保留无 ID 记录重数并按请求 ID 去重', async () => {
+  const { path } = fixture();
+  const root = dirname(path);
+  const oldCache = join(root, 'cache'),
+    customCache = join(root, 'custom');
+  const legacy = { ...entry, requestId: undefined, totalTokens: 6, status: 'success' };
+  const shared = { ...entry, totalTokens: 4, status: 'success' };
+  const save = (path: string, rows: unknown[]) => {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, JSON.stringify(rows));
+  };
+  const accountA = join(oldCache, 'agentlab', 'account-a', 'usage.json');
+  save(accountA, [legacy, legacy, { ...entry, requestId: 'bad', totalTokens: -3 }, shared]);
+  save(join(customCache, 'agentlab', 'account-a', 'usage.json'), [legacy, legacy, shared]);
+  save(join(customCache, 'agentlab', 'account-b', 'usage.json'), [
+    { ...entry, requestId: 'account-b', totalTokens: 5, status: 'success' },
+  ]);
+  save(join(customCache, 'api_usage', 'global.json'), [
+    shared,
+    { ...entry, requestId: 'global-test', scope: 'connection-test', status: 'success' },
+  ]);
+  const options = { legacyCacheRoots: () => [customCache, oldCache] };
+  const store = new TokenUsageStore(path, options);
+  await store.migrateLegacy();
+  expect(store.getStats()).toMatchObject({ totalCalls: 6, totalTokens: 21, unknownCalls: 2 });
+  const reopened = new TokenUsageStore(path, options);
+  await reopened.migrateLegacy();
+  expect(reopened.getSummary()).toMatchObject({ totalCalls: 6, totalTokens: 21, unknownCalls: 2 });
+
+  // 旧备份恢复后同一账本可以增加记录，原有条目可再次导入而不累加。
+  const untouched = JSON.parse(readFileSync(accountA, 'utf8'));
+  save(accountA, [...untouched, { ...entry, requestId: 'restored', totalTokens: 2 }]);
+  reopened.invalidateLegacyMigration();
+  await reopened.migrateLegacy();
+  expect(reopened.getSummary()).toMatchObject({ totalCalls: 7, totalTokens: 23 });
 });
 
 it('同名模型按服务商及 API／TTS 配置身份分开，旧记录保持未知来源', () => {
@@ -210,10 +217,9 @@ it('同名模型按服务商及 API／TTS 配置身份分开，旧记录保持�
   });
 });
 
-it('时间筛选同时作用于全局／账号、状态、分组和趋势，按北京时间包含当天', () => {
+it('时间筛选作用于状态、分组和趋势，7 日按北京时间包含当天', () => {
   const now = Date.parse('2026-11-13T04:30:00+08:00');
-  const f = fixture(),
-    global = fixture();
+  const f = fixture();
   f.store.record({
     ...entry,
     requestId: 'old',
@@ -227,13 +233,11 @@ it('时间筛选同时作用于全局／账号、状态、分组和趋势，按�
     totalTokens: 5,
     status: 'failed',
   });
-  global.store.record({ ...entry, requestId: 'global', ts: now, totalTokens: null });
-  const stats = f.store.getStats(global.store, '7d', now);
+  f.store.record({ ...entry, requestId: 'global', ts: now, totalTokens: null });
+  const stats = f.store.getStats('7d', now);
   expect(stats).toMatchObject({
     totalCalls: 2,
     totalTokens: 5,
-    globalCalls: 1,
-    accountCalls: 1,
     unknownCalls: 1,
     failedCalls: 1,
   });
@@ -252,14 +256,14 @@ it('时间筛选同时作用于全局／账号、状态、分组和趋势，按�
   expect(stats.byDay).toHaveLength(7);
   expect(stats.byDay[0]).toMatchObject({ day: '2026-11-07', calls: 1, tokens: 5 });
   expect(stats.byDay.at(-1)).toMatchObject({ day: '2026-11-13', calls: 1, unknownCalls: 1 });
-  expect(f.store.getStats(global.store, '24h', now)).toMatchObject({
+  expect(f.store.getStats('24h', now)).toMatchObject({
     totalCalls: 1,
     totalTokens: 0,
   });
-  expect(f.store.getStats(global.store, 'retained', now).totalCalls).toBe(3);
+  expect(f.store.getStats('retained', now).totalCalls).toBe(3);
 });
 
-it('保留上限与最早记录对外可见，不将截断后的总量冒充历史累计', () => {
+it('超过旧账本上限的记录完整迁移，之后新增记录也不删减旧数据', async () => {
   const seed = Array.from({ length: 5001 }, (_, i) => ({
     ...entry,
     requestId: `r-${i}`,
@@ -267,29 +271,53 @@ it('保留上限与最早记录对外可见，不将截断后的总量冒充历�
     totalTokens: 1,
   }));
   const f = fixture(seed);
+  await f.store.migrateLegacy();
+  f.store.record({ ...entry, ts: entry.ts + 5002, totalTokens: 3 });
   expect(f.store.getStats()).toMatchObject({
-    totalCalls: 5000,
-    ledgers: [
-      {
-        source: 'account',
-        retainedCalls: 5000,
-        limit: 5000,
-        atCapacity: true,
-        firstRecordAt: entry.ts + 1,
-      },
-    ],
+    totalCalls: 5002,
+    totalTokens: 5004,
+    history: { legacyMayBeIncomplete: true, firstRecordAt: entry.ts },
   });
+  expect(f.store.getSummary()).toMatchObject({ totalCalls: 5002, totalTokens: 5004 });
 });
 
-it('损坏账本的读取错误不伪装成零请求，不覆盖原件', () => {
+it('滚动 24 小时按实际时间截取，小时桶与总览的增量一致', () => {
   const f = fixture();
-  const path = join(dirs.at(-1)!, 'broken.json');
-  writeFileSync(path, '{broken');
-  const broken = new TokenUsageStore(path);
-  expect(() => broken.getStats()).toThrow('API 用量记录读取失败');
+  const now = Date.parse('2026-11-13T04:35:12+08:00');
+  const since = now - 86_400_000;
+  for (const [ts, totalTokens] of [
+    [since - 1, 21],
+    [since, 2],
+    [since + 1, 3],
+    [since + 5000, 4],
+    [now - 1000, 5],
+    [now, null],
+  ] as const) {
+    f.store.record({ ...entry, requestId: String(ts), ts, totalTokens });
+  }
+  expect(f.store.getSummary(now)).toEqual({
+    totalCalls: 6,
+    totalTokens: 35,
+    unknownCalls: 1,
+    recentCalls: 4,
+    recentTokens: 12,
+    recentUnknownCalls: 1,
+  });
+  const detail = f.store.getStats('24h', now);
+  expect(detail).toMatchObject({ range: { since, until: now }, totalCalls: 4, totalTokens: 12 });
+  expect(detail.byHour.reduce((sum, hour) => sum + hour.tokens, 0)).toBe(12);
+  expect(detail.byHour[0]).toMatchObject({ tokens: 7, calls: 2 });
+  expect(detail.byHour.at(-1)).toMatchObject({ tokens: 5, calls: 2 });
+});
+
+it('损坏旧账本的读取错误不伪装成零请求，不覆盖原件或妨碍新增记账', async () => {
+  const { path, legacyFile } = fixture();
+  writeFileSync(legacyFile, '{broken');
+  const broken = new TokenUsageStore(path, { legacyFile });
+  await expect(broken.migrateLegacy()).rejects.toThrow('旧版 API 用量记录读取失败');
   broken.record(entry);
-  expect(readFileSync(path, 'utf8')).toBe('{broken');
-  expect(f.store.getStats().totalCalls).toBe(0);
+  expect(readFileSync(legacyFile, 'utf8')).toBe('{broken');
+  expect(broken.getSummary().totalCalls).toBe(1);
 });
 
 it('功能用量按业务与用途联合汇总，共用图片能力不串类或重复计数', () => {
@@ -372,7 +400,7 @@ it('未知分类名与对象原型属性同名时仍按原名保留', () => {
   ]);
 });
 
-it('旧记录与未知功能不猜业务来源，已知用途归类，未知名称保留', () => {
+it('旧记录与未知功能不猜业务来源，已知用途归类，未知名称保留', async () => {
   const f = fixture([
     { ...entry, requestId: 'legacy', scope: 'build', feature: undefined },
     { ...entry, requestId: 'expression', scope: 'other', feature: '表达风格库' },
@@ -382,6 +410,7 @@ it('旧记录与未知功能不猜业务来源，已知用途归类，未知名�
     { ...entry, requestId: 'known-scope', scope: 'assistant', feature: '自定义用途' },
     { ...entry, requestId: 'tts-test', scope: 'tts', feature: 'tts-test', kind: 'speech' },
   ]);
+  await f.store.migrateLegacy();
   const stats = f.store.getStats();
   expect(stats.byCategory.find((row) => row.category === 'clone')?.features).toEqual(
     expect.arrayContaining([
@@ -400,5 +429,5 @@ it('旧记录与未知功能不猜业务来源，已知用途归类，未知名�
     expect.objectContaining({ label: '自定义用途' }),
   ]);
   expect(stats.byCategory.find((row) => row.category === 'settings')).toMatchObject({ calls: 1 });
-  expect(JSON.parse(readFileSync(f.path, 'utf8'))[0].feature).toBeUndefined();
+  expect(JSON.parse(readFileSync(f.legacyFile, 'utf8'))[0].feature).toBeUndefined();
 });

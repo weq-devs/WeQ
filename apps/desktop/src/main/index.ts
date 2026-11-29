@@ -31,6 +31,7 @@ import {
   Menu,
   nativeImage,
   net,
+  powerMonitor,
   protocol,
   shell,
   screen,
@@ -39,6 +40,7 @@ import {
   type Tray,
   type IpcMainEvent,
 } from 'electron';
+import { startOverviewStatistics } from './overview_statistics';
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { WINDOW_LAYOUTS, applyWindowLayout, type WindowLayout } from './window_layout';
@@ -1301,6 +1303,14 @@ async function startDesktop(): Promise<void> {
       });
     });
   if (isQuitting) return;
+  const statistics = startOverviewStatistics(defaultDataRoot);
+  powerMonitor.on('suspend', statistics.suspend);
+  powerMonitor.on('resume', statistics.resume);
+  app.once('quit', () => {
+    powerMonitor.removeListener('suspend', statistics.suspend);
+    powerMonitor.removeListener('resume', statistics.resume);
+    statistics.close();
+  });
   initAppContext(defaultDataRoot, defaultDataRoot);
   void import('./data_saver')
     .then(async ({ refreshTransferPolicy }) => {

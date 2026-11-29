@@ -154,6 +154,20 @@ export class BotRuntime {
     return handle.peer.request('onebot.get', {});
   }
 
+  /** 读取总览状态时只访问现有控制连接，不接管或启动 daemon。 */
+  async inspectOneBot(
+    uin: string,
+  ): Promise<
+    | { state: 'starting' | 'stopped' }
+    | { state: 'connected'; listeners: ControlOneBotState['listeners'] }
+  > {
+    const handle = this.daemons.get(uin);
+    if (!handle || handle.peer.closed)
+      return { state: this.starting.has(uin) ? 'starting' : 'stopped' };
+    const { listeners } = await handle.peer.request('onebot.get', {}, { timeoutMs: 750 });
+    return { state: 'connected', listeners };
+  }
+
   async setOneBot(uin: string, config: ControlOneBotConfig | null): Promise<ControlOneBotState> {
     const handle = await this.ensure(uin);
     return handle.peer.request('onebot.set', { config });

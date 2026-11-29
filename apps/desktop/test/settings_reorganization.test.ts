@@ -625,12 +625,22 @@ describe('设置归位后的实际页面', () => {
     }
   });
 
-  it('未指定入口时默认打开首项「启动与退出」', () => {
+  it('未指定入口时默认打开首项「总览」并可跳转至 API 用量', () => {
     const f = mount();
     try {
       const active = f.host.querySelector('.weq-settings-nav-item.is-active');
-      expect(active?.textContent).toBe('启动与退出');
+      expect(active?.textContent).toBe('总览');
       expect(active).toBe(f.host.querySelector('.weq-settings-nav-item'));
+      expect(f.body().getAttribute('data-settings-page')).toBe('overview');
+      const apiUsage = Array.from(f.body().querySelectorAll('button')).find((button) =>
+        button.textContent?.includes('API 用量'),
+      );
+      expect(apiUsage).toBeDefined();
+      act(() => apiUsage?.click());
+      expect(f.body().getAttribute('data-settings-page')).toBe('model-usage');
+      expect(f.body().querySelector('[role="radio"][aria-checked="true"]')?.textContent).toBe(
+        '近 24 小时',
+      );
       expect(f.onOpenMaintenance).not.toHaveBeenCalled();
     } finally {
       f.close();
@@ -938,10 +948,10 @@ describe('设置归位后的实际页面', () => {
     }
   });
 
-  it('API 用量在页面标题标记当前账号', () => {
+  it('API 用量在页面标题标记为应用全局', () => {
     const f = mount('model-usage');
     try {
-      expect(f.host.querySelector('.weq-settings-scope')?.textContent).toBe('当前账号');
+      expect(f.host.querySelector('.weq-settings-scope')?.textContent).toBe('应用全局');
       expect(f.body().querySelector('.weq-set-head-title .weq-settings-scope')).not.toBeNull();
       expect(f.host.querySelector('.weq-settings-pages > .weq-settings-scope')).toBeNull();
     } finally {

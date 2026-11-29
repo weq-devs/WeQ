@@ -283,7 +283,7 @@ export class AntiRecallService {
     };
     this.resetRecallBaseline();
     this.reconcileInBackground();
-    return this.optimisticStatus();
+    return this.statusSnapshot();
   }
   private publishRecall(event: RecallNotifyEvent) {
     if (this.archive && (this.snapshotBaselining || event.recallTs < this.startedAtSeconds)) return;
@@ -302,20 +302,8 @@ export class AntiRecallService {
 
   /** Current config + live trigger state + whether QQ is running. */
   async getStatus(): Promise<AntiRecallStatus> {
-    const installed = this.opts.readOnly ? [] : await this.openDb().status();
-    this.installed = installed;
-    return {
-      ...this.config,
-      notifyEnabled: this.notificationsEnabled(this.config),
-      settingsRevision: this.opts.preferences?.revision?.(),
-      installed,
-      databaseReadOnly: qqDatabaseReadOnly(),
-      proxyConnected: this.proxyConnected,
-      error: this.error || (this.protection().method === 'database' ? '' : this.proxyError),
-      applying: this.applying,
-      restartSuggested: this.restartSuggested,
-      qqRunning: this.isQqRunning(),
-    };
+    this.installed = this.opts.readOnly ? [] : await this.openDb().status();
+    return this.statusSnapshot();
   }
 
   /**
@@ -378,7 +366,7 @@ export class AntiRecallService {
     // (重新)开启保护时重建通知基线：历史记录不该在新一轮里弹出来。
     this.resetRecallBaseline();
     this.reconcileInBackground();
-    return this.optimisticStatus();
+    return this.statusSnapshot();
   }
 
   /**
@@ -394,7 +382,7 @@ export class AntiRecallService {
     this.config = { ...this.config, enabled, ...(scope === 'off' ? {} : { mode: scope }) };
     if (enabled && !wasEnabled) this.resetRecallBaseline();
     this.reconcileInBackground();
-    return this.optimisticStatus();
+    return this.statusSnapshot();
   }
 
   /**
@@ -405,7 +393,7 @@ export class AntiRecallService {
     this.assertProtectionWritable();
     this.config = { ...this.config, mode };
     this.reconcileInBackground();
-    return this.optimisticStatus();
+    return this.statusSnapshot();
   }
 
   /** Replace the protected-conversation set, then reconcile. Persists. */
@@ -425,7 +413,7 @@ export class AntiRecallService {
     }
     this.config = { ...this.config, targets: clean };
     this.reconcileInBackground();
-    return this.optimisticStatus();
+    return this.statusSnapshot();
   }
 
   /**
@@ -439,7 +427,7 @@ export class AntiRecallService {
       next.notifyTargets = [...new Set(input.targets.filter((k) => typeof k === 'string' && k))];
     }
     this.config = next;
-    return this.optimisticStatus();
+    return this.statusSnapshot();
   }
 
   /** 修改当前名单中的单个会话，不覆盖其他客户端刚保存的选择。 */
@@ -450,7 +438,7 @@ export class AntiRecallService {
     const { kind, id } = normalizeTarget(target);
     const key = notifyKey(kind, id);
     const targets = this.config.notifyTargets;
-    if (targets.includes(key) === enabled) return this.optimisticStatus();
+    if (targets.includes(key) === enabled) return this.statusSnapshot();
     return this.setNotify({
       targets: enabled ? [...targets, key] : targets.filter((k) => k !== key),
     });
@@ -689,8 +677,8 @@ export class AntiRecallService {
       });
   }
 
-  /** 当前配置与最近一次实际读回的触发器状态。 */
-  private optimisticStatus(): AntiRecallStatus {
+  /** 当前配置与最近一次实际读回的触发器状态，无需重新查询数据库。 */
+  statusSnapshot(): AntiRecallStatus {
     return {
       ...this.config,
       notifyEnabled: this.notificationsEnabled(this.config),

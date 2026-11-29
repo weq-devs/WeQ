@@ -24,9 +24,9 @@ const lines = [
 for (const group of SETTINGS_GROUPS) {
   lines.push('', `## ${group.label}`);
   for (const page of group.sections) {
+    if (group.label !== SETTINGS_PAGE_LABELS[page])
+      lines.push('', `### ${SETTINGS_PAGE_LABELS[page]}`);
     lines.push(
-      '',
-      `### ${SETTINGS_PAGE_LABELS[page]}`,
       '',
       '| 设置或入口 | 稳定 ID | 搜索别名 | 页面恢复字段 |',
       '| --- | --- | --- | --- |',

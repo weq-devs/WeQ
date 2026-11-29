@@ -2684,14 +2684,13 @@ export const accountRouter = router({
       });
     }),
 
-  /** 当前账号与应用全局 API 用量；无参数兼容旧客户端。 */
+  /** 宿主全局 API 用量；保留旧请求路径和范围值。 */
   getAgentLabTokenStats: procedure
     .input(z.object({ period: z.enum(['24h', '7d', '30d', 'retained']) }).optional())
-    .query(({ input }) => {
-      return requireServices().agentLab.getTokenStats(
-        getAppContext().bootstrap?.apiUsage,
-        input?.period,
-      );
+    .query(async ({ input }) => {
+      const { apiUsage } = requireBootstrap();
+      await apiUsage.migrateLegacy();
+      return apiUsage.getStats(input?.period);
     }),
 
   /** 系统表情清单（faceId + 外显文字），前端把克隆体回复里的 /捂脸 渲染成表情图。 */

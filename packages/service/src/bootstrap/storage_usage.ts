@@ -83,7 +83,6 @@ const DATA_LABELS: Readonly<Record<string, string>> = {
   'collection-history': '收藏历史',
   deleted: '本地删除记录',
   anti_recall: '防撤回配置',
-  api_usage: 'API 用量记录',
   intent_sense: '意图感知结果',
   dress: '旧装扮资源与自定义背景',
   dress_shared: '共享装扮资源',
@@ -169,7 +168,6 @@ const DATA_RISKS: Readonly<Record<string, string>> = {
   'collection-history': '将删除收藏历史快照，云端已删除的内容可能无法恢复。',
   deleted: '将删除本地删除记录，原先隐藏的消息可能重新出现。',
   anti_recall: '将删除防撤回设置；不会修改 QQ 原库或替你卸载已安装的 QQ 触发器。',
-  api_usage: '将删除 API 用量与费用统计，不会撤销实际产生的服务商费用。',
   intent_sense: '将删除意图分析结果，保留模型选择、分析参数与会话设置；重新分析可能产生费用。',
   dress: '将删除旧装扮资源和自定义背景原件，保留装扮配置；未备份的背景无法恢复。',
   flash: '将删除本地闪传文件；云端已过期的文件无法重新下载。',
@@ -246,6 +244,7 @@ export async function listStorageDataFiles(
   let incomplete = false;
   let visited = 0;
   const stack = [path];
+  const protectLegacyUsage = basename(path) === 'agentlab';
   const previews = excludeDressPreviews ? await listDressPreviewFiles(path) : undefined;
   const excluded = new Set([...excludedPaths, ...(previews?.files ?? [])]);
   incomplete ||= previews?.incomplete ?? false;
@@ -255,6 +254,7 @@ export async function listStorageDataFiles(
       return (
         !excluded.has(file) &&
         name !== 'config' &&
+        !(protectLegacyUsage && name === 'usage.json') &&
         !CONFIG_FILE_NAMES.some((config) => name === config || name.startsWith(`${config}.`))
       );
     });
@@ -434,6 +434,8 @@ export async function listStorageUsage(
       const persistent =
         !root.protected &&
         !detail?.layout &&
+        name !== 'api-usage' &&
+        name !== 'api_usage' &&
         name !== 'storage-maintenance' &&
         !['.ds_store', 'thumbs.db', 'desktop.ini'].includes(name.toLowerCase()) &&
         !safeCache &&
