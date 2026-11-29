@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useMemo,
   useRef,
   useState,
@@ -138,6 +139,7 @@ function SettingsContent({
 }): ReactElement | null {
   const notificationToast = useToastApi();
   const remote = useRemoteClient();
+  const hasExplicitTarget = initialSection !== undefined || searchTarget != null;
   const target = useMemo(
     () =>
       resolveSettingsTarget(searchTarget ?? { section: initialSection ?? DEFAULT_SETTINGS_PAGE }),
@@ -162,7 +164,7 @@ function SettingsContent({
   const locked = useAppLock((state) => state.locked);
   const singleColumn = useMobileWebLayout();
   const [nav, setNav] = useState<HTMLElement | null>(null);
-  const [mobileDetailOpen, setMobileDetailOpen] = useState(true);
+  const [mobileDetailOpen, setMobileDetailOpen] = useState(!singleColumn || hasExplicitTarget);
   const activePage = remote && !remoteSettingAvailable(activeId) ? DEFAULT_SETTINGS_PAGE : activeId;
   const snapshots = usePageSnapshotReset('workspace:main:设置');
   const activeKey = usePageSnapshotKey('settings:active');
@@ -210,17 +212,17 @@ function SettingsContent({
     [activeSnapshots, guard.drafts, snapshotDraft],
   );
   const switchSection = useCallback(
-    (section: SettingsPageId) => {
+    (section: SettingsPageId, showMobileDetail = true) => {
       if (remote && !remoteSettingAvailable(section)) section = DEFAULT_SETTINGS_PAGE;
       if (section === activeId) {
-        setMobileDetailOpen(true);
+        setMobileDetailOpen(showMobileDetail);
         return;
       }
       requestNavigation(() => {
         if (section === 'model-usage')
           setLinkedTarget((current) => (current?.apiUsagePeriod ? null : current));
         setActiveId(section);
-        setMobileDetailOpen(true);
+        setMobileDetailOpen(showMobileDetail);
       });
     },
     [activeId, requestNavigation, setActiveId, remote],
@@ -240,8 +242,9 @@ function SettingsContent({
       setMobileDetailOpen(true);
     });
   };
-  const switchSectionRef = useRef(switchSection);
-  switchSectionRef.current = switchSection;
+  const applyEntry = useEffectEvent((section: SettingsPageId, explicit: boolean) => {
+    switchSection(section, !singleColumn || explicit);
+  });
   useEffect(() => {
     if (!open || !navigationGuard) return;
     navigationGuard.current = requestNavigation;
@@ -282,8 +285,8 @@ function SettingsContent({
   }, [guard.drafts, snapshotDraft]);
 
   useEffect(() => {
-    if (open) switchSectionRef.current(target.section);
-  }, [open, target]);
+    if (open) applyEntry(target.section, hasExplicitTarget);
+  }, [open, target, hasExplicitTarget]);
 
   useEffect(() => {
     // 多栏始终显示当前详情，回到单栏时继续显示同一页。
@@ -403,22 +406,24 @@ function SettingsContent({
             </div>
           </nav>
           <div className="weq-settings-pages">
-            <TabActivity active={!locked}>
-              <PageContent
-                activePage={activePage}
-                target={target}
-                linkedTarget={linkedTarget}
-                searchTarget={searchTarget}
-                navigateToSetting={navigateToSetting}
-                requestClose={requestClose}
-                onOpenMaintenance={onOpenMaintenance}
-                onOpenRecalls={onOpenRecalls}
-                recallDetails={recallDetails}
-                onCloseRecalls={onCloseRecalls}
-                isCurrentSource={isCurrentSource}
-                hasFeedbackDraft={activePage === 'overview' && feedbackSnapshots.hasDrafts()}
-              />
-            </TabActivity>
+            {!singleColumn || mobileDetailOpen ? (
+              <TabActivity active={!locked}>
+                <PageContent
+                  activePage={activePage}
+                  target={target}
+                  linkedTarget={linkedTarget}
+                  searchTarget={searchTarget}
+                  navigateToSetting={navigateToSetting}
+                  requestClose={requestClose}
+                  onOpenMaintenance={onOpenMaintenance}
+                  onOpenRecalls={onOpenRecalls}
+                  recallDetails={recallDetails}
+                  onCloseRecalls={onCloseRecalls}
+                  isCurrentSource={isCurrentSource}
+                  hasFeedbackDraft={activePage === 'overview' && feedbackSnapshots.hasDrafts()}
+                />
+              </TabActivity>
+            ) : null}
           </div>
         </section>
       </WorkspacePage>

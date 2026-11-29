@@ -365,6 +365,13 @@ try {
   );
   const defaultDetail = remotePage.locator('[data-settings-page="overview"]');
   const backToSettings = remotePage.getByRole('button', { name: '返回设置', exact: true });
+  const overviewEntry = settingsNav(remotePage).getByRole('button', {
+    name: '总览',
+    exact: true,
+  });
+  await overviewEntry.waitFor();
+  assert.equal(await defaultDetail.count(), 0);
+  await overviewEntry.click();
   await defaultDetail.getByRole('button', { name: /API 用量.*86,200 token/ }).waitFor();
   await backToSettings.waitFor();
   assert.equal(
