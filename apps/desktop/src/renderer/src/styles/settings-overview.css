@@ -3,34 +3,6 @@
   gap: 18px;
 }
 
-/* 页头状态行：能力档位与需要注意的事项数，先于卡片给出结论。 */
-.weq-overview-summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--weq-fg-secondary);
-  font-size: 13px;
-  line-height: 20px;
-}
-
-.weq-overview-summary-dot {
-  width: 7px;
-  height: 7px;
-  flex: none;
-  border-radius: 999px;
-  background: var(--weq-fg-muted);
-}
-
-.weq-overview-summary[data-state='attention'] .weq-overview-summary-dot {
-  background: var(--weq-accent-effective);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--weq-accent-effective) 20%, transparent);
-}
-
-.weq-overview-summary[data-state='error'] .weq-overview-summary-dot {
-  background: var(--weq-list-alert-ink);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--weq-list-alert-ink) 16%, transparent);
-}
-
 /*
  * 统计条：四项数字连成一整条，用 1px 分隔线代替四张独立卡片，
  * 与下方的功能状态卡片拉开层级。
