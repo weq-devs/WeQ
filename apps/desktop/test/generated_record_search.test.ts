@@ -279,30 +279,54 @@ it('克隆会话默认分页浏览本地消息，清空关键词恢复全部结�
   }
 });
 
-it('会话首次搜索自动越过空批次，查完才显示无结果', async () => {
+it('会话首次搜索越过空批次时更新已查到的日期，查完才显示无结果', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const root = createRoot(document.createElement('div'));
   const cursor = { time: Date.parse('2026-11-18T16:30:00Z') / 1000, rowId: '500' };
-  const second = Promise.withResolvers<{ items: []; cursor: null; hasMore: false }>();
+  const nextCursor = { time: Date.parse('2026-11-16T17:00:00Z') / 1000, rowId: '250' };
+  type ScanPage = { items: []; cursor: typeof cursor; hasMore: true; scannedTime: number };
+  const first = Promise.withResolvers<ScanPage>();
+  const second = Promise.withResolvers<ScanPage>();
+  const last = Promise.withResolvers<{ items: []; cursor: null; hasMore: false }>();
   const browse = vi
     .fn()
-    .mockResolvedValueOnce({ items: [], cursor, hasMore: true })
-    .mockReturnValueOnce(second.promise);
+    .mockReturnValueOnce(first.promise)
+    .mockReturnValueOnce(second.promise)
+    .mockReturnValueOnce(last.promise);
   nativeReads.mockImplementation((path: string, input: unknown) =>
     path === 'account.browseConversation' ? browse(input) : undefined,
   );
+  const status = () => document.querySelector('.weq-chatrecords-body [role="status"]')?.textContent;
   try {
     await act(async () => root.render(nativeRecords()));
-    expect(browse.mock.calls.map(([input]) => input.cursor)).toEqual([undefined, cursor]);
-    expect(document.querySelector('.weq-record-notice[role="status"]')?.textContent).toContain(
-      '正在搜索聊天记录',
+    expect(status()).toContain('正在搜索');
+    expect(status()).not.toContain('2026-11-19');
+
+    await act(async () =>
+      first.resolve({ items: [], cursor, hasMore: true, scannedTime: cursor.time }),
     );
-    expect(document.querySelector('.weq-record-progress')).toBeNull();
+    expect(status()).toContain('2026-11-19');
+    await act(async () =>
+      second.resolve({
+        items: [],
+        cursor: nextCursor,
+        hasMore: true,
+        scannedTime: nextCursor.time,
+      }),
+    );
+    expect(status()).toContain('2026-11-17');
+    expect(status()).not.toContain('2026-11-19');
+    expect(browse.mock.calls.map(([input]) => input.cursor)).toEqual([
+      undefined,
+      cursor,
+      nextCursor,
+    ]);
     expect(document.body.textContent).not.toContain('没有找到相关消息');
 
-    await act(async () => second.resolve({ items: [], cursor: null, hasMore: false }));
+    await act(async () => last.resolve({ items: [], cursor: null, hasMore: false }));
     expect(document.body.textContent).toContain('没有找到相关消息');
-    expect(browse).toHaveBeenCalledTimes(2);
+    expect(status()).toBeUndefined();
+    expect(browse).toHaveBeenCalledTimes(3);
   } finally {
     act(() => root.unmount());
   }

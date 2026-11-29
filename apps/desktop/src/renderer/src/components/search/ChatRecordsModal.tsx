@@ -189,7 +189,6 @@ export function ChatRecordsModal({
   const [settledFilter, setSettledFilter] = useState<typeof filter>();
   const [browseHasMore, setBrowseHasMore] = useState(false);
   const browseCursor = useRef<BrowseCursor | null>(null);
-  const [scannedDay, setScannedDay] = useState('');
   const localMatches = useRef<ConversationRecordHit[]>([]);
   const filter = useMemo(
     () => ({
@@ -201,6 +200,9 @@ export function ChatRecordsModal({
     }),
     [senders, trimmedKeyword, category, startDay, endDay],
   );
+  const [scanProgress, setScanProgress] = useState<{ filter: typeof filter; day: string }>();
+  const scannedDay = scanProgress?.filter === filter ? scanProgress.day : '';
+  const scanProgressText = scannedDay ? `正在搜索，已查到 ${scannedDay}` : undefined;
   const refreshing = fixed && settledFilter !== filter;
   const hasSearch = fixed || Boolean(filter.keyword);
   useLayoutEffect(() => {
@@ -475,7 +477,12 @@ export function ChatRecordsModal({
         )
           throw new Error('聊天记录搜索进度未推进');
         browseCursor.current = page.cursor ?? null;
-        if (page.scannedTime) setScannedDay(recordDay(page.scannedTime));
+        if (page.scannedTime) {
+          const day = recordDay(page.scannedTime);
+          setScanProgress((previous) =>
+            previous?.filter === filter && previous.day === day ? previous : { filter, day },
+          );
+        }
         setBrowseHasMore(page.hasMore);
         if (page.items.length || !page.hasMore)
           return { items: page.items, total: undefined, limited: false };
@@ -500,7 +507,7 @@ export function ChatRecordsModal({
     setAtResultsEnd(false);
     setMsgLimited(false);
     setMsgError('');
-    setScannedDay('');
+    setScanProgress(undefined);
     browseCursor.current = null;
     msgScrollRef.current?.scrollTo(0, 0);
     if (!hasSearch) {
@@ -1095,7 +1102,9 @@ export function ChatRecordsModal({
                     {!hasSearch ? null : (refreshing || msgLoading) && !browsingRecent ? (
                       browseRecords ? (
                         <div className="weq-record-notice" role="status">
-                          <LoadingIndicator>正在搜索聊天记录…</LoadingIndicator>
+                          <LoadingIndicator>
+                            <NumericText>{scanProgressText ?? '正在搜索聊天记录…'}</NumericText>
+                          </LoadingIndicator>
                         </div>
                       ) : (
                         <SearchListSkeleton rows={4} />
@@ -1257,9 +1266,7 @@ export function ChatRecordsModal({
           {showSearchProgress ? (
             <div className="weq-record-progress" role="status">
               <LoadingIndicator>
-                <NumericText>
-                  {scannedDay ? `正在搜索，已查到 ${scannedDay}` : '正在搜索更多聊天记录…'}
-                </NumericText>
+                <NumericText>{scanProgressText ?? '正在搜索更多聊天记录…'}</NumericText>
               </LoadingIndicator>
             </div>
           ) : null}
