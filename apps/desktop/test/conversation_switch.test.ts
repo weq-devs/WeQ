@@ -54,6 +54,11 @@ import { pageSnapshots } from '../src/renderer/src/lib/pageSnapshots';
 import { releaseObjectUrl } from '../src/renderer/src/lib/objectUrl';
 import { WEB_NOTICE_OPEN } from '../src/renderer/src/lib/browserNotifications';
 import { useNotificationPolicy } from '../src/renderer/src/lib/notificationPolicy';
+import {
+  notificationSource,
+  openNotificationSource,
+  type NotificationTarget,
+} from '../src/renderer/src/lib/notificationNavigation.shared';
 
 beforeAll(() => LazyGapMessagesModal.preload());
 
@@ -128,6 +133,7 @@ const f = vi.hoisted(() => ({
     directory: { memberCount: number; role: 'member'; notifyLevel: number } | null;
   }>,
   searchGroups: [] as GroupSearchHit[],
+  renderConversationList: false,
   headEnabled: false,
   unreadReads: [] as UnreadInput[],
   unreadFailures: 0,
@@ -484,7 +490,7 @@ vi.mock('../src/renderer/src/im-template/template/chatShell', () => ({
 vi.mock('../src/renderer/src/im-template/template/chatSidebarContent', () => ({
   ChatSidebarContent: (props: ComponentProps<typeof ChatSidebarContent>) => {
     const directory = useContext(ConversationDirectoryContext);
-    if (f.searchGroups.length && props.view === 'messages')
+    if ((f.renderConversationList || f.searchGroups.length) && props.view === 'messages')
       return h(ConversationList, {
         active: props.active,
         conversations: props.conversations,
@@ -630,6 +636,7 @@ afterEach(() => {
   f.previewTarget = null;
   f.groups = [];
   f.searchGroups = [];
+  f.renderConversationList = false;
   f.headEnabled = false;
   f.unreadReads.length = 0;
   f.unreadFailures = 0;
@@ -2289,6 +2296,11 @@ it('全局搜索优先留在当前会话视图，跨视图连续查看后返回�
     expect(scroll().scrollTop).toBe(42);
     expect(f.reads.at(-1)?.conv).toBe('u_peer');
 
+    await click('[data-conversation-id="merged:group-assistant"]');
+    await search('合成普通群');
+    await click('[aria-label="返回群助手"]');
+    await click('[aria-label="返回常规视图"]');
+
     await switchView('克隆会话');
     await search('合成折叠群');
     const back = '[aria-label="返回克隆会话"]';
@@ -2301,6 +2313,95 @@ it('全局搜索优先留在当前会话视图，跨视图连续查看后返回�
     await search('合成折叠群');
     expect(viewButton()?.title).toBe('会话视图：全部会话');
     expect(host.querySelector('[data-conversation-id="10001"].is-locate-target')).not.toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    client.clear();
+    host.remove();
+  }
+});
+
+it('从通知进入聚合分类后可返回常规，菜单直达分类仍保留视图菜单', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('localStorage', new Storage());
+  useViewState.getState().setOpenedUin('90001');
+  f.renderConversationList = true;
+  f.groups = [
+    {
+      groupCode: '10001',
+      groupName: '合成折叠群',
+      remark: '',
+      memberCount: 2,
+      maxMemberCount: 500,
+      customLabels: [],
+      directory: { memberCount: 2, role: 'member', notifyLevel: 2 },
+    },
+  ];
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const menu = '[aria-label="会话视图"]';
+  const back = '[aria-label="返回常规视图"]';
+  const click = (selector: string) =>
+    act(async () => host.querySelector<HTMLButtonElement>(selector)!.click());
+  const openNotice = (target: NotificationTarget) =>
+    act(async () => openNotificationSource(notificationSource(target, undefined, null)));
+  const group = { kind: 'conversation', conversationKind: 'group', conv: '10001' } as const;
+  const clone = {
+    kind: 'generated-reply',
+    conversationKind: 'persona',
+    conversationId: 'clone-notice',
+  } as const;
+  const scroll = () => host.querySelector<HTMLElement>('[data-weq-windowed-list]')!;
+  try {
+    await act(async () =>
+      root.render(
+        h(QueryClientProvider, { client }, h(ContentSelectionProvider, null, h(MainView))),
+      ),
+    );
+    await click('[data-messages]');
+    await act(async () => {
+      scroll().scrollTop = 42;
+      scroll().dispatchEvent(new Event('scroll'));
+    });
+
+    await act(async () => {
+      window.dispatchEvent(
+        new CustomEvent(WEB_NOTICE_OPEN, {
+          detail: {
+            uin: '90001',
+            configId: 'switch-test',
+            kind: 'message',
+            target: { kind: 'group', conv: '10001' },
+          },
+        }),
+      );
+    });
+    expect(host.querySelector('[data-conversation-id="10001"]')).not.toBeNull();
+    expect(host.querySelector(back)).not.toBeNull();
+    await openNotice(group);
+    expect(host.querySelector(back)).not.toBeNull();
+    await openNotice(clone);
+    expect(host.querySelector('[data-conversation-id="10001"]')).toBeNull();
+    await click(back);
+    expect(host.querySelector<HTMLButtonElement>(menu)?.title).toBe('会话视图：常规视图');
+    expect(scroll().scrollTop).toBe(42);
+
+    await openNotice(clone);
+    await click(back);
+    await openNotice(group);
+    await click(back);
+    await click(menu);
+    await act(async () =>
+      [...host.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')]
+        .find((button) => button.textContent === '群助手')!
+        .click(),
+    );
+    await openNotice(group);
+    expect(host.querySelector<HTMLButtonElement>(menu)?.title).toBe('会话视图：群助手');
+    await openNotice(clone);
+    expect(host.querySelector<HTMLButtonElement>(menu)?.title).toBe('会话视图：克隆会话');
   } finally {
     await act(async () => root.unmount());
     client.clear();

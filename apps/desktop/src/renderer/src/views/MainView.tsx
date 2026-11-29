@@ -1673,9 +1673,7 @@ function MainWorkspace(): ReactElement {
     'regular',
     z.enum(CONVERSATION_VIEWS),
   );
-  const [viewOpenedFromAggregate, setViewOpenedFromAggregate] = useState<ConversationView | null>(
-    null,
-  );
+  const [regularReturnScope, setRegularReturnScope] = useState<string | null>(null);
   const [searchViewOrigin, setSearchViewOrigin] = useState<{
     scope: string;
     query: string;
@@ -1689,39 +1687,48 @@ function MainWorkspace(): ReactElement {
     searchViewOrigin?.scope === messageScope && searchViewOrigin.view !== conversationView
       ? searchViewOrigin.view
       : undefined;
-  const returnToRegular = !searchReturnView && viewOpenedFromAggregate === conversationView;
-  const changeConversationView = useCallback(
-    (view: ConversationView, fromAggregate = false) => {
+  const returnToRegular =
+    !searchReturnView &&
+    regularReturnScope === messageScope &&
+    conversationView !== 'regular' &&
+    conversationView !== 'all';
+  const changeConversationView = useStableCallback(
+    (view: ConversationView, navigation: 'open' | 'switch' = 'open') => {
       setSearchViewOrigin(null);
-      setViewOpenedFromAggregate(fromAggregate && conversationView === 'regular' ? view : null);
+      if (navigation === 'switch' || view === 'regular' || view === 'all')
+        setRegularReturnScope(null);
+      else if (conversationView === 'regular' || searchReturnView === 'regular')
+        setRegularReturnScope(messageScope);
       setConversationView(view);
     },
-    [conversationView, setConversationView],
   );
-  const switchConversationView = useStableCallback(
-    (view: ConversationView, fromAggregate: boolean = false) => {
-      if (
-        view !== conversationView &&
-        preferenceValue('closeConversationOutsideView') &&
-        activeDirectoryConversation &&
-        !activeConversationBelongsToView(
-          conversationViews,
-          view,
-          allConversationOptions,
-          activeDirectoryConversation,
-        )
-      ) {
-        flushAllDirtyDrafts();
-        if (shell.view === 'agentlab') {
-          setVirtualOpen(null);
-          setCloneSearchTarget(null);
-        }
-        setSpecialChat(null);
-        setArkFeedState(null);
-        setMobileConversationList(true);
-        shell.openConversation(null);
+  const closeConversationOutsideView = useStableCallback((view: ConversationView) => {
+    if (
+      view !== conversationView &&
+      preferenceValue('closeConversationOutsideView') &&
+      activeDirectoryConversation &&
+      !activeConversationBelongsToView(
+        conversationViews,
+        view,
+        allConversationOptions,
+        activeDirectoryConversation,
+      )
+    ) {
+      flushAllDirtyDrafts();
+      if (shell.view === 'agentlab') {
+        setVirtualOpen(null);
+        setCloneSearchTarget(null);
       }
-      changeConversationView(view, fromAggregate);
+      setSpecialChat(null);
+      setArkFeedState(null);
+      setMobileConversationList(true);
+      shell.openConversation(null);
+    }
+  });
+  const switchConversationView = useStableCallback(
+    (view: ConversationView, navigation: 'open' | 'switch' = 'open') => {
+      closeConversationOutsideView(view);
+      changeConversationView(view, navigation);
     },
   );
   const conversationViewsRef = useRef<ConversationViewDirectory | null>(null);
@@ -1762,13 +1769,15 @@ function MainWorkspace(): ReactElement {
             preferred,
           )
         : (preferred ?? conversationViewForTarget(directory, id));
+      setConversationLocate((previous) => ({
+        id,
+        revision: Math.max(Date.now(), (previous?.revision ?? 0) + 1),
+      }));
       if (!fromSearch) {
-        setSearchViewOrigin(null);
-        setViewOpenedFromAggregate(null);
-      } else if (
-        searchViewOrigin?.scope !== messageScope ||
-        searchViewOrigin.query !== searchQuery
-      ) {
+        changeConversationView(view);
+        return;
+      }
+      if (searchViewOrigin?.scope !== messageScope || searchViewOrigin.query !== searchQuery) {
         setSearchViewOrigin({
           scope: messageScope,
           query: searchQuery,
@@ -1790,13 +1799,9 @@ function MainWorkspace(): ReactElement {
             },
           },
         });
-        if (searchReturnView) setViewOpenedFromAggregate(null);
+        if (searchReturnView) setRegularReturnScope(null);
       }
       setConversationView(view);
-      setConversationLocate((previous) => ({
-        id,
-        revision: Math.max(Date.now(), (previous?.revision ?? 0) + 1),
-      }));
     },
   );
   const returnToSearchView = useStableCallback(() => {
@@ -1804,21 +1809,16 @@ function MainWorkspace(): ReactElement {
     const { selection, restoreList } = searchViewOrigin;
     setConversationLocate(null);
     restoreList?.();
-    if (
+    const canRestoreSelection =
       selection &&
       conversationViewRows(conversationViews, searchReturnView, allConversationOptions).some(
         (row) => row.id === selection.id && row.type !== 'merged',
-      )
-    ) {
-      flushAllDirtyDrafts();
-      setSearchViewOrigin(null);
-      setConversationView(searchReturnView);
-      selection.restore();
-    } else {
-      switchConversationView(searchReturnView);
-      if (viewOpenedFromAggregate === searchReturnView)
-        setViewOpenedFromAggregate(searchReturnView);
-    }
+      );
+    if (canRestoreSelection) flushAllDirtyDrafts();
+    else closeConversationOutsideView(searchReturnView);
+    setSearchViewOrigin(null);
+    setConversationView(searchReturnView);
+    if (canRestoreSelection) selection.restore();
     if (mobileLayout) setMobileConversationList(true);
   });
   useClientPreferences((state) => state.tick);
@@ -4133,7 +4133,7 @@ function MainWorkspace(): ReactElement {
           .flat()
           .find((item) => item.id === conversationId);
         if (row?.type === 'merged') {
-          switchConversationView(aggregateView(row.mergedKind), true);
+          switchConversationView(aggregateView(row.mergedKind));
           return;
         }
         setMobileConversationList(false);
@@ -10112,8 +10112,7 @@ function MainWorkspace(): ReactElement {
       const session = await client.account.createAssistantSession.mutate();
       if (messageScopeRef.current !== source) return;
       void utils.account.listAssistantSessions.invalidate();
-      if (conversationView !== 'assistant')
-        changeConversationView('assistant', conversationView === 'regular');
+      if (conversationView !== 'assistant') changeConversationView('assistant');
       openAssistantConversation(session.id);
     } catch (error) {
       pushToast({
@@ -13308,7 +13307,8 @@ function MainWorkspace(): ReactElement {
                             searchReturnView,
                             captureListPosition: captureConversationListPosition,
                             readListQuery: readConversationListQuery,
-                            onViewChange: switchConversationView,
+                            onViewChange: (view, fromAggregate) =>
+                              switchConversationView(view, fromAggregate ? 'open' : 'switch'),
                             onReturnToRegular: () => switchConversationView('regular'),
                             onReturnToSearchView: returnToSearchView,
                             onAssistant: (id) => openAssistantConversation(id),
