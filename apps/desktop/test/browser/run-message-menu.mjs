@@ -384,6 +384,8 @@ try {
   await open(50, 50, false);
   await page.getByRole('menuitemcheckbox', { name: '取消贴表情：赞', exact: true }).click();
   assert(await page.evaluate(() => window.menuActions.includes('76:false')));
+  await focusOrigin();
+  await open(50, 50, false);
   await page.getByRole('menuitem', { name: '+1', exact: true }).click();
   assert(await page.evaluate(() => window.menuActions.includes('+1')));
   // 禁用项允许通过方向键到达，显示原因但 Enter 不执行。
@@ -430,18 +432,31 @@ try {
   await page.getByRole('menu').waitFor({ state: 'detached' });
   assert(await page.locator('#origin').evaluate((el) => document.activeElement === el));
   await open(50, 50, false);
-  await page.getByRole('menuitem', { name: '更多表情', exact: true }).click();
-  assert(
-    await page
-      .getByRole('dialog', { name: '贴表情' })
-      .evaluate((el) => el.contains(document.activeElement)),
+  const menu = page.getByRole('menu', { name: '消息操作' });
+  const menuNode = await menu.elementHandle();
+  const menuBounds = await menu.boundingBox();
+  const more = page.getByRole('menuitem', { name: '更多表情', exact: true });
+  const catalog = page.getByRole('dialog', { name: '贴表情' });
+  await more.click();
+  const catalogBounds = await catalog.boundingBox();
+  assert(menuNode && menuBounds && catalogBounds);
+  assert(await catalog.evaluate((el, original) => el === original, menuNode));
+  assert.deepEqual(
+    [catalogBounds.x, catalogBounds.y, catalogBounds.width],
+    [menuBounds.x, menuBounds.y, menuBounds.width],
   );
-  const selected = page
-    .getByRole('dialog', { name: '贴表情' })
-    .getByRole('button', { name: '赞', exact: true });
+  assert(await catalog.evaluate((el) => el.contains(document.activeElement)));
+  await page.keyboard.press('Escape');
+  assert(await more.evaluate((el) => el === document.activeElement));
+  await more.click();
+  const selected = catalog.getByRole('button', { name: '赞', exact: true });
   assert.equal(await selected.getAttribute('aria-pressed'), 'true');
   await selected.click();
-  assert(await page.evaluate(() => window.menuActions.includes('more:76:false')));
+  assert.equal(await page.evaluate(() => window.menuActions.at(-1)), '76:false');
+  await open(50, 50, false);
+  await more.click();
+  await catalog.getByRole('button', { name: '/续标识', exact: true }).click();
+  assert.equal(await page.evaluate(() => window.menuActions.at(-1)), '424:true');
 
   await open(1280, 900, false);
   await page.evaluate(() => window.menuFixtureShowUpdate());
@@ -490,6 +505,17 @@ try {
   assert(await touchPage.evaluate(() => !window.menuActions.includes('本地删除')));
   await target.tap();
   assert(await touchPage.evaluate(() => window.menuActions.includes('本地删除')));
+  await touchPage.evaluate(() => window.menuFixture(385, 840, true, 'light', '#19764c', 'plain'));
+  const touchMenu = touchPage.getByRole('menu', { name: '消息操作' });
+  const touchMenuBounds = await touchMenu.boundingBox();
+  await touchMenu.getByRole('menuitem', { name: '更多表情', exact: true }).tap();
+  const touchCatalog = touchPage.getByRole('dialog', { name: '贴表情' });
+  const touchCatalogBounds = await touchCatalog.boundingBox();
+  assert(touchMenuBounds && touchCatalogBounds);
+  assert.equal(touchCatalogBounds.x, touchMenuBounds.x);
+  assert(touchCatalogBounds.y + touchCatalogBounds.height <= 844 - 8);
+  await touchCatalog.getByRole('button', { name: '返回消息操作' }).tap();
+  await touchMenu.waitFor();
   await touch.close();
   assert.deepEqual(errors, []);
   console.log(

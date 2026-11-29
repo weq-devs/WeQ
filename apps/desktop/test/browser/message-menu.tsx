@@ -13,7 +13,8 @@ import {
 } from '../../src/renderer/src/im-template/template/messageContextMenu';
 import { HoverTooltip } from '../../src/renderer/src/components/HoverTooltip';
 import { OverlayScrollbar } from '../../src/renderer/src/components/OverlayScrollbar';
-import { ReactionPicker } from '../../src/renderer/src/im-template/template/reactionPicker';
+import { reactionItems } from '../../src/renderer/src/lib/reactionItems';
+import { faces } from './message-menu.stub';
 import { createTemplateDemoData } from '../support/templateDemoData';
 import { installTouchContextMenu } from '../../src/renderer/src/lib/touchContextMenu';
 import {
@@ -34,6 +35,7 @@ const message = {
   decoration: { bubbleId: 1 },
   setEmojiList: [{ emojiId: '76', setNum: 1, isSelfSet: true }],
 };
+const reactionCatalog = reactionItems(faces);
 declare global {
   interface Window {
     menuFixture: (
@@ -77,7 +79,6 @@ window.menuFixtureShowUpdate = () => {
 function Fixture() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<MessageContextMenuState | null>(null);
-  const [more, setMore] = useState(false);
   const [details, setDetails] = useState<MessageDetailsSelection>();
   const [mode, setMode] = useState('full');
   const run = (name: string) => () => {
@@ -165,12 +166,11 @@ function Fixture() {
           }}
           onDelete={run('本地删除')}
           onSaveMedia={run('保存')}
-          onReact={() => {
-            setMore(true);
+          onSetReaction={(_message, code, isSet) => {
+            window.menuActions.push(`${code}:${isSet}`);
             setState(null);
           }}
-          onSetReaction={(_message, code, isSet) => window.menuActions.push(`${code}:${isSet}`)}
-          showReactions={mode !== 'private'}
+          reactionCatalog={mode === 'private' ? undefined : reactionCatalog}
           essenceAction={slot('移除精华', <Star size={17} />)}
           todoAction={slot('设为群待办', <ListTodo size={17} />, true)}
           intentAction={slot('意图感知', <BrainCircuit size={17} />)}
@@ -209,7 +209,7 @@ function Fixture() {
                 onViewDetails: undefined,
                 onDelete: undefined,
                 onSaveMedia: undefined,
-                onReact: undefined,
+                reactionCatalog: undefined,
                 essenceAction: null,
                 todoAction: null,
                 intentAction: null,
@@ -222,18 +222,6 @@ function Fixture() {
       {details ? (
         <MessageDetails selection={details} onClose={() => setDetails(undefined)} />
       ) : null}
-      {more && (
-        <ReactionPicker
-          originElement={document.getElementById('origin')}
-          anchor={{ x: 30, y: 30 }}
-          selectedCodes={['76']}
-          onClose={() => setMore(false)}
-          onSelect={(code) => {
-            window.menuActions.push(`more:${code}:${code !== '76'}`);
-            setMore(false);
-          }}
-        />
-      )}
       <HoverTooltip />
       <ToastHost />
     </>

@@ -339,7 +339,6 @@ import { useDialog } from '../../components/Dialog.shared';
 import { MessageContextMenu } from './messageContextMenu';
 import { AvatarContextMenu, type AvatarContextMenuState } from './avatarContextMenu';
 import { useGroupMemberUnmute } from '../../hooks/useGroupMemberUnmute';
-import { ReactionPicker } from './reactionPicker';
 import { useReactionFeedback } from '../../hooks/useReactionFeedback';
 import { animateReactionConfirmation } from '../../components/SetEmojiReactions.shared';
 import type { MessageContextMenuState, MessageDetailsSelection } from './messageContextMenu';
@@ -1238,13 +1237,6 @@ function ChatPaneContent({
   /** 通话按钮的选择菜单（语音 / 视频）。锚点是被点的那个按钮。 */
   const [callMenu, setCallMenu] = useState<{ x: number; y: number } | null>(null);
   const callButtonRef = useRef<HTMLButtonElement | null>(null);
-  // 右键消息 → 「贴表情」打开的表情面板（仅群聊可用）。
-  const [reactionPicker, setReactionPicker] = useState<{
-    message: Message;
-    originElement?: HTMLElement | null;
-    x: number;
-    y: number;
-  } | null>(null);
   // 多选：右键进入，输入框让位给批量操作；选择数不设上限。
   const selection = useContentMultiSelect({
     ...(exportSelection?.owner ?? {
@@ -1352,17 +1344,28 @@ function ChatPaneContent({
       ? { kind: 'personal', until: muteUntil }
       : { kind: 'all' };
   const selectionCancelRef = useRef<(() => void) | null>(null);
+  const reactionMenuOpen =
+    contextMenu !== null &&
+    !restrictedSource &&
+    conversation?.type === 'group' &&
+    !grayTipOf(contextMenu.message) &&
+    !isLocalOutgoingMessage(contextMenu.message);
   const recentReactions = trpc.account.emojiPanel.recentReactions.useQuery(
     { ...recallBinding },
     {
-      enabled: Boolean(contextMenu && recallBinding),
+      enabled: reactionMenuOpen && Boolean(recallBinding),
       staleTime: 0,
     },
   );
   const reactionCatalog = trpc.account.emojiPanel.catalog.useQuery(undefined, {
-    enabled: Boolean(contextMenu) && conversation?.type === 'group',
+    enabled: reactionMenuOpen,
     staleTime: 30_000,
   });
+  const reactionFaces = reactionCatalog.data?.faces;
+  const reactionChoices = useMemo(
+    () => (reactionMenuOpen ? reactionItems(reactionFaces ?? []) : []),
+    [reactionFaces, reactionMenuOpen],
+  );
   const requestExport = useRequestContentExport();
   const requestAnalysis = useRequestContentAnalysis();
   const [selectionMenu, setSelectionMenu] = useState<{
@@ -3353,36 +3356,10 @@ function ChatPaneContent({
     });
   }
 
-  /** 右键消息「贴表情」：把表情面板锜在这条消息下面。 */
-  function openReactionPicker(message: Message, returnFocusTo: HTMLElement | null) {
-    setContextMenu(null);
-    if (messageReactionBlockedReason(message)) return;
-    const rect = renderedMessage(message.id)?.getBoundingClientRect();
-    setReactionPicker({
-      message,
-      originElement: returnFocusTo,
-      x: rect
-        ? Math.min(rect.left, Math.max(8, window.innerWidth - 336))
-        : window.innerWidth / 2 - 160,
-      y: rect ? Math.min(rect.bottom + 6, Math.max(8, window.innerHeight - 340)) : 120,
-    });
-  }
-
   function renderedMessage(id: string) {
     return messageScrollRef.current?.querySelector<HTMLElement>(
       `[data-message-id="${CSS.escape(id)}"]`,
     );
-  }
-
-  function chooseReaction(code: string) {
-    const picker = reactionPicker;
-    setReactionPicker(null);
-    if (picker)
-      changeMessageReaction(
-        picker.message,
-        code,
-        !picker.message.setEmojiList?.some((item) => item.emojiId === code && item.isSelfSet),
-      );
   }
 
   function messageReactionBlockedReason(message: Message): string | null {
@@ -8466,10 +8443,7 @@ function ChatPaneContent({
               />
             ) : null
           }
-          reactions={quickReactions(
-            recentReactions.data ?? [],
-            reactionItems(reactionCatalog.data?.faces ?? []),
-          )}
+          reactions={quickReactions(recentReactions.data ?? [], reactionChoices)}
           onSetReaction={(message, code, isSet) => {
             setContextMenu(null);
             changeMessageReaction(message, code, isSet);
@@ -8544,15 +8518,7 @@ function ChatPaneContent({
             outgoingActionBlockReason(contextMenu.message) ?? quoteBlockReason(contextMenu.message)
           }
           onMultiSelect={contextMenu.message.generatedPending ? undefined : enterSelection}
-          onReact={
-            restrictedSource ||
-            conversation.type !== 'group' ||
-            grayTipOf(contextMenu.message) ||
-            isLocalOutgoingMessage(contextMenu.message)
-              ? undefined
-              : openReactionPicker
-          }
-          showReactions={conversation.type === 'group'}
+          reactionCatalog={reactionMenuOpen ? reactionChoices : undefined}
           // 贴表情仅群聊且需在线已注入的 QQ —— 不满足就置灰并说明原因。
           reactBlockedReason={messageReactionBlockedReason(contextMenu.message)}
           // 撤回：不是自己的消息且无群管理权限时整项不出现；否则受 2 分钟 / 越级规则。
@@ -8698,17 +8664,6 @@ function ChatPaneContent({
           name={adminEditor.name}
           anchor={adminEditor.anchor}
           onClose={() => setAdminEditor(null)}
-        />
-      ) : null}
-      {reactionPicker ? (
-        <ReactionPicker
-          originElement={reactionPicker.originElement}
-          selectedCodes={reactionPicker.message.setEmojiList
-            ?.filter((item) => item.isSelfSet)
-            .map((item) => item.emojiId)}
-          anchor={{ x: reactionPicker.x, y: reactionPicker.y }}
-          onSelect={chooseReaction}
-          onClose={() => setReactionPicker(null)}
         />
       ) : null}
       {messageDetails && messageDetails.scope === messageDetailsScope ? (

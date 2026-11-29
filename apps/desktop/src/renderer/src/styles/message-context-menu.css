@@ -123,9 +123,47 @@
   background: color-mix(in srgb, var(--weq-accent-effective) 18%, transparent);
   box-shadow: inset 0 0 0 1px var(--weq-accent-effective);
 }
-.reaction-picker-cell[aria-pressed='true'] {
+.message-menu-v2.message-menu-reaction-picker {
+  max-height: min(320px, calc(100dvh - 16px));
+  overflow: hidden;
+}
+.reaction-picker-back {
+  flex-shrink: 0;
+}
+.reaction-picker-body {
+  min-height: 0;
+  padding: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-top: 1px solid var(--weq-border-subtle);
+}
+.reaction-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(32px, 1fr));
+  gap: 2px;
+}
+.message-menu-v2 .reaction-picker-grid button {
+  grid-template-columns: 1fr;
+  place-items: center;
+  min-height: 32px;
+  padding: 2px;
+}
+.message-menu-touch .reaction-picker-grid {
+  grid-template-columns: repeat(auto-fill, minmax(44px, 1fr));
+}
+.reaction-picker-grid img {
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+}
+.message-menu-v2 .reaction-picker-grid span {
+  font-size: 24px;
+  font-variant-emoji: emoji;
+  line-height: 1;
+}
+.message-menu-v2 .reaction-picker-grid button[aria-pressed='true'] {
   background: color-mix(in srgb, var(--weq-accent-effective) 18%, transparent);
-  outline: 1px solid var(--weq-accent-effective);
+  box-shadow: inset 0 0 0 1px var(--weq-accent-effective);
 }
 .message-menu-group p {
   grid-column: 1 / -1;

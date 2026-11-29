@@ -269,15 +269,14 @@ it('菜单底部的序号可以用方向键选中，复制完整序号并保留�
 });
 
 it('快捷回应显示选中态，再次点击发出取消，更多仍可进入', async () => {
-  const set = vi.fn(),
-    more = vi.fn();
+  const set = vi.fn();
   await render({
     state: {
       message: { ...message, setEmojiList: [{ emojiId: '76', isSelfSet: true, setNum: 1 }] },
       x: 10,
       y: 10,
     },
-    onReact: more,
+    reactionCatalog: DEFAULT_REACTIONS,
     onSetReaction: set,
   });
   const selected = document.querySelector<HTMLButtonElement>('[aria-pressed="true"]')!;
@@ -286,7 +285,9 @@ it('快捷回应显示选中态，再次点击发出取消，更多仍可进入'
   act(() => selected.click());
   expect(set.mock.calls[0]?.slice(1)).toEqual(['76', false]);
   act(() => document.querySelector<HTMLButtonElement>('[aria-label="更多表情"]')!.click());
-  expect(more).toHaveBeenCalledOnce();
+  expect(
+    document.querySelector('[role="dialog"] [aria-label="赞"]')?.getAttribute('aria-pressed'),
+  ).toBe('true');
 });
 
 it('媒体显式命中优先，无命中回退第一项，文件保存保持原有定位参数', () => {
@@ -308,11 +309,13 @@ it('媒体显式命中优先，无命中回退第一项，文件保存保持原�
   expect(target.favoriteUrl).toBeUndefined();
 });
 
-it('更多表情与最近回应只提供 QQ 支持的候选，按回应码去重', () => {
+it('回应候选使用系统目录和 Android 字符目录，按服务端编号排除和去重', () => {
   const catalog = reactionItems([
     {
       items: [
         { id: 179, desc: 'doge' },
+        { id: 484, desc: '本机目录表情' },
+        { id: 77, desc: '踩' },
         { id: 392, desc: '龙年快乐' },
       ],
     },
@@ -322,12 +325,22 @@ it('更多表情与最近回应只提供 QQ 支持的候选，按回应码去重
       items: [
         { id: 'thumb', desc: '赞', glyph: '👍' },
         { id: '👍🏻', desc: '带肤色的赞' },
+        { id: '☔', desc: '雨伞' },
         { id: '🙏', desc: '合十' },
         { id: '😀', desc: '笑' },
       ],
     },
   ]);
-  expect(catalog.map(({ code }) => code)).toEqual(['179', '128077']);
+  const catalogByCode = new Map(catalog.map((item) => [item.code, item]));
+  expect(catalogByCode.size).toBe(catalog.length);
+  expect(catalogByCode.get('179')?.title).toBe('doge');
+  expect(catalogByCode.get('484')?.title).toBe('本机目录表情');
+  expect(catalogByCode.get('424')?.title).toBe('/续标识');
+  expect(catalogByCode.get('425')?.title).toBe('/求放过');
+  expect(catalogByCode.get('9748')?.item.glyph).toBe('☔');
+  for (const code of ['77', '392', '416', '128591', '128512'])
+    expect(catalogByCode.has(code)).toBe(false);
+  expect(catalogByCode.get('128077')?.title).toBe('赞');
   const quick = quickReactions(['392', '128591', '128077', '76', '76', 'invalid'], catalog);
   expect(quick).toHaveLength(6);
   expect(quick[0]?.item.glyph).toBe('👍');

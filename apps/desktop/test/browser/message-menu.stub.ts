@@ -24,7 +24,7 @@ export const useVoiceTranscription = () => ({
   run: () => window.menuActions.push('转文字'),
 });
 
-const faces = [
+export const faces = [
   {
     items: [
       { id: '76', desc: '赞' },
@@ -57,6 +57,5 @@ export const trpc = {
         }),
       },
     },
-    emojiPanel: { catalog: { useQuery: () => ({ data: { faces }, isLoading: false }) } },
   },
 };

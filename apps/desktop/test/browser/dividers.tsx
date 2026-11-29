@@ -58,7 +58,7 @@ const samples = [
   ['group-keyword-editor-panel', 'top', '提醒词编辑'],
   ['emoji-panel-header', 'bottom', '表情面板标题栏'],
   ['ai-voice-head', 'bottom', '语音面板'],
-  ['reaction-picker-head', 'bottom', '回应面板'],
+  ['reaction-picker-body', 'top', '回应面板'],
   ['sidebar-header', 'bottom', '侧栏标题'],
   ['tools-detail-fields', 'top', '工具详情'],
   ['tools-row', 'bottom', '工具列表'],

@@ -5,7 +5,8 @@ import { Storage } from 'happy-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ChatPane } from '../src/renderer/src/im-template/template/chatPane';
 import { createTemplateDemoData } from './support/templateDemoData';
-import { ReactionPicker } from '../src/renderer/src/im-template/template/reactionPicker';
+import { MessageContextMenu } from '../src/renderer/src/im-template/template/messageContextMenu';
+import { DEFAULT_REACTIONS } from '../src/renderer/src/lib/reactionItems';
 import { TitleBarSearch } from '../src/renderer/src/components/TitleBarSearch';
 import { focusComposerEnd } from '../src/renderer/src/im-template/template/composer.shared';
 import { AppRail } from '../src/renderer/src/im-template/template/rail';
@@ -210,8 +211,19 @@ it('输入区的 AI 声聊在消息空白区按下后仍保留在语音方式内
 
 it.each(['mouse', 'touch', 'pen'])('贴表情在%s外部按下被拦截冒泡时仍关闭', (pointerType) => {
   const onClose = vi.fn();
-  const host = mount(h(ReactionPicker, { anchor: { x: 10, y: 10 }, onClose, onSelect: vi.fn() }));
-  press(host.querySelector('.reaction-picker')!, pointerType);
+  const host = mount(
+    h(MessageContextMenu, {
+      state: { x: 10, y: 10, message: createTemplateDemoData().messages[0]! },
+      onClose,
+      onCopy: vi.fn(),
+      onSetReaction: vi.fn(),
+      reactionCatalog: DEFAULT_REACTIONS,
+    }),
+  );
+  const more = document.querySelector<HTMLButtonElement>('[aria-label="更多表情"]')!;
+  press(more, pointerType);
+  act(() => more.click());
+  press(document.querySelector('[role="dialog"][aria-label="贴表情"]')!, pointerType);
   expect(onClose).not.toHaveBeenCalled();
   host.addEventListener('pointerdown', (event) => {
     event.preventDefault();
