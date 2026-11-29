@@ -61,7 +61,47 @@
   font-size: 12px;
 }
 
-.composer-font-catalog {
+.composer-font-catalog-dialog .weq-dress-search {
+  width: 100%;
+  flex: none;
+}
+
+.weq-dress-grid.composer-font-catalog {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr));
   max-height: min(460px, calc(100dvh - 230px));
   overflow: auto;
+}
+
+.composer-font-catalog .weq-dress-card {
+  min-width: 0;
+  padding: 0;
+  text-align: start;
+}
+
+.composer-font-catalog .weq-dress-card:enabled {
+  cursor: pointer;
+}
+
+.composer-font-catalog .weq-dress-card:enabled:hover {
+  border-color: var(--weq-accent-effective);
+}
+
+.composer-font-catalog .weq-dress-card:focus-visible {
+  outline: 2px solid var(--weq-accent-effective);
+  outline-offset: -2px;
+}
+
+.composer-font-catalog .weq-dress-card-preview {
+  flex: none;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+
+.composer-font-catalog-action {
+  margin: 0 10px 10px;
+  color: var(--weq-accent-ink);
+  font-size: 12px;
+}
+
+.composer-font-catalog .weq-dress-card:disabled .composer-font-catalog-action {
+  color: var(--weq-fg-secondary);
 }

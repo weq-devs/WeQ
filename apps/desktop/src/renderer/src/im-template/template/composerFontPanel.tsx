@@ -201,7 +201,12 @@ function ComposerFontCatalog({
   const catalog = keyword ? search : rank;
   const items = (catalog.data?.items ?? []).filter(({ itemId }) => itemId > 0 && itemId <= 0xffff);
   return (
-    <EditorDialog title="添加个性字体" width={720} onClose={onClose}>
+    <EditorDialog
+      title="添加个性字体"
+      width={720}
+      bodyClassName="composer-font-catalog-dialog"
+      onClose={onClose}
+    >
       <DressSearchForm
         label="搜索聊天字体"
         maxLength={50}
@@ -221,39 +226,34 @@ function ComposerFontCatalog({
           {items.map((item) => {
             const added = installedIds.has(item.itemId);
             const preview = item.previewLargeUrl || item.previewUrl;
+            const installing = install.isLoading && install.variables?.itemId === item.itemId;
+            const action = added ? '已添加' : installing ? '添加中…' : '添加';
             return (
-              <div key={item.itemId} className="weq-dress-card">
-                <div className="weq-dress-card-preview">
+              <button
+                key={item.itemId}
+                type="button"
+                className="weq-dress-card"
+                disabled={added || install.isLoading}
+                onClick={() =>
+                  install.mutate({
+                    itemId: item.itemId,
+                    name: item.name,
+                    previewUrl: preview || undefined,
+                  })
+                }
+              >
+                <span className="weq-dress-card-preview" aria-hidden>
                   {preview ? (
-                    <ShimmerImage src={dressUrl(preview)} alt="" loading="lazy" />
+                    <ShimmerImage src={dressUrl(preview)} alt="" loading="lazy" decoding="async" />
                   ) : (
-                    <span aria-hidden>{FONT_EXAMPLE}</span>
+                    <span>{FONT_EXAMPLE}</span>
                   )}
-                </div>
-                <div className="weq-dress-card-body">
+                </span>
+                <span className="weq-dress-card-body">
                   <strong title={item.name}>{item.name}</strong>
-                </div>
-                <div className="weq-dress-card-actions">
-                  <button
-                    type="button"
-                    className="weq-set-btn"
-                    disabled={added || install.isLoading}
-                    onClick={() =>
-                      install.mutate({
-                        itemId: item.itemId,
-                        name: item.name,
-                        previewUrl: preview || undefined,
-                      })
-                    }
-                  >
-                    {added
-                      ? '已添加'
-                      : install.isLoading && install.variables?.itemId === item.itemId
-                        ? '添加中…'
-                        : '添加'}
-                  </button>
-                </div>
-              </div>
+                </span>
+                <span className="composer-font-catalog-action">{action}</span>
+              </button>
             );
           })}
         </div>
