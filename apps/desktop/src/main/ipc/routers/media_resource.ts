@@ -28,6 +28,37 @@ import {
 
 const logger = getLogger().child({ scope: 'media-resource' });
 
+function acknowledgeSavedMessageMedia(
+  services: AccountServices,
+  selected: Awaited<ReturnType<typeof messageMediaLocations>>[number],
+) {
+  const context = getAppContext();
+  const { download } = selected;
+  if (!download || context.services !== services) return;
+  const task = services.exportManager.getTask(download.taskId);
+  const expectedAccountUin = context.account?.context.uin;
+  const expectedAccountConfigId = services.accountConfig.getRecord()?.configId;
+  if (!task || !expectedAccountUin || !expectedAccountConfigId) return;
+  const { id, result } = exportTaskResult(task);
+  if (
+    result !== download.result ||
+    (task.save?.path !== selected.path && task.filePath !== selected.path)
+  )
+    return;
+  try {
+    const state = boundClientState({ expectedAccountUin, expectedAccountConfigId });
+    if (state.snapshot().records.tasks?.[id] !== result) state.records('tasks', { [id]: result });
+    if (exportArchivePolicy(task).auto)
+      archiveViewedTask(
+        taskArchiveStore(requirePlatform().appDataRoot(), expectedAccountConfigId),
+        id,
+        result,
+      );
+  } catch (error) {
+    logger.warn('文件已打开，下载任务已读状态保存失败', { error });
+  }
+}
+
 function requireServices(): AccountServices {
   const ctx = getAppContext();
   if (!ctx.services) {
@@ -147,32 +178,7 @@ export const mediaResourceRouter = router({
         return false;
       }
       await host.revealPath(selected.path);
-      const context = getAppContext();
-      const { download } = selected;
-      if (!download || context.services !== services) return true;
-      const task = services.exportManager.getTask(download.taskId);
-      const expectedAccountUin = context.account?.context.uin;
-      const expectedAccountConfigId = services.accountConfig.getRecord()?.configId;
-      if (!task || !expectedAccountUin || !expectedAccountConfigId) return true;
-      const { id, result } = exportTaskResult(task);
-      if (
-        result !== download.result ||
-        (task.save?.path !== selected.path && task.filePath !== selected.path)
-      )
-        return true;
-      try {
-        const state = boundClientState({ expectedAccountUin, expectedAccountConfigId });
-        if (state.snapshot().records.tasks?.[id] !== result)
-          state.records('tasks', { [id]: result });
-        if (exportArchivePolicy(task).auto)
-          archiveViewedTask(
-            taskArchiveStore(requirePlatform().appDataRoot(), expectedAccountConfigId),
-            id,
-            result,
-          );
-      } catch (error) {
-        logger.warn('文件已打开，下载任务已读状态保存失败', { error });
-      }
+      acknowledgeSavedMessageMedia(services, selected);
       return true;
     }),
   revealMessageMedia: procedure
@@ -190,6 +196,7 @@ export const mediaResourceRouter = router({
         throw new Error('文件定位位置已更新，请重新打开菜单后再试');
       if (!selected?.available) throw new Error(messageMediaLocationMissing(input.location.kind));
       await host.revealInFolder(selected.path);
+      acknowledgeSavedMessageMedia(services, selected);
       return true;
     }),
   /** One page of a flat hash cache (图片墙 / QQ空间缓存). */

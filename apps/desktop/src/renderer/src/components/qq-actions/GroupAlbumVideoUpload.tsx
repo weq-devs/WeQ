@@ -1,3 +1,5 @@
+import { useObservedTaskResult } from '../../hooks/useObservedTaskResult';
+import { useTabActive } from '../RetainedTabs.shared';
 import { useEffect, useRef, useState } from 'react';
 import { TaskProgressBar } from '../tasks/TaskProgressBar';
 import { Film, RefreshCw, Square, Upload, X } from 'lucide-react';
@@ -146,6 +148,8 @@ function GroupAlbumVideoUploadBody({
         : false,
   });
   const task = !requestId || requestId === status.data?.requestId ? status.data : undefined;
+  const active = useTabActive();
+  useObservedTaskResult(a.binding, task?.archiveRef, active && progress === null);
   const pendingHost = Boolean(requestId && !task);
   const running = task?.status === 'running';
   const submitted = Boolean(requestId) || running;

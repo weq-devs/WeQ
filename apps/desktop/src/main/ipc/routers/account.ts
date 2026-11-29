@@ -8889,6 +8889,7 @@ export const accountRouter = router({
           : undefined;
       return services.exportManager.startResourceExport({
         kind: 'qzone-albums',
+        saveSelection: true,
         resume,
         source: { kind: 'qzone-album', uin: selected.hostUin, topicId: selected.topicId },
         name: selected.name,
@@ -8965,6 +8966,7 @@ export const accountRouter = router({
       const resume = { type: 'album-references' as const, items: frozen.items };
       return services.exportManager.startResourceExport({
         kind: selected.every((item) => item.provider === 'qzone') ? 'qzone-albums' : 'group-albums',
+        saveSelection: frozen.items.every((item) => 'mediaKey' in item && Boolean(item.mediaKey)),
         resume,
         transferTarget: [
           ...new Set(
@@ -9257,6 +9259,7 @@ export const accountRouter = router({
         .extend({
           ...resourceArchiveInput,
           name: z.string().min(1),
+          saveSelection: z.boolean().optional(),
           savePolicy: exportSavePolicyInput.optional(),
           includeIntegrityReport: z.boolean().optional(),
         }),
@@ -9276,6 +9279,7 @@ export const accountRouter = router({
       };
       return services.exportManager.startResourceExport({
         kind: 'group-files',
+        saveSelection: Boolean(selected.saveSelection && selected.files?.length),
         resume,
         transferTarget: groupBatchTransferTarget(selected.groupCode),
         archive: {

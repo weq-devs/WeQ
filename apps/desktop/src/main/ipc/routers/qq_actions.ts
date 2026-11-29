@@ -1,3 +1,4 @@
+import { observedBackgroundTask } from '../../../shared/task_archive';
 import { createHash, randomUUID } from 'node:crypto';
 import { open } from 'node:fs/promises';
 import { basename, join } from 'node:path';
@@ -854,6 +855,7 @@ export function createQQActionsRouter(
       return {
         id,
         requestId: ownerId,
+        archiveRef: observedBackgroundTask(task),
         name,
         status,
         statusLabel,
@@ -1400,7 +1402,11 @@ export function createQQActionsRouter(
         tracked?.token === view.token
           ? backgroundTasks.snapshot().find((task) => task.id === tracked.id)
           : undefined;
-      return { ...view, backgrounded: Boolean(task && !task.foreground) };
+      return {
+        ...view,
+        backgrounded: Boolean(task && !task.foreground),
+        archiveRef: observedBackgroundTask(task),
+      };
     }),
     favoriteImportStart: procedure
       .input(

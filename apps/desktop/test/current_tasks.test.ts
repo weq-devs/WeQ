@@ -21,6 +21,7 @@ import { onOpenSettingsRequest } from '../src/renderer/src/lib/callSettingsBridg
 import { bindAccountState } from '../src/renderer/src/lib/clientPreferences';
 import { onNotificationNavigation } from '../src/renderer/src/lib/notificationNavigation.shared';
 import { TaskResultNavigationContext } from '../src/renderer/src/lib/taskResultNavigation';
+import { downloadTaskFile } from '../src/renderer/src/lib/taskDownload';
 import {
   exportTaskDisplay,
   roamingTaskDisplay,
@@ -395,6 +396,7 @@ describe('统一当前任务', () => {
         }),
       );
       expect(dismiss).toHaveBeenCalledTimes(1);
+      expect(fixture.changeArchive).not.toHaveBeenCalled();
 
       fixture.background = [{ ...task, status: 'failed', statusLabel: '部分完成', updatedAt: 4 }];
       render(false);
@@ -405,6 +407,81 @@ describe('统一当前任务', () => {
     } finally {
       off();
       act(() => root.unmount());
+    }
+  });
+
+  it.each([1, 2])('转发至 %i 个目标时，选择器与实际打开分别处理', async (count) => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const binding = {
+      expectedAccountUin: fixture.accountId,
+      expectedAccountConfigId: 'fixture-config',
+    };
+    bindAccountState(binding);
+    const opened = vi.fn();
+    const choosing = vi.fn();
+    const targets = Array.from({ length: count }, (_, index) => ({
+      id: String(index),
+      conv: String(index),
+      name: `目标 ${index}`,
+      kind: 'group' as const,
+    }));
+    const off = onNotificationNavigation((target) => {
+      if (target.kind !== 'forwarded-conversations') return;
+      expect(opened).not.toHaveBeenCalled();
+      expect(target.onOpened !== undefined).toBe(count === 1);
+      target.onOpened?.();
+    });
+    try {
+      const action = backgroundTaskNavigation(
+        {
+          id: 'forward',
+          kind: 'forward',
+          name: '转发',
+          status: 'completed',
+          scope: { uin: binding.expectedAccountUin, configId: binding.expectedAccountConfigId },
+          forwardTargets: targets,
+          actions: [],
+          startedAt: 1,
+          updatedAt: 2,
+        },
+        { opened, choosing },
+      );
+      expect(await action?.run()).toBe(false);
+      expect(opened).toHaveBeenCalledTimes(Number(count === 1));
+      expect(choosing).toHaveBeenCalledTimes(Number(count === 2));
+    } finally {
+      off();
+    }
+  });
+
+  it('Remote 回报同一次文件保存后才自动归档', async () => {
+    fixture.web = true;
+    const userAgent = vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue('WeQRemote');
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const binding = {
+      expectedAccountUin: fixture.accountId,
+      expectedAccountConfigId: 'fixture-config',
+    };
+    const task = { id: 'flash:test', result: 'done:2' };
+    try {
+      await downloadTaskFile('/_download/test', binding, task);
+      const anchor = click.mock.instances[0]!;
+      const id = new URL(anchor.href).searchParams.get('weqTaskDownload');
+      expect(id).toBeTruthy();
+      window.dispatchEvent(new CustomEvent('weq-remote-task-download-saved', { detail: 'old' }));
+      await Promise.resolve();
+      expect(fixture.changeArchive.mock.calls.map(([input]) => input.action)).toEqual(['deliver']);
+      window.dispatchEvent(new CustomEvent('weq-remote-task-download-saved', { detail: id }));
+      await vi.waitFor(() =>
+        expect(fixture.changeArchive).toHaveBeenLastCalledWith({
+          ...binding,
+          action: 'auto-delivery',
+          tasks: [task],
+        }),
+      );
+    } finally {
+      click.mockRestore();
+      userAgent.mockRestore();
     }
   });
 

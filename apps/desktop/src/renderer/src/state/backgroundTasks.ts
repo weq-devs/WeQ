@@ -1,3 +1,4 @@
+import { acknowledgeVisibleTaskResult } from '../hooks/useObservedTaskResult';
 import { BackgroundTaskRegistry, type BackgroundTask } from '../../../shared/background_task';
 import { backgroundResult } from '../../../shared/task_archive';
 import { client } from '../trpc/client';
@@ -31,40 +32,50 @@ export function rememberWindowTask(id: string, upload?: UploadReceipt) {
 }
 
 /** 转发执行仍在发起窗口，已结束的回执同步到宿主，供重启或其他客户端查看。 */
-export async function recordForwardTask(id: string) {
+function finishedForwardReceipt(id: string) {
   const task = localBackgroundTasks.snapshot().find((entry) => entry.id === id);
+  const scope = task?.scope;
   if (
     task?.kind !== 'forward' ||
-    !task.scope?.configId ||
+    !scope?.configId ||
     !(task.status === 'completed' || task.status === 'failed' || task.status === 'cancelled')
   )
     return;
-  const { uin, configId } = task.scope;
+  return {
+    binding: { expectedAccountUin: scope.uin, expectedAccountConfigId: scope.configId },
+    task: {
+      id: `background:window:${id}`,
+      result: backgroundResult(task),
+      receipt: {
+        ...task,
+        kind: 'forward' as const,
+        status: task.status,
+        logs: task.logs?.slice(-200).map((line) => ({ ...line, text: line.text.slice(0, 4000) })),
+        details: task.details?.slice(0, 2000).map((line) => line.slice(0, 4000)),
+      },
+    },
+  };
+}
+
+export async function recordForwardTask(id: string) {
+  const result = finishedForwardReceipt(id);
+  if (!result) return;
   try {
     await client.taskArchive.change.mutate({
-      expectedAccountUin: uin,
-      expectedAccountConfigId: configId,
+      ...result.binding,
       action: 'record',
-      tasks: [
-        {
-          id: `background:window:${id}`,
-          result: backgroundResult(task),
-          receipt: {
-            ...task,
-            kind: 'forward',
-            status: task.status,
-            logs: task.logs
-              ?.slice(-200)
-              .map((line) => ({ ...line, text: line.text.slice(0, 4000) })),
-            details: task.details?.slice(0, 2000).map((line) => line.slice(0, 4000)),
-          },
-        },
-      ],
+      tasks: [result.task],
     });
     forgetWindowTask(id);
   } catch {
     // 宿主暂不可用时，本窗口已有回执可进入后续归档操作。
   }
+}
+
+export async function acknowledgeForwardTask(id: string, owner?: Document) {
+  const result = finishedForwardReceipt(id);
+  if (result?.task.receipt.status === 'completed')
+    await acknowledgeVisibleTaskResult(result.binding, result.task, owner);
 }
 
 export function forgetWindowTask(id: string) {

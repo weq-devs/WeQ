@@ -1,3 +1,5 @@
+import { ConversationActionsMenu } from '../components/ConversationActionsMenu';
+import { downloadTaskFile } from '../lib/taskDownload';
 import { FormSelect } from '../components/FormSelect';
 import { exportTaskResult } from '../../../shared/export_task_result';
 import { TASK_PANEL_FEATURES, type TaskPanelTab } from '@weq/service/feature-catalog';
@@ -14,6 +16,7 @@ import { EXPORT_MODE_ICONS } from '../lib/featureIcons.shared';
 import {
   Bookmark,
   CalendarClock,
+  FileCheck,
   FileText,
   Film,
   Image as ImageIcon,
@@ -1183,18 +1186,7 @@ function ExportToolBody({
         taskId: t.id,
       });
       if (!download || !mounted.current || !isCurrent()) return;
-      const anchor = document.createElement('a');
-      anchor.href = download.url;
-      anchor.download = '';
-      document.body.append(anchor);
-      anchor.click();
-      anchor.remove();
-      await client.taskArchive.change
-        .mutate({
-          ...saveBinding,
-          action: 'deliver',
-          tasks: [exportTaskResult(t)],
-        })
+      await downloadTaskFile(download.url, saveBinding, exportTaskResult(t))
         .then(() => utils.taskArchive.summaries.invalidate(saveBinding))
         .catch(() => undefined);
     } catch (error) {
@@ -2103,6 +2095,8 @@ function ExportToolBody({
           onToggle={() => onToggleSchedule(activeSchedule)}
           onDelete={() => onDeleteSchedule(activeSchedule)}
           onRunNow={() => onRunScheduleNow(activeSchedule)}
+          receipts={uiTasks}
+          onOpenReceipt={(id) => useWorkspaceMenu.getState().focusTask(`export:${id}`)}
         />
         <ScheduleSettings schedule={activeSchedule} />
       </div>
@@ -3346,12 +3340,21 @@ function ScheduleRow({
   onToggle,
   onDelete,
   onRunNow,
+  receipts,
+  onOpenReceipt,
 }: {
   schedule: ScheduledTask;
   onToggle: () => Promise<void>;
   onDelete: () => Promise<void>;
   onRunNow: () => Promise<void>;
+  receipts: readonly UiTask[];
+  onOpenReceipt: (id: string) => void;
 }): ReactElement {
+  const [historyMenu, setHistoryMenu] = useState<{ anchor: HTMLButtonElement; ids: string[] }>();
+  const taskNames = useMemo(
+    () => new Map(receipts.map((task) => [task.id, task.name])),
+    [receipts],
+  );
   const next = schedule.nextRunAt;
   const formats = schedule.formats?.length ? schedule.formats : [schedule.format];
   return (
@@ -3418,18 +3421,50 @@ function ScheduleRow({
             title={schedule.history.map((t) => `${fmtRunAt(t.at)} ${outcomeLabel(t)}`).join('\n')}
           >
             最近触发：
-            {schedule.history.slice(0, 8).map((t, i) => (
-              <span
-                // biome-ignore lint/suspicious/noArrayIndexKey: 列表按位置渲染,无稳定唯一键
-                key={`${t.at}-${i}`}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}
-              >
-                <span className={`weq-exp-sched-card-history-dot is-${t.outcome}`} />
-                <span>{outcomeLabel(t)}</span>
-              </span>
-            ))}
+            {schedule.history.slice(0, 8).map((run) => {
+              const ids = run.taskIds.filter((id) => taskNames.has(id));
+              const label = outcomeLabel(run);
+              const dot = `weq-exp-sched-card-history-dot is-${run.outcome}`;
+              const key = `${run.at}:${run.taskIds[0] ?? run.outcome}`;
+              return ids.length ? (
+                <button
+                  key={key}
+                  type="button"
+                  className="weq-set-btn"
+                  title={fmtRunAt(run.at)}
+                  aria-label={`查看 ${fmtRunAt(run.at)} · ${label}`}
+                  onClick={(event) => {
+                    if (ids.length === 1) onOpenReceipt(ids[0]!);
+                    else setHistoryMenu({ anchor: event.currentTarget, ids });
+                  }}
+                >
+                  <span className={dot} />
+                  {label}
+                </button>
+              ) : (
+                <span key={key}>
+                  <span className={dot} />
+                  {label}
+                </span>
+              );
+            })}
           </div>
         ) : null}
+        {historyMenu && (
+          <ConversationActionsMenu
+            x={historyMenu.anchor.getBoundingClientRect().right}
+            y={historyMenu.anchor.getBoundingClientRect().bottom}
+            label="本次导出任务"
+            dropdown
+            scrollAnchor={historyMenu.anchor}
+            onClose={() => setHistoryMenu(undefined)}
+            actions={historyMenu.ids.map((id) => ({
+              label: taskNames.get(id) ?? id,
+              icon: <FileCheck size={14} />,
+              action: () => onOpenReceipt(id),
+            }))}
+          />
+        )}
       </div>
     </div>
   );

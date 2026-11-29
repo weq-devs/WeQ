@@ -3,9 +3,12 @@ import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
+import type { ExportTaskManager } from '@weq/service';
+import { exportTaskResult } from '../shared/export_task_result';
 import type { BackgroundTask } from '../shared/background_task';
 import {
   backgroundResult,
+  completeExportResult,
   isTaskArchived,
   type TaskArchive,
   type TaskArchiveChange,
@@ -306,11 +309,49 @@ export function archiveViewedTask(store: TaskArchiveStore, id: string, result: s
     if (
       store.busy.has(id) ||
       isTaskArchived(row, result) ||
-      (row?.result === result && row.restored)
+      (row?.result === result && (row.restored || row.deleted))
     )
       return;
     store.update({ [id]: { result, archivedAt: Date.now(), seen: true } });
   } catch {
     // 文件已打开，归档可从任务页重试。
+  }
+}
+
+export function archiveScheduledExportBatch(
+  root: string,
+  configId: string,
+  manager: ExportTaskManager,
+  taskIds: readonly string[],
+) {
+  if (!taskIds.length) return;
+  const refs = [];
+  for (const id of taskIds) {
+    const task = manager.getTask(id);
+    if (
+      !task?.scheduleName ||
+      task.autoOpenTaskList !== false ||
+      !completeExportResult(task) ||
+      (task.save?.status !== 'saved' && !task.archivePublished)
+    )
+      return;
+    const savedPath =
+      task.save?.status === 'saved' ? task.save.path : manager.formalArchivePath(id);
+    if (!savedPath || !existsSync(savedPath)) return;
+    refs.push(exportTaskResult(task));
+  }
+  try {
+    const store = taskArchiveStore(root, configId);
+    if (refs.some(({ id }) => store.busy.has(id))) return;
+    const patch: TaskArchivePatch = {};
+    for (const { id, result } of refs) {
+      const row = store.get(id);
+      if (row?.result === result && (row.archivedAt !== undefined || row.restored || row.deleted))
+        continue;
+      patch[id] = { result, archivedAt: Date.now(), seen: true };
+    }
+    store.update(patch);
+  } catch (error) {
+    console.warn('[任务] 定时导出回执自动归档失败', error);
   }
 }

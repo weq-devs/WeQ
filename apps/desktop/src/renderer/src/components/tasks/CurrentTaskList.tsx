@@ -215,6 +215,7 @@ export function CurrentTaskList({
     policy: {
       manual: boolean;
       auto?: boolean;
+      autoOnDelivery?: boolean;
       needsConfirmation?: boolean;
     },
     options: {
@@ -235,6 +236,18 @@ export function CurrentTaskList({
     management.set(ref.id, { ref, isArchived, manual, auto });
     const actions: TaskQuickAction[] = [];
     if (!cleanupBinding || !archive.ready) return { isArchived, actions };
+    if (policy.autoOnDelivery && !isArchived && saved?.result === ref.result && saved.delivered) {
+      actions.push({
+        id: 'confirm-delivery',
+        label: '已保存，归档',
+        icon: <FileCheck size={14} />,
+        run: async () => {
+          if (!scopeIsCurrent()) return;
+          if (!(await archive.change('confirm-delivery', [ref])))
+            showInfo('暂时无法归档', '任务状态已变化，请查看最新任务状态。');
+        },
+      });
+    }
     if (policy.needsConfirmation && !isArchived) {
       actions.push({
         id: 'verify',
@@ -345,10 +358,15 @@ export function CurrentTaskList({
         task.resumeMode === 'restart' ? <RefreshCw size={14} aria-hidden /> : <Play size={14} />,
       disabled: saving || task.isFinalizing,
     };
+    const exportPolicy = exportArchivePolicy(task);
     const archiveState = manage(
       exportTaskResult(task),
       taskDisplayTitle(display),
-      exportArchivePolicy(task),
+      {
+        ...exportPolicy,
+        auto: exportPolicy.auto && !IS_WEB,
+        autoOnDelivery: exportPolicy.autoOnDelivery && IS_WEB,
+      },
       {
         hasCachedOutput: task.status === 'completed' && task.save?.status !== 'saved',
         canRemove: !task.databaseRecovery,
@@ -658,6 +676,7 @@ export function CurrentTaskList({
                 }
               : {
                   kind: 'forwarded-conversations',
+                  dismissTaskPanel: true,
                   title: label,
                   binding: cleanupBinding,
                   targets: restored.map((target) => ({
@@ -673,7 +692,16 @@ export function CurrentTaskList({
             cleanupBinding,
           )
         : undefined;
-    const resultAction = job.status === 'completed' ? restoredAction : undefined;
+    const resultAction =
+      job.status === 'completed' && restoredAction
+        ? {
+            ...restoredAction,
+            run: () => {
+              const opened = restoredAction.run();
+              return targets.length === 1 ? opened : false;
+            },
+          }
+        : undefined;
     items.push({
       id: `roaming:${job.id}`,
       name: taskDisplayTitle(display),
@@ -796,7 +824,11 @@ export function CurrentTaskList({
     const flashArchive = manage(
       flashRef,
       taskDisplayTitle(display),
-      { ...downloadPolicy, auto: downloadPolicy.auto && !needsDevice },
+      {
+        ...downloadPolicy,
+        auto: downloadPolicy.auto && !needsDevice,
+        autoOnDelivery: downloadPolicy.auto && needsDevice,
+      },
       {
         canRemove: !task.interrupted,
         resume:
@@ -814,12 +846,11 @@ export function CurrentTaskList({
         bindingRef.current?.expectedAccountUin === cleanupBinding.expectedAccountUin &&
         bindingRef.current?.expectedAccountConfigId === cleanupBinding.expectedAccountConfigId;
       try {
-        if (
-          await downloadFlashToDevice({ ...cleanupBinding, taskId: task.id, fileId }, isCurrent)
-        ) {
-          if (!fileId && isCurrent())
-            void archive.change('deliver', [flashRef]).catch(() => undefined);
-        }
+        await downloadFlashToDevice(
+          { ...cleanupBinding, taskId: task.id, fileId },
+          isCurrent,
+          !fileId || flashFiles.length === 1 ? flashRef : undefined,
+        );
       } catch (error) {
         if (isCurrent())
           showInfo('下载失败', error instanceof Error ? error.message : String(error));
@@ -1128,7 +1159,13 @@ export function CurrentTaskList({
           await background.query.refetch();
         },
       }));
-    const navigation = backgroundTaskNavigation(task);
+    const navigation = backgroundTaskNavigation(task, {
+      opened: () => {
+        acknowledgeResult(management.get(taskRef.id));
+        resultNavigation?.dismiss();
+      },
+      choosing: () => resultNavigation?.dismiss(),
+    });
     let resultAction: LongTaskItem['resultAction'];
     if (
       task.status === 'completed' &&
@@ -1143,8 +1180,7 @@ export function CurrentTaskList({
         navigation &&
         (task.messageTarget ||
           task.groupMemberOrder ||
-          task.destination === 'intent-model-resources' ||
-          task.destination === 'resource-cleanup')
+          task.destination === 'intent-model-resources')
       )
         resultAction = navigation;
       else if (task.kind === 'calendar' && resultNavigation?.openCalendar) {

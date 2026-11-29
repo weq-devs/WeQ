@@ -6,8 +6,8 @@ export function taskNotificationKey(scope: string, id: string) {
   return `task-notice:${scope}:${id}`;
 }
 
-export function taskNotificationForeground() {
-  return document.visibilityState !== 'hidden' && document.hasFocus();
+export function taskNotificationForeground(owner = document) {
+  return owner.visibilityState !== 'hidden' && owner.hasFocus();
 }
 
 export function taskNotificationPresented(

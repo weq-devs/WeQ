@@ -61,6 +61,7 @@ const receipt = z.object({
         name: z.string().max(400),
         kind: z.enum(['c2c', 'group']),
         conv: z.string().max(200),
+        messageId: z.string().max(200).optional(),
         seq: z
           .string()
           .regex(/^[1-9]\d{0,9}$/)
@@ -118,6 +119,7 @@ interface ArchiveTarget {
   manual: boolean;
   auto?: boolean;
   canConfirmDelivery?: boolean;
+  autoOnDelivery?: boolean;
   needsConfirmation?: boolean;
   snapshot?: BackgroundTask;
   resume?: () => boolean | Promise<boolean>;
@@ -128,6 +130,7 @@ function resolveTarget(
   context: ReturnType<typeof scopedArchive>,
   ref: TaskRef,
   web: boolean,
+  viewingResult = false,
 ): ArchiveTarget | undefined {
   const { services, scope, store } = context;
   const [kind, ...identity] = ref.id.split(':');
@@ -135,14 +138,16 @@ function resolveTarget(
   if (kind === 'export') {
     const manager = services.exportManager;
     const task = manager.getTask(id);
-    return task
-      ? {
-          result: exportTaskResult(task).result,
-          ...exportArchivePolicy({ ...task, isFinalizing: manager.isTaskFinalizing(id) }),
-          resume: task.status === 'paused' ? () => manager.resumeTask(id) : undefined,
-          remove: () => manager.deleteTask(id),
-        }
-      : undefined;
+    if (!task) return undefined;
+    const policy = exportArchivePolicy({ ...task, isFinalizing: manager.isTaskFinalizing(id) });
+    return {
+      result: exportTaskResult(task).result,
+      ...policy,
+      auto: policy.auto && !web,
+      autoOnDelivery: web && policy.autoOnDelivery,
+      resume: task.status === 'paused' ? () => manager.resumeTask(id) : undefined,
+      remove: () => manager.deleteTask(id),
+    };
   }
   if (kind === 'roaming') {
     const job = services.roamingBackfill.list().find((row) => row.id === id);
@@ -175,6 +180,7 @@ function resolveTarget(
       manual: policy.manual,
       auto: policy.auto && !needsDevice,
       canConfirmDelivery: policy.manual && needsDevice,
+      autoOnDelivery: policy.auto && needsDevice,
       resume:
         task.interrupted && task.canRetry
           ? () => downloads.retry(id, { background: true })
@@ -188,7 +194,7 @@ function resolveTarget(
     if (task) {
       if (
         (task.kind === 'update' && web) ||
-        (task.foreground && (!saved || backgroundResult(saved) !== ref.result)) ||
+        (task.foreground && !viewingResult && (!saved || backgroundResult(saved) !== ref.result)) ||
         !backgroundTaskVisible(task, scope)
       )
         return undefined;
@@ -261,7 +267,16 @@ export const taskArchiveRouter = router({
     .input(
       clientAccountBinding.extend({
         tasks: z.array(taskRef).min(1).max(500),
-        action: z.enum(['archive', 'auto', 'restore', 'deliver', 'record', 'verify']),
+        action: z.enum([
+          'archive',
+          'auto',
+          'restore',
+          'deliver',
+          'confirm-delivery',
+          'auto-delivery',
+          'record',
+          'verify',
+        ]),
       }),
     )
     .mutation(async ({ input, ctx }) => {
@@ -289,7 +304,7 @@ export const taskArchiveRouter = router({
           patch[ref.id] = { result: ref.result, snapshot: storedTaskSnapshot(snapshot) };
           continue;
         }
-        const target = resolveTarget(context, ref, web);
+        const target = resolveTarget(context, ref, web, input.action === 'auto');
         if (
           !target ||
           target.result !== ref.result ||
@@ -309,9 +324,23 @@ export const taskArchiveRouter = router({
         }
         if (input.action === 'deliver') {
           if (target.canConfirmDelivery && !(sameResult && previous.delivered))
-            patch[ref.id] = { result: ref.result, delivered: true };
+            patch[ref.id] = {
+              ...(sameResult ? previous : {}),
+              result: ref.result,
+              delivered: true,
+            };
           continue;
         }
+        const confirmingDelivery =
+          input.action === 'confirm-delivery' || input.action === 'auto-delivery';
+        if (
+          confirmingDelivery &&
+          (!target.autoOnDelivery ||
+            !sameResult ||
+            !previous.delivered ||
+            (input.action === 'auto-delivery' && previous.restored))
+        )
+          continue;
         if (input.action === 'auto' && (!target.auto || (sameResult && previous.restored)))
           continue;
         if (!target.manual) continue;
@@ -319,9 +348,14 @@ export const taskArchiveRouter = router({
           ...(sameResult ? previous : {}),
           result: ref.result,
           archivedAt: Date.now(),
-          seen: input.action === 'auto' || (sameResult ? previous.seen : undefined),
+          seen:
+            input.action === 'auto' ||
+            confirmingDelivery ||
+            (sameResult ? previous.seen : undefined),
           restored: undefined,
-          snapshot: storedTaskSnapshot(target.snapshot),
+          snapshot: storedTaskSnapshot(
+            target.snapshot && { ...target.snapshot, foreground: false },
+          ),
         };
       }
       const delta = store.update(patch);

@@ -1,3 +1,4 @@
+import { useObservedTaskResult } from '../../hooks/useObservedTaskResult';
 import { NumericText } from '../NumericText';
 import { TaskProgressBar } from '../tasks/TaskProgressBar';
 import { useEffect, useId, useRef, useState } from 'react';
@@ -79,6 +80,7 @@ export function FavoriteBundleImport({
     refetchIntervalInBackground: false,
   });
   const stage = state.data;
+  useObservedTaskResult(binding, stage?.archiveRef, open && active);
   const running = stage?.phase === 'running';
   const expiresAt = stage?.expiresAt;
   useEffect(() => {
@@ -115,6 +117,7 @@ export function FavoriteBundleImport({
         (previous) =>
           view && {
             ...view,
+            archiveRef: previous?.token === view.token ? previous.archiveRef : undefined,
             backgrounded:
               view.backgrounded ?? (previous?.token === view.token && previous.backgrounded),
           },

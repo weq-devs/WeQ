@@ -504,7 +504,7 @@ export class RoamingBackfillManager {
           await yieldToEventLoop();
         }
       }
-      const noGaps = startImmediately && job.targets.every((target) => target.ranges.length === 0);
+      const noGaps = job.targets.every((target) => target.ranges.length === 0);
       job.status = noGaps ? 'completed' : 'planned';
       job.updatedAt = Date.now();
       job.note = noGaps

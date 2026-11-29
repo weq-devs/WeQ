@@ -196,5 +196,5 @@ export async function runMergeForwardTask({
         binding,
       ),
     });
-  return { sent, rejected: canContinue ? [] : rejected, unconfirmed };
+  return { taskId: id, sent, rejected: canContinue ? [] : rejected, unconfirmed };
 }

@@ -27,7 +27,7 @@ import {
   watchTransferPolicy,
 } from '@weq/service/transfer-policy';
 import { refreshTransferPolicy, hostDataSaver } from '../data_saver';
-import { backgroundTasks } from '../background_tasks';
+import { archiveCompletedTask, backgroundTasks } from '../background_tasks';
 import {
   downloadTaskReceipt,
   downloadTaskSnapshot,
@@ -257,7 +257,7 @@ function backgroundDownload(id: string) {
   emitDownloadTask();
 }
 
-function restoreUpdateTask() {
+function restoreUpdateTask(dataRoot?: string) {
   const saved = lastDownload;
   if (!saved) return;
   const { version, channel: _channel, includePrerelease, ...task } = saved;
@@ -293,6 +293,11 @@ function restoreUpdateTask() {
     },
     matches ? [retryUpdateAction(saved.id, status === 'failed' ? 'retry' : 'continue')] : [],
   );
+  if (status === 'completed' && dataRoot) {
+    app.once('browser-window-created', (_event, window) => {
+      window.webContents.once('did-finish-load', () => archiveCompletedTask(dataRoot, task.id));
+    });
+  }
   emitDownloadTask();
 }
 
@@ -743,7 +748,7 @@ export function installUpdateActions(
       },
     );
     lastDownload = downloadStore.data.current;
-    restoreUpdateTask();
+    restoreUpdateTask(options.dataRoot);
   }
   if (process.platform === 'darwin' && app.isPackaged) {
     // 等新版本真正完成首个页面加载，不能在原生初始化前就删除回退副本。

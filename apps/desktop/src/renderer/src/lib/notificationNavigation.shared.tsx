@@ -25,6 +25,7 @@ export type NotificationTarget = (
       targets: readonly ForwardedConversationTarget[];
       binding: NonNullable<ReturnType<typeof accountBinding>>;
       title?: string;
+      onOpened?: () => void;
     }
   | { kind: 'mail'; folderId?: number; mailId: string }
   | { kind: 'task'; id: string }

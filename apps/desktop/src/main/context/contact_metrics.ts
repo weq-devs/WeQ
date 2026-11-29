@@ -21,7 +21,7 @@ import { databaseRequestSignal, withDatabasePriority, withDatabaseSignal } from 
 import type { AccountSession } from '@weq/account';
 import { classifyChatType } from '@weq/codec';
 import type { AccountServices } from './app_context';
-import { backgroundTasks } from '../background_tasks';
+import { archiveCompletedTask, backgroundTasks } from '../background_tasks';
 import { GroupDirectoryTimeCache } from './group_directory_times';
 const validContactUid = (uid: string) => /^u_[A-Za-z0-9_-]+$/.test(uid);
 type RefreshContact = { uid: string; uin: bigint };
@@ -171,6 +171,7 @@ export class ContactDirectoryRuntime {
     configId: string,
     private readonly watchDelay = 2000,
     private readonly groupReconcileInterval = GROUP_MEMBERSHIP_RECONCILE_MS,
+    private readonly archiveRoot?: string,
   ) {
     this.scope = { uin: session.context.uin, configId };
     const source = createHash('sha256')
@@ -444,6 +445,7 @@ export class ContactDirectoryRuntime {
       },
       this.refreshActions(saved.id, status),
     );
+    this.archiveCompletedRefresh(saved);
   }
 
   /** 先保存已取得的资料，再发布引用这些结果的断点。 */
@@ -1346,6 +1348,15 @@ export class ContactDirectoryRuntime {
       : [retry];
   }
 
+  private archiveCompletedRefresh(refresh: RefreshCheckpoint) {
+    if (
+      refresh.status === 'completed' &&
+      !refresh.failures.length &&
+      (refresh.options.target !== 'groupMembers' || refresh.graphDone)
+    )
+      archiveCompletedTask(this.archiveRoot, refresh.id);
+  }
+
   private updateTask(progress: ContactMetricsProgress) {
     const refresh = this.refresh;
     if (!refresh || this.disposed) return;
@@ -1384,7 +1395,11 @@ export class ContactDirectoryRuntime {
     else {
       refresh.updatedAt =
         backgroundTasks.snapshot().find((task) => task.id === id)?.updatedAt ?? Date.now();
-      void this.persistRefresh().catch((error: unknown) => this.refreshStorageError(error));
+      void this.persistRefresh()
+        .then(() => {
+          if (this.refresh === refresh) this.archiveCompletedRefresh(refresh);
+        })
+        .catch((error: unknown) => this.refreshStorageError(error));
     }
   }
 

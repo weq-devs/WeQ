@@ -7,6 +7,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { AccountServices } from '../src/main/context/app_context';
 import { ContactDirectoryRuntime } from '../src/main/context/contact_metrics';
 import { backgroundTasks } from '../src/main/background_tasks';
+import { taskArchiveStore } from '../src/main/task_archive';
 import { watchTaskPage } from '../src/main/task_page';
 import { createContactMetricsRouter } from '../src/main/ipc/routers/contact_metrics';
 
@@ -51,6 +52,8 @@ async function setup(existingRoot?: string) {
     () => true,
     'synthetic',
     60_000,
+    undefined,
+    root,
   );
   await Promise.resolve();
   services.profile.listBuddies.mockClear();
@@ -61,8 +64,10 @@ async function setup(existingRoot?: string) {
   return { root, runtime, services, setOnline: (value: boolean) => (online = value) };
 }
 
-it('群成员刷新通过联系人路由启动同一任务，只更新全部群名单，结束后重算一次', async () => {
-  const { runtime, services } = await setup();
+it('群成员刷新先重算群交集，完整结果写入后归档', async () => {
+  const { root, runtime, services } = await setup();
+  const graph = Promise.withResolvers<object>();
+  services.groupInfo.getRelationGraph.mockReturnValueOnce(graph.promise);
   const changed = vi.fn();
   runtime.cache.on('relationGraphChanged', changed);
   const caller = createContactMetricsRouter(() => runtime).createCaller({});
@@ -75,7 +80,13 @@ it('群成员刷新通过联系人路由启动同一任务，只更新全部群�
   const subscription = (await caller.changed(input)).subscribe({ next: notify });
   cleanup.push(async () => subscription.unsubscribe());
   const id = await caller.rebuild(input);
-  await vi.waitFor(() => expect(runtime.cache.progress.status).toBe('completed'));
+  const archives = taskArchiveStore(root, 'synthetic');
+  const key = `background:host:${id}`;
+  await vi.waitFor(() => expect(services.groupInfo.getRelationGraph).toHaveBeenCalledOnce());
+  expect(archives.get(key)).toBeUndefined();
+  graph.resolve({});
+  await vi.waitFor(() => expect(archives.get(key)?.archivedAt).toEqual(expect.any(Number)));
+  expect(runtime.cache.progress.status).toBe('completed');
   expect(services.groupInfo.refreshGroupMembers.mock.calls).toEqual([['10001'], ['20002']]);
   expect(services.groupInfo.getRelationGraph).toHaveBeenCalledTimes(1);
   expect(services.groupInfo.getRelationGraph).toHaveBeenCalledWith({ force: true });

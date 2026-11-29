@@ -26,7 +26,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function fixture() {
+function fixture(onCompletedBatch?: (taskIds: readonly string[]) => void) {
   vi.useFakeTimers();
   const root = mkdtempSync(join(tmpdir(), 'weq-scheduler-'));
   const tasks = new Map<string, ExportTask>();
@@ -44,6 +44,7 @@ function fixture() {
   const scheduler = new ExportScheduler(root, {
     taskManager: manager as unknown as ExportTaskManager,
     isOnline: () => online,
+    onCompletedBatch,
   });
   cleanups.push(() => {
     scheduler.stop();
@@ -82,6 +83,35 @@ function fixture() {
     },
   };
 }
+
+it('完成回执持久化之后才通知归档，重启可补办', async () => {
+  const finished = vi.fn();
+  const f = fixture((ids) => {
+    const saved = JSON.parse(readFileSync(join(f.root, 'schedules.json'), 'utf8'));
+    expect(saved[0].history[0]).toMatchObject({ outcome: 'completed', taskIds: ids });
+    finished(ids);
+  });
+  const [id] = await f.scheduler.runNow(f.schedule.id);
+  const task = f.tasks.get(id!)!;
+  task.status = 'completed';
+  persistence.fail = true;
+  f.manager.emit('progress', { taskId: id, status: 'completed' });
+  expect(finished).not.toHaveBeenCalled();
+  persistence.fail = false;
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(finished).toHaveBeenCalledWith([id]);
+  f.scheduler.stop();
+  const reopened = new ExportScheduler(f.root, {
+    taskManager: f.manager as unknown as ExportTaskManager,
+    isOnline: () => true,
+    onCompletedBatch: finished,
+  });
+  try {
+    expect(finished).toHaveBeenCalledTimes(2);
+  } finally {
+    reopened.stop();
+  }
+});
 
 it('重启后按子任务回填历史，继续并完成不会再次触发同一批', async () => {
   const f = fixture();

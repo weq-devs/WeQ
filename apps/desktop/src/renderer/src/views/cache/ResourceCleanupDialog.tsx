@@ -15,6 +15,8 @@
  * user's own downloaded files.
  */
 
+import { useObservedTaskResult } from '../../hooks/useObservedTaskResult';
+import type { TaskArchiveRef } from '../../hooks/useTaskArchive';
 import { NumericText } from '../../components/NumericText';
 import { EmptyState } from '../../components/EmptyState';
 import {
@@ -228,7 +230,7 @@ export function ResourceCleanupDialog({
   );
   const [phrase, setPhrase] = useState('');
   const [result, setResult] = useState<{
-    receipt: CleanupResult & { stopped?: boolean };
+    receipt: CleanupResult & { stopped?: boolean; archiveRef?: TaskArchiveRef };
     targets: CleanupTargetStat[];
   } | null>(null);
 
@@ -236,6 +238,18 @@ export function ResourceCleanupDialog({
   const pending = useRef(false);
   const [controlling, setControlling] = useState(false);
   const source = snapshot?.source;
+  const taskBinding =
+    source?.expectedAccountUin && source.expectedAccountConfigId
+      ? {
+          expectedAccountUin: source.expectedAccountUin,
+          expectedAccountConfigId: source.expectedAccountConfigId,
+        }
+      : undefined;
+  useObservedTaskResult(
+    taskBinding,
+    result?.receipt.archiveRef,
+    open && active && stage === 'done',
+  );
   const execution = trpc.account.resourceCleanup.status.useQuery(source, {
     enabled: open && active,
     refetchOnMount: 'always',

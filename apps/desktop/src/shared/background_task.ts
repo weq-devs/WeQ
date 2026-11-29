@@ -64,6 +64,7 @@ export interface BackgroundTask {
     kind: 'c2c' | 'group';
     conv: string;
     seq?: string;
+    messageId?: string;
   }[];
   qzonePost?: { uin: string; tid: string };
   messageTarget?: {

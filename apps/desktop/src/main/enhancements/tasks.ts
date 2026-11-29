@@ -56,10 +56,6 @@ function presentation(name: string, action: string) {
   };
 }
 
-function archiveWhenReady(id: EnhancementPackId, action: string) {
-  return action === '更新增强包' || id === 'text' || id === 'voice' || id === 'intent';
-}
-
 export function restoreEnhancementTasks(
   packs: EnhancementPacks,
   directory: string,
@@ -112,7 +108,7 @@ export function restoreEnhancementTasks(
           ]
         : [],
     );
-    if (archiveWhenReady(id, saved.action)) archiveCompletedTask(archiveRoot, saved.id);
+    archiveCompletedTask(archiveRoot, saved.id);
   }
 }
 
@@ -361,7 +357,7 @@ export function trackEnhancementPreparation(
       backgroundTasks.resume(taskId);
       backgroundTasks.finish(taskId, 'completed', { note: '增强包已就绪' });
       backgroundTasks.setActions(taskId, []);
-      if (archiveWhenReady(id, action)) archiveCompletedTask(archiveRoots.get(packs), taskId);
+      archiveCompletedTask(archiveRoots.get(packs), taskId);
     } catch (error) {
       backgroundTasks.resume(taskId);
       backgroundTasks.finish(taskId, 'failed', { note: taskError(error) });

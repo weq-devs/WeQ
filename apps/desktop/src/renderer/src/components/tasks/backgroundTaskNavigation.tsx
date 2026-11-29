@@ -12,7 +12,10 @@ import {
 } from '../../lib/notificationNavigation.shared';
 import { TaskQuickActions, type TaskQuickAction } from './TaskQuickActions';
 
-export function backgroundTaskNavigation(task: BackgroundTask): TaskQuickAction | null {
+export function backgroundTaskNavigation(
+  task: BackgroundTask,
+  forwardResult?: { opened: () => void; choosing: () => void },
+): TaskQuickAction | null {
   const binding = task.scope?.configId
     ? { expectedAccountUin: task.scope.uin, expectedAccountConfigId: task.scope.configId }
     : undefined;
@@ -65,10 +68,23 @@ export function backgroundTaskNavigation(task: BackgroundTask): TaskQuickAction 
       id: 'open-forward-target',
       label,
       icon: <ExternalLink size={14} />,
-      run: () =>
+      run: () => {
         openNotificationSource(
-          notificationSource({ kind: 'forwarded-conversations', targets, binding }, label, binding),
-        ),
+          notificationSource(
+            {
+              kind: 'forwarded-conversations',
+              targets,
+              binding,
+              onOpened: targets.length === 1 ? forwardResult?.opened : undefined,
+            },
+            label,
+            binding,
+          ),
+        );
+        if (targets.length > 1) forwardResult?.choosing();
+        // 等到目标会话真正打开再确认，选择器本身没有结果回执。
+        return false;
+      },
     };
   }
   if (task.qzonePost || (task.kind === 'qzone-share' && task.needsConfirmation && task.scope)) {

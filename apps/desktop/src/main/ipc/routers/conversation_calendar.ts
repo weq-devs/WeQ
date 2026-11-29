@@ -1,3 +1,4 @@
+import { observedBackgroundTask } from '../../../shared/task_archive';
 import { JsonStore, OperationError } from '@weq/service';
 import { z } from 'zod/v3';
 import {
@@ -738,7 +739,11 @@ export const conversationCalendarRouter = router({
       runJob(value, input.day, input.retry);
       syncTask(value);
       if (changed) void value.job.settled().then(() => syncTask(value));
-      return value.job.snapshot(input.day, input.offset, input.includeLogs, input.limit);
+      const snapshot = value.job.snapshot(input.day, input.offset, input.includeLogs, input.limit);
+      const task = value.taskId
+        ? backgroundTasks.snapshot().find((item) => item.id === value.taskId)
+        : undefined;
+      return { ...snapshot, archiveRef: observedBackgroundTask(task) };
     }),
   task: procedure
     .input(

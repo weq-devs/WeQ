@@ -269,6 +269,7 @@ export interface SchedulerDeps {
   /** Resolves true when the open account has a live pid (so rkey/complete
    *  flows can run). Read at fire-time; cached for the duration of one fire. */
   isOnline: () => boolean;
+  onCompletedBatch?: (taskIds: readonly string[]) => void;
 }
 
 /** Emitted on every persisted change. UI may subscribe to invalidate caches. */
@@ -318,7 +319,8 @@ export class ExportScheduler extends EventEmitter {
   private restoreOutcomes(): void {
     for (const task of [...this.tasks.values()])
       for (const trigger of task.history)
-        if (trigger.outcome === 'running' || trigger.outcome === 'interrupted')
+        if (trigger.outcome === 'completed') this.deps.onCompletedBatch?.(trigger.taskIds);
+        else if (trigger.outcome === 'running' || trigger.outcome === 'interrupted')
           this.watchOutcome(task, trigger, trigger.note ?? null, false);
   }
 
@@ -754,6 +756,7 @@ export class ExportScheduler extends EventEmitter {
         this.replaceTasks([...this.tasks.values()].map((task) => (task.id === t.id ? next : task)));
         unsubscribe();
         if (this.activeBatches.get(t.id) === taskIds) this.activeBatches.delete(t.id);
+        if (outcome === 'completed') this.deps.onCompletedBatch?.(taskIds);
         this.notify();
       } catch (error) {
         getLogger()

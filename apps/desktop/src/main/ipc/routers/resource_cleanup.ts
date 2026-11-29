@@ -7,6 +7,7 @@
  * service — this layer only shapes input. Destructive; account-bound.
  */
 
+import { observedBackgroundTask } from '../../../shared/task_archive';
 import { z } from 'zod/v3';
 import { assertQqDatabaseWriteAllowed, withQqDatabaseWrite } from '@weq/db';
 import { getAppContext, type AccountServices } from '../../context/app_context';
@@ -205,7 +206,11 @@ async function executeCleanup(
         details: stop.signal.aborted ? report() : details,
       },
     );
-    return { ...result, stopped: stop.signal.aborted };
+    return {
+      ...result,
+      stopped: stop.signal.aborted,
+      archiveRef: observedBackgroundTask(taskOf(id)),
+    };
   } catch (error) {
     backgroundTasks.finish(id, 'failed', { note: taskError(error) });
     throw error;

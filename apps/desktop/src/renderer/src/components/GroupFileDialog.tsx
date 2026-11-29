@@ -179,6 +179,7 @@ function GroupFileDialogBody({
     await client.account.startGroupFileExport.mutate({
       ...binding,
       includeIntegrityReport,
+      saveSelection: true,
       groupCode,
       name,
       savePolicy,

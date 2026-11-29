@@ -1,3 +1,4 @@
+import { downloadTaskFile } from '../lib/taskDownload';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { MediaSaveSource } from '../../../shared/media_save';
 import { client, trpc } from '../trpc/client';
@@ -294,25 +295,10 @@ export function useMediaSave({
           });
           if (!current()) break;
           if (!result) throw new Error('当前环境不支持浏览器下载');
-          const link = document.createElement('a');
-          link.href = result.url;
-          link.download = '';
-          document.body.append(link);
-          link.click();
-          link.remove();
+          void downloadTaskFile(result.url, op.expected, exportTaskResult(receipt)).catch(
+            () => undefined,
+          );
           record(op.key, { taskId: op.taskId, status: 'downloaded' });
-          void client.account.getExportOutputReceipt
-            .query({ ...op.expected, taskId: op.taskId })
-            .then(
-              (latest) =>
-                latest &&
-                client.taskArchive.change.mutate({
-                  ...op.expected,
-                  action: 'deliver',
-                  tasks: [exportTaskResult(latest)],
-                }),
-            )
-            .catch(() => undefined);
           return { taskId: op.taskId };
         }
         await pause(op.controller.signal);

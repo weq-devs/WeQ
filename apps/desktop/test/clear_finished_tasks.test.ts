@@ -198,16 +198,30 @@ it('仅完整且有结果的任务接受已读自动归档', async () => {
     { kind: 'album-upload', groupAlbum: { groupCode: '123', albumId: 'album' } },
     { kind: 'favorite-import' },
     { kind: 'calendar' },
+    { kind: 'resource', destination: 'resource-cleanup' },
+    { kind: 'resource' },
     { kind: 'album-upload' },
     { kind: 'favorite-import', needsConfirmation: true },
     { kind: 'calendar', subtasks: [{ label: '日期', done: 1, total: 2, failed: 1 }] },
     { kind: 'update' },
-  ] satisfies Pick<BackgroundTask, 'kind' | 'groupAlbum' | 'needsConfirmation' | 'subtasks'>[];
+  ] satisfies Pick<
+    BackgroundTask,
+    'kind' | 'groupAlbum' | 'needsConfirmation' | 'subtasks' | 'destination'
+  >[];
   const ids = tasks.map((task) => backgroundTasks.start({ ...task, name: task.kind }));
   const jobs = [
     { id: 'single', status: 'completed', targets: [{}], observed: 1, updatedAt: 1 },
-    { id: 'empty', status: 'completed', targets: [{}], observed: 0, updatedAt: 1 },
-    { id: 'batch', status: 'completed', targets: [{}, {}], observed: 1, updatedAt: 1 },
+    { id: 'empty', status: 'completed', targets: [{}], plannedSeqs: 0, observed: 0, updatedAt: 1 },
+    { id: 'batch', status: 'completed', targets: [{}, {}], observed: 2, updatedAt: 1 },
+    { id: 'unknown', status: 'completed', targets: [{}], observed: 0, updatedAt: 1 },
+    {
+      id: 'unparsed',
+      status: 'completed',
+      targets: [{}],
+      observed: 1,
+      unparsedOrEmpty: 1,
+      updatedAt: 1,
+    },
     { id: 'partial', status: 'partial', targets: [{}], observed: 1, updatedAt: 1 },
   ];
   fixture.roaming.push(...jobs);
@@ -219,10 +233,10 @@ it('仅完整且有结果的任务接受已读自动归档', async () => {
     }));
     const roaming = jobs.map(({ id, status }) => ({ id: `roaming:${id}`, result: `${status}:1` }));
     expect(await caller.list(binding)).toEqual({});
-    expect((await change('auto', ...refs, ...roaming)).changed).toBe(4);
+    expect((await change('auto', ...refs, ...roaming)).changed).toBe(7);
     expect(Object.keys(await caller.list(binding))).toEqual([
-      ...refs.slice(0, 3).map(({ id }) => id),
-      roaming[0]!.id,
+      ...refs.slice(0, 4).map(({ id }) => id),
+      ...roaming.slice(0, 3).map(({ id }) => id),
     ]);
   } finally {
     for (const id of ids) backgroundTasks.remove(id);
@@ -331,7 +345,7 @@ it('手动归档涵盖暂停和待保存，排队、运行、保存和收尾期�
   expect(await caller.list({ ...binding, expectedAccountConfigId: 'backup' })).toEqual({});
 });
 
-it('浏览器取回前可手动归档，交付状态不会触发自动归档', async () => {
+it('浏览器发起下载后仍需确认，恢复记录不会被原生回执再次归档', async () => {
   const browser = taskArchiveRouter.createCaller({ authorize: () => {} });
   fixture.exports.set('web', {
     id: 'web',
@@ -343,11 +357,30 @@ it('浏览器取回前可手动归档，交付状态不会触发自动归档', a
   const apply = (action: Parameters<typeof caller.change>[0]['action']) =>
     browser.change({ ...binding, action, tasks: [task] });
   expect((await apply('auto')).changed).toBe(0);
+  expect((await apply('confirm-delivery')).changed).toBe(0);
+  expect((await apply('auto-delivery')).changed).toBe(0);
   expect((await apply('archive')).changed).toBe(1);
   expect((await apply('restore')).changed).toBe(1);
   expect((await apply('deliver')).changed).toBe(1);
   expect((await apply('auto')).changed).toBe(0);
-  expect((await apply('archive')).changed).toBe(1);
+  expect((await apply('auto-delivery')).changed).toBe(0);
+  expect((await apply('confirm-delivery')).changed).toBe(1);
+});
+
+it('原生保存回执只归档同次完整的轻量结果', async () => {
+  const browser = taskArchiveRouter.createCaller({ authorize: () => {} });
+  for (const [id, resource] of [
+    ['complete', { kind: 'group-files', saveSelection: true }],
+    ['partial', { kind: 'group-files', saveSelection: true, failed: 1 }],
+    ['formal', { kind: 'group-files' }],
+  ] as const) {
+    fixture.exports.set(id, { id, status: 'completed', updatedAt: 2, resource });
+    const task = ref(id, 'completed::2');
+    const apply = (action: Parameters<typeof caller.change>[0]['action']) =>
+      browser.change({ ...binding, action, tasks: [task] });
+    await apply('deliver');
+    expect((await apply('auto-delivery')).changed).toBe(id === 'complete' ? 1 : 0);
+  }
 });
 
 it('已归档的暂停导出直接续作，拒绝或版本过期时保留归档', async () => {

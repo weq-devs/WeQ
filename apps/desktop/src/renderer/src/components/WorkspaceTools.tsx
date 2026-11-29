@@ -1,3 +1,5 @@
+import { useObservedForwardResults } from '../hooks/useObservedForwardResults';
+import type { RefObject } from 'react';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { CalendarTaskNavigationContext } from '../lib/calendarNavigation';
 import { TaskResultNavigationContext } from '../lib/taskResultNavigation';
@@ -46,7 +48,7 @@ import type {
   AnalysisTarget,
   AnalysisToolRequest,
 } from '../views/analysis/model';
-import type { Conversation } from '../im-template/template/types';
+import type { Conversation, Message } from '../im-template/template/types';
 import type { RoamingTarget } from '@weq/service';
 import { conversationAnalysisTarget } from '../lib/conversationActions';
 import { useTaskArchive, useTaskArchiveChanges } from '../hooks/useTaskArchive';
@@ -92,6 +94,8 @@ export function WorkspaceTools({
   searchRequest,
   hidden = false,
   currentConversation,
+  conversationMessages,
+  messageScroll,
   workspace,
   analysisRequest,
   roamingRequest,
@@ -108,6 +112,8 @@ export function WorkspaceTools({
   searchRequest?: ToolSearchRequest | null;
   hidden?: boolean;
   currentConversation?: Conversation | null;
+  conversationMessages?: readonly Message[];
+  messageScroll?: RefObject<HTMLDivElement | null>;
   /** 当前界面上下文：主按钮据此决定进入哪个工具、带哪份内容。 */
   workspace?: WorkspaceContext;
   analysisRequest?: AnalysisToolRequest | null;
@@ -229,16 +235,26 @@ export function WorkspaceTools({
   const selection = useCurrentContentSelection();
   const { enabled: readTasks } = useQQReadActivity(!hidden, { onlineOnly: false });
   const taskConfig = trpc.account.getAccountConfig.useQuery(undefined, { enabled: readTasks });
-  const taskBinding =
-    taskConfig.data?.uin === accountKey && taskConfig.data?.configId
-      ? {
-          expectedAccountUin: taskConfig.data.uin,
-          expectedAccountConfigId: taskConfig.data.configId,
-        }
-      : null;
+  const taskUin = taskConfig.data?.uin;
+  const taskConfigId = taskConfig.data?.configId;
+  const taskBinding = useMemo(
+    () =>
+      taskUin && taskUin === accountKey && taskConfigId
+        ? { expectedAccountUin: taskUin, expectedAccountConfigId: taskConfigId }
+        : null,
+    [accountKey, taskUin, taskConfigId],
+  );
   const archive = useTaskArchive(taskBinding, readTasks);
   useTaskArchiveChanges(taskBinding, readTasks);
   const background = useBackgroundTasks(readTasks, archive.entries);
+  useObservedForwardResults(
+    hidden || taskListOpen ? null : taskBinding,
+    currentConversation,
+    conversationMessages,
+    messageScroll,
+    background.tasks,
+    archive.entries,
+  );
   const taskQueryOptions = {
     enabled: readTasks,
     refetchInterval: readTasks ? 5000 : (false as const),

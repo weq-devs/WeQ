@@ -1,3 +1,5 @@
+import { useObservedTaskResult } from '../hooks/useObservedTaskResult';
+import type { TaskArchiveRef } from '../hooks/useTaskArchive';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { replaceEqualDeep } from '@tanstack/react-query';
 import { ListTodo, X } from 'lucide-react';
@@ -27,7 +29,7 @@ import { useTabActive } from './RetainedTabs.shared';
 import '../styles/conversation-overview-calendar.css';
 import { CONVERSATION_VIEW_LABELS, type ConversationView } from '../lib/conversationViews';
 
-type Snapshot = ReturnType<ConversationCalendarJob['snapshot']>;
+type Snapshot = ReturnType<ConversationCalendarJob['snapshot']> & { archiveRef?: TaskArchiveRef };
 type Located = Awaited<ReturnType<typeof client.account.calendarOverview.locate.mutate>>;
 const kindOptions = [
   { value: 'all', label: '当前视图全部' },
@@ -240,6 +242,7 @@ export function ConversationOverviewCalendar({
         void client.account.calendarOverview.stop.mutate({ ...binding, id: task }).catch(() => {});
     };
   }, [request]);
+  useObservedTaskResult(binding, snapshot?.archiveRef, visible && active);
   useEffect(() => {
     if (!id || !binding || !visible || !active) return;
     let cancelled = false;

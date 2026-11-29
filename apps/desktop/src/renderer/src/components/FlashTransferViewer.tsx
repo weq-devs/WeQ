@@ -358,18 +358,13 @@ export function FlashTransferViewer({
           throw new Error('下载仍在收尾，请稍后再试');
         if (batch.foreground) owned.current.add(batch.id);
       } else if (action === 'download') {
-        const downloaded = await downloadFlashToDevice(
+        await downloadFlashToDevice(
           { ...ref, fileId },
           () => active.current && liveBinding.current === binding,
+          !fileId || batch.files.length === 1
+            ? { id: `flash:${batch.id}`, result: flashResult(batch) }
+            : undefined,
         );
-        if (downloaded && (!fileId || batch.files.length === 1))
-          void client.taskArchive.change
-            .mutate({
-              ...binding,
-              action: 'deliver',
-              tasks: [{ id: `flash:${batch.id}`, result: flashResult(batch) }],
-            })
-            .catch(() => undefined);
         return;
       } else {
         await client.account.flashOpenDownloadOutput.mutate({

@@ -23,48 +23,50 @@ export function isTaskArchived(entry: TaskArchiveEntry | undefined, result: stri
   return entry?.result === result && entry.archivedAt !== undefined;
 }
 
-export function exportArchivePolicy(
-  task: Pick<ExportTask, 'status' | 'save' | 'databaseRecovery'> &
-    Partial<Pick<ExportTask, 'resource' | 'databaseRecoveryRecords'>> & {
-      isFinalizing?: boolean;
-      generatedResources?: { missing: number };
-      generatedResourceReport?: ExportTask['generatedResourceReport'];
-    },
-) {
-  const saved = task.save?.status === 'saved';
-  const complete = task.status === 'completed';
-  const manual =
-    task.status !== 'pending' &&
-    task.status !== 'running' &&
-    task.save?.status !== 'saving' &&
-    !task.isFinalizing;
+type ExportArchiveTask = Pick<ExportTask, 'status' | 'databaseRecovery'> &
+  Partial<
+    Pick<ExportTask, 'save' | 'resource' | 'databaseRecoveryRecords' | 'generatedResourceReport'>
+  > & {
+    isFinalizing?: boolean;
+    generatedResources?: { missing: number };
+  };
+
+export function completeExportResult(task: ExportArchiveTask) {
+  return (
+    task.status === 'completed' &&
+    !task.isFinalizing &&
+    !task.databaseRecovery &&
+    !task.databaseRecoveryRecords?.length &&
+    !task.generatedResources?.missing &&
+    !task.resource?.failed &&
+    !task.generatedResourceReport?.entries.some(
+      (entry) => entry.status === 'missing' || entry.offline?.complete === false,
+    )
+  );
+}
+
+export function exportArchivePolicy(task: ExportArchiveTask) {
+  const resource = task.resource;
   const light =
-    task.resource?.kind === 'media' ||
-    task.resource?.kind === 'market-image' ||
-    task.resource?.kind === 'decoration' ||
-    task.resource?.kind === 'mail-attachment';
+    resource?.saveSelection ||
+    resource?.kind === 'media' ||
+    resource?.kind === 'market-image' ||
+    resource?.kind === 'decoration' ||
+    resource?.kind === 'mail-attachment' ||
+    resource?.kind === 'assistant-artifact' ||
+    resource?.kind === 'analytics-report' ||
+    (resource?.kind === 'annual-report' && resource.output?.extension === 'png');
+  const complete = completeExportResult(task);
+  const readyForDelivery =
+    !task.save || task.save.status === 'pending' || task.save.status === 'saved';
   return {
-    manual,
-    auto:
-      manual &&
-      complete &&
-      saved &&
-      light &&
-      !task.databaseRecovery &&
-      !task.databaseRecoveryRecords?.length &&
-      !(
-        task.generatedResources?.missing ||
-        task.resource?.failed ||
-        task.generatedResourceReport?.entries.some(
-          (entry) => entry.status === 'missing' || entry.offline?.complete === false,
-        )
-      ),
-    // 浏览器产物先交给浏览器，此后由用户确认是否归档。
-    canConfirmDelivery:
-      complete &&
-      !saved &&
-      !task.databaseRecovery &&
-      (!task.save || task.save.status === 'pending'),
+    manual:
+      !['pending', 'running'].includes(task.status) &&
+      task.save?.status !== 'saving' &&
+      !task.isFinalizing,
+    auto: Boolean(light && complete && task.save?.status === 'saved'),
+    canConfirmDelivery: complete && readyForDelivery,
+    autoOnDelivery: Boolean(light && complete && readyForDelivery),
   };
 }
 
@@ -76,8 +78,8 @@ export function flashArchivePolicy(
     auto:
       !task.interrupted &&
       task.status === 'done' &&
-      task.files.length === 1 &&
-      task.files[0]?.status === 'done' &&
+      task.files.length > 0 &&
+      task.files.every((file) => file.status === 'done') &&
       !task.resolutionErrors?.length,
   };
 }
@@ -86,17 +88,25 @@ export function roamingArchivePolicy(job: {
   status: RoamingJobStatus;
   targets: readonly unknown[];
   observed: number;
+  plannedSeqs?: number;
+  remainingSeqs?: number;
+  unparsedOrEmpty?: number;
 }) {
   return {
     manual: job.status !== 'running' && job.status !== 'pausing',
-    auto: job.status === 'completed' && job.targets.length === 1 && job.observed > 0,
+    auto:
+      job.status === 'completed' &&
+      job.targets.length > 0 &&
+      !job.remainingSeqs &&
+      !job.unparsedOrEmpty &&
+      (job.observed > 0 || job.plannedSeqs === 0),
   };
 }
 
 export function backgroundArchivePolicy(
   task: Pick<
     BackgroundTask,
-    'status' | 'kind' | 'reportId' | 'groupAlbum' | 'subtasks' | 'needsConfirmation'
+    'status' | 'kind' | 'reportId' | 'groupAlbum' | 'subtasks' | 'needsConfirmation' | 'destination'
   >,
 ) {
   return {
@@ -108,10 +118,16 @@ export function backgroundArchivePolicy(
         task.kind === 'qzone-share' ||
         task.kind === 'favorite-import' ||
         task.kind === 'calendar' ||
+        (task.kind === 'resource' && task.destination === 'resource-cleanup') ||
         (task.kind === 'album-upload' && Boolean(task.groupAlbum)) ||
         (task.kind === 'analysis' && Boolean(task.reportId))) &&
       !task.subtasks?.some((part) => part.failed),
   };
+}
+
+export function observedBackgroundTask(task: BackgroundTask | undefined) {
+  if (task && backgroundArchivePolicy(task).auto)
+    return { id: `background:host:${task.id}`, result: backgroundResult(task) };
 }
 
 export function backgroundResumeAction(task: Pick<BackgroundTask, 'status' | 'actions'>) {

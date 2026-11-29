@@ -1,8 +1,9 @@
+import { acknowledgeVisibleTaskResult } from '../hooks/useObservedTaskResult';
 import { filterByName } from '../lib/nameSearch';
 import { NumericText } from './NumericText';
 import { TimeLabel } from './TimeLabel';
 import { eventTimeFormatter } from '@weq/time';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { TaskProgressBar } from './tasks/TaskProgressBar';
 import { TaskQuickActions, type TaskQuickAction } from './tasks/TaskQuickActions';
 import {
@@ -211,10 +212,12 @@ export function RoamingBackfillPanel({
       current.has(initialKey) ? current : new Set([...current, initialKey]),
     );
   }, [fixed, initialKey]);
+  const observedHere = useRef(new Set<string>());
   const jobs = (state.data?.jobs ?? []).filter((job) =>
     taskId
       ? job.id === taskId
-      : !isTaskArchived(archive.entries[`roaming:${job.id}`], roamingResult(job)),
+      : observedHere.current.has(job.id) ||
+        !isTaskArchived(archive.entries[`roaming:${job.id}`], roamingResult(job)),
   );
   const visible = useMemo(
     () =>
@@ -937,7 +940,26 @@ export function RoamingBackfillPanel({
                         </span>
                       ) : null}
                     </div>
-                    <details className="weq-roaming-receipts">
+                    <details
+                      className="weq-roaming-receipts"
+                      onToggle={(event) => {
+                        if (
+                          !event.currentTarget.open ||
+                          !binding ||
+                          !roamingArchivePolicy(job).auto
+                        )
+                          return;
+                        observedHere.current.add(job.id);
+                        void acknowledgeVisibleTaskResult(binding, {
+                          id: `roaming:${job.id}`,
+                          result: roamingResult(job),
+                        })
+                          .then((archived) => {
+                            if (!archived) observedHere.current.delete(job.id);
+                          })
+                          .catch(() => observedHere.current.delete(job.id));
+                      }}
+                    >
                       <summary>
                         <ChevronRight size={13} className="weq-roaming-disclosure" />
                         最近请求记录

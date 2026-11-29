@@ -11216,6 +11216,7 @@ function MainWorkspace(): ReactElement {
         undefined,
         destination.messageId,
       );
+      target.onOpened?.();
     });
   };
 
@@ -12368,6 +12369,14 @@ function MainWorkspace(): ReactElement {
                     ? activeConversation
                     : null
                 }
+                conversationMessages={
+                  messagesTabActive &&
+                  !interactionViewportLocked &&
+                  activeConversation?.id === selectedConversation?.id
+                    ? templateMessages
+                    : undefined
+                }
+                messageScroll={nativeMessageScrollRef}
                 workspace={{
                   view: shell.view,
                   conversation:

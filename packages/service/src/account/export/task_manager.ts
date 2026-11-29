@@ -420,6 +420,8 @@ export interface ExportTask {
   /** 独立资源任务；仅声明了 resume 请求的执行器可以在重启后重建。 */
   resource?: {
     source?: ExportResourceSource;
+    /** 保存显式选中的文件或媒体。 */
+    saveSelection?: boolean;
     resume?: ResumableResourceRequest;
     stagedInput?: true;
     fileNameFromResult?: boolean;
@@ -2214,6 +2216,7 @@ export class ExportTaskManager extends EventEmitter {
     includeIntegrityReport?: boolean;
     foreground?: boolean;
     browserOutput?: boolean;
+    saveSelection?: boolean;
     kind: NonNullable<ExportTask['resource']>['kind'];
     savePolicy?: ExportSavePolicy;
     output?: Extract<ExportOutputShape, { kind: 'file' }>;
@@ -2257,6 +2260,7 @@ export class ExportTaskManager extends EventEmitter {
         ...(opts.resume ? { resume: structuredClone(opts.resume) } : {}),
         ...(opts.stagedInput ? { stagedInput: true } : {}),
         ...(opts.fileNameFromResult ? { fileNameFromResult: true } : {}),
+        ...(opts.saveSelection ? { saveSelection: true } : {}),
         networkTransfer: opts.networkTransfer,
         source: opts.source ?? resourceSource(opts.resume),
         kind: opts.kind,

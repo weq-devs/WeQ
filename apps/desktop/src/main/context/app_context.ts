@@ -18,6 +18,7 @@
  * `requireBootstrap()` / `requireGlobalConfig()` guards) is enough.
  */
 
+import { archiveScheduledExportBatch } from '../task_archive';
 import { setTimeout as delay } from 'node:timers/promises';
 import { AccountQqSync } from '../qq_sync/account';
 import type { LiveMessage } from '../qq_sync/live_messages';
@@ -2944,6 +2945,9 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         () => fullModeAllowed(this, session) && Boolean(accountConfig.getRecord()?.qqOnline),
         () => this.account === session,
         exportConfigId,
+        undefined,
+        undefined,
+        platform.appDataRoot(),
       );
       this.services.contactDirectory.history.setAvatarReader(
         async (url) => (await bootstrap.avatarCache.getLocal(url, 'avatar'))?.data ?? null,
@@ -2960,6 +2964,13 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         userConfig.cacheDir(join('export', exportConfigId)),
         {
           taskManager: exportManager,
+          onCompletedBatch: (taskIds) =>
+            archiveScheduledExportBatch(
+              platform.appDataRoot(),
+              exportConfigId,
+              exportManager,
+              taskIds,
+            ),
           isOnline: () => {
             const r = accountConfig.getRecord();
             return fullModeAllowed(this, session) && Boolean(r?.qqOnline && r?.qqPid);
@@ -3894,6 +3905,9 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         () => fullModeAllowed(this, session) && Boolean(accountConfig.getRecord()?.qqOnline),
         () => this.account === session,
         exportConfigId,
+        undefined,
+        undefined,
+        platform.appDataRoot(),
       );
       this.services.contactDirectory.history.setAvatarReader(
         async (url) => (await bootstrap.avatarCache.getLocal(url, 'avatar'))?.data ?? null,
