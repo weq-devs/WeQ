@@ -289,6 +289,10 @@ func setupControlDial(ctx context.Context, control string) {
 		return
 	}
 	bypass := req.URL.Hostname()
+	if bypass == "controlplane.tailscale.com" {
+		// 官方 DERP 也需要绕过启动终端遗留的不可达代理。
+		bypass = "tailscale.com"
+	}
 	if config.NoProxy != "" {
 		bypass = config.NoProxy + "," + bypass
 	}
