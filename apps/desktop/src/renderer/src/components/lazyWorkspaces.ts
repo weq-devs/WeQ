@@ -2,15 +2,22 @@ import { createElement, type ComponentProps } from 'react';
 import { lazyPanel, lazyRetainedPanel } from '../lib/lazyPanel';
 import { surfaceLoading } from './DeferredSurfaceLoading.shared';
 import { DeferredSurfaceLoading } from './DeferredSurfaceLoading';
-import { PanelLoading } from './LoadingIndicator';
+import {
+  SettingsPageLoading,
+  SettingsWorkspace,
+  type SettingsPageContentProps,
+  type SettingsWorkspaceProps,
+} from './SettingsWorkspace';
 
-const settingsLoading = surfaceLoading('设置', { presentation: 'page', standalone: true });
+const SettingsPageContent = lazyPanel<SettingsPageContentProps>(
+  () => import('./SettingsDialog').then((m) => ({ default: m.SettingsPageContent })),
+  ({ activePage }) => createElement(SettingsPageLoading, { activePage }),
+);
 
-export const SettingsDialog = lazyPanel<
-  ComponentProps<typeof import('./SettingsDialog').SettingsDialog>
->(
-  () => import('./SettingsDialog').then((m) => ({ default: m.SettingsDialog })),
-  (props) => (props.nativeWindow ? createElement(PanelLoading) : settingsLoading(props)),
+export const SettingsDialog = Object.assign(
+  (props: SettingsWorkspaceProps) =>
+    createElement(SettingsWorkspace, { ...props, PageContent: SettingsPageContent }),
+  { preload: SettingsPageContent.preload },
 );
 export const DataMaintenanceDialog = lazyPanel<
   ComponentProps<typeof import('./settings/DataMaintenanceDialog').DataMaintenanceDialog>
