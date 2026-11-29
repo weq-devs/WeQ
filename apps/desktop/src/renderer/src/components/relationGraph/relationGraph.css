@@ -607,24 +607,6 @@
   font-size: 12px;
 }
 
-.weq-grouppick-close {
-  display: grid;
-  width: 28px;
-  height: 28px;
-  flex: none;
-  place-items: center;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: #8090a0;
-  cursor: pointer;
-}
-
-.weq-grouppick-close:hover {
-  background: rgba(0, 153, 255, 0.1);
-  color: #0f2d4c;
-}
-
 .weq-grouppick-search {
   display: grid;
   grid-template-columns: 18px minmax(0, 1fr) auto;

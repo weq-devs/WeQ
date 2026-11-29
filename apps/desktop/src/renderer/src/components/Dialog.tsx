@@ -13,7 +13,7 @@ import { useEffect, useRef, useState, type ReactElement, type ReactNode } from '
 import { createPortal } from 'react-dom';
 import { RenderDocumentContext, useRenderDocument } from '../lib/renderDocument';
 import { useTabActive } from './RetainedTabs.shared';
-import { AlertTriangle, Info, Lock, ShieldAlert, X } from 'lucide-react';
+import { AlertTriangle, Info, Lock, ShieldAlert } from 'lucide-react';
 import { OVERLAY_BASE_LAYER, OverlayLayerContext, useOverlayLayerScope } from '../lib/overlayStack';
 import { OverlayAnchorContext, useOverlayAnchor } from '../lib/overlayAnchor.shared';
 import { useSurfaceEscape } from '../lib/surfaceEscape';
@@ -270,11 +270,6 @@ export function DialogHost(): ReactElement | null {
             <h3 id="weq-dialog-title" className="weq-dialog-title">
               {current.title}
             </h3>
-            {handleClose && (
-              <button className="weq-dialog-x" onClick={handleClose} aria-label="关闭">
-                <X size={16} strokeWidth={1.9} aria-hidden />
-              </button>
-            )}
           </div>
           {current.password ? (
             <PasswordDialogBody

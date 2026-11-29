@@ -257,6 +257,7 @@ export function ResourceCleanupDialog({
   });
   const operation = execution.data;
   const running = stage === 'running' || operation?.status === 'running';
+  const completed = !running && stage === 'done' ? result : null;
   useEffect(() => {
     onBusyChange?.(running);
     return () => onBusyChange?.(false);
@@ -444,7 +445,7 @@ export function ResourceCleanupDialog({
       </span>
     </>
   );
-  const body = (
+  const body = (close: () => void) => (
     <>
       {error || snapshot?.error ? (
         <div className="weq-ra-error" role="alert">
@@ -534,11 +535,11 @@ export function ResourceCleanupDialog({
           </div>
         ) : null}
 
-        {!running && stage === 'done' && result ? (
+        {completed ? (
           <DoneStage
-            result={result.receipt}
-            targets={result.targets}
-            onClose={onClose}
+            result={completed.receipt}
+            targets={completed.targets}
+            onClose={close}
             onAgain={() => {
               resetState();
               void scan();
@@ -558,7 +559,7 @@ export function ResourceCleanupDialog({
     >
       {embedded ? (
         <Card title="资源清理" icon={<Trash2 size={15} strokeWidth={1.8} />} action={total}>
-          {body}
+          {body(onClose)}
         </Card>
       ) : (
         <>
@@ -572,12 +573,14 @@ export function ResourceCleanupDialog({
             </div>
             <div className="weq-ra-head-actions">
               {total}
-              <button type="button" className="weq-ra-close" onClick={onClose} aria-label="关闭">
-                <X size={18} />
-              </button>
+              {!completed ? (
+                <button type="button" className="weq-ra-close" onClick={onClose} aria-label="关闭">
+                  <X size={18} />
+                </button>
+              ) : null}
             </div>
           </header>
-          {body}
+          {body(onClose)}
         </>
       )}
     </div>
@@ -802,10 +805,6 @@ function ConfirmStage({
 
   return (
     <div className="weq-clean-confirm">
-      <button type="button" className="weq-clean-back" onClick={onBack}>
-        <ChevronLeft size={15} /> 重新选择
-      </button>
-
       <div className={`weq-clean-summary${preset.danger ? ' is-danger' : ''}`}>
         <span className="weq-clean-summary-icon">
           {preset.danger ? <AlertTriangle size={20} /> : <ShieldCheck size={20} />}
@@ -862,7 +861,7 @@ function ConfirmStage({
 
       <div className="weq-clean-confirm-foot">
         <button type="button" className="weq-clean-cancel" onClick={onBack}>
-          取消
+          返回修改
         </button>
         <button
           type="button"

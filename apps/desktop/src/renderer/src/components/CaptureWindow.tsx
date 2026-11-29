@@ -7,7 +7,10 @@ import { IS_WEB } from '../lib/target.shared';
 import { useTabPanelMotion } from '../hooks/useTabPanelMotion';
 import { readWithRetry } from '../lib/autoRead';
 import { RenderDocumentContext } from '../lib/renderDocument';
-import { useCaptureWindow } from '../state/captureWindow';
+import {
+  useCaptureWindow,
+  type CaptureWindowRequest as WindowRequest,
+} from '../state/captureWindow';
 import { useAppLock } from '../state/lock';
 import { client } from '../trpc/client';
 import { lazyPanel } from '../lib/lazyPanel';
@@ -54,7 +57,7 @@ function CaptureWindowPanel({
   initialUin: string;
   initialTab?: 'tcp' | 'udp';
   source: string;
-  onClose: () => void;
+  onClose?: () => void;
 }) {
   /** 两个抓包面板：TCP（QQNT / OIDB，按账号）与 UDP（按进程，不解析协议）。 */
   const [tab, setTab] = useState<'tcp' | 'udp'>(initialTab ?? 'tcp');
@@ -141,15 +144,17 @@ function CaptureWindowPanel({
             读取中…
           </span>
         ) : null}
-        <button
-          type="button"
-          className="weq-set-iconbtn"
-          title="关闭抓包窗口"
-          aria-label="关闭抓包窗口"
-          onClick={onClose}
-        >
-          <X size={16} />
-        </button>
+        {onClose ? (
+          <button
+            type="button"
+            className="weq-set-iconbtn"
+            title="关闭抓包窗口"
+            aria-label="关闭抓包窗口"
+            onClick={onClose}
+          >
+            <X size={16} />
+          </button>
+        ) : null}
       </header>
       {error ? (
         <QueryError
@@ -178,6 +183,11 @@ function CaptureWindowPanel({
   );
 }
 
+function dismissRequest(request: WindowRequest) {
+  const state = useCaptureWindow.getState();
+  if (state.request === request) state.dismiss(request.source);
+}
+
 /** 独立于设置页挂载；请求的完整来源变化时，旧面板和会话一起释放。 */
 export function CaptureWindowHost() {
   const request = useCaptureWindow((state) => state.request);
@@ -190,11 +200,31 @@ export function CaptureWindowHost() {
     bodyClass: 'weq-capture-window-body',
   });
   const { open, close } = tool;
+  const opened = useRef<{ popup: Window; request: WindowRequest } | null>(null);
+  const openRequest = useCallback(
+    (current: WindowRequest) => {
+      if (useAppLock.getState().locked) return;
+      const popup = open();
+      opened.current = popup ? { popup, request: current } : null;
+    },
+    [open],
+  );
   useEffect(() => {
-    if (request && !useAppLock.getState().locked) open();
-    else if (!request) close();
-  }, [request, open, close]);
-  const dismiss = () => useCaptureWindow.getState().dismiss(request?.source);
+    if (request) openRequest(request);
+    else {
+      opened.current = null;
+      close();
+    }
+  }, [request, openRequest, close]);
+  useEffect(() => {
+    const previous = opened.current;
+    if (tool.popup || !previous?.popup.closed) return;
+    opened.current = null;
+    dismissRequest(previous.request);
+  }, [tool.popup]);
+  const dismiss = () => {
+    if (request) dismissRequest(request);
+  };
   const popup = tool.popup && !tool.popup.closed ? tool.popup : null;
   if (tool.fallback && request && !locked)
     return (
@@ -210,13 +240,7 @@ export function CaptureWindowHost() {
             role="alert"
             aria-labelledby="weq-capture-window-error-title"
           >
-            <button
-              type="button"
-              className="weq-set-btn"
-              onClick={() => {
-                if (!useAppLock.getState().locked) open();
-              }}
-            >
+            <button type="button" className="weq-set-btn" onClick={() => openRequest(request)}>
               重新打开
             </button>
           </div>
@@ -237,7 +261,7 @@ export function CaptureWindowHost() {
                 initialUin={request.uin}
                 initialTab={request.tab}
                 source={request.source}
-                onClose={dismiss}
+                onClose={IS_WEB ? dismiss : undefined}
               />
               {!locked ? <HoverTooltip /> : null}
             </div>

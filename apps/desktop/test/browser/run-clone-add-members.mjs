@@ -65,7 +65,13 @@ try {
       ([theme, accent, background]) => window.cloneTheme(theme, accent, background),
       [theme, accent, background],
     );
-    await page.getByRole('button', { name: '克隆群聊设置', exact: true }).click();
+    const settings = page.getByRole('button', { name: '克隆群聊设置', exact: true });
+    const more = page.getByRole('button', { name: '更多会话操作', exact: true });
+    await settings.or(more).first().waitFor();
+    if (await more.isVisible()) {
+      await more.click();
+      await page.getByRole('menuitem', { name: '克隆群聊设置', exact: true }).click();
+    } else await settings.click();
     const pane = page.locator('.weq-conversation-settings-pane');
     const originalPosition = await pane.boundingBox();
     if (!originalPosition) throw new Error('群设置未显示');
@@ -96,14 +102,10 @@ try {
     await checkSettingsPosition('取消');
     if ((await page.evaluate(() => window.cloneRequests())).length)
       throw new Error('取消发生写操作');
-    for (const action of ['关闭', 'Escape']) {
-      await open();
-      if (action === '关闭')
-        await picker.getByRole('button', { name: '关闭添加成员', exact: true }).click();
-      else await page.keyboard.press('Escape');
-      await picker.waitFor({ state: 'hidden' });
-      await checkSettingsPosition(action);
-    }
+    await open();
+    await page.keyboard.press('Escape');
+    await picker.waitFor({ state: 'hidden' });
+    await checkSettingsPosition('Escape');
     await open();
     if (await candidate.isChecked()) throw new Error('取消后保留了上次选择');
     await picker.getByLabel('搜索克隆体', { exact: true }).fill('合成新');
@@ -125,13 +127,13 @@ try {
     if (!fits) throw new Error(`弹窗越界：${theme}/${width}`);
     if (output)
       await page.screenshot({ path: resolve(output, `add-members-${theme}-${width}.png`) });
-    await picker.getByRole('button', { name: '添加（1）', exact: true }).click();
+    await picker.getByRole('button', { name: /^添加\s*（\s*1\s*）$/ }).click();
     await picker.waitFor({ state: 'hidden' });
     await checkSettingsPosition('添加成功');
     await open();
     if (!(await candidate.isChecked()) || !(await candidate.isDisabled()))
       throw new Error('成功添加后成员未锁定');
-    if (!(await picker.getByRole('button', { name: '添加（0）', exact: true }).isDisabled()))
+    if (!(await picker.getByRole('button', { name: /^添加\s*（\s*0\s*）$/ }).isDisabled()))
       throw new Error('没有新选择时仍可提交');
     await picker.getByRole('button', { name: '取消', exact: true }).click();
     // 遮罩关闭会吞掉同次按下的后续点击，放在本轮最后避免干扰重新打开。

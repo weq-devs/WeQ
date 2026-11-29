@@ -231,7 +231,6 @@ export function GiftMallPanel({
             peer={peer}
             gift={selected}
             onBack={() => setSelected(null)}
-            onClose={onClose}
           />
         ) : (
           <>
@@ -398,17 +397,7 @@ function GiftCard({ gift, onOpen }: { gift: GiftItem; onOpen: () => void }) {
 }
 
 /** 详情：左边大图，右边说明 / 祝福 / 赠送。 */
-function GiftDetail({
-  peer,
-  gift,
-  onBack,
-  onClose,
-}: {
-  peer: string;
-  gift: GiftItem;
-  onBack: () => void;
-  onClose: () => void;
-}) {
+function GiftDetail({ peer, gift, onBack }: { peer: string; gift: GiftItem; onBack: () => void }) {
   const [detail, setDetail] = useState<GiftItem>(gift);
   const [message, setMessage] = useState('送你一份小心意，愿它替我陪着你。');
   const [anonymous, setAnonymous] = useState(false);
@@ -544,9 +533,6 @@ function GiftDetail({
               <SendHorizontal size={14} strokeWidth={2.2} />
             )}
             {sending ? '送出中…' : '赠送'}
-          </button>
-          <button type="button" className="weq-gift-detail-back" onClick={onClose}>
-            关闭
           </button>
         </div>
 

@@ -168,8 +168,8 @@ export default function AnnouncementPanel({
           <button
             type="button"
             className="weq-workspace-control"
-            title="返回"
-            aria-label="返回"
+            title={selected ? '返回公告列表' : '返回'}
+            aria-label={selected ? '返回公告列表' : '返回'}
             onClick={closeOrBack}
           >
             <ArrowLeft size={18} aria-hidden />
@@ -276,9 +276,6 @@ export default function AnnouncementPanel({
                 title="这条公告已不可查看"
                 body="它可能已被撤下，或当前账号没有查看权限。"
               />
-              <button type="button" className="weq-set-btn" onClick={() => visit(null)}>
-                返回公告列表
-              </button>
             </div>
           )
         ) : (

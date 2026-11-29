@@ -49,7 +49,7 @@ export function CallRecordingCard({
 }: {
   recording: FinishedRecording;
   onOpenFolder: () => void;
-  onClose: () => void;
+  onClose?: () => void;
 }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState(false);
@@ -95,15 +95,17 @@ export function CallRecordingCard({
             {formatDuration(recording.durationSec)}
           </span>
         </span>
-        <button
-          type="button"
-          className="weq-call-recording-dismiss"
-          onClick={onClose}
-          title="关闭窗口"
-          aria-label="关闭窗口"
-        >
-          <X size={14} />
-        </button>
+        {onClose ? (
+          <button
+            type="button"
+            className="weq-call-recording-dismiss"
+            onClick={onClose}
+            title="关闭窗口"
+            aria-label="关闭窗口"
+          >
+            <X size={14} />
+          </button>
+        ) : null}
       </div>
       <div className="weq-call-recording-body">
         <button

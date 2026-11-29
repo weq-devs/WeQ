@@ -19,6 +19,9 @@ import { z } from 'zod/v3';
 import { usePageState } from './PageSnapshots.shared';
 import { PageScrollSnapshot } from './PageScrollSnapshot';
 import { PAGE_REENTRY_STALE_MS } from '../lib/pageDataCache';
+import { useRenderDocument } from '../lib/renderDocument';
+import { IS_ELECTRON } from '../lib/target.shared';
+import { useToolWindowCloseRequest } from '../hooks/useCompositionWindow';
 
 export interface Props {
   embedded?: boolean;
@@ -72,6 +75,10 @@ function GroupFileDialogBody({
   const setGuard = useCallback((guard: (() => Promise<boolean>) | null) => {
     navigationGuard.current = guard;
   }, []);
+  const renderDocument = useRenderDocument();
+  const desktopPopup = IS_ELECTRON && standalone && renderDocument !== document;
+  const canLeave = async () => ((await navigationGuard.current?.()) ?? true) && mounted.current;
+  useToolWindowCloseRequest(desktopPopup ? renderDocument.defaultView : null, canLeave);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -124,9 +131,7 @@ function GroupFileDialogBody({
     row?.scrollIntoView({ block: 'center' });
   }, [current.id, focusFile, listing, transferTarget]);
   const leave = async (action: () => void) => {
-    if ((await navigationGuard.current?.()) ?? true) {
-      if (mounted.current) action();
-    }
+    if (await canLeave()) action();
   };
   const refresh = async () => {
     const result = await read.refetch();
@@ -227,16 +232,17 @@ function GroupFileDialogBody({
               <Square size={16} />
             </button>
           )}
-          <button
-            hidden={embedded && !standalone}
-            className="icon-button"
-            type="button"
-            title="关闭"
-            aria-label="关闭群文件"
-            onClick={() => void leave(onClose)}
-          >
-            <X size={18} />
-          </button>
+          {!(embedded && !standalone) && !desktopPopup ? (
+            <button
+              className="icon-button"
+              type="button"
+              title="关闭"
+              aria-label="关闭群文件"
+              onClick={() => void leave(onClose)}
+            >
+              <X size={18} />
+            </button>
+          ) : null}
         </header>
         <PageScrollSnapshot
           className="group-album-body"

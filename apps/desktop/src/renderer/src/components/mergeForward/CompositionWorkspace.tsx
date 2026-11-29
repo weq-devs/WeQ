@@ -42,7 +42,8 @@ import { notificationSource } from '../../lib/notificationNavigation.shared';
 import { useExportSavePolicy } from '../../hooks/useExportSavePolicy';
 import { ServerSavePrompt } from '../ServerSavePrompt';
 import { HoverTooltip } from '../HoverTooltip';
-import { COMPOSITION_DISPOSE_EVENT } from '../../hooks/useCompositionWindow';
+import { TOOL_WINDOW_DISPOSE } from '../../../../shared/tool_window_close';
+import { useToolWindowCloseRequest } from '../../hooks/useCompositionWindow';
 import { useMobileWebLayout } from '../../hooks/useMobileWebViewport';
 import { WorkspacePage } from '../WorkspacePages';
 import {
@@ -379,22 +380,24 @@ function CompositionWorkspaceBody({
     const dispose = () => {
       disposing.current = true;
     };
-    popup.addEventListener(COMPOSITION_DISPOSE_EVENT, dispose);
+    popup.addEventListener(TOOL_WINDOW_DISPOSE, dispose);
     return () => {
       popup.removeEventListener('beforeunload', guard);
-      popup.removeEventListener(COMPOSITION_DISPOSE_EVENT, dispose);
+      popup.removeEventListener(TOOL_WINDOW_DISPOSE, dispose);
     };
   }, [popup]);
 
   const perform = async (action: () => Promise<void>) => {
-    if (busy) return;
+    if (busy) return false;
     setBusy(true);
     setError('');
     setStatus('');
     try {
       await action();
+      return true;
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -538,15 +541,19 @@ function CompositionWorkspaceBody({
     : undefined;
   const canDrop =
     !busy && draggedEntry !== undefined && !compositionInsertionError(working, draggedEntry, kind);
-  const close = () => {
-    if (busy) return;
-    void perform(async () => {
-      if (dirty && binding) await persist(structuredClone(working), binding);
+  const prepareClose = () =>
+    perform(async () => {
+      if (dirtyRef.current && binding)
+        await persist(structuredClone(latestWorking.current), binding);
       if (dirtyRef.current) throw new Error('内容仍在更新，请稍后再关闭');
-      setDraft(working);
+      setDraft(latestWorking.current);
       progressRef.current = null;
       setProgress(null);
-      onClose();
+    });
+  useToolWindowCloseRequest(popup, prepareClose);
+  const close = () => {
+    void prepareClose().then((allowed) => {
+      if (allowed) onClose();
     });
   };
   if (!visible) return null;
@@ -602,6 +609,7 @@ function CompositionWorkspaceBody({
             </CompositionButton>
           ) : null}
           <CompositionButton
+            className="weq-composition-window-control"
             type="button"
             title="关闭合成窗口"
             aria-label="关闭合成窗口"

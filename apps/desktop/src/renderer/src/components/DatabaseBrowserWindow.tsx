@@ -5,6 +5,7 @@ import { useDatabaseBrowserWindow, type BrowserRequest } from '../state/database
 import { DATABASE_BROWSER_WINDOW } from '../../../shared/database_window';
 import { useToolWindow } from '../hooks/useCompositionWindow';
 import { RenderDocumentContext } from '../lib/renderDocument';
+import { IS_WEB } from '../lib/target.shared';
 import { useAppLock } from '../state/lock';
 import { TabActivity } from './RetainedTabs';
 import { Modal } from './Dialog';
@@ -49,7 +50,7 @@ function BrowserWindow({ request }: { request: BrowserRequest }) {
         <PageShell
           title="数据库浏览"
           icon={<Database size={17} />}
-          onClose={close}
+          onClose={IS_WEB || tool.fallback ? close : undefined}
           closeLabel="关闭数据库浏览"
         >
           <Suspense fallback={<DatabaseBrowserSkeleton />}>

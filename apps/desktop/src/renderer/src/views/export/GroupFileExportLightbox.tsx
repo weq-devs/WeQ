@@ -268,15 +268,6 @@ export function GroupFileExportLightbox({
             <strong>导出群文件</strong>
             <span title={groupName}>{groupName}</span>
           </div>
-          <button
-            type="button"
-            className="weq-exp-dialog-close"
-            onClick={onClose}
-            title="关闭"
-            aria-label="关闭群文件导出"
-          >
-            <X size={18} aria-hidden />
-          </button>
         </header>
 
         <div className="weq-exp-dialog-body">
@@ -491,8 +482,8 @@ export function GroupFileExportLightbox({
             已选 <span className="weq-number weq-number-inherit">{selection.size}</span> 个文件
             {totalSize > 0 ? <NumericText>{` · ${formatSize(totalSize)}`}</NumericText> : ''}
           </span>
-          <button type="button" className="weq-exp-btn" onClick={onClose} disabled={submitting}>
-            取消
+          <button type="button" className="weq-exp-btn" onClick={onClose}>
+            {submitting ? '关闭' : '取消'}
           </button>
           <button
             type="button"

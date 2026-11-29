@@ -1,4 +1,4 @@
-import { Smartphone, X } from 'lucide-react';
+import { Smartphone } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import { notificationInlineText } from '../../../shared/notification_copy';
 import type { RemoteAccountAccessRequest } from '../../../shared/remote_account_switch';
@@ -138,15 +138,6 @@ function RemoteAccountAccessDialog({
           <h3 id={titleId} className="weq-dialog-title">
             账号访问申请
           </h3>
-          <button
-            type="button"
-            className="weq-dialog-x"
-            aria-label="关闭"
-            disabled={busy}
-            onClick={() => void submit(false)}
-          >
-            <X size={16} aria-hidden />
-          </button>
         </div>
         <div className="weq-dialog-body weq-remote-access-body">
           <p>
@@ -253,15 +244,6 @@ function RemotePairingDialog({
           <h3 id={titleId} className="weq-dialog-title">
             手机请求连接 WeQ
           </h3>
-          <button
-            type="button"
-            className="weq-dialog-x"
-            aria-label="关闭"
-            disabled={busy}
-            onClick={() => void submit(false)}
-          >
-            <X size={16} aria-hidden />
-          </button>
         </div>
         <div className="weq-dialog-body">
           <p>

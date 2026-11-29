@@ -19,7 +19,7 @@ import {
   useState,
   type ReactElement,
 } from 'react';
-import { Check, Copy, LogOut, X } from 'lucide-react';
+import { Check, Copy, X } from 'lucide-react';
 import type { OcrBlock } from '@weqbot/protocol';
 import { useSurfaceRemovalFade } from '../hooks/useSurfaceRemovalFade';
 import { useSurfaceEscapeDismissal } from '../lib/surfaceEscape';
@@ -127,6 +127,7 @@ export function OcrTextPanel({ blocks, source, cached, onExit }: OcrTextPanelPro
           type="button"
           onClick={onExit}
           aria-label="退出 OCR"
+          title="退出 OCR"
         >
           <X size={14} />
         </button>
@@ -162,10 +163,6 @@ export function OcrTextPanel({ blocks, source, cached, onExit }: OcrTextPanelPro
         >
           {copiedAll ? <Check size={14} /> : <Copy size={14} />}
           <ToolbarLabel>{copiedAll ? '已复制' : '一键复制'}</ToolbarLabel>
-        </button>
-        <button title="退出 OCR" className="weq-ocr-panel-btn" type="button" onClick={onExit}>
-          <LogOut size={14} />
-          <ToolbarLabel>退出 OCR</ToolbarLabel>
         </button>
       </div>
     </div>

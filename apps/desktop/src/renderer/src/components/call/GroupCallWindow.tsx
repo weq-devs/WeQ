@@ -22,6 +22,7 @@ import type { useToolWindow } from '../../hooks/useCompositionWindow';
 import { useGroupCamera, useGroupRemoteVideo } from '../../hooks/useGroupCallVideo';
 import { createGroupVideoTransport } from '../../lib/groupVideoTransport';
 import { RenderDocumentContext } from '../../lib/renderDocument';
+import { IS_WEB } from '../../lib/target.shared';
 import { useAppLock } from '../../state/lock';
 import { client, trpc } from '../../trpc/client';
 import { Modal } from '../Dialog';
@@ -538,13 +539,15 @@ export function GroupCallWindow({
                       ? '等待成员进入的时间太久了'
                       : '房间已关闭'}
                 </span>
-                <button
-                  type="button"
-                  className="weq-group-call-ended-close"
-                  onClick={() => void leave()}
-                >
-                  关闭
-                </button>
+                {IS_WEB || tool.fallback ? (
+                  <button
+                    type="button"
+                    className="weq-group-call-ended-close"
+                    onClick={() => void leave()}
+                  >
+                    关闭
+                  </button>
+                ) : null}
               </div>
             ) : (
               <div className="weq-group-call-controls">

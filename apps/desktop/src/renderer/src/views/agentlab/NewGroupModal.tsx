@@ -4,7 +4,7 @@
  */
 import { EmptyState } from '../../components/EmptyState';
 import { useState, type ReactElement } from 'react';
-import { Users, Check, Plus, X, UsersRound } from 'lucide-react';
+import { Users, Check, Plus, UsersRound } from 'lucide-react';
 import { Modal } from '../../components/Dialog';
 import { QqAvatar } from '../../components/QqAvatar';
 import { useMultiSelection } from '../../hooks/useMultiSelection';
@@ -65,14 +65,6 @@ export function NewGroupModal({
             <Users size={16} />
           </span>
           <strong id="weq-newgroup-title">新建群聊</strong>
-          <button
-            className="weq-set-iconbtn"
-            type="button"
-            aria-label="关闭"
-            onClick={requestClose}
-          >
-            <X size={16} />
-          </button>
         </header>
 
         <div className="weq-clone-config">

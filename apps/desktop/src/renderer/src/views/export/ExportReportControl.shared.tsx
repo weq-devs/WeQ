@@ -1,6 +1,6 @@
 import { usePreferenceState } from '../../lib/clientPreferences';
 import { useEffect, useId, useRef, useState } from 'react';
-import { Download, ShieldCheck, X } from 'lucide-react';
+import { Download, ShieldCheck } from 'lucide-react';
 import { Modal } from '../../components/Dialog';
 import '../../styles/export-report.css';
 import { ExportReportControl } from './ExportReportControl';
@@ -48,14 +48,6 @@ export function useExportReportDialog() {
               <h3 id={titleId}>导出选项</h3>
               <p>选择随本次导出保存的附加内容。</p>
             </div>
-            <button
-              type="button"
-              className="weq-dialog-x"
-              aria-label="关闭"
-              onClick={() => finish(null)}
-            >
-              <X size={16} />
-            </button>
           </header>
           <ExportReportControl checked={checked} onChange={setChecked} />
           <p className="weq-export-report-note">

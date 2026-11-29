@@ -2,7 +2,7 @@ import { filterByName } from '../../lib/nameSearch';
 import { NumericText } from '../../components/NumericText';
 import { EmptyState } from '../../components/EmptyState';
 import { useId, useRef, useState } from 'react';
-import { Search, UserPlus, X, SearchX, UsersRound } from 'lucide-react';
+import { Search, UserPlus, SearchX, UsersRound } from 'lucide-react';
 import { Modal } from '../../components/Dialog';
 import { QqAvatar } from '../../components/QqAvatar';
 import { LoadingIndicator } from '../../components/LoadingIndicator';
@@ -87,16 +87,6 @@ export function AddGroupMembersModal({
           <strong id={titleId}>添加成员</strong>
           <small title={groupName}>{groupName}</small>
         </div>
-        <button
-          type="button"
-          className="icon-button"
-          aria-label="关闭添加成员"
-          title="关闭"
-          disabled={submitting}
-          onClick={close}
-        >
-          <X size={18} />
-        </button>
       </header>
       <label className="weq-clone-add-search">
         <Search size={16} />

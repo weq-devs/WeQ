@@ -246,17 +246,12 @@ export function AddMessageModal({
       <div className="weq-compose">
         <header className="weq-compose-head" data-window-drag-handle>
           {view === 'main' ? (
-            <>
-              <div className="weq-compose-titlewrap">
-                <strong id="weq-compose-title" className="weq-compose-title">
-                  添加消息
-                </strong>
-                <span className="weq-compose-sub">{subtitle}</span>
-              </div>
-              <button type="button" className="weq-compose-x" onClick={onClose} title="关闭">
-                <X size={17} />
-              </button>
-            </>
+            <div className="weq-compose-titlewrap">
+              <strong id="weq-compose-title" className="weq-compose-title">
+                添加消息
+              </strong>
+              <span className="weq-compose-sub">{subtitle}</span>
+            </div>
           ) : (
             <>
               <button

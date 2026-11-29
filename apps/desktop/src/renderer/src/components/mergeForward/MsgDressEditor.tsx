@@ -198,14 +198,6 @@ export function MsgDressEditor({
             <FEATURE_ICONS.dressup size={15} aria-hidden />
           </span>
           <strong>编辑装扮</strong>
-          <CompositionButton
-            type="button"
-            className="weq-mf-dress-x"
-            title="关闭"
-            onClick={onClose}
-          >
-            <X size={15} strokeWidth={2} />
-          </CompositionButton>
         </header>
 
         <div className="weq-mf-dress-preview-wrap">

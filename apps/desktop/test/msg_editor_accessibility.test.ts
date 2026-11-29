@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { MsgElementEditor } from '../src/renderer/src/components/MsgElementEditor';
 
-it('names the editor and close action, traps focus, and restores it after Escape', () => {
+it('names the editor and cancel action, traps focus, and restores it after Escape', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div');
   document.body.append(host);
@@ -33,9 +33,9 @@ it('names the editor and close action, traps focus, and restores it after Escape
     const labelId = dialog.getAttribute('aria-labelledby');
     expect(labelId).toBeTruthy();
     expect(document.getElementById(labelId!)?.textContent).toContain('修改本地消息元件');
-    const close = dialog.querySelector<HTMLButtonElement>('[aria-label="关闭消息编辑器"]')!;
-    expect(close).not.toBeNull();
-    expect(document.activeElement).toBe(close);
+    const buttons = [...dialog.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
+    expect(buttons.some((button) => button.textContent?.trim() === '取消')).toBe(true);
+    expect(document.activeElement).toBe(buttons[0]);
     act(() =>
       document.dispatchEvent(
         new KeyboardEvent('keydown', {
@@ -46,7 +46,6 @@ it('names the editor and close action, traps focus, and restores it after Escape
         }),
       ),
     );
-    const buttons = [...dialog.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
     expect(document.activeElement).toBe(buttons.at(-1));
     act(() =>
       document.dispatchEvent(

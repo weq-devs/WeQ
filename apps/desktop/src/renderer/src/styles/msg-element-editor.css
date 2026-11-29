@@ -65,29 +65,6 @@
   text-overflow: ellipsis;
 }
 
-.weq-editor-close {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--weq-ed-muted);
-  cursor: pointer;
-  transition:
-    background 120ms ease,
-    color 120ms ease;
-}
-
-.weq-editor-close:hover {
-  background: var(--weq-ed-surface-2);
-  color: var(--weq-ed-text);
-}
-
 /* ── Tabs ─────────────────────────────────────────────────────────────── */
 
 .weq-editor-tabs {
@@ -441,7 +418,6 @@
     gap: 4px;
   }
 
-  .weq-editor-close,
   .weq-editor-footer button {
     min-width: 44px;
     min-height: 44px;

@@ -70,7 +70,7 @@ describe('邮箱与会话入口界面细节', () => {
       f.close();
     }
   });
-  it('好友克隆忽略触发点，使用有关闭按钮的居中遮罩', () => {
+  it('好友克隆忽略触发点，使用可取消的居中遮罩', () => {
     const onClose = vi.fn();
     const f = mount(
       h(NewCloneModal, {
@@ -86,7 +86,10 @@ describe('邮箱与会话入口界面细节', () => {
       )!;
       expect(dialog.getAttribute('aria-modal')).toBe('true');
       expect(dialog.closest('.is-anchored-popover')).toBeNull();
-      act(() => dialog.querySelector<HTMLButtonElement>('[aria-label="关闭"]')!.click());
+      const cancel = [...dialog.querySelectorAll('button')].find(
+        (button) => button.textContent?.trim() === '取消',
+      );
+      act(() => cancel!.click());
       expect(onClose).toHaveBeenCalledOnce();
     } finally {
       f.close();
@@ -119,7 +122,10 @@ describe('邮箱与会话入口界面细节', () => {
       expect(rows[0]!.querySelector('.weq-clone-pick-check svg')).not.toBeNull();
       act(() => rows[0]!.click());
       expect(rows[0]!.getAttribute('aria-pressed')).toBe('false');
-      act(() => dialog.querySelector<HTMLButtonElement>('[aria-label="关闭"]')!.click());
+      const cancel = [...dialog.querySelectorAll('button')].find(
+        (button) => button.textContent?.trim() === '取消',
+      );
+      act(() => cancel!.click());
       expect(onClose).toHaveBeenCalledOnce();
     } finally {
       f.close();

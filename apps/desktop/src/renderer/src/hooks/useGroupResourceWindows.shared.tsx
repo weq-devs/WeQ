@@ -4,7 +4,7 @@ import {
   readGroupResourceWindowName,
   type GroupResourceKind,
 } from '../../../shared/group_resource_window';
-import { focusToolPopup, openToolPopup } from './useCompositionWindow';
+import { closeToolPopup, focusToolPopup, openToolPopup } from './useCompositionWindow';
 import { useAppLock } from '../state/lock';
 import '../styles/group-resource-window.css';
 import { GroupResourceWindow } from './useGroupResourceWindows';
@@ -37,7 +37,7 @@ export function useGroupResourceWindows({ ownerKey }: { ownerKey: string }) {
     const entry = registry.current.get(key);
     if (!entry || (instance !== undefined && instance !== entry.instance)) return;
     registry.current.delete(key);
-    if (entry.popup && !entry.popup.closed) entry.popup.close();
+    closeToolPopup(entry.popup);
     setEntries((current) => current.filter((item) => item.key !== key));
   }, []);
   useEffect(() => {

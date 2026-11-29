@@ -1,10 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { USER_ACTIVITY_EVENT } from '../lib/renderDocument';
 import { IS_WEB } from '../lib/target.shared';
 import { isRemoteClient } from '../lib/remoteClient';
 import { isSingleColumnLayout } from '../lib/responsiveLayout';
 import type { GroupResourceWindowName } from '../../../shared/group_resource_window';
-export const COMPOSITION_DISPOSE_EVENT = 'weq:composition-dispose';
+import {
+  TOOL_WINDOW_CLOSE_REQUEST,
+  TOOL_WINDOW_DISPOSE,
+  type ToolWindowCloseRequest,
+} from '../../../shared/tool_window_close';
+import { useStableCallback } from './useStableCallback';
 
 export function prefersInlineToolWindow() {
   return IS_WEB && (isRemoteClient() || isSingleColumnLayout());
@@ -41,13 +46,41 @@ export function openToolPopup(name: ToolWindowName, width: number, height: numbe
   return popup;
 }
 
-function disposeCompositionWindow(
-  popup: Window | null,
-  event: string | null = COMPOSITION_DISPOSE_EVENT,
-): void {
+export function closeToolPopup(popup: Window | null): void {
   if (!popup || popup.closed) return;
-  if (event) popup.dispatchEvent(new Event(event));
+  popup.dispatchEvent(new Event(TOOL_WINDOW_DISPOSE));
   popup.close();
+}
+
+export function useToolWindowCloseRequest(
+  popup: Window | null,
+  canClose: () => Promise<boolean>,
+): void {
+  const check = useStableCallback(canClose);
+  useLayoutEffect(() => {
+    if (IS_WEB || !popup) return;
+    let disposing = false;
+    let pending: Promise<boolean> | undefined;
+    const request = (event: Event) => {
+      if (disposing) return;
+      const { detail } = event as CustomEvent<ToolWindowCloseRequest>;
+      pending ??= Promise.resolve()
+        .then(check)
+        .finally(() => {
+          pending = undefined;
+        });
+      detail.decision = pending;
+    };
+    const dispose = () => {
+      disposing = true;
+    };
+    popup.addEventListener(TOOL_WINDOW_CLOSE_REQUEST, request);
+    popup.addEventListener(TOOL_WINDOW_DISPOSE, dispose);
+    return () => {
+      popup.removeEventListener(TOOL_WINDOW_CLOSE_REQUEST, request);
+      popup.removeEventListener(TOOL_WINDOW_DISPOSE, dispose);
+    };
+  }, [popup, check]);
 }
 
 export function mirrorCompositionStyles(
@@ -104,7 +137,6 @@ export function useCompositionWindow() {
     width: 1000,
     height: 680,
     bodyClass: 'weq-composition-window-body',
-    disposeEvent: COMPOSITION_DISPOSE_EVENT,
   });
 }
 
@@ -115,7 +147,6 @@ export function useToolWindow({
   width,
   height,
   bodyClass,
-  disposeEvent = null,
   initialWindow,
 }: {
   name: ToolWindowName;
@@ -123,7 +154,6 @@ export function useToolWindow({
   width: number;
   height: number;
   bodyClass: string;
-  disposeEvent?: string | null;
   initialWindow?: Window | null;
 }) {
   const owned = useRef<Window | null>(initialWindow ?? null);
@@ -151,11 +181,11 @@ export function useToolWindow({
     return next;
   }, [name, width, height]);
   const close = useCallback(() => {
-    disposeCompositionWindow(owned.current, disposeEvent);
+    closeToolPopup(owned.current);
     owned.current = null;
     setPopup(null);
     setFallback(false);
-  }, [disposeEvent]);
+  }, []);
   /**
    * 挂载数。StrictMode 在开发态会「挂载 → 卸载 → 再挂载」把 effect 跑两遍，
    * 模拟卸载必须**留住**窗口：`window.close()` 之后 `closed` 不会同步变成
@@ -177,10 +207,10 @@ export function useToolWindow({
         if (owners.current > 0 || owned.current !== win) return;
         owned.current = null;
         setPopup(null);
-        disposeCompositionWindow(win, disposeEvent);
+        closeToolPopup(win);
       });
     };
-  }, [disposeEvent]);
+  }, []);
   useEffect(() => {
     if (!popup) return;
     const unmirror = mirrorCompositionStyles(document, popup.document, title, bodyClass);

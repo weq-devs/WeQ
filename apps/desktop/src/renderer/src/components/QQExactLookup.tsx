@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import { AlertCircle, Loader2, Search, X } from 'lucide-react';
+import { AlertCircle, Loader2, Search } from 'lucide-react';
 import { trpc } from '../trpc/client';
 import { useQQWriteSession } from '../hooks/useQQWriteSession';
 import { Modal } from './Dialog';
@@ -46,15 +46,6 @@ function QQExactLookupBody({
     >
       <header>
         <h3 id={titleId}>{title}</h3>
-        <button
-          className="weq-set-iconbtn"
-          type="button"
-          title="关闭"
-          aria-label="关闭"
-          onClick={onClose}
-        >
-          <X size={18} aria-hidden />
-        </button>
       </header>
       <form
         onSubmit={(event) => {

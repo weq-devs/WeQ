@@ -652,9 +652,6 @@ function GroupPickerModal({ groups, mode, value, onClose, onConfirm }) {
               {<span className="weq-number weq-number-inherit">{groups.length}</span>} 个群
             </span>
           </div>
-          <button className="weq-grouppick-close" type="button" onClick={onClose} title="关闭">
-            <X size={18} />
-          </button>
         </header>
 
         <div className="weq-grouppick-search">

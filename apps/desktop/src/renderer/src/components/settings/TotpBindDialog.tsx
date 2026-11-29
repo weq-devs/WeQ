@@ -17,7 +17,6 @@ import {
   Loader2,
   LockKeyhole,
   RefreshCw,
-  X,
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { Modal } from '../Dialog';
@@ -163,15 +162,6 @@ export function TotpBindDialog({
             </span>
             <h3 id="weq-applock-bind-title">绑定 WeQ 验证器</h3>
           </div>
-          <button
-            type="button"
-            className="weq-applock-bind-x"
-            aria-label="关闭"
-            onClick={handleClose}
-            disabled={busy || success}
-          >
-            <X size={16} strokeWidth={1.9} aria-hidden />
-          </button>
         </header>
 
         {!success ? (

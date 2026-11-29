@@ -196,14 +196,6 @@ export function NewCloneModal({
           <strong id="weq-new-clone-title" title={title}>
             {!picking && targets.length !== 1 ? <NumericText>{title}</NumericText> : title}
           </strong>
-          <button
-            className="weq-set-iconbtn"
-            type="button"
-            aria-label="关闭"
-            onClick={requestClose}
-          >
-            <X size={16} />
-          </button>
         </header>
 
         {/* step 1: 好友选择（视觉沿用导出页选择框，头像直连 CDN 不走缓存协议，避免 502） */}

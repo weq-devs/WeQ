@@ -5,6 +5,36 @@ import { windowDecorationOptions } from './window_controls_events';
 import { readGroupResourceWindowName } from '../shared/group_resource_window';
 import { MONITOR_WINDOWS } from '../shared/monitor_window';
 import { DATABASE_BROWSER_WINDOW } from '../shared/database_window';
+import { TOOL_WINDOW_CLOSE_REQUEST } from '../shared/tool_window_close';
+
+/** 让标题栏复用内容区的保存或离开确认。加载中的空白窗口仍可直接关闭。 */
+export function guardToolWindowClose(win: BrowserWindow, quitting: () => boolean): void {
+  let approved = false;
+  win.on('close', (event) => {
+    if (approved || quitting() || win.webContents.isCrashed()) return;
+    event.preventDefault();
+    void win.webContents
+      .executeJavaScript(
+        `(() => {
+          const detail = {};
+          window.dispatchEvent(new CustomEvent(${JSON.stringify(TOOL_WINDOW_CLOSE_REQUEST)}, { detail }));
+          return detail.decision ?? true;
+        })()`,
+      )
+      .then((allowed: unknown) => {
+        if (allowed !== true || win.isDestroyed()) return;
+        approved = true;
+        try {
+          win.close();
+        } finally {
+          approved = false;
+        }
+      })
+      .catch((error: unknown) => {
+        if (!win.isDestroyed()) console.error('无法检查工具窗口能否关闭', error);
+      });
+  });
+}
 
 type ToolWindow = Pick<
   BrowserWindow,

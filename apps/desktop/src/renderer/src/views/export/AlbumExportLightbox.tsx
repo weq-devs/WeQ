@@ -2,7 +2,7 @@ import { ToolbarLabel } from '../../components/CompactToolbar';
 import { observeCompactToolbar } from '../../components/CompactToolbar.shared';
 import { EmptyState } from '../../components/EmptyState';
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
-import { Check, CheckCheck, FlipHorizontal2, Image, Loader2, X, Images } from 'lucide-react';
+import { Check, CheckCheck, FlipHorizontal2, Image, Loader2, Images } from 'lucide-react';
 import type { ExportSavePolicy } from '@weq/service';
 import '../../styles/resource-export.css';
 import { OverlayLayer } from '../../components/OverlayLayer';
@@ -99,15 +99,6 @@ export function AlbumExportLightbox({
             <strong>导出群相册</strong>
             <span title={groupName}>{groupName}</span>
           </div>
-          <button
-            type="button"
-            className="weq-exp-dialog-close"
-            onClick={onClose}
-            title="关闭"
-            aria-label="关闭相册导出"
-          >
-            <X size={18} aria-hidden />
-          </button>
         </header>
 
         <div className="weq-exp-dialog-body">
@@ -192,8 +183,8 @@ export function AlbumExportLightbox({
           disabled={submitting}
         />
         <footer className="weq-exp-dialog-foot">
-          <button type="button" className="weq-exp-btn" onClick={onClose} disabled={submitting}>
-            取消
+          <button type="button" className="weq-exp-btn" onClick={onClose}>
+            {submitting ? '关闭' : '取消'}
           </button>
           <button
             type="button"

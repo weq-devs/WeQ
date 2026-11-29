@@ -148,3 +148,33 @@ it('无法开窗时提供重试和关闭，不在设置页内挂载抓包面板'
     await Promise.resolve();
   }
 });
+
+it('标题栏关闭清除对应的抓包请求，保留同来源随后打开的新请求', async () => {
+  vi.useFakeTimers();
+  const first = new HappyWindow();
+  const second = new HappyWindow();
+  const open = vi
+    .spyOn(window, 'open')
+    .mockReturnValueOnce(first as unknown as Window)
+    .mockReturnValueOnce(second as unknown as Window);
+  const root = createRoot(document.createElement('div'));
+  try {
+    act(() => root.render(createElement(CaptureWindowHost)));
+    await act(async () => useCaptureWindow.getState().open('account:source-a', '10001'));
+    Object.defineProperty(first, 'closed', { configurable: true, value: true });
+    await act(async () => useCaptureWindow.getState().open('account:source-a', '10002'));
+    await act(async () => vi.advanceTimersByTimeAsync(400));
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(useCaptureWindow.getState().request?.uin).toBe('10002');
+
+    Object.defineProperty(second, 'closed', { configurable: true, value: true });
+    await act(async () => vi.advanceTimersByTimeAsync(400));
+    expect(useCaptureWindow.getState().request).toBeNull();
+  } finally {
+    act(() => root.unmount());
+    await Promise.resolve();
+    first.close();
+    second.close();
+    vi.useRealTimers();
+  }
+});

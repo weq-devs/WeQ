@@ -88,7 +88,10 @@ it('克隆群复用普通群资料栏，支持折叠与本地成员搜索，不�
     const picker = document.querySelector<HTMLElement>('.weq-clone-add-modal')!;
     expect(picker.querySelector<HTMLInputElement>('[aria-label="合成好友"]')!.checked).toBe(true);
     expect(picker.querySelector<HTMLInputElement>('[aria-label="合成好友"]')!.disabled).toBe(true);
-    act(() => picker.querySelector<HTMLButtonElement>('[aria-label="关闭添加成员"]')!.click());
+    const cancel = [...picker.querySelectorAll('button')].find(
+      (button) => button.textContent?.trim() === '取消',
+    );
+    act(() => cancel!.click());
     act(() => host.querySelector<HTMLButtonElement>('[aria-label="收起群聊侧栏"]')!.click());
     expect(host.querySelector('.chat-pane.group-info-collapsed')).not.toBeNull();
     expect(host.querySelector('.group-info-panel')?.hasAttribute('inert')).toBe(true);

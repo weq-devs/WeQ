@@ -138,7 +138,7 @@ export function GroupGiftPanel({
         </header>
 
         {selected ? (
-          <GroupGiftDetail gift={selected} onBack={() => setSelected(null)} onClose={onClose} />
+          <GroupGiftDetail gift={selected} onBack={() => setSelected(null)} />
         ) : (
           <>
             <div className="weq-gift-tabs" role="tablist" aria-label="礼物分类">
@@ -247,15 +247,7 @@ function GroupGiftCard({ gift, onOpen }: { gift: GroupGiftItem; onOpen: () => vo
 }
 
 /** 详情：大图 + 名称 / 标语 / 价格 / 魅力值 / 标签；没有发送按钮。 */
-function GroupGiftDetail({
-  gift,
-  onBack,
-  onClose,
-}: {
-  gift: GroupGiftItem;
-  onBack: () => void;
-  onClose: () => void;
-}) {
+function GroupGiftDetail({ gift, onBack }: { gift: GroupGiftItem; onBack: () => void }) {
   const src = giftImageUrl(gift.images.staticUrl);
   const tags = gift.tags.filter((tag) => tag.trim() !== '');
   return (
@@ -308,12 +300,6 @@ function GroupGiftDetail({
 
         <div className="weq-group-gift-note">
           WeQ 目前只能查看群礼物。想送这份礼物，请到手机 QQ 的群聊礼物面板里操作。
-        </div>
-
-        <div className="weq-gift-detail-actions">
-          <button type="button" className="weq-gift-detail-back" onClick={onClose}>
-            关闭
-          </button>
         </div>
       </div>
     </div>

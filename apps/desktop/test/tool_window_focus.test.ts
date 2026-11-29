@@ -1,9 +1,15 @@
 import { act, createElement as h } from 'react';
 import { createRoot } from 'react-dom/client';
+import { runInNewContext } from 'node:vm';
+import type { BrowserWindow } from 'electron';
 import { Window as HappyWindow } from 'happy-dom';
 import { afterEach, expect, it, vi } from 'vitest';
-import { createToolWindowRegistry } from '../src/main/tool_window';
-import { focusToolPopup, useToolWindow } from '../src/renderer/src/hooks/useCompositionWindow';
+import { createToolWindowRegistry, guardToolWindowClose } from '../src/main/tool_window';
+import {
+  focusToolPopup,
+  useToolWindow,
+  useToolWindowCloseRequest,
+} from '../src/renderer/src/hooks/useCompositionWindow';
 import { useDatabaseBrowserWindow } from '../src/renderer/src/state/databaseBrowserWindow';
 import { useLogPerformanceWindow } from '../src/renderer/src/state/logPerformanceWindow';
 
@@ -12,6 +18,53 @@ afterEach(() => {
   useLogPerformanceWindow.getState().dismiss();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it('标题栏等待当前弹窗的退出处理，取消时保留窗口，确认后关闭', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const popup = new HappyWindow();
+  const confirm = vi.fn<() => Promise<boolean>>().mockResolvedValueOnce(false);
+  let confirmClose!: (allow: boolean) => void;
+  confirm.mockImplementationOnce(() => new Promise<boolean>((resolve) => (confirmClose = resolve)));
+  const root = createRoot(document.createElement('div'));
+  function Host() {
+    useToolWindowCloseRequest(popup as unknown as Window, confirm);
+    return null;
+  }
+  let requestClose!: (event: { preventDefault(): void }) => void;
+  const executeJavaScript = vi.fn(async (script: string) =>
+    runInNewContext(script, { window: popup, CustomEvent: popup.CustomEvent }),
+  );
+  const closed = vi.fn();
+  const win = {
+    on: (_event: 'close', listener: typeof requestClose) => {
+      requestClose = listener;
+    },
+    isDestroyed: () => false,
+    webContents: { isCrashed: () => false, executeJavaScript },
+    close() {
+      const event = { preventDefault: vi.fn() };
+      requestClose(event);
+      if (!event.preventDefault.mock.calls.length) closed();
+    },
+  };
+  try {
+    act(() => root.render(h(Host)));
+    guardToolWindowClose(win as unknown as BrowserWindow, () => false);
+    win.close();
+    await vi.waitFor(() => expect(confirm).toHaveBeenCalledOnce());
+    await executeJavaScript.mock.results[0]!.value;
+    expect(closed).not.toHaveBeenCalled();
+
+    win.close();
+    await vi.waitFor(() => expect(confirm).toHaveBeenCalledTimes(2));
+    expect(closed).not.toHaveBeenCalled();
+    confirmClose(true);
+    await vi.waitFor(() => expect(closed).toHaveBeenCalledOnce());
+  } finally {
+    act(() => root.unmount());
+    popup.close();
+  }
 });
 
 it.each(['weq-database-browser', 'weq-log-viewer', 'weq-performance-monitor'] as const)(

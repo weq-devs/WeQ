@@ -1574,9 +1574,10 @@ it('主页按可见性补全并复用说说，保留原位互动，并与说说�
     const dialog = document.querySelector('[role="dialog"]')!;
     expect(dialog.textContent).toContain('分享提醒');
     expect(dialog.textContent).toContain('确认并转发');
-    await act(async () =>
-      document.querySelector<HTMLButtonElement>('[aria-label="关闭分享卡片"]')!.click(),
-    );
+    const cancel = [...dialog.querySelectorAll('button')].find(
+      (item) => item.textContent === '取消',
+    )!;
+    await act(async () => cancel.click());
   }
   expect(state.share).toHaveBeenCalledTimes(2);
   expect(state.share).toHaveBeenLastCalledWith({

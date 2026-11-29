@@ -31,6 +31,7 @@ import { useCallCamera } from '../hooks/useCallCamera';
 import { useCallScreen } from '../hooks/useCallScreen';
 import { useCallRecorder } from '../hooks/useCallRecorder';
 import { RenderDocumentContext } from '../lib/renderDocument';
+import { IS_WEB } from '../lib/target.shared';
 import { HoverTooltip } from './HoverTooltip';
 import { useAppLock } from '../state/lock';
 import {
@@ -484,7 +485,7 @@ export function CallWindowContent({
             <CallRecordingCard
               recording={recorder.finished}
               onOpenFolder={handleOpenFolder}
-              onClose={closeWindow}
+              onClose={IS_WEB ? closeWindow : undefined}
             />
           ) : null}
           {recorder.error ? (

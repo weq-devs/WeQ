@@ -4527,7 +4527,7 @@ function Composer({
         setUncertain(submitted);
         setError(
           submitted
-            ? `${errorText(error)} 请先查看我的动态确认结果，再决定是否重新发表。`
+            ? `${errorText(error)} 请关闭编辑器，到「我的动态」核对发表结果，再决定是否重新发表。`
             : errorText(error),
         );
       }
@@ -4633,16 +4633,6 @@ function Composer({
           <p role="alert" className="weq-qzn-status">
             {error}
           </p>
-        ) : null}
-        {uncertain ? (
-          <button
-            type="button"
-            onClick={() => {
-              onClose();
-            }}
-          >
-            关闭并确认发表结果
-          </button>
         ) : null}
       </section>
     </Modal>

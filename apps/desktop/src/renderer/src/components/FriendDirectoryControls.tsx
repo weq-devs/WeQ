@@ -1,7 +1,7 @@
 import { FormSelect } from './FormSelect';
 import { useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useEventContextValue } from '../hooks/useEventContextValue';
-import { X, Save } from 'lucide-react';
+import { Save } from 'lucide-react';
 import { trpc } from '../trpc/client';
 import { useQQWriteSession } from '../hooks/useQQWriteSession';
 import { useViewState } from '../state/view';
@@ -169,16 +169,6 @@ export function FriendDirectoryControls({ children }: { children: ReactNode }) {
                     ? '重命名分组'
                     : '删除分组'}
             </h3>
-            <button
-              className="weq-set-iconbtn"
-              type="button"
-              title="关闭"
-              aria-label="关闭"
-              disabled={busy}
-              onClick={() => setEditor(null)}
-            >
-              <X size={18} aria-hidden />
-            </button>
           </header>
           <form
             onSubmit={(event) => {

@@ -645,9 +645,6 @@ export function ExportLightbox({
               需要提权
             </button>
           ) : null}
-          <button type="button" className="weq-exp-dialog-close" onClick={onClose} title="关闭">
-            <X size={18} />
-          </button>
         </header>
 
         <div className="weq-exp-dialog-body">
@@ -1030,8 +1027,8 @@ export function ExportLightbox({
               <NumericText>{`${formats.length} 种格式${opts.exportAvatar ? ' · 含头像' : ''}`}</NumericText>
             ) : null}
           </span>
-          <button type="button" className="weq-exp-btn" onClick={onClose} disabled={submitting}>
-            取消
+          <button type="button" className="weq-exp-btn" onClick={onClose}>
+            {submitting || confirming ? '关闭' : '取消'}
           </button>
           <button
             type="button"

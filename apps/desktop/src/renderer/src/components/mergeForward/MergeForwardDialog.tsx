@@ -166,6 +166,7 @@ export function MergeForwardDialog({
             type="button"
             className="weq-mf-icon-btn"
             title="退出"
+            aria-label="退出合并转发"
             onClick={onClose}
           >
             <X size={18} />
@@ -201,9 +202,6 @@ export function MergeForwardDialog({
                 onClick={() => setEditing((current) => !current)}
               >
                 <Pencil size={15} /> 编辑模式
-              </CompositionButton>
-              <CompositionButton type="button" className="weq-mf-soft" onClick={onClose}>
-                取消
               </CompositionButton>
             </div>
           ) : null}

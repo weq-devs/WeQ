@@ -48,7 +48,7 @@ try {
     page.evaluate(() => {
       const failures = [];
       for (const [head, children] of [
-        ['.weq-dialog-head', ['.weq-dialog-icon', '.weq-dialog-title', '.weq-dialog-x']],
+        ['.weq-dialog-head', ['.weq-dialog-icon', '.weq-dialog-title']],
         ['.weq-toast-header', ['.weq-toast-icon', '.weq-toast-title', '.weq-toast-actions']],
       ]) {
         const header = document.querySelector(head);
@@ -111,7 +111,7 @@ try {
         for (const kind of ['info', 'warning', 'error', 'password']) {
           for (const title of [
             '更新好友/群信息缓存',
-            '长标题换行与关闭按钮对齐验证'.repeat(4),
+            '长标题换行与图标对齐验证'.repeat(4),
             'UnbrokenTitle'.repeat(18),
           ]) {
             await show(kind, title);

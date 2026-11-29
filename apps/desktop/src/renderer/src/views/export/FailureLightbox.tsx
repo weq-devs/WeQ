@@ -124,12 +124,6 @@ export function FailureLightbox({
             </ul>
           )}
         </div>
-
-        <footer className="weq-exp-dialog-foot">
-          <button type="button" className="weq-exp-btn" onClick={onClose}>
-            关闭
-          </button>
-        </footer>
       </section>
     </OverlayLayer>
   );

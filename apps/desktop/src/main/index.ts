@@ -6,7 +6,12 @@ import {
 } from './window_account_runtime';
 import { controlCompositionWindow } from './composition_window';
 import { flushConversationCalendarResults } from './ipc/routers/conversation_calendar';
-import { applicationToolPopupOptions, createToolWindowRegistry } from './tool_window';
+import {
+  applicationToolPopupOptions,
+  createToolWindowRegistry,
+  guardToolWindowClose,
+} from './tool_window';
+import { readGroupResourceWindowName } from '../shared/group_resource_window';
 import { openBootstrapSettingsWindow } from './bootstrap_settings_window';
 import {
   allowMessageImageWindow,
@@ -1045,6 +1050,8 @@ function registerApplicationToolWindows(win: BrowserWindow, runtime: AccountRunt
       if (!composition) installWindowControls(child, details.options.frame === false);
       const owner = win.webContents.id;
       toolWindows.register(owner, details.frameName, child);
+      if (composition || readGroupResourceWindowName(details.frameName)?.kind === 'files')
+        guardToolWindowClose(child, () => isQuitting);
       if (details.frameName === 'weq-db-repair')
         guardDatabaseMaintenanceWindow(child, {
           quitting: () => isQuitting,

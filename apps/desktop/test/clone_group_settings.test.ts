@@ -280,7 +280,8 @@ it('添加后等待成员列表刷新期间不允许重复提交', async () => {
     );
     await act(async () => t.button('添加（1）').click());
     expect(t.button('添加中…').disabled).toBe(true);
-    act(() => document.querySelector<HTMLButtonElement>('[aria-label="关闭添加成员"]')!.click());
+    expect(t.button('取消').disabled).toBe(true);
+    act(() => t.button('取消').click());
     expect(document.querySelector('.weq-clone-add-modal')).not.toBeNull();
     act(() => t.button('添加中…').click());
     expect(f.mutate).toHaveBeenCalledOnce();

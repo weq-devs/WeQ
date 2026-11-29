@@ -1,5 +1,5 @@
 import { useContext, useId, useMemo, useRef, useState } from 'react';
-import { Forward, Loader2, X } from 'lucide-react';
+import { Forward, Loader2 } from 'lucide-react';
 import type { client } from '../trpc/client';
 import type { QQWriteBinding } from '../hooks/useQQWriteSession';
 import { useModalBackground } from '../lib/modalBackground';
@@ -131,16 +131,6 @@ export function QzoneShareDialog({
           <div className="weq-mf-head-title">
             <strong id={titleId}>分享卡片</strong>
           </div>
-          <button
-            type="button"
-            className="weq-mf-icon-btn"
-            title="关闭分享卡片"
-            aria-label="关闭分享卡片"
-            disabled={busy}
-            onClick={onClose}
-          >
-            <X size={16} aria-hidden />
-          </button>
         </header>
         <div className="weq-mf-body weq-qzn-share-body">
           {current.kind === 'loading' ? (

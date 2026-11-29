@@ -107,7 +107,6 @@ it.each(['user', 'group'] as const)('号码搜索 %s 使用统一控件、命名
   const button = f.host.querySelector<HTMLButtonElement>('[type="submit"]')!;
   expect(button.classList.contains('weq-set-btn-primary')).toBe(true);
   expect(button.disabled).toBe(true);
-  expect(f.host.querySelector('header button')?.className).toBe('weq-set-iconbtn');
   expect(state.reads).not.toHaveBeenCalled();
   f.fill('10002');
   f.submit();

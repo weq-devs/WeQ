@@ -9,6 +9,7 @@ import {
 import { MONITOR_WINDOWS } from '../../../shared/monitor_window';
 import { useToolWindow } from '../hooks/useCompositionWindow';
 import { RenderDocumentContext } from '../lib/renderDocument';
+import { IS_WEB } from '../lib/target.shared';
 import { useAppLock } from '../state/lock';
 import { TabActivity } from './RetainedTabs';
 import { Modal } from './Dialog';
@@ -47,11 +48,13 @@ function MonitorWindow({ tab, request }: { tab: MonitorTab; request: MonitorWind
           {tab === 'performance' ? <Activity size={17} /> : <ScrollText size={17} />}
           {title}
         </h2>
-        <div className="weq-monitor-head-actions">
-          <button type="button" title="关闭监视窗口" aria-label="关闭监视窗口" onClick={close}>
-            <X size={17} />
-          </button>
-        </div>
+        {IS_WEB || tool.fallback ? (
+          <div className="weq-monitor-head-actions">
+            <button type="button" title="关闭监视窗口" aria-label="关闭监视窗口" onClick={close}>
+              <X size={17} />
+            </button>
+          </div>
+        ) : null}
       </header>
       <div className="weq-monitor-panel" role="region" aria-label={title}>
         <Suspense fallback={<MonitorPageSkeleton />}>

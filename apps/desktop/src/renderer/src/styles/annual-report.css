@@ -1183,7 +1183,6 @@ html[data-theme='dark'] .weq-report-root {
 .weq-qzshare-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   padding: 18px 22px 14px;
   border-bottom: 1px solid var(--rp-hair);
 }
@@ -1205,28 +1204,6 @@ html[data-theme='dark'] .weq-report-root {
   color: var(--rp-ink-faint);
   font-size: 10px;
   letter-spacing: 0.22em;
-}
-
-.weq-qzshare-close {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  border: 0;
-  background: none;
-  color: var(--rp-ink-muted);
-  cursor: pointer;
-  transition: color 200ms ease;
-}
-
-.weq-qzshare-close:hover:not(:disabled) {
-  color: var(--rp-accent);
-}
-
-.weq-qzshare-close:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
 }
 
 .weq-qzshare-body {

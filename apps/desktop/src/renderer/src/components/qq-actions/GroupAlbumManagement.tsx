@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { Plus, Pencil, Trash2, Save, X, Loader2 } from 'lucide-react';
+import { Plus, Pencil, Trash2, Save, Loader2 } from 'lucide-react';
 import { client } from '../../trpc/client';
 import { Modal } from '../Dialog';
 import { ActionIcon } from './shared';
@@ -125,16 +125,6 @@ function GroupAlbumManagementBody({
         >
           <header>
             <h3 id={titleId}>{album ? '编辑相册' : '新建相册'}</h3>
-            <button
-              className="weq-set-iconbtn"
-              type="button"
-              aria-label="关闭"
-              title="关闭"
-              disabled={a.disabled}
-              onClick={() => setEditing(false)}
-            >
-              <X size={18} aria-hidden />
-            </button>
           </header>
           <form
             onSubmit={(event) => {

@@ -17370,29 +17370,6 @@ html[data-theme='dark'] .weq-chatrecords {
   background: color-mix(in srgb, var(--weq-accent-effective) 10%, transparent);
 }
 
-.weq-applock-bind-x {
-  display: inline-flex;
-  width: 1.7rem;
-  height: 1.7rem;
-  align-items: center;
-  justify-content: center;
-  border-radius: 0.45rem;
-  color: #51677c;
-  transition:
-    background-color 140ms ease,
-    color 140ms ease;
-}
-
-.weq-applock-bind-x:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--weq-accent-effective) 12%, transparent);
-  color: #0f2d4c;
-}
-
-.weq-applock-bind-x:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
 .weq-applock-bind-steps {
   display: flex;
   align-items: center;
@@ -17639,14 +17616,6 @@ html[data-theme='dark'] .weq-applock-bind {
 }
 
 html[data-theme='dark'] .weq-applock-bind-title h3 {
-  color: #edf2f7;
-}
-
-html[data-theme='dark'] .weq-applock-bind-x {
-  color: #99a7b8;
-}
-
-html[data-theme='dark'] .weq-applock-bind-x:hover:not(:disabled) {
   color: #edf2f7;
 }
 

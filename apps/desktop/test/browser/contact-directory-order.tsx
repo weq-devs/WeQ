@@ -132,6 +132,8 @@ createRoot(document.getElementById('root')!).render(
           <BackgroundTaskDetails
             scope={{ uin: '99999', configId: 'contact-order-fixture' }}
             refresh={async () => {}}
+            managementActions={[]}
+            archived={false}
             entry={{
               source: 'window',
               task: {

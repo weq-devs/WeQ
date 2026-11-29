@@ -119,9 +119,6 @@ export function ContactCacheRefreshDialog({
           <h3 id="contact-refresh-title" className="weq-dialog-title">
             更新好友/群信息缓存
           </h3>
-          <button type="button" className="weq-dialog-x" aria-label="关闭" onClick={onClose}>
-            <X size={16} aria-hidden />
-          </button>
         </div>
         <div className="weq-dialog-body">
           {stale && <p>所选依据的好友/群信息缓存已超过 7 天或尚未建立，是否更新？</p>}

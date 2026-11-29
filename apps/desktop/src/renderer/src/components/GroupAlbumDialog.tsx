@@ -46,6 +46,7 @@ import { useQQReadActivity } from '../hooks/useQQAutoRefresh';
 import { readWithRetry } from '../lib/autoRead';
 import type { QQWriteBinding } from '../hooks/useQQWriteSession';
 import { resourceForRenderDocument, useRenderDocument } from '../lib/renderDocument';
+import { IS_ELECTRON } from '../lib/target.shared';
 import { usePageDataCache, usePageState } from './PageSnapshots.shared';
 import { PageScrollSnapshot } from './PageScrollSnapshot';
 import { pageValue } from '../lib/pageSnapshots';
@@ -390,15 +391,17 @@ function GroupAlbumDialogBody({
           {standalone ? (
             <div className="weq-group-resource-header-actions">{management}</div>
           ) : null}
-          <button
-            className="icon-button"
-            type="button"
-            title="关闭"
-            aria-label="关闭群相册"
-            onClick={onClose}
-          >
-            <X size={18} />
-          </button>
+          {IS_ELECTRON && standalone && detached ? null : (
+            <button
+              className="icon-button"
+              type="button"
+              title="关闭"
+              aria-label="关闭群相册"
+              onClick={onClose}
+            >
+              <X size={18} />
+            </button>
+          )}
         </header>
 
         <PageScrollSnapshot

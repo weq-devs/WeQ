@@ -6,7 +6,7 @@
 import { ToolbarLabel } from './CompactToolbar';
 import { observeCompactToolbar } from './CompactToolbar.shared';
 import { useId, useState } from 'react';
-import { X, Save, ChevronLeft, ChevronRight, Hash, Type, Binary, Box, Copy } from 'lucide-react';
+import { Save, ChevronLeft, ChevronRight, Hash, Type, Binary, Box, Copy } from 'lucide-react';
 import { cn } from '../im-template/template/classNames';
 import { Modal } from './Dialog';
 import { useToastApi } from './Toast.shared';
@@ -100,14 +100,6 @@ export function MsgElementEditor({
             )}
           </code>
         </div>
-        <button
-          className="weq-editor-close"
-          onClick={onClose}
-          aria-label="关闭消息编辑器"
-          title="关闭消息编辑器"
-        >
-          <X size={18} />
-        </button>
       </header>
 
       <div className="weq-editor-tabs">

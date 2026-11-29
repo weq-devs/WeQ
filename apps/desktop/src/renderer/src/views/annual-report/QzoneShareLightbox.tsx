@@ -17,7 +17,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { useMultiSelection } from '../../hooks/useMultiSelection';
 import { createPortal } from 'react-dom';
-import { Check, Earth, Lock, Users, X } from 'lucide-react';
+import { Check, Earth, Lock, Users } from 'lucide-react';
 import { client } from '../../trpc/client';
 import { accountBinding } from '../../lib/clientPreferences';
 import { useToast } from '../../components/Toast.shared';
@@ -184,9 +184,6 @@ export function QzoneShareLightbox({
             <span className="weq-qzshare-title-main">分享到 QQ 空间</span>
             <span className="weq-qzshare-title-sub">一页一张图 · 最多 9 张</span>
           </div>
-          <button type="button" className="weq-qzshare-close" aria-label="关闭" onClick={onClose}>
-            <X size={17} aria-hidden />
-          </button>
         </header>
 
         <div className="weq-qzshare-body">

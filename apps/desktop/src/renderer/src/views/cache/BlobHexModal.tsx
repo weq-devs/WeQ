@@ -187,9 +187,17 @@ export function BlobHexModal({
               Protobuf
             </button>
           </div>
-          <button type="button" className="weq-blob-close" onClick={onClose} title="关闭">
-            <X size={18} />
-          </button>
+          {!canEdit ? (
+            <button
+              type="button"
+              className="weq-blob-close"
+              onClick={onClose}
+              aria-label="关闭"
+              title="关闭"
+            >
+              <X size={18} />
+            </button>
+          ) : null}
         </header>
 
         <div className="weq-blob-body">
@@ -301,20 +309,22 @@ export function BlobHexModal({
               复制 JSON
             </button>
           ) : null}
-          <span className="weq-cache-spacer" />
-          <button type="button" className="weq-cache-tool" onClick={onClose}>
-            {canEdit ? '取消' : '关闭'}
-          </button>
           {canEdit ? (
-            <button
-              type="button"
-              className="weq-cache-btn is-primary"
-              onClick={() => void save()}
-              disabled={saving}
-            >
-              <Save size={14} />
-              {saving ? '保存中…' : '保存'}
-            </button>
+            <>
+              <span className="weq-cache-spacer" />
+              <button type="button" className="weq-cache-tool" onClick={onClose}>
+                取消
+              </button>
+              <button
+                type="button"
+                className="weq-cache-btn is-primary"
+                onClick={() => void save()}
+                disabled={saving}
+              >
+                <Save size={14} />
+                {saving ? '保存中…' : '保存'}
+              </button>
+            </>
           ) : null}
         </footer>
       </div>
