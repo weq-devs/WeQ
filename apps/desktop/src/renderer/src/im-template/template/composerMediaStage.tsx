@@ -57,16 +57,17 @@ export function ComposerMediaStage({
         (card) => [card.dataset.composerAttachment, card],
       ),
     );
+    const bounds = root.getBoundingClientRect();
+    const inView = ({ left, right }: DOMRect) => left < bounds.right && right > bounds.left;
     if (previous) {
       for (const animation of slides.current.values()) animation.cancel();
       slides.current.clear();
       // 删除靠近滚动末尾的卡片时，浏览器可能同时收窄可滚范围。
-      const bounds = root.getBoundingClientRect();
       const shifts = [...previous].flatMap(([id, old]) => {
         const card = cards.get(id);
         if (!card?.animate) return [];
         const rect = card.getBoundingClientRect();
-        if (!old.visible && (rect.left >= bounds.right || rect.right <= bounds.left)) return [];
+        if (!old.visible && !inView(rect)) return [];
         const offset = old.left - (rect.left - bounds.left);
         return Math.abs(offset) >= 1 ? [{ card, offset }] : [];
       });
@@ -80,10 +81,13 @@ export function ComposerMediaStage({
       }
     }
 
-    for (const [index, attachment] of added.entries()) {
+    const entering = added.flatMap((attachment) => {
       const card = cards.get(attachment.id);
-      const last = index === added.length - 1;
-      const animation = card?.animate?.(
+      return card?.animate && inView(card.getBoundingClientRect()) ? [card] : [];
+    });
+    for (const [index, card] of entering.entries()) {
+      const last = index === entering.length - 1;
+      const animation = card.animate(
         last
           ? [
               { opacity: 0.65, transform: 'translateY(7px)', easing: layoutMotionTiming.easing },
@@ -102,7 +106,6 @@ export function ComposerMediaStage({
           fill: 'backwards',
         },
       );
-      if (!card || !animation) continue;
       entrances.current.set(card, animation);
       animation.onfinish = () => entrances.current.delete(card);
     }

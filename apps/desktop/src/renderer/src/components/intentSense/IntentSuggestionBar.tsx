@@ -9,6 +9,7 @@
 import { NumericText } from '../NumericText';
 import {
   useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useMemo,
@@ -194,11 +195,15 @@ export function IntentSuggestionBar({
     enter: boolean;
   } | null>(null);
   const currentRound = presentation?.scope === scope ? presentation.round : undefined;
+  const currentRoundId = currentRound?.id;
   const pendingRound =
-    latestRound?.suggestions.length && latestRound.id !== currentRound?.id
-      ? latestRound
-      : undefined;
-  const restoring = !currentRound && pendingRound !== undefined && pendingRound.id === recent?.id;
+    latestRound?.suggestions.length && latestRound.id !== currentRoundId ? latestRound : undefined;
+  const hasPendingRound = Boolean(pendingRound);
+  const presentLatestRound = useEffectEvent((animate: boolean) => {
+    if (!pendingRound) return;
+    const restoring = !currentRound && pendingRound.id === recent?.id;
+    setPresentation({ scope, round: pendingRound, enter: animate && !restoring });
+  });
   useLayoutEffect(() => {
     if (!active) {
       setPresentation(null);
@@ -206,27 +211,27 @@ export function IntentSuggestionBar({
       return;
     }
     const track = trackRef.current;
-    if (!track || !pendingRound || pointerInBar) return;
-    const show = (enter: boolean) => setPresentation({ scope, round: pendingRound, enter });
+    if (!track || !hasPendingRound || pointerInBar) return;
     const canAnimate = typeof track.animate === 'function' && !prefersReducedMotion(track);
-    if (!currentRound || !canAnimate) {
-      show(canAnimate && !restoring);
+    if (!currentRoundId || !canAnimate) {
+      presentLatestRound(canAnimate);
       return;
     }
 
-    // 离场结束前仍渲染旧候选。鼠标移回或离开会话时，取消离场并恢复原位。
-    const exit = track.animate(
+    // 离场只播放一次，结束时取最新一轮。鼠标移回或离开会话仍可取消离场。
+    const outgoing = track.querySelector('.weq-int-suggest-round') ?? track;
+    const exit = outgoing.animate(
       [{ transform: 'translateX(0)' }, { transform: 'translateX(-100%)' }],
       {
-        duration: 260,
-        easing: 'ease-in-out',
+        duration: 150,
+        easing: 'cubic-bezier(0.45, 0, 0.8, 0.65)',
         fill: 'forwards',
       },
     );
     exitRef.current = exit;
     void exit.finished.then(
       () => {
-        if (exitRef.current === exit && exit.playState === 'finished') show(true);
+        if (exitRef.current === exit && exit.playState === 'finished') presentLatestRound(true);
       },
       () => {},
     );
@@ -234,7 +239,7 @@ export function IntentSuggestionBar({
       exitRef.current = null;
       exit.cancel();
     };
-  }, [active, currentRound, pendingRound, pointerInBar, restoring, scope]);
+  }, [active, currentRoundId, hasPendingRound, pointerInBar, scope]);
   useLayoutEffect(() => {
     const track = trackRef.current;
     if (!track || !currentRound) return;
@@ -246,13 +251,13 @@ export function IntentSuggestionBar({
         [
           {
             transform: `translateX(${distance}px)`,
-            easing: 'cubic-bezier(0.35, 0.1, 0.37, 1)',
+            easing: 'cubic-bezier(0.3, 0.6, 0.45, 1)',
           },
-          { transform: 'translateX(-9px)', offset: 0.74, easing: 'ease-in-out' },
-          { transform: 'translateX(3px)', offset: 0.89, easing: 'ease-out' },
+          { transform: 'translateX(-7px)', offset: 0.73, easing: 'ease-out' },
+          { transform: 'translateX(2px)', offset: 0.91, easing: 'ease-out' },
           { transform: 'translateX(0)' },
         ],
-        { duration: 760, delay: Math.min(index, 3) * 28, fill: 'backwards' },
+        { duration: 410, delay: Math.min(index, 3) * 17, fill: 'backwards' },
       ),
     );
     return () => {

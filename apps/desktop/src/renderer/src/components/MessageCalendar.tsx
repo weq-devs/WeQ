@@ -96,6 +96,7 @@ export const MessageCalendar = memo(function MessageCalendar({
     const offset = turn.direction * 24;
     const easing = 'cubic-bezier(0.22, 1, 0.36, 1)';
     const exitDuration = 85;
+    grid.dataset.waitingForMonth = '';
     exitLayer.append(turn.outgoing);
     const exit = turn.outgoing.animate(
       [
@@ -104,15 +105,19 @@ export const MessageCalendar = memo(function MessageCalendar({
       ],
       { duration: exitDuration, easing, fill: 'forwards' },
     );
+    const releasePointer = () => {
+      if (turn.outgoing.parentElement === exitLayer) delete grid.dataset.waitingForMonth;
+    };
+    exit.onfinish = releasePointer;
     const enter = grid.animate(
       [
-        { transform: `translateX(${offset}px)`, opacity: 0, pointerEvents: 'none' },
-        { pointerEvents: 'auto', offset: 0.4 },
+        { transform: `translateX(${offset}px)`, opacity: 0 },
         { transform: 'translateX(0)', opacity: 1 },
       ],
       { duration: 140, delay: exitDuration, easing, fill: 'backwards' },
     );
     const release = () => {
+      releasePointer();
       motion.removeEventListener('change', cancelWhenReduced);
       turn.outgoing.remove();
     };

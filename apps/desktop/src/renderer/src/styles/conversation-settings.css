@@ -127,7 +127,7 @@ html[data-theme='dark'] .weq-conversation-settings-pane .weq-cvs-dialog {
   height: 108px;
   overflow: hidden;
   border-radius: 8px;
-  background: var(--weq-bg-subtle);
+  background: var(--weq-bg-subtle, var(--weq-bg-surface));
 }
 
 .weq-cvs-dress-preview > :is(img, video) {
@@ -137,9 +137,18 @@ html[data-theme='dark'] .weq-conversation-settings-pane .weq-cvs-dialog {
   object-fit: contain;
 }
 
+.weq-cvs-dress-reveal-cover {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  transform: translateX(100%);
+  background: inherit;
+  pointer-events: none;
+}
+
 @media (prefers-reduced-motion: no-preference) {
-  .weq-cvs-dress-preview[data-reveal-pending] > :is(img, video, .weq-chat-backdrop) {
-    clip-path: inset(0 100% 0 0);
+  .weq-cvs-dress-preview[data-reveal-pending] > .weq-cvs-dress-reveal-cover {
+    transform: none;
   }
 }
 

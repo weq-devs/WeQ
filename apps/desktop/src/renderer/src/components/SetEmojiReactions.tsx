@@ -21,7 +21,7 @@ import { cn } from '@renderer/lib/utils';
 import '../styles/reaction-feedback.css';
 import type { PendingReactionFeedback } from '../hooks/useReactionFeedback';
 import { fadeRemovedSurface } from '../lib/surfaceExit';
-import { prefersReducedMotion } from '../lib/surfaceMotion';
+import { prefersReducedMotion, surfaceMotionTiming } from '../lib/surfaceMotion';
 
 /** Reaction emoji box size; smaller than an inline face. */
 const REACTION_FACE_SIZE = 18;
@@ -86,23 +86,23 @@ export function animateReactionConfirmation(
   face?.animate(
     isSet
       ? [
-          { transform: 'scale(0.91, 0.8)' },
-          { transform: 'scale(1.19, 1.18)', offset: 0.49 },
-          { transform: 'scale(0.98)', offset: 0.77 },
+          { transform: 'scale(0.91, 0.8)', easing: 'ease-out' },
+          { transform: 'scale(1.16, 1.15)', offset: 0.44, easing: 'ease-out' },
+          { transform: 'scale(0.99)', offset: 0.78, easing: 'ease-out' },
           { transform: 'none' },
         ]
       : [
           { transform: 'scale(0.80)', opacity: 0.64 },
           { transform: 'none', opacity: 1 },
         ],
-    { id, duration: isSet ? 245 : 150, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+    { id, duration: isSet ? 190 : 150, easing: isSet ? 'linear' : surfaceMotionTiming.easing },
   );
   count?.animate(
     [
       { transform: `translateY(${isSet ? 6 : -6}px)`, opacity: 0.22 },
       { transform: 'none', opacity: 1 },
     ],
-    { id, duration: 190, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+    { id, duration: 190, easing: surfaceMotionTiming.easing },
   );
 }
 

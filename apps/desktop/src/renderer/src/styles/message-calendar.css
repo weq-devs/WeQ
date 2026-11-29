@@ -88,6 +88,9 @@ html[data-theme='dark'] .weq-density-calendar {
   inset: 0 0 auto;
   pointer-events: none;
 }
+.weq-density-calendar-grid[data-waiting-for-month] {
+  pointer-events: none;
+}
 .weq-density-calendar-grid > button,
 .weq-density-calendar-grid > span {
   height: var(--weq-calendar-cell-height, 44px);

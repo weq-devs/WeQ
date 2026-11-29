@@ -178,6 +178,7 @@ function ConversationDressRow({
 }) {
   const id = useId();
   const previewRef = useRef<HTMLDivElement>(null);
+  const revealCover = useRef<HTMLDivElement>(null);
   const [choosing, setChoosing] = useState(false);
   const [changedAsset, setChangedAsset] = useState('');
   const value = entry[slot];
@@ -199,15 +200,15 @@ function ConversationDressRow({
     (ready: boolean) => {
       if (!revealPending) return;
       setChangedAsset((current) => (current === asset ? '' : current));
-      const preview = previewRef.current;
-      const media = preview?.querySelector(':scope > :is(img, video, .weq-chat-backdrop)');
-      const motion = preview?.ownerDocument.defaultView?.matchMedia(
+      const cover = revealCover.current;
+      const motion = cover?.ownerDocument.defaultView?.matchMedia(
         '(prefers-reduced-motion: reduce)',
       );
-      if (!ready || !media?.animate || !motion || motion.matches) return;
+      if (!ready || !cover?.animate || !motion || motion.matches) return;
 
-      const animation = media.animate(
-        [{ clipPath: 'inset(0 100% 0 0)' }, { clipPath: 'inset(0)' }],
+      // 位移遮片，保持视频和带磨砂的底图在固定位置。
+      const animation = cover.animate(
+        [{ transform: 'translateX(0)' }, { transform: 'translateX(100%)' }],
         { duration: 240, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'backwards' },
       );
       const cancelWhenReduced = () => {
@@ -329,6 +330,12 @@ function ConversationDressRow({
                 widgetFollowsGlobal
               />
             )}
+            <div
+              key={`reveal:${asset}`}
+              ref={revealCover}
+              className="weq-cvs-dress-reveal-cover"
+              aria-hidden="true"
+            />
           </div>
           {slot !== 'callbg' ? (
             <DressOpacityControl

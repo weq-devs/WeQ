@@ -1109,7 +1109,6 @@ function ChatPaneContent({
   const [pendingSuperEmoji, setPendingSuperEmoji] = useState<EmojiItem | null>(null);
   // 右键「引用」挂上的待发送引用：显示在输入框上方，与「只能单独发」的卡片互斥。
   const [pendingQuote, setPendingQuote] = useState<ComposerQuote | null>(null);
-  const displayedQuote = useClosingContent(pendingQuote, conversation?.id);
   const composerQuoteBarRef = useRef<HTMLDivElement>(null);
   const pendingQuoteRef = useRef(pendingQuote);
   pendingQuoteRef.current = pendingQuote;
@@ -7916,10 +7915,10 @@ function ChatPaneContent({
               onSend={requestComposerSend}
             />
           ) : null}
-          {displayedQuote ? (
-            <div className="composer-quote-slot" inert={!pendingQuote}>
+          {pendingQuote ? (
+            <div className="composer-quote-slot">
               <ComposerQuoteBar
-                quote={displayedQuote}
+                quote={pendingQuote}
                 panelRef={composerQuoteBarRef}
                 onRemove={removeQuote}
               />
