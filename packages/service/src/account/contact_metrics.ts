@@ -331,16 +331,19 @@ export class ContactMetricsService extends EventEmitter {
     await this.loaded;
     if (!this.active) return;
     this.rows[key] ??= {};
+    let changed = false;
     for (const metric of CONTACT_METRICS) {
       if (!Object.hasOwn(values, metric)) continue;
       const value = values[metric];
       if (value !== null && !validMetricValue(metric, value)) continue;
+      if ((this.rows[key][metric]?.updatedAt ?? 0) > updatedAt) continue;
       const token = `${key}:${metric}`;
       this.sequences.set(token, (this.sequences.get(token) ?? 0) + 1);
       this.rows[key][metric] = readyMetricCell(metric, value ?? undefined, updatedAt);
+      changed = true;
       await this.remember(key, metric, value, updatedAt);
     }
-    this.changed();
+    if (changed) this.changed();
   }
 
   async stale(keys: string[], metrics: ContactMetric[]) {

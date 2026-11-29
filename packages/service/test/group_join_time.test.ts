@@ -33,16 +33,21 @@ function fixture(joinedAt: number | null = profile.joinedAt, local = 1704124800)
   };
   const service = new GroupInfoService(session as unknown as AccountSession);
   const project = vi.fn(async (_key: string, _values: Record<string, unknown>, _at?: number) => {}),
+    record = vi.fn(async () => {}),
     failed = vi.fn(async () => {});
   const row = vi.fn(async (): Promise<{ joinedAt?: { value: number } }> => ({}));
-  service.contactMetrics = { project, failed, row } as unknown as ContactMetricsService;
-  return { service, session, member, byUin, read, result, project, failed, row };
+  service.contactMetrics = { project, record, failed, row } as unknown as ContactMetricsService;
+  return { service, session, member, byUin, read, result, project, record, failed, row };
 }
 it('直接本人时间优先于本地旧值，同步到群排序指标，不查成员列表', async () => {
   const f = fixture();
   const members = vi.spyOn(f.service, 'fetchOnlineMembers');
   expect((await f.service.getExtendedProfile(123, true)).joinedAt).toBe(profile.joinedAt);
-  expect(f.project).toHaveBeenCalledWith('group:123', { joinedAt: profile.joinedAt }, 1000);
+  expect(f.project).toHaveBeenCalledWith(
+    'group:123',
+    { grade: null, freezeState: null, joinedAt: profile.joinedAt },
+    1000,
+  );
   expect(f.member).not.toHaveBeenCalled();
   expect(members).not.toHaveBeenCalled();
 });
@@ -53,7 +58,7 @@ it('旧快照、缺字段和在线失败仍可用本地本人时间，不拉全�
   f.result.error = '在线读取失败';
   expect((await f.service.getExtendedProfile(123, true)).joinedAt).toBe(1704124800);
   expect(f.member).toHaveBeenCalledWith(123n, 'u_self');
-  expect(f.project).toHaveBeenCalledWith('group:123', { joinedAt: 1704124800 }, 1000);
+  expect(f.record).toHaveBeenCalledWith('group:123', { joinedAt: 1704124800 });
 });
 it('无 UID 时仅按本人号码查找；退出成员及 0／1 占位不投影为日期', async () => {
   const f = fixture(null);

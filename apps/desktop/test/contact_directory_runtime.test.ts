@@ -82,10 +82,14 @@ async function setup(online = true, groupReconcileInterval = 5) {
         { uid: 'u_other' },
       ]),
       fetchOnlineMembers: vi.fn(async () => [
-        { uid: 'u_friend', uin: 12345, nickname: '合成好友' },
+        { uid: 'u_friend', uin: 12345, nickname: '合成好友', joinTime: 123 },
       ]),
       listAllGroupsExt: vi.fn(
-        async (): Promise<Array<{ groupCode: bigint; activityScore: number }>> => [],
+        async (
+          _limit?: number,
+          _offset?: number,
+          _codes?: readonly string[],
+        ): Promise<Array<{ groupCode: bigint; activityScore: number }>> => [],
       ),
       listAllGroups: vi.fn(async () => [
         {
@@ -222,11 +226,38 @@ it('群扩展失败仍准备本人入群时间，群资料范围不触发好友�
   expect(services.accountWrite.friendClue).not.toHaveBeenCalled();
   expect(services.groupInfo.fetchOnlineMembers).not.toHaveBeenCalled();
 });
-it('只刷新本人入群时间也查询直接群资料，不为此拉全群成员', async () => {
+it('只刷新本人入群时间时优先使用本地记录，缺失时才请求群扩展资料', async () => {
   const { runtime, services } = await setup();
+  await waitFor(() => expect(services.groupInfo.contactMembershipSnapshot).toHaveBeenCalled());
+  services.groupInfo.listAllGroupsExt.mockClear();
+  await runtime.rebuild(false, ['joinedAt'], 'all');
+  await waitFor(async () => {
+    expect((await runtime.cache.row('group:10001')).joinedAt?.value).toBe(123);
+    expect(runtime.cache.progress.status).toBe('completed');
+  });
+  expect(services.groupInfo.getExtendedProfile).not.toHaveBeenCalled();
+  expect(services.groupInfo.listAllGroupsExt).not.toHaveBeenCalled();
+  expect(services.recentContacts.getRecentContact).not.toHaveBeenCalled();
+});
+
+it('只查好友线索时无需读取非好友历史会话', async () => {
+  const { runtime, services } = await setup();
+  await runtime.rebuild(false, ['direction']);
+  await waitFor(() => expect(services.accountWrite.friendClue).toHaveBeenCalledWith('u_friend', 1));
+  await waitFor(() => expect(runtime.cache.progress.status).toBe('completed'));
+  expect(services.recentContacts.getRecentContact).not.toHaveBeenCalled();
+  expect(services.deletedSessions.listDeletedSessions).not.toHaveBeenCalled();
+  expect(services.peerStats.getQqLevel).not.toHaveBeenCalled();
+});
+
+it('本地缺少本人入群时间时只补群扩展资料', async () => {
+  const { runtime, services, session } = await setup();
+  session.groupMembers.selfJoinTimes.mockResolvedValue({});
   await runtime.rebuild(false, ['joinedAt'], 'all');
   await waitFor(() =>
-    expect(services.groupInfo.getExtendedProfile).toHaveBeenCalledWith(10001, true, true, 1),
+    expect(services.groupInfo.getExtendedProfile).toHaveBeenCalledWith(10001, true, true, 1, {
+      readLocalJoinTime: false,
+    }),
   );
   await waitFor(() => expect(runtime.cache.progress.status).toBe('completed'));
   expect(services.groupInfo.fetchOnlineMembers).not.toHaveBeenCalled();
@@ -423,7 +454,7 @@ it('校准读取仍排队时退出，会从真实数据库调度器撤销旧工�
   }
 });
 
-it('手动准备整页读取途中关闭账号，不续页或恢复旧重试动作', async () => {
+it('手动准备群资料途中关闭账号，不继续查询或恢复旧重试动作', async () => {
   const f = await setup();
   await settled(f);
   type Details = Awaited<ReturnType<typeof f.services.groupInfo.listAllGroups>>;
@@ -512,8 +543,8 @@ it('缓存更新覆盖非好友和临时会话但不查线索，群聊只更新�
     },
   ]);
   services.groupInfo.fetchOnlineMembers.mockResolvedValue([
-    { uid: 'u_former', uin: 23456, nickname: '非好友' },
-    { uid: 'u_friend', uin: 12345, nickname: '好友' },
+    { uid: 'u_former', uin: 23456, nickname: '非好友', joinTime: 123 },
+    { uid: 'u_friend', uin: 12345, nickname: '好友', joinTime: 123 },
   ]);
   await runtime.rebuild();
   await waitFor(() => expect(runtime.cache.progress.total).toBe(7));
@@ -816,11 +847,41 @@ it('群文件连续变化合并全群校准，资料刷新和名册变更仍可�
 it('群成员不完整时不写入部分计数，而是通过在线接口补齐', async () => {
   const { runtime, services } = await setup();
   services.groupInfo.listExportMembers.mockResolvedValue([{ uid: 'u_other' }]);
+  services.groupInfo.fetchOnlineMembers.mockResolvedValue([
+    { uid: 'u_friend', uin: 12345, nickname: '合成好友', joinTime: 123 },
+    { uid: 'u_self', uin: 99999, nickname: '本人', joinTime: 456 },
+  ]);
   await runtime.rebuild(false, ['friendCount']);
   await waitFor(() => expect(services.groupInfo.fetchOnlineMembers).toHaveBeenCalled());
   await waitFor(() => expect(runtime.cache.progress.status).toBe('completed'));
   expect(services.groupInfo.fetchOnlineMembers).toHaveBeenCalled();
-  expect((await runtime.snapshot()).rows['group:10001']?.friendCount?.value).toBe(1);
+  expect(await runtime.cache.row('group:10001')).toMatchObject({
+    friendCount: { value: 1 },
+    joinedAt: { value: 456 },
+  });
+  expect(services.groupInfo.getExtendedProfile).not.toHaveBeenCalled();
+});
+
+it('同群只读取过期的群指标，群活跃度查询只包含待更新的群', async () => {
+  const { runtime, services } = await setup();
+  await waitFor(() => expect(services.groupInfo.contactMembershipSnapshot).toHaveBeenCalled());
+  services.groupInfo.listGroupDirectory.mockResolvedValue([
+    { groupCode: '10001', memberCount: 2 },
+    { groupCode: '20002', memberCount: 2 },
+  ]);
+  services.groupInfo.listAllGroupsExt
+    .mockClear()
+    .mockResolvedValue([{ groupCode: 10001n, activityScore: 0 }]);
+  await runtime.cache.record('group:10001', { friendCount: 1 });
+  await runtime.cache.record('group:20002', { friendCount: 0, activityScore: 20 });
+  await runtime.rebuild(false, ['activityScore', 'friendCount'], 'older24h');
+  await waitFor(async () => {
+    expect((await runtime.cache.row('group:10001')).activityScore?.value).toBe(0);
+    expect(runtime.cache.progress.status).toBe('completed');
+  });
+  expect(services.groupInfo.listAllGroupsExt.mock.calls).toEqual([[1, 0, ['10001']]]);
+  expect(services.groupInfo.listExportMembers).not.toHaveBeenCalled();
+  expect(services.groupInfo.fetchOnlineMembers).not.toHaveBeenCalled();
 });
 it('账号切换后旧任务的继续动作不能操作新账号', async () => {
   const { runtime, switchAccount } = await setup(false);

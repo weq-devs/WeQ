@@ -3,8 +3,8 @@
  *
  * 三个字段来自三条独立的 OIDB：
  *  - GetUserQqLevel (0xFE1_2) 按 **uin** 查 QQ 等级（只回 level，不回 uid）；
- *  - GetProfileLike  (0x7ED_12) 按 **uid** 查资料卡互动，取 `voteInfo.totalCount`
- *    作为累计获赞（其它字段如今日/新增/收藏不在本卡片展示范围内）；
+ *  - GetProfileLike  (0x7ED_12) 按 **uid** 查资料卡互动，保留完整结果，
+ *    取 `voteInfo.totalCount` 作为累计获赞；
  *  - GetQqShowUrl   (0xFE1_3) 按 **uin** 查 QQ 秀形象 URL（没有 QQ 秀时 hasShow=false）。
  *
  * 与 GroupAlbumMediaService 同构：attach 发生在账号 bootstrap，这里只负责在已 attach 的
@@ -48,7 +48,15 @@ export class PeerStatsService {
     return info.level;
   }
 
-  /** 查目标 uid 的累计获赞（0x7ED_12，只取 voteInfo.totalCount）。 */
+  private async getProfileLike(uid: string) {
+    const pid = this.resolvePid();
+    const info = await GetProfileLike.invoke(this.nt, pid, { targetUid: uid });
+    if (this.resolvePid() !== pid) throw new Error('QQ 进程已切换，请重新读取资料卡获赞');
+    if (info.uid !== uid) throw new Error('资料卡获赞响应的目标 UID 不一致');
+    return info;
+  }
+
+  /** 查目标 uid 的累计获赞（0x7ED_12）。 */
   async getLikeCount(uid: string, priority = 0): Promise<number | null> {
     const profile = await this.session.profileInfo.getProfile(uid);
     if (profile?.isBot || profile?.extInfo?.isEnterprise) {
@@ -58,22 +66,16 @@ export class PeerStatsService {
       );
       return null;
     }
-    if (this.contactMetrics)
-      return this.contactMetrics.query(
-        `friend:${uid}`,
-        ['likeCount'],
-        async () => {
-          const info = await GetProfileLike.invoke(this.nt, this.resolvePid(), { targetUid: uid });
-          if (info.uid !== uid) throw new Error('资料卡获赞响应的目标 UID 不一致');
-          return info.voteInfo.totalCount;
-        },
-        (likeCount) => ({ likeCount }),
-        priority,
-      );
-    const info = await GetProfileLike.invoke(this.nt, this.resolvePid(), {
-      targetUid: uid,
-    });
-    if (info.uid !== uid) throw new Error('资料卡获赞响应的目标 UID 不一致');
+    const read = () => this.getProfileLike(uid);
+    const info = this.contactMetrics
+      ? await this.contactMetrics.query(
+          `friend:${uid}`,
+          ['likeCount'],
+          read,
+          (info) => ({ likeCount: info.voteInfo.totalCount }),
+          priority,
+        )
+      : await read();
     return info.voteInfo.totalCount;
   }
 

@@ -77,6 +77,13 @@ export const CONTACT_HISTORY_CAPTURE: readonly Capture[] = [
     source: 'online',
   },
   {
+    service: 'peerStats',
+    methods: ['getProfileLike'],
+    kind: 'friend',
+    source: 'online',
+    fallback: false,
+  },
+  {
     service: 'profileExtras',
     methods: ['details', 'energy', 'educationHistory', 'personalityLabels'],
     kind: 'friend',

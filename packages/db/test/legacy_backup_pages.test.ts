@@ -98,6 +98,26 @@ it('旧备份没有可选功能表时返回空结果，不阻断群资料和会�
   expect(await new MiscDb(nt, opts).getUserOnlineStatus('u_member')).toBeNull();
 });
 
+it('定向群扩展读取仅返回指定群，保留零活跃度和同一行的其他资料', async () => {
+  const { sql, nt, opts } = fixture();
+  sql.exec(`CREATE TABLE group_ext_list (
+    "60001" INTEGER PRIMARY KEY, "66720" INTEGER, "66721" INTEGER, "66722" INTEGER,
+    "66723" TEXT, "66726" INTEGER, "66730" INTEGER, "66731" INTEGER,
+    "66732" BLOB, "66733" INTEGER);
+    INSERT INTO group_ext_list ("60001", "66720", "66723") VALUES
+      (777, 60, ''), (778, 0, '合成幸运字符'), (779, 80, '');`);
+  const db = new GroupExtDb(nt, opts);
+  expect(await db.listAll(2, 0, ['778', '987'])).toEqual([
+    expect.objectContaining({
+      groupCode: 778n,
+      activityScore: 0,
+      luckyCharContent: '合成幸运字符',
+    }),
+  ]);
+  expect(await db.listAll(2, 0, [])).toEqual([]);
+  expect(await db.listAll()).toHaveLength(3);
+});
+
 it('旧群资料缺退群标记时不能把列号 60340 当成真实退群状态', async () => {
   const { sql, nt, opts } = fixture();
   sql.exec(`CREATE TABLE group_detail_info_ver1 ("60001" INTEGER, "60007" TEXT, "60216" TEXT,

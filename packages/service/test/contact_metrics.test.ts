@@ -99,6 +99,17 @@ it('区分真实零、未知和失败；失败保留旧值，持久化后按旧�
   });
 });
 
+it('读取旧群资料时，只补缓存缺项并保留已经更新的字段', async () => {
+  const { service } = await setup();
+  await service.project('group:456', { grade: 4, joinedAt: 123 }, 200);
+  await service.project('group:456', { grade: null, joinedAt: 111, freezeState: 0 }, 100);
+  expect(await service.row('group:456')).toMatchObject({
+    grade: { value: 4, updatedAt: 200 },
+    joinedAt: { value: 123, updatedAt: 200 },
+    freezeState: { value: 0, updatedAt: 100 },
+  });
+});
+
 it.each([false, true])('恢复排序缓存时跳过旧共同好友计数，SQLite=%s', async (sqlite) => {
   const { path } = await setup();
   const cell = { state: 'ready' as const, attemptedAt: 1, updatedAt: 1 };

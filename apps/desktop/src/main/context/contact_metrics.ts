@@ -73,6 +73,17 @@ const refreshCheckpoint = z.object({
 type RefreshCheckpoint = z.infer<typeof refreshCheckpoint>;
 type RefreshOptions = z.infer<typeof refreshOptions>;
 const GROUP_MEMBERSHIP_RECONCILE_MS = 30_000;
+const GROUP_PROFILE_METRICS = ['grade', 'freezeState', 'joinedAt'] as const;
+const GROUP_LOCAL_METRICS = ['friendCount', 'activityScore'] as const;
+const GROUP_METRICS = new Set<ContactMetric>([...GROUP_PROFILE_METRICS, ...GROUP_LOCAL_METRICS]);
+const FRIEND_CLUE_METRICS = new Set<ContactMetric>([
+  'addedAt',
+  'direction',
+  'source',
+  'sourceGroup',
+]);
+const validJoinTime = (time: unknown): time is number =>
+  typeof time === 'number' && Number.isInteger(time) && time > 1 && time <= 0xffffffff;
 function needsMetricRefresh(
   cell: ContactMetricRows[string][ContactMetric],
   force: boolean,
@@ -356,7 +367,9 @@ export class ContactDirectoryRuntime {
         this.assertCurrent();
         const times = await this.session.groupMembers.selfJoinTimes(this.selfUid, this.scope.uin);
         this.assertCurrent();
-        return Object.fromEntries(Object.entries(times).filter(([, value]) => value > 1));
+        return Object.fromEntries(
+          Object.entries(times).filter(([, value]) => validJoinTime(value)),
+        );
       },
       this.lifetime.signal,
     );
@@ -654,24 +667,7 @@ export class ContactDirectoryRuntime {
     plan?: RefreshCheckpoint['plan'],
   ): Promise<RefreshJob[]> {
     this.assertCurrent();
-    if (
-      fields &&
-      !fields.some((field) =>
-        [
-          'level',
-          'likeCount',
-          'addedAt',
-          'direction',
-          'commonFriends',
-          'commonGroups',
-          'energy',
-          'schools',
-          'source',
-          'sourceGroup',
-        ].includes(field),
-      )
-    )
-      return [];
+    if (fields && !fields.some((field) => !GROUP_METRICS.has(field))) return [];
     const byUid = new Map(candidates.map((row) => [row.uid, row]));
     const buddies = await this.friends();
     this.assertCurrent();
@@ -926,18 +922,15 @@ export class ContactDirectoryRuntime {
     };
   }
 
-  private async groupFriends(code: string) {
+  private async groupFriends(code: string, expected: number) {
     this.assertCurrent();
     const buddies = new Set((await this.friends()).map((friend) => friend.uid));
     this.assertCurrent();
-    const directory = await this.services.groupInfo.listGroupDirectory();
-    this.assertCurrent();
-    const expected = directory.find((row) => row.groupCode === code)?.memberCount;
     const local = await this.services.groupInfo.listExportMembers(BigInt(code));
     this.assertCurrent();
-    let members = local;
+    let ids = new Set(local.map((row) => row.uid));
+    let joinedAt: number | undefined;
     if (
-      expected === undefined ||
       expected <= 0 ||
       local.length !== expected ||
       local.some((row) => !validContactUid(row.uid))
@@ -946,22 +939,159 @@ export class ContactDirectoryRuntime {
       const onlineMembers = await this.services.groupInfo.fetchOnlineMembers(Number(code), {
         force: true,
         priority: 1,
+        observe: false,
       });
       this.assertCurrent();
-      members = onlineMembers.map((row) => ({
-        uid: row.uid,
-        uin: String(row.uin),
-        name: row.nickname,
-        categoryId: 0,
-      }));
-      if (members.some((row) => !validContactUid(row.uid))) throw new Error('群成员身份未完整返回');
+      if (onlineMembers.some((row) => !validContactUid(row.uid)))
+        throw new Error('群成员身份未完整返回');
+      ids = new Set(onlineMembers.map((row) => row.uid));
+      const self = onlineMembers.find(
+        (member) =>
+          this.selfUid && member.uid === this.selfUid && String(member.uin) === this.scope.uin,
+      );
+      if (validJoinTime(self?.joinTime)) joinedAt = self.joinTime;
     }
-    const ids = new Set(members.map((row) => row.uid).filter(Boolean));
-    const friendCount = [...ids].filter((uid) => buddies.has(uid)).length;
-    await this.cache.record(`group:${code}`, { friendCount });
+    const friends = new Set([...ids].filter((uid) => buddies.has(uid)));
+    await this.cache.record(`group:${code}`, { friendCount: friends.size, joinedAt });
     this.assertCurrent();
-    this.memberships.set(code, new Set([...ids].filter((uid) => buddies.has(uid))));
-    return friendCount;
+    this.memberships.set(code, friends);
+  }
+
+  private async groupMetricJobs(
+    groups: Awaited<ReturnType<AccountServices['groupInfo']['listGroupDirectory']>>,
+    fields: ContactMetric[] | undefined,
+    force: boolean,
+    maxAgeMs: number | undefined,
+    plan: RefreshCheckpoint['plan'],
+  ): Promise<RefreshJob[]> {
+    if (!groups.length) return [];
+    const snapshot = await this.cache.snapshot();
+    this.assertCurrent();
+    const requested = (key: string, metrics: readonly ContactMetric[], rowKey = key) => {
+      if (plan && (!Object.hasOwn(plan, key) || this.completed.has(key))) return [];
+      const units = plan?.[key];
+      return metrics.filter((field) =>
+        units?.length
+          ? units.includes(`${key}:${field}`)
+          : (!fields || fields.includes(field)) &&
+            needsMetricRefresh(snapshot.rows[rowKey]?.[field], force, maxAgeMs),
+      );
+    };
+    const work = groups
+      .map((group) => {
+        const key = `group:${group.groupCode}`;
+        return {
+          group,
+          key,
+          profile: requested(`${key}:profile`, GROUP_PROFILE_METRICS, key),
+          local: requested(key, GROUP_LOCAL_METRICS),
+        };
+      })
+      .filter(({ profile, local }) => profile.length || local.length);
+    if (!work.length) return [];
+
+    for (let offset = 0; !this.stopPreparing && offset < work.length; offset += 500) {
+      const codes = work.slice(offset, offset + 500).map(({ group }) => BigInt(group.groupCode));
+      const details = await this.services.groupInfo.listAllGroups(codes.length, 0, codes);
+      this.assertCurrent();
+      for (const group of details)
+        this.groupMeta.set(String(group.groupCode), {
+          群名: group.groupName,
+          备注: group.remark,
+          人数: group.memberCount,
+          群容量: group.maxMemberCount,
+          创建时间: group.createTime,
+        });
+    }
+
+    let joins: Record<string, number> = {};
+    if (!this.stopPreparing && work.some(({ profile }) => profile.includes('joinedAt'))) {
+      joins = await this.localJoins().catch(() => ({}));
+      this.assertCurrent();
+    }
+    const scores = new Map<string, number>();
+    const activityCodes = work
+      .filter(({ local }) => local.includes('activityScore'))
+      .map(({ group }) => group.groupCode);
+    for (let offset = 0; !this.stopPreparing && offset < activityCodes.length; offset += 500) {
+      const codes = activityCodes.slice(offset, offset + 500);
+      const ext = await this.services.groupInfo.listAllGroupsExt(codes.length, 0, codes);
+      this.assertCurrent();
+      for (const row of ext) {
+        const code = String(row.groupCode);
+        await this.cache.record(`group:${code}`, { activityScore: row.activityScore });
+        this.assertCurrent();
+        scores.set(code, row.activityScore);
+      }
+    }
+
+    const jobs: RefreshJob[] = [];
+    for (const { group, key, profile, local } of work) {
+      const code = group.groupCode;
+      const meta = this.groupMeta.get(code);
+      const label = meta?.群名 ? `${meta.群名}（${code}）` : `群 ${code}`;
+      const score = scores.get(code);
+      this.groupMeta.set(code, {
+        ...meta,
+        人数: group.memberCount,
+        我的身份: group.role,
+        消息提醒方式: group.notifyLevel,
+        ...(score === undefined ? {} : { 群活跃度: score }),
+      });
+      if (profile.length) {
+        const profileKey = `${key}:profile`;
+        const joinedAt = joins[code];
+        const readOnline = profile.some((field) => field !== 'joinedAt' || joinedAt === undefined);
+        jobs.push({
+          key: profileKey,
+          units: profile.map((field) => `${profileKey}:${field}`),
+          label: `${label} · 群扩展资料`,
+          online: readOnline,
+          run: async () => {
+            if (joinedAt !== undefined) {
+              const known = (await this.cache.row(key)).joinedAt?.value;
+              if (!validJoinTime(known) || known === joinedAt)
+                await this.cache.record(key, { joinedAt });
+            }
+            if (readOnline) {
+              const result = await this.services.groupInfo.getExtendedProfile(
+                Number(code),
+                true,
+                true,
+                1,
+                { readLocalJoinTime: false },
+              );
+              this.assertCurrent();
+              if (result.error) throw new Error(result.error);
+            }
+          },
+        });
+      }
+      if (local.length)
+        jobs.push({
+          key,
+          units: local.map((field) => `${key}:${field}`),
+          label: `${label} · 群聊指标`,
+          online: false,
+          run: async () => {
+            try {
+              if (local.includes('friendCount')) await this.groupFriends(code, group.memberCount);
+            } catch (error) {
+              this.assertCurrent();
+              if (error instanceof ContactMetricsOfflineError) throw error;
+              await this.cache.failed(key, 'friendCount', error);
+              if (score === undefined) throw error;
+              this.appendLog(
+                `${key} 部分字段未取得：群内好友数；${error instanceof Error ? error.message : String(error)}`,
+                'groups',
+              );
+            } finally {
+              if (this.isCurrent()) await this.summarizeGroup(code);
+            }
+          },
+        });
+    }
+    return jobs;
   }
 
   async rebuild(
@@ -1037,19 +1167,20 @@ export class ContactDirectoryRuntime {
         this.assertCurrent();
         const maxAgeMs = !plan && range === 'older24h' ? 24 * 60 * 60 * 1000 : undefined;
         const force = Boolean(plan) || (!missingOnly && range === 'all');
-        const targets = target === 'metrics' ? await this.conversationTargets() : undefined;
+        const includeFriends =
+          target === 'metrics' && (!fields || fields.some((field) => !GROUP_METRICS.has(field)));
+        const includeConversationContacts =
+          includeFriends &&
+          (!fields ||
+            fields.some((field) => !GROUP_METRICS.has(field) && !FRIEND_CLUE_METRICS.has(field)));
+        const targets = includeConversationContacts ? await this.conversationTargets() : undefined;
         this.assertCurrent();
-        const jobs: RefreshJob[] =
-          target === 'groupMembers'
-            ? []
-            : await this.friendJobs(undefined, force, fields, true, maxAgeMs, targets?.users, plan);
+        const jobs = includeFriends
+          ? await this.friendJobs(undefined, force, fields, true, maxAgeMs, targets?.users, plan)
+          : [];
         this.assertCurrent();
         const includeGroups =
-          target === 'groupMembers' ||
-          !fields ||
-          fields.some((field) =>
-            ['friendCount', 'activityScore', 'joinedAt', 'grade', 'freezeState'].includes(field),
-          );
+          target === 'groupMembers' || !fields || fields.some((field) => GROUP_METRICS.has(field));
         const groups = includeGroups ? await this.services.groupInfo.listGroupDirectory() : [];
         this.assertCurrent();
         if (target === 'groupMembers') {
@@ -1077,125 +1208,7 @@ export class ContactDirectoryRuntime {
               },
             });
         } else {
-          const snapshot = await this.cache.snapshot();
-          this.assertCurrent();
-          for (let offset = 0; includeGroups; offset += 500) {
-            this.assertCurrent();
-            const details = await this.services.groupInfo.listAllGroups(500, offset);
-            this.assertCurrent();
-            for (const group of details) {
-              this.groupMeta.set(String(group.groupCode), {
-                群名: group.groupName,
-                备注: group.remark,
-                人数: group.memberCount,
-                群容量: group.maxMemberCount,
-                创建时间: group.createTime,
-              });
-            }
-            if (details.length < 500) break;
-          }
-          if (groups.length)
-            for (const group of groups) {
-              if (this.stopPreparing || this.disposed) break;
-              const name = this.groupMeta.get(group.groupCode)?.群名;
-              const label = name ? `${name}（${group.groupCode}）` : `群 ${group.groupCode}`;
-              if (
-                !fields ||
-                fields.some((field) => ['grade', 'freezeState', 'joinedAt'].includes(field))
-              ) {
-                const requested =
-                  fields?.filter((field) => ['grade', 'freezeState', 'joinedAt'].includes(field)) ??
-                  (['grade', 'freezeState', 'joinedAt'] as const);
-                if (
-                  requested.some((field) =>
-                    needsMetricRefresh(
-                      snapshot.rows[`group:${group.groupCode}`]?.[field],
-                      force,
-                      maxAgeMs,
-                    ),
-                  )
-                )
-                  jobs.push({
-                    key: `group:${group.groupCode}:profile`,
-                    label: `${label} · 群扩展资料`,
-                    run: async () => {
-                      const result = await this.services.groupInfo.getExtendedProfile(
-                        Number(group.groupCode),
-                        true,
-                        true,
-                        1,
-                      );
-                      this.assertCurrent();
-                      if (result.error) throw new Error(result.error);
-                    },
-                  });
-              }
-              this.groupMeta.set(group.groupCode, {
-                ...this.groupMeta.get(group.groupCode),
-                人数: group.memberCount,
-                我的身份: group.role,
-                消息提醒方式: group.notifyLevel,
-              });
-              const groupFields: ContactMetric[] = fields?.filter(
-                (field) => field === 'friendCount' || field === 'activityScore',
-              ) ?? ['friendCount', 'activityScore'];
-              if (
-                groupFields.some((field) =>
-                  needsMetricRefresh(
-                    snapshot.rows[`group:${group.groupCode}`]?.[field],
-                    force,
-                    maxAgeMs,
-                  ),
-                )
-              )
-                jobs.push({
-                  key: `group:${group.groupCode}`,
-                  label: `${label} · 群聊指标`,
-                  online: false,
-                  run: async () => {
-                    let recordedScore = false;
-                    try {
-                      const score = this.groupMeta.get(group.groupCode)?.群活跃度;
-                      if (
-                        typeof score === 'number' &&
-                        (!fields || fields.includes('activityScore'))
-                      ) {
-                        await this.cache.record(`group:${group.groupCode}`, {
-                          activityScore: score,
-                        });
-                        recordedScore = true;
-                      }
-                      if (!fields || fields.includes('friendCount'))
-                        await this.groupFriends(group.groupCode);
-                    } catch (error) {
-                      this.assertCurrent();
-                      if (!(error instanceof ContactMetricsOfflineError))
-                        await this.cache.failed(`group:${group.groupCode}`, 'friendCount', error);
-                      if (error instanceof ContactMetricsOfflineError || !recordedScore)
-                        throw error;
-                      this.appendLog(
-                        `group:${group.groupCode} 部分字段未取得：群内好友数；${error instanceof Error ? error.message : String(error)}`,
-                        'groups',
-                      );
-                    } finally {
-                      if (this.isCurrent()) await this.summarizeGroup(group.groupCode);
-                    }
-                  },
-                });
-            }
-          for (let offset = 0; groups.length; offset += 500) {
-            this.assertCurrent();
-            const ext = await this.services.groupInfo.listAllGroupsExt(500, offset);
-            this.assertCurrent();
-            for (const row of ext) {
-              const code = String(row.groupCode);
-              this.groupMeta.set(code, {
-                ...this.groupMeta.get(code),
-                群活跃度: row.activityScore,
-              });
-            }
-            if (ext.length < 500) break;
-          }
+          jobs.push(...(await this.groupMetricJobs(groups, fields, force, maxAgeMs, plan)));
         }
         this.assertCurrent();
         if (this.stopPreparing) {

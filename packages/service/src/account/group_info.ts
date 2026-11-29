@@ -440,10 +440,17 @@ export class GroupInfoService {
     if (this.memberRosterCache) this.memberRosterCache.history = history;
   }
 
-  async getExtendedProfile(groupId: number, refresh = false, force = false, priority = 0) {
+  async getExtendedProfile(
+    groupId: number,
+    refresh = false,
+    force = false,
+    priority = 0,
+    { readLocalJoinTime = true } = {},
+  ) {
     const result = await this.groupProfiles.read(groupId, refresh, force, priority);
     let joinedAt = result.profile?.joinedAt ?? null;
-    if (joinedAt === null) {
+    let localJoinedAt: number | undefined;
+    if (joinedAt === null && readLocalJoinTime) {
       try {
         const member = this.session.selfUid
           ? await this.session.groupMembers.getMember(BigInt(groupId), this.session.selfUid)
@@ -452,7 +459,7 @@ export class GroupInfoService {
                 BigInt(this.session.context.uin),
               ])
             )[0];
-        if (member?.memberFlag === 0 && member.joinTime > 1) joinedAt = member.joinTime;
+        if (member?.memberFlag === 0 && member.joinTime > 1) localJoinedAt = member.joinTime;
       } catch {
         /* 在线资料仍可交付；本地本人记录缺失不触发全群查询。 */
       }
@@ -465,18 +472,19 @@ export class GroupInfoService {
         {
           grade: result.profile.grade,
           freezeState: result.profile.freezeState,
+          ...(joinedAt === null ? {} : { joinedAt }),
         },
         result.updatedAt,
       );
-    if (joinedAt !== null)
-      await this.contactMetrics?.project(
-        `group:${groupId}`,
-        { joinedAt },
-        result.updatedAt ?? Date.now(),
-      );
-    else {
-      const previous = (await this.contactMetrics?.row(`group:${groupId}`))?.joinedAt?.value;
-      if (typeof previous === 'number' && previous > 1) joinedAt = previous;
+    if (joinedAt === null) {
+      const previous = this.contactMetrics
+        ? (await this.contactMetrics.row(`group:${groupId}`)).joinedAt?.value
+        : undefined;
+      if (localJoinedAt !== undefined) {
+        joinedAt = localJoinedAt;
+        if (typeof previous !== 'number' || previous <= 1)
+          await this.contactMetrics?.record(`group:${groupId}`, { joinedAt });
+      } else if (typeof previous === 'number' && previous > 1) joinedAt = previous;
     }
     if (result.error)
       for (const field of ['grade', 'freezeState'] as const)
@@ -1238,8 +1246,10 @@ export class GroupInfoService {
       throw new Error('当前账号无权执行此群操作，或目标身份尚未确认');
   }
 
-  async listAllGroups(limit = 100, offset = 0): Promise<GroupDetail[]> {
-    return this.session.groupDetail.listAll(limit, offset);
+  async listAllGroups(limit = 100, offset = 0, groupCodes?: bigint[]): Promise<GroupDetail[]> {
+    return groupCodes
+      ? this.session.groupDetail.detailsByGroupCodes(groupCodes)
+      : this.session.groupDetail.listAll(limit, offset);
   }
 
   async searchGroupIdentities(keyword: string) {
@@ -1374,9 +1384,10 @@ export class GroupInfoService {
       string,
       { uid: string; uin: string; name: string; categoryId: number }
     >();
+    let joinedAt: number | undefined;
     for (let offset = 0; ; offset += 300) {
       const page = await this.listMembersInGroup(groupCode, 300, offset);
-      for (const member of page)
+      for (const member of page) {
         members.set(member.uid, {
           uid: member.uid,
           uin: member.uin.toString(),
@@ -1384,7 +1395,22 @@ export class GroupInfoService {
             member.card || member.nick || (member.uin > 0n ? member.uin.toString() : member.uid),
           categoryId: 0,
         });
+        if (
+          this.contactMetrics &&
+          member.joinTime > 1 &&
+          (member.uid
+            ? member.uid === this.session.selfUid
+            : String(member.uin) === this.session.context.uin)
+        )
+          joinedAt = member.joinTime;
+      }
       if (page.length < 300) break;
+    }
+    const metrics = this.contactMetrics;
+    if (joinedAt !== undefined && metrics) {
+      const key = `group:${groupCode}`;
+      if ((await metrics.row(key)).joinedAt?.value === undefined)
+        await metrics.record(key, { joinedAt });
     }
     return [...members.values()];
   }
@@ -1392,12 +1418,18 @@ export class GroupInfoService {
   /**
    * List ext metadata for all groups (活跃度排行等场景).
    */
-  async listAllGroupsExt(limit = 500, offset = 0): Promise<GroupExt[]> {
-    const rows = await this.session.groupExt.listAll(limit, offset);
-    for (const row of rows)
-      await this.contactMetrics?.recordIfChanged(`group:${row.groupCode}`, {
-        activityScore: row.activityScore,
-      });
+  async listAllGroupsExt(
+    limit = 500,
+    offset = 0,
+    groupCodes?: readonly string[],
+  ): Promise<GroupExt[]> {
+    const rows = await this.session.groupExt.listAll(limit, offset, groupCodes);
+    // 定向刷新任务会记录本次观察时间，日常读取只登记值的变化。
+    if (!groupCodes)
+      for (const row of rows)
+        await this.contactMetrics?.recordIfChanged(`group:${row.groupCode}`, {
+          activityScore: row.activityScore,
+        });
     return rows;
   }
 

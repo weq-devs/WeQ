@@ -77,6 +77,7 @@ const labels: Record<string, string> = {
   listMutedMembers: '群禁言名单',
   getQqLevel: 'QQ 等级',
   getLikeCount: '累计获赞',
+  getProfileLike: '资料卡互动统计',
   getQqShow: 'QQ 秀',
   fetchShow: 'QQ 秀原始资料',
   joinProfile: '云端群完整资料',

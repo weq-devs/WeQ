@@ -74,11 +74,15 @@ export class GroupExtDb {
     return rowToExt(rows[0]!);
   }
 
-  async listAll(limit = 500, offset = 0): Promise<GroupExt[]> {
+  async listAll(limit = 500, offset = 0, groupCodes?: readonly string[]): Promise<GroupExt[]> {
+    if (groupCodes?.length === 0) return [];
     if (!(await this.qq.hasTable('group_ext_list'))) return [];
+    const filter = groupCodes
+      ? ' WHERE "60001" IN (SELECT CAST(value AS INTEGER) FROM json_each(?))'
+      : '';
     const rows = await this.qq.query(
-      `SELECT ${SELECT_COLUMNS} FROM group_ext_list LIMIT ? OFFSET ?`,
-      [limit, offset],
+      `SELECT ${SELECT_COLUMNS} FROM group_ext_list${filter} LIMIT ? OFFSET ?`,
+      groupCodes ? [JSON.stringify(groupCodes), limit, offset] : [limit, offset],
     );
     return rows.map(rowToExt);
   }

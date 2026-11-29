@@ -7,6 +7,8 @@ import { decode, encode, GetProfileLike, SendProfileLike } from '@weqbot/protoco
 import type { OidbNative } from '@weqbot/protocol';
 import { PeerStatsService } from '../src/account/peer_stats';
 import { ContactMetricsService } from '../src/account/contact_metrics';
+import { ContactHistoryService } from '../src/account/contact_history';
+import { installContactHistoryCapture } from '../src/account/contact_history_capture';
 
 function profileSession(
   profile: { isBot?: boolean; uin?: bigint; extInfo?: { isEnterprise?: boolean } } | null = null,
@@ -17,6 +19,54 @@ function profileSession(
 }
 
 describe('资料卡点赞与获赞读回', () => {
+  it('一次获赞查询同时保存回包中的新增获赞和收藏统计', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'weq-profile-like-history-'));
+    const history = new ContactHistoryService(root);
+    const cache = new ContactMetricsService(
+      join(root, 'metrics.json'),
+      () => true,
+      undefined,
+      history,
+    );
+    const sendOidbPacket = vi.fn(async () =>
+      Buffer.from(
+        encode(GetProfileLike.respSchema, {
+          userLikeInfos: [
+            {
+              uid: 'u_fixture',
+              voteInfo: { totalCount: 123, newCount: 4 },
+              favoriteInfo: { totalCount: 5, todayCount: 2 },
+            },
+          ],
+        }),
+      ),
+    );
+    const peerStats = new PeerStatsService({ sendOidbPacket }, profileSession(), () => 101);
+    peerStats.contactMetrics = cache;
+    const restore = installContactHistoryCapture({ peerStats }, history, '99999', () => true);
+    try {
+      await expect(peerStats.getLikeCount('u_fixture')).resolves.toBe(123);
+      expect(sendOidbPacket).toHaveBeenCalledOnce();
+      expect((await cache.row('friend:u_fixture')).likeCount?.value).toBe(123);
+      await expect(
+        history.latest({
+          entity: 'friend:u_fixture',
+          category: 'getProfileLike',
+          source: 'online',
+        }),
+      ).resolves.toMatchObject({
+        value: {
+          voteInfo: { totalCount: 123, newCount: 4 },
+          favoriteInfo: { totalCount: 5, todayCount: 2 },
+        },
+      });
+    } finally {
+      restore();
+      await cache.dispose();
+      await history.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
   it.each([{ isBot: true }, { isBot: false, extInfo: { isEnterprise: true } }])(
     '机器人与企业用户不发起获赞请求：%j',
     async (profile) => {
