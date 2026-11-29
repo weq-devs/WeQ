@@ -12,9 +12,9 @@
 
 import { existsSync } from 'node:fs';
 import { fork } from 'node:child_process';
-import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { weqAppDataRoot } from '@weq/platform';
 import type {
   EmotionKind,
   IntentKind,
@@ -59,29 +59,13 @@ export interface IntentSenseLocalEngine extends IntentLocalEnginePort {
   isBusy(): boolean;
 }
 
-/**
- * weq 用户数据根（与 @weq/platform 的 appDataRoot 同款派生，不用
- * `app.getPath('userData')` —— dev 模式下那是 Electron 默认目录，与
- * service 层实际落盘的 weq 目录不是同一个，模型会被找丢）。
- */
-function weqAppDataRoot(): string {
-  const actual = getAppContext().platform?.appDataRoot();
-  if (actual) return actual;
-  if (process.platform === 'win32') {
-    const base = process.env.APPDATA;
-    if (!base) throw new Error('%APPDATA% not set — cannot derive weq user data root');
-    return join(base, 'weq');
-  }
-  if (process.platform === 'darwin') {
-    return join(homedir(), 'Library', 'Application Support', 'weq');
-  }
-  const xdg = process.env.XDG_CONFIG_HOME;
-  return join(xdg && xdg.length > 0 ? xdg : join(homedir(), '.config'), 'weq');
+function modelDataRoot(): string {
+  return getAppContext().platform?.appDataRoot() ?? weqAppDataRoot();
 }
 
 /** Laya bundle 的落盘位置。 */
 export function layaModelDir(): string {
-  return layaBundleStore(join(weqAppDataRoot(), 'models', 'laya-multilingual')).resolveModelDir(
+  return layaBundleStore(join(modelDataRoot(), 'models', 'laya-multilingual')).resolveModelDir(
     'laya-multilingual',
   );
 }
@@ -89,7 +73,7 @@ export function layaModelDir(): string {
 /** QWeQ-NineBird 本地模型候选目录（自研微调模型优先）。 */
 export function qweqModelCandidates(): string[] {
   const dirs = [
-    join(weqAppDataRoot(), 'models', 'QWeQ-NineBird-v1'),
+    join(modelDataRoot(), 'models', 'QWeQ-NineBird-v1'),
     join(process.cwd(), 'models', 'QWeQ-NineBird-v1'),
   ];
   const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;

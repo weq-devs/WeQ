@@ -1,5 +1,5 @@
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 
 /** 文件型配置与完整 Platform 共用目录，不依赖 Native 绑定加载。 */
 export function weqAppDataRoot(
@@ -7,6 +7,10 @@ export function weqAppDataRoot(
   home = homedir(),
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): string {
+  if (env.WEQ_DEV_DATA_ROOT !== undefined) {
+    if (!isAbsolute(env.WEQ_DEV_DATA_ROOT)) throw new Error('WEQ_DEV_DATA_ROOT 必须是绝对路径');
+    return env.WEQ_DEV_DATA_ROOT;
+  }
   if (platform === 'darwin') return join(home, 'Library', 'Application Support', 'weq');
   if (platform === 'linux') return join(env.XDG_CONFIG_HOME || join(home, '.config'), 'weq');
   if (platform === 'win32') {

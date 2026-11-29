@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -74,12 +76,18 @@ export async function startDevelopment({
 } = {}) {
   if (Number(process.versions.node.split('.')[0]) < 24)
     throw new Error('开发启动需要 Node.js >= 24');
+  const fresh = args.includes('--fresh');
+  const hasProfile = args.some(
+    (arg) => arg === '--user-data-dir' || arg.startsWith('--user-data-dir='),
+  );
+  if (fresh && hasProfile) throw new Error('--fresh 与 --user-data-dir 只能选用一个');
   nativePlatform();
   const config = await loadConfig(repo, env);
   const childEnv = { ...env };
   delete childEnv.WEQ_DEV_WINDOW_ENDPOINT;
   delete childEnv.WEQ_DEV_RESTART;
   delete childEnv.WEQ_DEV_STARTUP_WARNING;
+  delete childEnv.WEQ_DEV_DATA_ROOT;
   childEnv.WEQ_DEV_STARTED_AT = String(Date.now());
   delete childEnv.ELECTRON_RUN_AS_NODE;
   delete childEnv.ELECTRON_OVERRIDE_DIST_PATH;
@@ -106,11 +114,8 @@ export async function startDevelopment({
     );
     return;
   }
-  const launchArgs = args[0] === '--' ? args.slice(1) : [...args];
-  const hasProfile = launchArgs.some(
-    (arg) => arg === '--user-data-dir' || arg.startsWith('--user-data-dir='),
-  );
-  if (!hasProfile) {
+  const launchArgs = (args[0] === '--' ? args.slice(1) : args).filter((arg) => arg !== '--fresh');
+  if (!fresh && !hasProfile) {
     if (config.userDataDir) launchArgs.push(`--user-data-dir=${config.userDataDir}`);
     else if (
       !launchArgs.some((arg) =>
@@ -124,7 +129,20 @@ export async function startDevelopment({
   );
   // 继续使用现有宿主准备、内置 Web 构建、Vite 热更新及进程树清理。
   if (windowEndpoint) childEnv.WEQ_DEV_WINDOW_ENDPOINT = windowEndpoint;
-  const status = await launch(launchArgs, childEnv, executable);
+  const freshRoot = fresh ? await mkdtemp(join(await realpath(tmpdir()), 'weq-first-run-')) : null;
+  let status;
+  try {
+    if (freshRoot) {
+      childEnv.WEQ_DEV_DATA_ROOT = freshRoot;
+      log(`全新启动使用临时数据目录 ${freshRoot}`);
+    }
+    status = await launch(launchArgs, childEnv, executable);
+  } finally {
+    if (freshRoot)
+      await rm(freshRoot, { recursive: true, force: true, maxRetries: 3 }).catch((error) => {
+        log(`清理全新启动临时数据目录失败（${freshRoot}）：${error.message}`, 'warn');
+      });
+  }
   if (!status || [130, 143].includes(status)) log('开发服务已停止');
   if (status)
     throw Object.assign(new Error(`WeQ 开发进程已退出（${status}）`), { exitCode: status });
@@ -133,7 +151,7 @@ export async function startDevelopment({
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   if (process.argv.includes('--help') || process.argv.includes('-h')) {
     console.log(
-      '用法：pnpm dev [--prepare-only] [-- Electron 参数]\n自动补齐依赖、准备 native 与构建后启动。\n默认读取 weq.dev.json 和 weq.dev.local.json；native.mode 为 release 或 local。\n--prepare-only 只准备环境，不启动应用。\n--enable-dress-tools 仅在开发运行环境启用装扮实验工具。',
+      '用法：pnpm dev [--prepare-only] [--fresh] [-- Electron 参数]\n自动补齐依赖、准备 native 与构建后启动。\n默认读取 weq.dev.json 和 weq.dev.local.json；native.mode 为 release 或 local。\n--prepare-only 只准备环境，不启动应用。\n--fresh 用全新的临时数据目录启动，退出开发会话时清理。\n--enable-dress-tools 仅在开发运行环境启用装扮实验工具。',
     );
   } else {
     try {

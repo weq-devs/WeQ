@@ -221,7 +221,15 @@ function relaunchForOzoneBackend(): void {
 }
 relaunchForOzoneBackend();
 
+if (app.isPackaged) delete process.env.WEQ_DEV_DATA_ROOT;
 const defaultDataRoot = weqAppDataRoot();
+if (process.env.WEQ_DEV_DATA_ROOT) {
+  const userData = join(defaultDataRoot, 'electron');
+  fs.mkdirSync(userData, { recursive: true, mode: 0o700 });
+  app.setPath('userData', userData);
+  app.setPath('sessionData', userData);
+  app.setAppLogsPath(join(userData, 'logs'));
+}
 const defaultElectronDataRoot = app.getPath('userData');
 const serviceRegistry = new DesktopServiceRegistry(defaultDataRoot);
 const accountTarget = instanceTarget(process.argv);

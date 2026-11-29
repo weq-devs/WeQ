@@ -355,6 +355,7 @@ test('重复启动等候开发版就绪，每次请求只在当前会话新开�
       runDevelopment({ ...options, args: ['--', '--user-data-dir=/other'] }),
       /已在运行/,
     );
+    await assert.rejects(runDevelopment({ ...options, args: ['--', '--fresh'] }), /已在运行/);
     let opened = 0;
     close = await publishDevelopmentWindow(endpointPath, async () => {
       opened++;

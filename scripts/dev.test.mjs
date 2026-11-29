@@ -1,7 +1,17 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { chmod, cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  cp,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import test from 'node:test';
@@ -375,6 +385,55 @@ test('一行入口按依赖、宿主、native、网络、启动顺序执行，�
     await startDevelopment({ ...hooks, args: [...args, explicit] });
     assert.deepEqual(launch.args, [...args, explicit]);
   }
+});
+
+test('--fresh 每次使用空临时目录，退出与启动失败都清理目录', async (t) => {
+  const root = await fixture(t);
+  const existing = join(root, '.dev-profile');
+  await mkdir(existing);
+  await writeFile(join(existing, 'config.json'), 'existing');
+  const tempRoot = await realpath(tmpdir());
+  const profiles = [];
+  const hooks = {
+    repo: root,
+    env: { WEQ_DEV_DATA_ROOT: existing },
+    args: ['--', '--fresh', '--enable-dress-tools'],
+    log: silent,
+    unused: silent,
+    dependencies: silent,
+    electron: silent,
+    native: silent,
+    network: silent,
+    bot: silent,
+    launch: async (args, env) => {
+      assert.deepEqual(args, ['--enable-dress-tools']);
+      const profile = env.WEQ_DEV_DATA_ROOT;
+      assert.equal(dirname(profile), tempRoot);
+      assert.deepEqual(await readdir(profile), []);
+      profiles.push(profile);
+      await writeFile(join(profile, 'config.json'), 'temporary');
+      if (profiles.length === 2) throw new Error('launch failed');
+      return 0;
+    },
+  };
+  await startDevelopment(hooks);
+  await assert.rejects(startDevelopment(hooks), /launch failed/);
+  assert.notEqual(profiles[0], profiles[1]);
+  for (const profile of profiles) assert.equal(await exists(profile), false);
+  assert.equal(await readFile(join(existing, 'config.json'), 'utf8'), 'existing');
+
+  await startDevelopment({
+    ...hooks,
+    args: [],
+    launch: (args, env) => {
+      assert.deepEqual(args, [`--user-data-dir=${existing}`]);
+      assert.equal(env.WEQ_DEV_DATA_ROOT, undefined);
+    },
+  });
+  await assert.rejects(
+    startDevelopment({ ...hooks, args: [...hooks.args, `--user-data-dir=${existing}`] }),
+    /--fresh 与 --user-data-dir 只能选用一个/,
+  );
 });
 
 test('缓存启动仅报环境摘要与停止，native 回退及 prepare-only 不误称源码已就绪', async (t) => {
