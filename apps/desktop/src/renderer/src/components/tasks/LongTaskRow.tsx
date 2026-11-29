@@ -1,4 +1,4 @@
-import { Ban, CircleAlert, CircleCheck, Clock, ListTodo, Loader2, Pause } from 'lucide-react';
+import { Ban, CircleAlert, CircleCheck, Clock, Loader2, Pause } from 'lucide-react';
 import '../../styles/long-tasks.css';
 import { TaskProgressBar } from './TaskProgressBar';
 import { NumericText } from '../NumericText';
@@ -12,14 +12,14 @@ export function LongTaskRow({
   task,
   active,
   onSelect,
-  onOpenDetails,
+  resultAction,
   showQuickActions = false,
   pageLink = false,
 }: {
   task: LongTaskItem;
   active: boolean;
   onSelect: () => void;
-  onOpenDetails?: () => void;
+  resultAction?: TaskQuickAction;
   showQuickActions?: boolean;
   pageLink?: boolean;
 }) {
@@ -41,9 +41,7 @@ export function LongTaskRow({
     <button
       type="button"
       className={`weq-long-task is-${task.status}${active ? ' is-selected' : ''}`}
-      aria-expanded={pageLink || task.resultAction ? undefined : active}
-      aria-label={task.resultAction ? `${task.resultAction.label} · ${task.name}` : undefined}
-      title={task.resultAction?.label}
+      aria-expanded={pageLink ? undefined : active}
       onClick={onSelect}
     >
       <span className="weq-long-task-icon" aria-hidden>
@@ -88,15 +86,15 @@ export function LongTaskRow({
       </span>
     </button>
   );
-  const actions: TaskQuickAction[] = showQuickActions ? [...(task.quickActions ?? [])] : [];
-  if (onOpenDetails)
-    actions.unshift({
-      id: 'task-details',
-      label: '任务详情',
-      icon: <ListTodo size={14} aria-hidden />,
-      showLabel: true,
-      run: onOpenDetails,
-    });
+  const quickActions = showQuickActions ? (task.quickActions ?? []) : [];
+  const actions = resultAction
+    ? [
+        { ...resultAction, showLabel: true },
+        ...quickActions.filter(
+          (action) => action.id !== resultAction.id && action.label !== resultAction.label,
+        ),
+      ]
+    : quickActions;
   return actions.length ? (
     <div
       className={`weq-long-task-entry${active ? ' is-selected' : ''}`}

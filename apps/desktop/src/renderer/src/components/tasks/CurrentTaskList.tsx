@@ -1149,10 +1149,20 @@ export function CurrentTaskList({
         resultAction = navigation;
       else if (task.kind === 'calendar' && resultNavigation?.openCalendar) {
         const open = resultNavigation.openCalendar;
-        resultAction = { label: '打开会话日历', run: () => open(task.id) };
+        resultAction = {
+          id: 'open-calendar',
+          label: '打开会话日历',
+          icon: <ExternalLink size={14} />,
+          run: () => open(task.id),
+        };
       } else if (task.kind === 'clone' && task.clonePersonaId && onOpenClone) {
         const id = task.clonePersonaId;
-        resultAction = { label: '查看克隆体', run: () => onOpenClone(id) };
+        resultAction = {
+          id: 'view-clone',
+          label: '查看克隆体',
+          icon: <Users size={14} />,
+          run: () => onOpenClone(id),
+        };
       } else if (
         task.kind === 'analysis' &&
         task.reportId &&
@@ -1160,7 +1170,12 @@ export function CurrentTaskList({
       ) {
         const id = task.reportId;
         const open = resultNavigation.openAnalysisReport;
-        resultAction = { label: '查看报告', run: () => open(id) };
+        resultAction = {
+          id: 'view-report',
+          label: '查看报告',
+          icon: <ExternalLink size={14} />,
+          run: () => open(id),
+        };
       }
     }
     if (
@@ -1393,8 +1408,10 @@ export function CurrentTaskList({
           active={task.id === selectedId}
           pageLink={paged}
           showQuickActions={layout === 'compact'}
-          onSelect={resultAction ? () => void openTaskResult(task, resultAction) : openDetails}
-          onOpenDetails={resultAction ? openDetails : undefined}
+          onSelect={openDetails}
+          resultAction={
+            resultAction && { ...resultAction, run: () => openTaskResult(task, resultAction) }
+          }
         />
         {layout === 'inline' && task.id === selectedId ? (
           <div className="weq-long-task-detail">{task.detail}</div>

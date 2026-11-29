@@ -325,7 +325,7 @@ async function clickQuick(row: Element, label: string) {
 }
 
 describe('统一当前任务', () => {
-  it('已归档的多目标转发打开目标选择，任务详情仍可单独进入，异常任务先显示回执', async () => {
+  it.each(['split', 'page'] as const)('归档转发的详情与结果入口（%s）', async (layout) => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     const binding = {
       expectedAccountUin: fixture.accountId,
@@ -368,7 +368,7 @@ describe('统一当前任务', () => {
             h(CurrentTaskList, {
               key: String(archived),
               archived,
-              layout: 'page',
+              layout,
               cleanupBinding: binding,
               exports: [],
               renderExport: () => null,
@@ -383,6 +383,11 @@ describe('统一当前任务', () => {
     try {
       render(true);
       act(() => row().click());
+      expect(host.textContent).toContain('已转发');
+      expect(navigate).not.toHaveBeenCalled();
+      expect(dismiss).not.toHaveBeenCalled();
+      if (layout === 'page') await clickQuick(host, '返回已归档任务');
+      await clickQuick(row().parentElement!, '选择转发会话');
       expect(navigate).toHaveBeenCalledWith(
         expect.objectContaining({
           kind: 'forwarded-conversations',
@@ -390,14 +395,11 @@ describe('统一当前任务', () => {
         }),
       );
       expect(dismiss).toHaveBeenCalledTimes(1);
-      await clickQuick(row().parentElement!, '任务详情');
-      expect(host.textContent).toContain('已转发');
-      expect(navigate).toHaveBeenCalledTimes(1);
 
       fixture.background = [{ ...task, status: 'failed', statusLabel: '部分完成', updatedAt: 4 }];
       render(false);
+      expect(row().parentElement?.querySelector('[aria-label="选择转发会话"]')).toBeNull();
       act(() => row().click());
-      expect(host.textContent).toContain('任务详情');
       expect(host.textContent).toContain('部分完成');
       expect(navigate).toHaveBeenCalledTimes(1);
     } finally {
@@ -411,8 +413,8 @@ describe('统一当前任务', () => {
     ['completed', 0, false],
     ['partial', 2, false],
   ] as const)(
-    '漫游任务 %s、补回 %i 条时按实际结果选择会话或回执',
-    (status, observed, opensChat) => {
+    '漫游任务 %s、补回 %i 条时按实际结果提供消息快捷操作',
+    async (status, observed, opensChat) => {
       vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
       const binding = {
         expectedAccountUin: fixture.accountId,
@@ -440,7 +442,10 @@ describe('统一当前任务', () => {
           item.textContent?.includes('合成漫游'),
         )!;
         act(() => row.click());
-        if (opensChat)
+        expect(host.textContent).toContain('漫游详情 same-id');
+        expect(navigate).not.toHaveBeenCalled();
+        if (opensChat) {
+          await clickQuick(row.parentElement!, '查看补回的消息');
           expect(navigate).toHaveBeenCalledWith({
             kind: 'conversation',
             conversationKind: 'group',
@@ -448,9 +453,8 @@ describe('统一当前任务', () => {
             seq: '22',
             dismissTaskPanel: true,
           });
-        else {
-          expect(navigate).not.toHaveBeenCalled();
-          expect(host.textContent).toContain('漫游详情 same-id');
+        } else {
+          expect(row.parentElement?.querySelector('[aria-label="查看补回的消息"]')).toBeNull();
         }
       } finally {
         off();
@@ -770,6 +774,9 @@ describe('统一当前任务', () => {
     };
     try {
       render();
+      act(() => row(task.name).querySelector<HTMLButtonElement>('.weq-long-task')!.click());
+      expect(expand).toHaveBeenCalledTimes(1);
+      expect(actions.openSaved).not.toHaveBeenCalled();
       expect(row(task.name).querySelectorAll('.weq-task-quick-actions > button')).toHaveLength(3);
       await click(task.name, '打开保存结果');
       expect(actions.openSaved).toHaveBeenLastCalledWith(task, false);
@@ -824,7 +831,7 @@ describe('统一当前任务', () => {
       expect(row('合成集合').querySelector('[aria-label="打开下载目录"]')).toBeNull();
       await click(task.name, '下载到浏览器');
       expect(actions.browserDownload).toHaveBeenCalledWith(task);
-      expect(expand).not.toHaveBeenCalled();
+      expect(expand).toHaveBeenCalledTimes(1);
     } finally {
       act(() => root.unmount());
       host.remove();

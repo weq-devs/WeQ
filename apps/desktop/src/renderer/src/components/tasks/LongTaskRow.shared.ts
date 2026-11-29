@@ -27,7 +27,7 @@ export interface LongTaskItem {
   icon: ReactNode;
   detail: ReactNode;
   quickActions?: TaskQuickAction[];
-  resultAction?: Pick<TaskQuickAction, 'label' | 'run'>;
+  resultAction?: TaskQuickAction;
 }
 
 export const LABELS: Record<LongTaskStatus, string> = {
