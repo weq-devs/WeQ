@@ -2,6 +2,7 @@ import { getLogger, logErrorContext } from './logger';
 import { withLogOperation, currentOperationId } from './operation_log';
 import { beginRequestMetric } from '../performance/requests';
 import { OperationError } from './operation_error';
+import { slowRequestThresholdMs } from './request_slow_thresholds';
 
 const expected = new Set([
   'BAD_REQUEST',
@@ -96,10 +97,10 @@ export async function logRequest<T>(
           : undefined;
       const policy = failurePolicy(error, type);
       const cancelled = policy.cancelled;
-      const slowThresholdMs = path === 'bootstrap.openAccount' ? 3000 : 1000;
+      const slowThresholdMs = failed ? undefined : slowRequestThresholdMs(scope, path, type);
       const level = failed
         ? policy.level
-        : durationMs >= slowThresholdMs && (type === 'query' || type === 'mutation')
+        : slowThresholdMs !== undefined && durationMs >= slowThresholdMs
           ? 'warn'
           : 'debug';
       const operationId = currentOperationId();

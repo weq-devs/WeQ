@@ -134,41 +134,47 @@ it('成功返回值不改变，嵌套请求继承关联 ID，结束后不残留'
   expect(currentOperationId()).toBeUndefined();
   expect(logger.debug).toHaveBeenCalledWith('请求完成', expect.objectContaining({ outcome: 'ok' }));
 });
-it('慢 query 告警，订阅不按存活时间告警', async () => {
-  const logger = fixture();
-  let time = 0;
-  vi.spyOn(performance, 'now').mockImplementation(() => time);
-  for (const type of ['query', 'subscription'])
-    await logRequest('trpc', 'slow', type, async () => {
-      time += 1500;
-    });
-  expect(logger.warn).toHaveBeenCalledTimes(1);
-  expect(logger.debug).toHaveBeenCalledTimes(1);
-});
 it.each([
-  ['bootstrap.openAccount', 'mutation', 2060, false],
-  ['bootstrap.openAccount', 'mutation', 2999, false],
-  ['bootstrap.openAccount', 'mutation', 3000, true],
-  ['bootstrap.openAccount', 'mutation', 3500, true],
-  ['bootstrap.openAccount', 'subscription', 3500, false],
-  ['bootstrap.other', 'mutation', 1000, true],
-  ['account.getUnreadInfos', 'query', 999, false],
-  ['account.getUnreadInfos', 'query', 1000, true],
-])('%s %s 耗时 %dms 的慢请求告警为 %s', async (path, type, durationMs, warns) => {
-  const logger = fixture();
-  let time = 0;
-  vi.spyOn(performance, 'now').mockImplementation(() => time);
-  await logRequest('trpc', path, type, async () => {
-    time += durationMs;
-  });
-  expect(logger.warn).toHaveBeenCalledTimes(warns ? 1 : 0);
-  expect(logger.debug).toHaveBeenCalledTimes(warns ? 0 : 1);
-  expect((warns ? logger.warn : logger.debug).mock.calls[0]![1]).toMatchObject({
-    path,
-    durationMs,
-    event: warns ? 'request-slow' : 'request-complete',
-  });
-});
+  ['trpc', 'bootstrap.openAccount', 'mutation', 4_999, false],
+  ['trpc', 'bootstrap.openAccount', 'mutation', 5_000, true],
+  ['trpc', 'bootstrap.openAccount', 'subscription', 5_000, false],
+  ['trpc', 'bootstrap.other', 'mutation', 1_000, true],
+  ['trpc', 'account.getUnreadInfos', 'query', 999, false],
+  ['trpc', 'account.getUnreadInfos', 'query', 1_000, true],
+  ['trpc', 'account.sendElements', 'mutation', 1_999, false],
+  ['trpc', 'account.sendElements', 'mutation', 2_000, true],
+  ['trpc', 'account.intentSense.getSuggestionRound', 'query', 29_999, false],
+  ['trpc', 'account.intentSense.getSuggestionRound', 'query', 30_000, true],
+  ['trpc', 'account.intentSense.getProfile', 'query', 59_999, false],
+  ['trpc', 'account.intentSense.getProfile', 'query', 60_000, true],
+  ['trpc', 'account.onNewMessages', 'subscription', 999, false],
+  ['trpc', 'account.onNewMessages', 'subscription', 1_000, true],
+  ['mcp-server', 'get_messages', 'tool', 1_999, false],
+  ['mcp-server', 'get_messages', 'tool', 2_000, true],
+  ['mcp-server', 'search_messages', 'tool', 9_999, false],
+  ['mcp-server', 'search_messages', 'tool', 10_000, true],
+  ['account', 'account.open', 'operation', 4_999, false],
+  ['account', 'account.open', 'operation', 5_000, true],
+  ['qq-sync', 'qqSync.startProxy', 'operation', 5_000, true],
+  ['account', 'account.close', 'operation', 10_000, false],
+] as const)(
+  '%s %s %s 耗时 %dms 的慢请求告警为 %s',
+  async (scope, path, type, durationMs, warns) => {
+    const logger = fixture();
+    let time = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => time);
+    await logRequest(scope, path, type, async () => {
+      time += durationMs;
+    });
+    expect(logger.warn).toHaveBeenCalledTimes(warns ? 1 : 0);
+    expect(logger.debug).toHaveBeenCalledTimes(warns ? 0 : 1);
+    expect((warns ? logger.warn : logger.debug).mock.calls[0]![1]).toMatchObject({
+      path,
+      durationMs,
+      event: warns ? 'request-slow' : 'request-complete',
+    });
+  },
+);
 it('打开账号的失败不受慢请求阈值影响', async () => {
   const logger = fixture();
   await expect(
