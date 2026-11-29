@@ -78,6 +78,10 @@
   margin-block-start: 8px;
 }
 
+.weq-message-detail-visual-fields > .weq-mf-add-wrap {
+  margin-block-end: 8px;
+}
+
 .weq-message-detail-visual-editor .weq-mf-seg-list {
   max-height: none;
   overflow: visible;

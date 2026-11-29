@@ -50,7 +50,7 @@ import {
   type MsgDecoration,
 } from '@weq/codec';
 import { MsgBody } from '@weq/codec/proto/msg/40800';
-import { toRenderElements, type RenderElement } from './msg_view';
+import { hasAuthoredReplyPreview, toRenderElements, type RenderElement } from './msg_view';
 import { DeletedMsgStore } from './deleted_msgs';
 import type { AntiRecallService } from './anti_recall';
 import type { ExportSkippedRanges } from './export/message_source';
@@ -368,11 +368,10 @@ export class MsgService {
         }
       if (Array.isArray(elements) && elements.length)
         for (const [index, element] of message.elements.entries()) {
-          if (element.kind !== 'reply') continue;
-          const reply = element as ReplyLike;
-          const previous = Array.isArray(reply.origElements) ? reply.origElements : [];
+          if (element.kind !== 'reply' || hasAuthoredReplyPreview(element)) continue;
+          const previous = Array.isArray(element.origElements) ? element.origElements : [];
           offsets[index] = previous.length;
-          reply.origElements = [...previous, ...elements];
+          element.origElements = [...previous, ...elements];
         }
       return { offsets, metadata, count: elements?.length ?? 0 };
     };
@@ -1770,7 +1769,7 @@ export class MsgService {
         const cache = caches.get(m.msgId) ?? [];
         if (cache.length === 0) continue;
         for (const el of m.elements) {
-          if (isMediaLessReply(el)) (el as ReplyLike).origElements = cache;
+          if (el.kind === 'reply' && isMediaLessReply(el)) el.origElements = cache;
         }
       }
     } catch {
@@ -1865,12 +1864,6 @@ function renderGroup(m: GroupMsg): RenderGroupMsg {
   return { ...m, elements: toRenderElements(m.elements) };
 }
 
-/** A reply element (pre-render): `origElements` holds raw quoted ElementWire. */
-interface ReplyLike {
-  kind?: string;
-  origElements?: unknown[];
-}
-
 /** Raw wire element: an object bearing a numeric `elementType`. */
 function wireType(el: unknown): number {
   const t = (el as { elementType?: unknown })?.elementType;
@@ -1883,8 +1876,8 @@ function wireType(el: unknown): number {
  * 40800 body. These are the replies worth a 40900-cache lookup.
  */
 function isMediaLessReply(el: Element): boolean {
-  if ((el as ReplyLike).kind !== 'reply') return false;
-  const orig = (el as ReplyLike).origElements;
+  if (el.kind !== 'reply' || hasAuthoredReplyPreview(el)) return false;
+  const orig = el.origElements;
   if (!Array.isArray(orig)) return true;
   return !orig.some((o) => REPLY_MEDIA_TYPES.has(wireType(o)));
 }

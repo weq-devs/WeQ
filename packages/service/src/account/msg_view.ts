@@ -2,7 +2,7 @@
  * Render View Model — defines simplified, front-end-friendly Element shapes.
  */
 
-import { decodeElement, decodeUrlVerify } from '@weq/codec';
+import { decodeElement, decodeUrlVerify, ElementType } from '@weq/codec';
 import type {
   Element,
   TextElement,
@@ -278,6 +278,7 @@ export interface RenderReplyElement {
     origElements: RenderElement[];
     replyOrigMsgIdRef?: bigint;
     replyTextSummary?: string;
+    authoredPreview?: true;
   };
 }
 
@@ -894,6 +895,18 @@ function mapFace(el: FaceElement): RenderFaceElement {
   };
 }
 
+/** 本地重写的快照没有原消息元素 ID，摘要与这段文字一致（也允许清空正文）。 */
+export function hasAuthoredReplyPreview(el: ReplyElement): boolean {
+  const [preview] = el.origElements ?? [];
+  return (
+    el.origElements?.length === 1 &&
+    preview?.elementType === ElementType.TEXT &&
+    preview.elementId === undefined &&
+    typeof el.replyTextSummary === 'string' &&
+    preview.textContent === el.replyTextSummary
+  );
+}
+
 function mapReply(el: ReplyElement): RenderReplyElement {
   const replyTextSummary = el.replyTextSummary?.trim();
   return {
@@ -914,6 +927,7 @@ function mapReply(el: ReplyElement): RenderReplyElement {
       origElements: toRenderElements((el.origElements ?? []).map((w) => decodeElement(w as never))),
       // replyOrigMsgIdRef: el.replyOrigMsgIdRef,
       ...(replyTextSummary ? { replyTextSummary } : {}),
+      ...(hasAuthoredReplyPreview(el) ? { authoredPreview: true } : {}),
       elementId: el.elementId,
       isSender: el.isSender,
       subType: el.subType,

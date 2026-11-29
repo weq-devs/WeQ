@@ -938,6 +938,7 @@ export function MessageSegmentsEditor({
   depth = 0,
   tools,
   renderOpaque,
+  addBeforeSegments = false,
 }: {
   segs: MfSeg[];
   kinds: MfSegKind[];
@@ -950,9 +951,17 @@ export function MessageSegmentsEditor({
   depth?: number;
   tools: ReactNode;
   renderOpaque?: (seg: MfOpaqueSeg) => ReactElement;
+  addBeforeSegments?: boolean;
 }): ReactElement {
   const [addOpen, setAddOpen] = useState(false);
   const addBtnRef = useRef<HTMLButtonElement | null>(null);
+  const segListRef = useRef<HTMLDivElement>(null);
+  const revealAdded = useRef(false);
+  useLayoutEffect(() => {
+    if (!revealAdded.current) return;
+    revealAdded.current = false;
+    segListRef.current?.lastElementChild?.scrollIntoView({ block: 'nearest' });
+  }, [segs]);
   const move = (from: number, to: number) => {
     if (to < 0 || to >= segs.length || from === to) return;
     const next = segs.slice();
@@ -961,9 +970,39 @@ export function MessageSegmentsEditor({
     next.splice(to, 0, item);
     onChange(next);
   };
+  const addControl =
+    kinds.length > 0 ? (
+      <div className="weq-mf-add-wrap">
+        <CompositionButton
+          ref={addBtnRef}
+          type="button"
+          className="weq-mf-tool"
+          onClick={() => setAddOpen((open) => !open)}
+          title="给这条消息添加一段内容"
+        >
+          <Plus size={14} /> 添加段
+        </CompositionButton>
+        {addOpen ? (
+          <AddSegMenu
+            anchor={addBtnRef.current}
+            kinds={kinds}
+            onPick={(kind) => {
+              revealAdded.current = addBeforeSegments;
+              onAdd(kind);
+              setAddOpen(false);
+            }}
+            onClose={() => setAddOpen(false)}
+          />
+        ) : null}
+      </div>
+    ) : (
+      <span className="weq-mf-note">这条消息已经写满了，不能再加段</span>
+    );
   return (
     <>
+      {addBeforeSegments ? addControl : null}
       <div
+        ref={segListRef}
         className="weq-mf-seg-list"
         onKeyDown={(event) => {
           if (
@@ -977,7 +1016,7 @@ export function MessageSegmentsEditor({
         }}
       >
         {segs.length === 0 ? (
-          <div className="weq-mf-seg-empty">空消息 —— 点下面「添加段」开始拼</div>
+          <div className="weq-mf-seg-empty">空消息，点「添加段」开始编辑</div>
         ) : null}
         {segs.map((seg, index) => (
           <SegRow
@@ -997,34 +1036,7 @@ export function MessageSegmentsEditor({
         ))}
       </div>
       <div className="weq-mf-inline-tools">
-        <div className="weq-mf-add-wrap">
-          {kinds.length > 0 ? (
-            <>
-              <CompositionButton
-                ref={addBtnRef}
-                type="button"
-                className="weq-mf-tool"
-                onClick={() => setAddOpen((open) => !open)}
-                title="给这条消息添加一段内容"
-              >
-                <Plus size={14} /> 添加段
-              </CompositionButton>
-              {addOpen ? (
-                <AddSegMenu
-                  anchor={addBtnRef.current}
-                  kinds={kinds}
-                  onPick={(kind) => {
-                    onAdd(kind);
-                    setAddOpen(false);
-                  }}
-                  onClose={() => setAddOpen(false)}
-                />
-              ) : null}
-            </>
-          ) : (
-            <span className="weq-mf-note">这条消息已经写满了，不能再加段</span>
-          )}
-        </div>
+        {addBeforeSegments ? null : addControl}
         <span className="weq-mf-inline-spacer" />
         {tools}
       </div>

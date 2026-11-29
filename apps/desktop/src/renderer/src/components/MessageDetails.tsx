@@ -395,6 +395,7 @@ export function MessageDetails({
                 <Suspense fallback={<p role="status">正在打开编辑器…</p>}>
                   <LocalMessageEditor
                     elements={visualRecord.elements}
+                    group={editTarget?.kind === 'group'}
                     conversation={conversation}
                     user={user}
                     saving={saving}

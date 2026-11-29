@@ -2,12 +2,16 @@ import { act, createElement as h } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Storage } from 'happy-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { decodeElement, ElementType, encodeElement, ProtoMsg, type Element } from '@weq/codec';
+import { MsgBody } from '@weq/codec/proto/msg/40800';
 import { ChatPane } from '../src/renderer/src/im-template/template/chatPane';
 import { MessageDetails } from '../src/renderer/src/components/MessageDetails';
 import { QqMessageContent } from '../src/renderer/src/components/QqMessageContent';
 import { createTemplateDemoData } from './support/templateDemoData';
 import type { RepeatElement } from '../src/renderer/src/lib/messageRepeat';
 import { useToast } from '../src/renderer/src/components/Toast.shared';
+import { applyReplyMedia, needsReplyMedia } from '../src/renderer/src/lib/replyMedia';
+import { toRenderElements } from '@weq/service';
 
 const copied = vi.hoisted(() => vi.fn(async (_value: { text: string; html: string }) => true));
 const readRecord = vi.hoisted(() => vi.fn());
@@ -117,6 +121,118 @@ it('从正文编辑本地记录，保留原始元素，保存失败后保留草�
       edited.textContent,
     );
     expect(button('编辑本地记录')).toBeDefined();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
+it.each(['c2c', 'group'] as const)('在 %s 本地记录中添加分段并保存引用', async (kind) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const { user } = createTemplateDemoData();
+  const target = {
+    kind,
+    conv: kind === 'group' ? '12345' : 'u_peer',
+    msgId: '23',
+    expectedAccountUin: user.identityValue,
+    expectedAccountConfigId: 'fixture-source',
+  };
+  const original = { kind: 'text', textContent: '原文' };
+  const quote = {
+    kind: 'reply',
+    origMsgSeq: 13,
+    origMsgIndex: kind === 'group' ? undefined : 29,
+    origSenderUin: 12345,
+    replyOrigSenderNick: '原作者',
+    replyTextSummary: '[图片]',
+    origElements: [{ elementId: 7n, elementType: ElementType.TEXT, textContent: '[图片]' }],
+  };
+  const revision = 'a'.repeat(64);
+  const record = (elements: unknown[]) => ({ data: { kind: 'local', revision, elements } });
+  let saved: ReturnType<ProtoMsg<typeof MsgBody>['decode']>['elements'] | undefined;
+  const codec = new ProtoMsg(MsgBody);
+  readRecord.mockResolvedValue(record(kind === 'group' ? [original] : [quote, original]));
+  writeRecord.mockImplementation(({ elements }: { elements: Element[] }) => {
+    saved = codec.decode(codec.encode({ elements: elements.map(encodeElement) })).elements;
+    return toRenderElements((saved ?? []).map(decodeElement));
+  });
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const button = (label: string, scope: ParentNode = document) =>
+    [...scope.querySelectorAll<HTMLButtonElement>('button')].find(
+      (item) => item.textContent?.trim() === label,
+    );
+  const change = (field: HTMLInputElement | HTMLTextAreaElement, value: string) => {
+    const proto = field instanceof HTMLInputElement ? HTMLInputElement : HTMLTextAreaElement;
+    act(() => {
+      Object.getOwnPropertyDescriptor(proto.prototype, 'value')!.set!.call(field, value);
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  };
+  try {
+    act(() =>
+      root.render(
+        h(MessageDetails, {
+          user,
+          target,
+          onEdited: vi.fn(),
+          onClose: vi.fn(),
+          selection: {
+            cardElements: [],
+            message: {
+              id: target.msgId,
+              conversationId: target.conv,
+              senderId: target.conv,
+              body: original.textContent,
+              createdAt: '2026-10-21T01:00:00Z',
+            },
+          },
+        }),
+      ),
+    );
+    await act(async () => button('编辑本地记录')!.click());
+    await act(async () => vi.dynamicImportSettled());
+    act(() => button('添加段')!.click());
+    const menu = document.querySelector('[role="menu"]')!;
+    if (kind === 'group') {
+      act(() => button('引用', menu)!.click());
+    } else {
+      expect(button('引用', menu)).toBeUndefined();
+      act(() => button('添加段')!.click());
+    }
+
+    const seq = document.querySelector<HTMLInputElement>('input[placeholder="如 12345"]')!;
+    const summary = document.querySelector<HTMLTextAreaElement>('.weq-mf-reply textarea')!;
+    if (kind === 'c2c') {
+      expect(seq.value).toBe('29');
+      expect(summary.value).toBe('[图片]');
+      expect(document.querySelector<HTMLInputElement>('input[placeholder^="显示名"]')?.value).toBe(
+        '原作者',
+      );
+    }
+    change(seq, '53');
+    change(summary, '改过的引用正文');
+    await act(async () => button('保存本地记录')!.click());
+    const savedQuote = saved?.find((element) => element.elementType === ElementType.REPLY);
+    expect(savedQuote?.origMsgSeq).toBe(kind === 'group' ? 53 : undefined);
+    expect(savedQuote?.origMsgIndex).toBe(kind === 'c2c' ? 53 : undefined);
+    expect(savedQuote).toMatchObject({
+      origElements: [{ elementType: ElementType.TEXT, textContent: '改过的引用正文' }],
+    });
+    expect(document.querySelector('.qq-reply-quote-body')?.textContent).toBe('改过的引用正文');
+
+    const row = {
+      msgId: target.msgId,
+      elements: toRenderElements((saved ?? []).map(decodeElement)),
+    };
+    const rows = [row];
+    expect(needsReplyMedia(row)).toBe(false);
+    expect(
+      applyReplyMedia(rows, new Map([[row.msgId, row]]), [
+        { msgId: row.msgId, elements: [{ type: 'pic', data: { elementId: 7n } }] },
+      ]),
+    ).toBe(rows);
   } finally {
     act(() => root.unmount());
     host.remove();

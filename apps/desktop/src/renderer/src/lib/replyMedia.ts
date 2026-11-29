@@ -11,6 +11,7 @@ function replyData(element: unknown): Record<string, unknown> | null {
   return element.data as Record<string, unknown>;
 }
 function missingMedia(data: Record<string, unknown>): boolean {
+  if (data.authoredPreview === true) return false;
   return (
     !Array.isArray(data.origElements) ||
     !data.origElements.some((element: unknown) =>

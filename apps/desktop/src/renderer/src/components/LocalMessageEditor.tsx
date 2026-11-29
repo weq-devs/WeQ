@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { FaceSubType } from '@weq/codec';
+import { ElementType, FaceSubType } from '@weq/codec';
 import type { Conversation, User } from '../im-template/template/types';
 import { toWireElements } from './compose/composeModel';
 import { MessageSegmentsEditor } from './mergeForward/MergeForwardComposer';
@@ -7,13 +7,15 @@ import {
   codecElementToSeg,
   mfId,
   segHasContent,
+  type MfReplySeg,
   type MfSeg,
   type MfSegKind,
 } from './mergeForward/model';
 import type { MfPerson } from './mergeForward/SenderPicker';
 
 type EditableElement = Readonly<Record<string, unknown>> & { kind: string };
-const editableKinds: MfSegKind[] = ['text', 'face', 'ark', 'markdown'];
+type OriginalSegment = { segment: MfSeg; element: EditableElement };
+const editableKinds: MfSegKind[] = ['text', 'reply', 'face', 'ark', 'markdown'];
 const groupEditableKinds: MfSegKind[] = ['text', 'at', ...editableKinds.slice(1)];
 
 function person(user: User): MfPerson {
@@ -27,6 +29,7 @@ function person(user: User): MfPerson {
 function fromElement(element: EditableElement, group: boolean): MfSeg {
   switch (element.kind) {
     case 'text':
+    case 'reply':
     case 'face':
     case 'ark':
     case 'markdown':
@@ -41,6 +44,13 @@ function fromElement(element: EditableElement, group: boolean): MfSeg {
         break;
       const seg = codecElementToSeg(element);
       if (seg?.t === 'at') return { ...seg, all: seg.uid === 'all' };
+      if (seg?.t === 'reply') {
+        return {
+          ...seg,
+          // 私聊跳转用会话序号，群聊跳转用群内序号。
+          origMsgSeq: group ? seg.origMsgSeq : (seg.origMsgIndex ?? seg.origMsgSeq),
+        };
+      }
       if (seg && seg.t !== 'card') return seg;
       break;
     }
@@ -52,7 +62,64 @@ function fromElement(element: EditableElement, group: boolean): MfSeg {
   };
 }
 
-function editedElement(seg: MfSeg, original?: EditableElement): EditableElement | undefined {
+function editedReply(
+  seg: MfReplySeg,
+  group: boolean,
+  original?: OriginalSegment,
+): EditableElement | undefined {
+  const previous = original?.segment.t === 'reply' ? original.segment : undefined;
+  const seqChanged = seg.origMsgSeq !== (previous?.origMsgSeq ?? 0);
+  const senderChanged = seg.origSenderUin !== previous?.origSenderUin;
+  const nameChanged = seg.senderName !== previous?.senderName;
+  const summaryChanged = seg.summary !== previous?.summary;
+  if (!seqChanged && !senderChanged && !nameChanged && !summaryChanged) return original?.element;
+  if (
+    (!previous || seqChanged) &&
+    (!Number.isInteger(seg.origMsgSeq) || seg.origMsgSeq < 1 || seg.origMsgSeq > 0xffff_ffff)
+  ) {
+    throw new Error('请输入有效的被引用消息序号。');
+  }
+  if (
+    senderChanged &&
+    seg.origSenderUin !== undefined &&
+    (!Number.isInteger(seg.origSenderUin) ||
+      seg.origSenderUin < 1 ||
+      seg.origSenderUin > 0xffff_ffff)
+  ) {
+    throw new Error('请输入有效的被引用者 QQ 号。');
+  }
+  const next: Record<string, unknown> & { kind: 'reply' } = {
+    ...original?.element,
+    kind: 'reply',
+  };
+  if (seqChanged) {
+    next.origMsgSeq = group ? seg.origMsgSeq : undefined;
+    next.origMsgIndex = group ? undefined : seg.origMsgSeq;
+    next.replyOrigMsgSeqCopy = undefined;
+  }
+  if (senderChanged) {
+    next.origSenderUin = seg.origSenderUin;
+    next.origSenderUid = undefined;
+  }
+  if (seqChanged || senderChanged) {
+    next.origMsgId = undefined;
+    next.replyOrigMsgIdRef = undefined;
+    next.origMsgTime = undefined;
+  }
+  if (nameChanged) next.replyOrigSenderNick = seg.senderName;
+  if (seqChanged || senderChanged || nameChanged) next.replyOrigSenderBlob = undefined;
+  if (!previous || summaryChanged) {
+    const textContent = seg.summary ?? '';
+    next.origElements = [{ elementType: ElementType.TEXT, textContent }];
+    next.replyTextSummary = textContent;
+  }
+  return next;
+}
+
+function editedElement(
+  seg: Exclude<MfSeg, MfReplySeg>,
+  original?: EditableElement,
+): EditableElement | undefined {
   if (seg.t === 'text' ? !seg.text : !segHasContent(seg)) return undefined;
   switch (seg.t) {
     case 'text':
@@ -102,6 +169,7 @@ function editedElement(seg: MfSeg, original?: EditableElement): EditableElement 
 
 export default function LocalMessageEditor({
   elements,
+  group,
   user,
   conversation,
   saving,
@@ -109,13 +177,13 @@ export default function LocalMessageEditor({
   onCancel,
 }: {
   elements: readonly EditableElement[];
+  group: boolean;
   user: User;
   conversation?: Conversation;
   saving: boolean;
   onSave: (elements: EditableElement[]) => Promise<void>;
   onCancel: () => void;
 }) {
-  const group = conversation?.type === 'group';
   const [originals] = useState(
     () =>
       new Map(
@@ -142,7 +210,11 @@ export default function LocalMessageEditor({
       const next = segs.flatMap((seg) => {
         const original = originals.get(seg.id);
         const element =
-          original?.segment === seg ? original.element : editedElement(seg, original?.element);
+          original?.segment === seg
+            ? original.element
+            : seg.t === 'reply'
+              ? editedReply(seg, group, original)
+              : editedElement(seg, original?.element);
         return element ? [element] : [];
       });
       if (!next.length) throw new Error('请至少保留一段消息内容。');
@@ -159,6 +231,7 @@ export default function LocalMessageEditor({
     }
   }
 
+  const hasReply = segs.some((seg) => seg.t === 'reply');
   return (
     <div className="weq-mf-inline-editor weq-message-detail-visual-editor">
       <fieldset
@@ -170,12 +243,15 @@ export default function LocalMessageEditor({
       >
         <MessageSegmentsEditor
           segs={segs}
-          kinds={group ? groupEditableKinds : editableKinds}
+          kinds={(group ? groupEditableKinds : editableKinds).filter(
+            (kind) => kind !== 'reply' || !hasReply,
+          )}
           onChange={setSegs}
           onSave={() => void save()}
           self={self}
           members={members}
           senderMode="conversation"
+          addBeforeSegments
           renderOpaque={() => <p className="weq-mf-note">保留原始内容</p>}
           tools={
             <>

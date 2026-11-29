@@ -24,6 +24,7 @@
  * SnowLuma 的 `node` 段套 `node` 段）。
  */
 
+import { decodeElement } from '@weq/codec';
 import type { SendElement, SendForwardNodeInput } from '@weq/service';
 import {
   chatFileForwardInput,
@@ -1434,8 +1435,11 @@ function replySummary(element: Record<string, unknown>): string | undefined {
       if (!item || typeof item !== 'object') return '';
       const box = item as Record<string, unknown>;
       const { type, data } = box as MfElement;
-      const kind = type ?? str(box, 'kind');
-      const fields = data ?? box;
+      const fields =
+        typeof box.elementType === 'number' && !box.kind
+          ? decodeElement(box as Parameters<typeof decodeElement>[0])
+          : (data ?? box);
+      const kind = type ?? str(fields, 'kind');
       if (kind === 'text' || kind === 'at') return str(fields, 'textContent');
       if (kind === 'face') return str(fields, 'faceText') || '[表情]';
       return MEDIA_LABEL[kind] ?? '';
@@ -1459,6 +1463,10 @@ function replySegment(
   const origSenderUin = forwardSequence(element.origSenderUin);
   const origMsgTime = forwardSequence(element.origMsgTime);
   const summary = replySummary(element) ?? (rendered && replySummary(rendered));
+  const senderName =
+    str(element, 'replyOrigSenderNick') ||
+    str(element, 'origSenderDisplayName') ||
+    str(element, 'origSenderNick');
   return {
     t: 'reply',
     id: mfId('seg'),
@@ -1466,6 +1474,7 @@ function replySegment(
     ...(origMsgIndex ? { origMsgIndex } : {}),
     ...(origSenderUin ? { origSenderUin } : {}),
     ...(origMsgTime ? { origMsgTime } : {}),
+    ...(senderName ? { senderName } : {}),
     ...(summary ? { summary } : {}),
   };
 }
