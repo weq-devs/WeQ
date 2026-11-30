@@ -19,11 +19,17 @@ import {
   DEFAULT_APP_SETTINGS,
   WEQ_DEFAULTS_PATHS,
   WEQ_DEFAULTS_CONNECTIONS,
+  WEQ_DEFAULTS_GROUPS,
   type WeqDefaultsConnection,
   recordWeqRestoreWarnings,
 } from '@weq/service';
 import { getBackupContext } from '../../context/backup_context';
-import { getAppContext, retryBackupRecovery } from '../../context/app_context';
+import {
+  getAppContext,
+  retryBackupRecovery,
+  syncAccountOneBot,
+  visitOpenAccounts,
+} from '../../context/app_context';
 import {
   recentBackupDownload,
   backupFileHash,
@@ -44,6 +50,7 @@ import {
   setDesktopWebEnabled,
 } from '../../desktop_services/host';
 import { remoteRuntime } from '../../remote/runtime';
+import { botRuntime } from '../../bot_runtime';
 import { disableNativeDebugLog } from './help';
 import { DEFAULT_QQ_SYNC_PORT } from '../../qq_sync/ipc';
 import { qqSyncStatus, setQqSyncPort, setQqSyncProxyEnabled } from '../../qq_sync/runtime';
@@ -428,6 +435,7 @@ export const backupProcedures = {
       z
         .object({
           clientId: z.string().uuid().optional(),
+          groups: z.array(z.enum(WEQ_DEFAULTS_GROUPS)).max(WEQ_DEFAULTS_GROUPS.length).optional(),
           clearAccountList: z.boolean().optional(),
           clearApi: z.boolean().optional(),
           resetPaths: z.array(z.enum(WEQ_DEFAULTS_PATHS)).optional(),
@@ -438,9 +446,15 @@ export const backupProcedures = {
     )
     .mutation(({ input, ctx }) => {
       const { clientId, pruneConfirmation, ...defaults } = input ?? {};
+      if (!Object.values(defaults).some((value) => value !== undefined)) defaults.groups = [];
+      const groups = new Set(defaults.groups);
+      const native = !ctx.authorize && !ctx.host?.remoteClient;
+      const remote = ctx.host?.remoteClient === true;
       const selected = input?.resetConnections ?? [];
+      if (groups.has('access') && !native && !remote)
+        throw new Error('请从桌面或手机端恢复访问设置');
       if (
-        ctx.authorize &&
+        !native &&
         selected.some((id) =>
           [
             'systemAutostart',
@@ -479,9 +493,10 @@ export const backupProcedures = {
               const { failed } = runLogRetentionSweep(DEFAULT_APP_SETTINGS, confirmed);
               if (failed) throw new Error(`${failed} 份日志未能删除`);
             });
-          if (selected.includes('systemAutostart'))
+          if (selected.includes('systemAutostart') || (native && groups.has('startup')))
             await attempt('恢复系统登录自启', async () => {
               const host = getHost();
+              if (groups.has('startup') && !host.canAutostart) return;
               if (!host.setAutostart) throw new Error('当前宿主不支持系统自启');
               const status = await host.setAutostart(false);
               if (status.enabled || status.registered) throw new Error('系统自启仍已启用');
@@ -499,6 +514,39 @@ export const backupProcedures = {
               );
           if (selected.includes('webEnabled'))
             await attempt('恢复 Web 服务开关', () => setDesktopWebEnabled(false));
+          if (groups.has('access')) {
+            if (native || remote)
+              await attempt('恢复浏览器访问', () => setDesktopWebEnabled(false));
+            if (native)
+              await attempt('恢复手机连接', () =>
+                desktopServiceCommand('remote.restore', ['remoteAccess'], () =>
+                  remoteRuntime.restorePreferences(['remoteAccess']),
+                ),
+              );
+          }
+          if (groups.has('services')) {
+            await attempt('清除 MCP 令牌授权', () =>
+              desktopServiceCommand('mcp.resetGrants', undefined, () => undefined),
+            );
+            const resets: Promise<void>[] = [];
+            visitOpenAccounts((account) => {
+              resets.push(
+                attempt('停止 SSE 推送', () => account.applySsePush(DEFAULT_APP_SETTINGS.ssePush)),
+              );
+              const session = account.account;
+              if (!session || account.accountIsStatic) return;
+              resets.push(
+                attempt('恢复 OneBot 网络', async () => {
+                  const status = await botRuntime.inspectOneBot(String(session.context.uin));
+                  if (status.state === 'stopped') return;
+                  await syncAccountOneBot(account, session, {
+                    networks: { wsServers: [], wsClients: [], httpServers: [], httpClients: [] },
+                  });
+                }),
+              );
+            });
+            await Promise.all(resets);
+          }
           if (selected.includes('qqProxyEnabled') || selected.includes('qqProxyPort'))
             await attempt('恢复 QQ 代理', async () => {
               const root = getAppContext().bootstrap?.qqSyncRoot;
@@ -576,6 +624,13 @@ export const backupProcedures = {
     }
     return {
       ...boot.backups.defaultsInfo(),
+      hasModelApi:
+        settings.agentLab.providers.length > 0 || settings.voiceTranscribe.ttsProviders.length > 0,
+      access: ctx.host?.remoteClient
+        ? ('remote' as const)
+        : ctx.authorize
+          ? ('none' as const)
+          : ('desktop' as const),
       connections,
       logPrune: describeLogPrune(planDefaultLogRetention(settings)),
     };

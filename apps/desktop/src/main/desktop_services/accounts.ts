@@ -89,7 +89,13 @@ export async function registerAccountWorker(options: {
       login: async () => false,
       logout: () => {},
       isAuthed: (request) => Boolean(allowed(request)),
-      watchSession: (_request, revoke) => {
+      watchSession: (request, revoke) => {
+        // 恢复会关闭当前账号，但发起恢复的 HTTP 请求仍需收到成功或失败回执。
+        if (
+          request.method === 'POST' &&
+          request.url?.split('?')[0] === '/trpc/bootstrap.backupDefaults'
+        )
+          return () => {};
         watchers.add(revoke);
         return () => {
           watchers.delete(revoke);

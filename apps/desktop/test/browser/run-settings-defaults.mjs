@@ -69,12 +69,14 @@ try {
         'false',
       );
       assert.equal(
-        await dialog.getByRole('combobox', { name: '导出目录' }).getAttribute('data-value'),
-        'keep',
+        await dialog
+          .getByRole('switch', { name: '恢复本机启动与保存设置' })
+          .getAttribute('aria-checked'),
+        'false',
       );
       assert.equal(
         await dialog
-          .getByRole('button', { name: '取消', exact: true })
+          .getByRole('button', { name: '确认恢复默认', exact: true })
           .evaluate((node) => node === document.activeElement),
         true,
       );

@@ -16,11 +16,24 @@ import { backgroundTasks } from '../src/main/background_tasks';
 import { procedure, router } from '../src/main/ipc/trpc';
 import { runtimeMaintenance, MAINTENANCE_DRAIN_TIMEOUT_MS } from '../src/main/runtime_maintenance';
 import { DEFAULT_QQ_SYNC_PORT } from '../src/main/qq_sync/ipc';
+import { desktopWebRuntime } from '../src/main/web/runtime';
+import { remoteRuntime } from '../src/main/remote/runtime';
+import { WebCore } from '../src/main/web/application';
+import { DesktopServiceRegistry, PRIVATE_TOKEN_HEADER } from '../src/main/desktop_services/control';
+import {
+  DesktopAccountRoutes,
+  PRIVATE_ACCOUNT_HEADER,
+  registerAccountWorker,
+} from '../src/main/desktop_services/accounts';
+import superjson from 'superjson';
+import { botRuntime } from '../src/main/bot_runtime';
 
 const context = vi.hoisted(() => ({
   current: null as WeqFileStartup | null,
   closing: vi.fn(async () => {}),
   invalidateLegacyMigration: vi.fn(),
+  visitOpenAccounts: vi.fn(),
+  syncAccountOneBot: vi.fn(async () => {}),
   proxy: null as { enabled: boolean; port: number } | null,
   debug: false,
   logDirectory: '',
@@ -55,6 +68,8 @@ vi.mock('../src/main/context/backup_context', () => ({
 }));
 vi.mock('../src/main/context/app_context', () => ({
   retryBackupRecovery: () => true,
+  visitOpenAccounts: context.visitOpenAccounts,
+  syncAccountOneBot: context.syncAccountOneBot,
   getAppContext: () => ({
     bootstrap: context.proxy
       ? {
@@ -89,6 +104,7 @@ afterEach(() => {
   dataSaverSession.clearTemporary();
   vi.useRealTimers();
   vi.clearAllMocks();
+  vi.restoreAllMocks();
   context.current = null;
   context.proxy = null;
   context.debug = false;
@@ -319,6 +335,8 @@ it('真实备份 RPC 无 Native 可读取、导出、分片导入、预览并直
   const tasks = backgroundTasks.snapshot();
   expect(await f.caller.backupDefaultsInfo()).toEqual({
     hasApi: false,
+    hasModelApi: false,
+    access: 'desktop',
     paths: [],
     connections: [],
     logPrune: null,
@@ -390,5 +408,78 @@ it('已授权的 Remote 账号可使用现有备份流程，但不能恢复 Remo
     await expect(remote.backupDefaults({ resetConnections: [id] })).rejects.toThrow(
       '请在桌面端恢复本机连接与自启设置',
     );
-  expect(await remote.backupDefaults()).toMatchObject({ status: 'applied' });
+  const stopWeb = vi.spyOn(desktopWebRuntime, 'stop').mockImplementation(() => {});
+  const resetRemote = vi.spyOn(remoteRuntime, 'restorePreferences');
+  expect(await remote.backupDefaultsInfo()).toMatchObject({ access: 'remote' });
+  const registry = new DesktopServiceRegistry(f.root);
+  const session = {};
+  let active = true;
+  let closing: (() => void) | undefined;
+  writeFileSync(join(f.root, 'index.html'), 'synthetic');
+  const stop = await registerAccountWorker({
+    registry,
+    core: new WebCore({
+      publicDir: f.root,
+      exportDir: f.root,
+      version: 'test',
+      router: router({ bootstrap: f.routes }),
+    }),
+    currentAccount: () => (active ? { configId: '10001', uin: '10001', session } : null),
+    watchClosing: (callback) => {
+      closing = callback;
+      return () => {
+        closing = undefined;
+      };
+    },
+    launch: async () => {},
+    openHere: async () => {},
+    reveal: () => {},
+  });
+  try {
+    context.closing.mockImplementationOnce(async () => {
+      active = false;
+      closing?.();
+    });
+    const route = (await new DesktopAccountRoutes(f.root, registry).find('10001'))!;
+    const response = await fetch(
+      `http://127.0.0.1:${route.remote.port}/trpc/bootstrap.backupDefaults`,
+      {
+        method: 'POST',
+        headers: {
+          [PRIVATE_TOKEN_HEADER]: route.remote.token,
+          [PRIVATE_ACCOUNT_HEADER]: route.account.generation,
+          'Content-Type': 'application/json',
+        },
+        body: superjson.stringify({ groups: ['access'] }),
+      },
+    );
+    expect(await response.json()).toMatchObject({
+      result: { data: { json: { status: 'applied' } } },
+    });
+  } finally {
+    stop();
+  }
+  expect(stopWeb).toHaveBeenCalledOnce();
+  expect(resetRemote).not.toHaveBeenCalled();
+});
+
+it('恢复服务配置会停掉其他已打开账号的 SSE 和 OneBot，不干预访问服务', async () => {
+  const f = fixture();
+  const account = { account: { context: { uin: '20002' } }, applySsePush: vi.fn(async () => {}) };
+  context.visitOpenAccounts.mockImplementationOnce((visit) => visit(account));
+  vi.spyOn(botRuntime, 'inspectOneBot').mockResolvedValueOnce({ state: 'starting' });
+  const stopWeb = vi.spyOn(desktopWebRuntime, 'stop');
+  const resetRemote = vi.spyOn(remoteRuntime, 'restorePreferences');
+  expect(await f.caller.backupDefaults({ groups: ['services'] })).toMatchObject({
+    status: 'applied',
+    warnings: [],
+  });
+  expect(account.applySsePush).toHaveBeenCalledWith(
+    expect.objectContaining({ enabledServerId: null }),
+  );
+  expect(context.syncAccountOneBot).toHaveBeenCalledWith(account, account.account, {
+    networks: { wsServers: [], wsClients: [], httpServers: [], httpClients: [] },
+  });
+  expect(stopWeb).not.toHaveBeenCalled();
+  expect(resetRemote).not.toHaveBeenCalled();
 });

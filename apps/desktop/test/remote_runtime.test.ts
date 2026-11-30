@@ -55,6 +55,15 @@ describe('远程服务的故障关闭', () => {
         claims,
         networkIdentity: 'network-123',
       });
+      await runtime.restorePreferences(['remoteAccess']);
+      expect(runtime.overviewStatus().pairedCount).toBe(0);
+      expect(JSON.parse(readFileSync(path, 'utf8'))).toMatchObject({
+        enabled: false,
+        mode: 'lan',
+        tailscaleEnabled: false,
+        defaultAccountConfigId: null,
+        claims: [],
+      });
     } finally {
       runtime.stop();
       rmSync(dir, { recursive: true, force: true });

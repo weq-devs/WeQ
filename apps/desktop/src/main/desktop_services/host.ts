@@ -190,6 +190,12 @@ async function runDesktopServices(
         config.reload();
         return configureMcp();
       }
+      if (method === 'mcp.resetGrants') {
+        config.reload();
+        await configureMcp();
+        mcpGrants.clear();
+        return;
+      }
       if (method === 'mcp.rotate') {
         const { previous, next } = z
           .object({ previous: z.string(), next: z.string() })

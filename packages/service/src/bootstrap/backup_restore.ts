@@ -72,6 +72,7 @@ import {
   weqDefaultsConfig,
   WEQ_DEFAULTS_PATHS,
   WEQ_DEFAULTS_CONNECTIONS,
+  WEQ_DEFAULTS_GROUPS,
   type WeqDefaultsChoice,
 } from './backup_defaults';
 import { DEFAULT_INTENT_SENSE_CONFIG } from '../account/intent_sense';
@@ -215,6 +216,12 @@ function validateChoice(value: unknown): asserts value is WeqRestoreChoice {
     const d = value.defaults;
     if (
       !record(d) ||
+      (d.groups !== undefined &&
+        (!Array.isArray(d.groups) ||
+          d.groups.some((id) => !WEQ_DEFAULTS_GROUPS.includes(id)) ||
+          ['clearAccountList', 'clearApi', 'resetPaths', 'resetConnections'].some(
+            (key) => d[key] !== undefined,
+          ))) ||
       (d.clearAccountList !== undefined && typeof d.clearAccountList !== 'boolean') ||
       (d.clearApi !== undefined && typeof d.clearApi !== 'boolean') ||
       (d.resetPaths !== undefined &&
@@ -1169,6 +1176,9 @@ function prepare(
     result.clientPending = true;
   }
   if (pending.choice.defaults) {
+    const { groups, clearAccountList } = pending.choice.defaults;
+    const resetAccounts = groups === undefined || groups.includes('accountPreferences');
+    const removeAccounts = groups ? groups.includes('accountList') : clearAccountList;
     const accountsRoot = join(root, 'config', 'accounts');
     const scopes = new Set<string>();
     if (present(accountsRoot))
@@ -1177,8 +1187,9 @@ function prepare(
         if (!isWeqBackupConfigId(scope)) continue;
         scopes.add(scope);
         if (!name.endsWith('.json')) continue;
+        if (!resetAccounts && !removeAccounts) continue;
         const original = readWeqBackupFile(join(accountsRoot, name));
-        if (pending.choice.defaults.clearAccountList) {
+        if (removeAccounts) {
           add('account', [], scope, { originalHash: digest(original) });
           continue;
         }
@@ -1208,6 +1219,8 @@ function prepare(
     }
     for (const scope of scopes)
       for (const setting of WEQ_ACCOUNT_SETTING_FILES) {
+        if (!resetAccounts && (setting === 'anti-recall.json' || setting === 'tolerance.json'))
+          continue;
         const path = weqAccountSettingPath(root, cacheRoot, scope, setting);
         if (!present(path)) continue;
         let value: unknown = setting === 'intent.json' ? DEFAULT_INTENT_SENSE_CONFIG : {};
@@ -1219,7 +1232,7 @@ function prepare(
             string,
             unknown
           >;
-          if (record(records.notifications)) {
+          if (resetAccounts && record(records.notifications)) {
             const notifications = { ...records.notifications };
             for (const event of SCOPED_NOTIFICATION_EVENTS) delete notifications[event];
             nextRecords.notifications = notifications;
@@ -1515,10 +1528,7 @@ function prepare(
     config = { ...existingConfig, autoEnter: null };
   for (const [source, mapped] of mappings)
     result.warnings.push(`${source} 将恢复到 ${mapped.account.configId}，保留本机接入信息。`);
-  if (
-    !pending.choice.defaults?.clearAccountList &&
-    result.applied.some((label) => label.startsWith('account:'))
-  )
+  if (!pending.choice.defaults && result.applied.some((label) => label.startsWith('account:')))
     result.warnings.push('账号配置不包含 QQ 数据库，原数据目录引用可能需要在本机重新选择。');
   if (config || hasClones || plans.some((plan) => plan.operation.kind === 'account-setting')) {
     const settings = record(existingConfig?.settings) ? existingConfig.settings : {};

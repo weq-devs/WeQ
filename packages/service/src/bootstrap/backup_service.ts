@@ -417,7 +417,7 @@ export class WeqBackupService {
     };
   }
 
-  stageDefaults(clientId?: string, defaults: WeqDefaultsChoice = {}) {
+  stageDefaults(clientId?: string, defaults: WeqDefaultsChoice = { groups: [] }) {
     const status = weqBackupRestoreStatus(this.root);
     if (
       status.pending &&

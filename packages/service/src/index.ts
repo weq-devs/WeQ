@@ -1392,11 +1392,16 @@ export { WEQ_BACKUP_SECTIONS, type WeqSelectiveBackup } from './common/backup_se
 export type { WeqBackupHost } from './bootstrap/backup_host';
 export { WeqBackupService } from './bootstrap/backup_service';
 export { finishWeqBackupHostRestore, recordWeqRestoreWarnings } from './bootstrap/backup_restore';
-export { WEQ_DEFAULTS_PATHS, WEQ_DEFAULTS_CONNECTIONS } from './bootstrap/backup_defaults';
+export {
+  WEQ_DEFAULTS_PATHS,
+  WEQ_DEFAULTS_CONNECTIONS,
+  WEQ_DEFAULTS_GROUPS,
+} from './bootstrap/backup_defaults';
 export type {
   WeqDefaultsChoice,
   WeqDefaultsPath,
   WeqDefaultsConnection,
+  WeqDefaultsGroup,
 } from './bootstrap/backup_defaults';
 export { writeWeqBackupExclusive } from './bootstrap/backup_output';
 export type { WeqBackupSelection } from './bootstrap/backup_service';

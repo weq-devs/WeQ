@@ -108,7 +108,17 @@ export const WEQ_DEFAULTS_CONNECTIONS = [
   'weqAssistant',
 ] as const;
 export type WeqDefaultsConnection = (typeof WEQ_DEFAULTS_CONNECTIONS)[number];
+export const WEQ_DEFAULTS_GROUPS = [
+  'startup',
+  'accountPreferences',
+  'api',
+  'services',
+  'access',
+  'accountList',
+] as const;
+export type WeqDefaultsGroup = (typeof WEQ_DEFAULTS_GROUPS)[number];
 export interface WeqDefaultsChoice {
+  groups?: WeqDefaultsGroup[];
   clearAccountList?: boolean;
   clearApi?: boolean;
   resetPaths?: WeqDefaultsPath[];
@@ -149,5 +159,33 @@ export function globalSettingsDefaults(
   });
   for (const item of planSettingsReset(items))
     Object.assign(result, { [item.id]: structuredClone(item.defaultValue) });
+  // 分组恢复按字段选择，已暂存的旧版任务仍按原字段策略恢复。
+  if (choice.groups) {
+    const groups = new Set(choice.groups);
+    const retain = (keys: readonly (keyof AppSettings)[]) => {
+      for (const key of keys)
+        if (current?.[key] !== undefined)
+          Object.assign(result, { [key]: structuredClone(current[key]) });
+    };
+    if (!groups.has('startup'))
+      retain(['startupPage', 'windowCloseBehavior', 'windowsStyleControls', 'exportSaveMode']);
+    if (!groups.has('accountPreferences'))
+      retain([
+        'qqCapabilityMode',
+        'autoAttachQq',
+        'qqClientSyncEnabled',
+        'qqLiveMessagesEnabled',
+        'typingStatus',
+      ]);
+    for (const key of ['mcp', 'oneBotByUin', 'ssePush'] as const)
+      if (groups.has('services')) Object.assign(result, { [key]: structuredClone(defaults[key]) });
+      else retain([key]);
+    retain(['externalRkey']);
+    const providers = groups.has('api') ? undefined : result.agentLab?.providers;
+    result.agentLab = {
+      ...structuredClone(defaults.agentLab),
+      ...(providers ? { providers } : {}),
+    };
+  }
   return result;
 }

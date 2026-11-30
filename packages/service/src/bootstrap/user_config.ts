@@ -291,7 +291,7 @@ function isTtsProviderConfig(value: unknown): value is TtsProviderConfig {
   );
 }
 
-function normalizeTtsProviders(value: unknown): TtsProviderConfig[] {
+export function normalizeTtsProviders(value: unknown): TtsProviderConfig[] {
   if (!Array.isArray(value)) return [];
   return value.filter(isTtsProviderConfig);
 }

@@ -1,4 +1,4 @@
-import { DEFAULT_APP_SETTINGS, type UserConfig } from './user_config';
+import { DEFAULT_APP_SETTINGS, normalizeTtsProviders, type UserConfig } from './user_config';
 import { normalizeDressConfig } from '../account/dress_config';
 import { mergeAssistantConfig } from '../account/assistant';
 import {
@@ -11,9 +11,11 @@ export {
   WEQ_DEFAULTS_PATHS,
   WEQ_DEFAULTS_PATH_LABELS,
   WEQ_DEFAULTS_CONNECTIONS,
+  WEQ_DEFAULTS_GROUPS,
   type WeqDefaultsPath,
   type WeqDefaultsConnection,
   type WeqDefaultsChoice,
+  type WeqDefaultsGroup,
 } from '../common/settings_catalog/global';
 
 export function weqDefaultsPaths(config: UserConfig) {
@@ -32,14 +34,32 @@ export function weqDefaultsPaths(config: UserConfig) {
 
 /** 替换全局设置，保留身份及数据字段。 */
 export function weqDefaultsConfig(current: UserConfig, choice: WeqDefaultsChoice): UserConfig {
-  const settings = globalSettingsDefaults(current.settings, DEFAULT_APP_SETTINGS, choice);
+  const grouped = choice.groups !== undefined;
+  const groups = new Set(choice.groups);
+  const effective: WeqDefaultsChoice = grouped
+    ? {
+        groups: choice.groups,
+        resetConnections: [
+          ...(groups.has('startup') ? ['showWindowOnAutostart' as const] : []),
+          ...(groups.has('access') ? ['webServiceAutoStart' as const] : []),
+          ...(groups.has('services') ? ['weqAssistant' as const] : []),
+        ],
+        resetPaths: groups.has('startup') ? ['defaultExportDir', 'callRecording'] : [],
+      }
+    : choice;
+  const settings = globalSettingsDefaults(current.settings, DEFAULT_APP_SETTINGS, effective);
   const previous = current.settings;
   settings.sharedPreferences.assistant = mergeAssistantConfig(
     {},
     {
-      mcpServers: choice.clearApi ? undefined : previous?.sharedPreferences?.assistant?.mcpServers,
+      mcpServers:
+        grouped || choice.clearApi ? undefined : previous?.sharedPreferences?.assistant?.mcpServers,
     },
   );
+  if (grouped && !groups.has('accountPreferences')) {
+    const antiRecall = previous?.sharedPreferences?.antiRecall;
+    if (antiRecall) settings.sharedPreferences.antiRecall = structuredClone(antiRecall);
+  }
   settings.sharedPreferences.dress = normalizeDressConfig({
     ...previous?.sharedPreferences?.dress,
     localAppearanceVersion: 1,
@@ -54,10 +74,13 @@ export function weqDefaultsConfig(current: UserConfig, choice: WeqDefaultsChoice
     backgroundOpacity: 1,
     widgetOpacity: 1,
   });
-  if (!choice.clearApi) {
-    settings.voiceTranscribe.ttsProviders = structuredClone(
-      previous?.voiceTranscribe?.ttsProviders ?? [],
-    ) as typeof settings.voiceTranscribe.ttsProviders;
+  if (!(grouped ? groups.has('api') : choice.clearApi)) {
+    const providers = structuredClone(
+      normalizeTtsProviders(previous?.voiceTranscribe?.ttsProviders),
+    );
+    settings.voiceTranscribe.ttsProviders = grouped
+      ? providers.map(({ model, cloneModel, voice, format, speed, ...api }) => api)
+      : providers;
   }
   const settingsRevision = Math.max(Date.now(), (current.settingsRevision ?? 0) + 1);
   const result: UserConfig = {
@@ -71,12 +94,16 @@ export function weqDefaultsConfig(current: UserConfig, choice: WeqDefaultsChoice
       version: 1,
       configId: null,
     },
-    autoEnter: null,
-    skipAutoEnterOnce: false,
+    autoEnter:
+      grouped && !groups.has('startup') && !groups.has('accountList') ? current.autoEnter : null,
+    skipAutoEnterOnce:
+      grouped && !groups.has('startup') && !groups.has('accountList')
+        ? current.skipAutoEnterOnce
+        : false,
     exportPresets: {},
   };
   for (const id of WEQ_DEFAULTS_PATHS) {
-    const reset = choice.resetPaths?.includes(id);
+    const reset = effective.resetPaths?.includes(id);
     if (id === 'externalChatpic' || id === 'callRecording') {
       if (!reset && previous?.[id]?.dir !== undefined) settings[id].dir = previous[id].dir!;
     } else if (id === 'defaultExportDir') {

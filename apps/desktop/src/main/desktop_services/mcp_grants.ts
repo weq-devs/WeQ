@@ -126,6 +126,10 @@ export class McpGrants {
     this.save(this.grants.filter((item) => item.id !== id));
   }
 
+  clear(): void {
+    if (this.grants.length) this.save([]);
+  }
+
   rotate(previous: string, next: string): void {
     if (!previous || previous === next) return;
     const old = mcpCredentialId(previous);

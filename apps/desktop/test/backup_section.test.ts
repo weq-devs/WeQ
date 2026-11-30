@@ -11,7 +11,6 @@ import {
   SettingsResetProvider,
 } from '../src/renderer/src/components/settings/SettingsReset';
 import type { SettingsResetItem, SettingsResetResult } from '../src/shared/settings_reset';
-import { chooseFormOption } from './support/form-controls';
 
 const reset = vi.hoisted(() => ({ preview: vi.fn(), restore: vi.fn(), snapshot: vi.fn() }));
 vi.mock('../src/renderer/src/trpc/client', () => ({
@@ -69,6 +68,8 @@ function fixture() {
     defaultsInfo: vi.fn(
       async (): Promise<Awaited<ReturnType<typeof backupApi.defaultsInfo>>> => ({
         hasApi: false,
+        hasModelApi: false,
+        access: 'desktop',
         paths: [],
         connections: [],
         logPrune: null,
@@ -256,10 +257,7 @@ it('配置备份页保留全局恢复入口，先读取范围、取消不提交�
   await ui.click('恢复全局默认设置');
   expect(f.api.defaultsInfo).toHaveBeenCalledOnce();
   expect(f.api.defaults).not.toHaveBeenCalled();
-  const modal = document.querySelector('[role="dialog"]')!;
   expect(ui.button('确认恢复默认').dataset.danger).toBe('solid');
-  expect(modal.textContent).toContain('所有账号');
-  expect(modal.textContent).toContain('默认保留');
   expect(document.activeElement).toBe(ui.button('确认恢复默认'));
   await ui.click('取消');
   expect(f.api.defaults).not.toHaveBeenCalled();
@@ -269,7 +267,7 @@ it('配置备份页保留全局恢复入口，先读取范围、取消不提交�
       new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
     ),
   );
-  expect(f.api.defaults).toHaveBeenCalledWith(expect.any(String), {});
+  expect(f.api.defaults).toHaveBeenCalledWith(expect.any(String), { groups: [] });
   expect(reset.restore).not.toHaveBeenCalled();
 });
 it.each([{ warnings: [] }, { warnings: ['账号配置不包含 QQ 数据库，装扮资源需在本机重新获取。'] }])(
@@ -352,7 +350,16 @@ it('全局恢复读取及提交期间禁用取消和重复提交，提交失败�
   expect(ui.button('正在恢复…').disabled).toBe(true);
   await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
   expect(document.querySelector('[role="dialog"]')).not.toBeNull();
-  await act(async () => finishRead({ hasApi: true, paths: [], connections: [], logPrune: null }));
+  await act(async () =>
+    finishRead({
+      hasApi: true,
+      hasModelApi: true,
+      access: 'desktop',
+      paths: [],
+      connections: [],
+      logPrune: null,
+    }),
+  );
   await act(async () =>
     document.querySelector<HTMLButtonElement>('[aria-label="清除 API 配置"]')!.click(),
   );
@@ -369,14 +376,16 @@ it('全局恢复读取及提交期间禁用取消和重复提交，提交失败�
   );
   await ui.click('确认恢复默认');
   expect(f.api.defaults).toHaveBeenCalledTimes(2);
-  expect(f.api.defaults).toHaveBeenLastCalledWith(expect.any(String), { clearApi: true });
+  expect(f.api.defaults).toHaveBeenLastCalledWith(expect.any(String), { groups: ['api'] });
 });
 it('全局恢复的账号列表、API、服务与目录仅在显式选择后清除或重置', async () => {
   const f = fixture();
   const info: Awaited<ReturnType<typeof backupApi.defaultsInfo>> = {
     hasApi: true,
-    paths: [{ id: 'defaultExportDir', label: '导出目录', value: '/synthetic/exports' }],
-    connections: [{ id: 'webEnabled', label: 'Web 服务', value: '运行中' }],
+    hasModelApi: true,
+    access: 'desktop',
+    paths: [],
+    connections: [],
     logPrune: null,
   };
   const ui = await mount({ ...f.api, defaultsInfo: vi.fn(async () => info) });
@@ -384,26 +393,18 @@ it('全局恢复的账号列表、API、服务与目录仅在显式选择后清�
   const modal = document.querySelector('[role="dialog"]')!;
   const accounts = modal.querySelector<HTMLButtonElement>('[aria-label="清空 WeQ 账号列表"]')!;
   const apiToggle = modal.querySelector<HTMLButtonElement>('[aria-label="清除 API 配置"]')!;
-  const services = modal.querySelector<HTMLButtonElement>('[aria-label="清除 WeQ 服务配置"]')!;
-  const directory = modal.querySelector<HTMLButtonElement>('[aria-label="导出目录"]')!;
-  expect(accounts.getAttribute('aria-checked')).toBe('false');
-  expect(apiToggle.getAttribute('aria-checked')).toBe('false');
-  expect(services.getAttribute('aria-checked')).toBe('false');
-  expect(directory.dataset.value).toBe('keep');
+  const services = modal.querySelector<HTMLButtonElement>('[aria-label="恢复服务设置"]')!;
+  const startup = modal.querySelector<HTMLButtonElement>('[aria-label="恢复本机启动与保存设置"]')!;
+  expect(
+    [...modal.querySelectorAll('[role="switch"]')].map((node) => node.getAttribute('aria-checked')),
+  ).toEqual(Array(6).fill('false'));
   await act(async () => accounts.click());
   await act(async () => apiToggle.click());
   await act(async () => services.click());
-  await act(async () => {
-    chooseFormOption(directory, 'reset');
-  });
-  expect(modal.textContent).toContain('断开');
-  expect(modal.textContent).toContain('不迁移或删除已有文件');
+  await act(async () => startup.click());
   await ui.click('确认恢复默认');
   expect(f.api.defaults).toHaveBeenCalledWith(expect.any(String), {
-    clearAccountList: true,
-    clearApi: true,
-    resetConnections: ['webEnabled'],
-    resetPaths: ['defaultExportDir'],
+    groups: ['accountList', 'api', 'services', 'startup'],
   });
   await ui.click('恢复全局默认设置');
   expect(

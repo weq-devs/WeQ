@@ -84,6 +84,20 @@ export class RemoteRuntime {
 
   async restorePreferences(selected: readonly string[]): Promise<void> {
     if (!this.store) throw new Error('远程连接配置不可用');
+    if (selected.includes('remoteAccess')) {
+      const store = this.store;
+      store.save({
+        enabled: false,
+        mode: 'lan',
+        tailscaleEnabled: false,
+        defaultAccountConfigId: null,
+        claims: [],
+      });
+      this.mode = 'lan';
+      this.pairing.restore([], (claims) => store.save({ claims }));
+      await this.shutdown();
+      return;
+    }
     if (selected.includes('remoteMode')) {
       this.mode = 'lan';
       this.store.save({ mode: 'lan' });

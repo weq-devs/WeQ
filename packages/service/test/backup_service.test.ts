@@ -21,6 +21,7 @@ import {
 import { weqAccountSettingPath } from '../src/bootstrap/backup_accounts';
 import { DEFAULT_INTENT_SENSE_CONFIG } from '../src/account/intent_sense';
 import { DEFAULT_ASSISTANT_SEND_MODE } from '../src/account/assistant_config';
+import { normalizeSharedIntentPreferences } from '../src/common/shared_preferences';
 import type { WeqSelectiveBackup } from '../src/common/backup_sections';
 import { snapshotWeqApiSettings } from '../src/bootstrap/backup_settings';
 
@@ -248,6 +249,107 @@ it.each([false, true])('全局复位的助手外部 MCP 服从清除 API 选项=
   expect(reopened.listAccountConfigs()[0]?.dbKey).toBe('synthetic-db-key');
   expect(reopened.getTotpSecret()).toBe('synthetic-totp-secret');
   expect(pendingWeqClientSettings(f.root)).toEqual({ id: result.id, values: {}, defaults: true });
+});
+
+it.each([false, true])('分组恢复总是重置默认模型，只按选择清除 API 接入=%s', (clearApi) => {
+  const f = fixture();
+  const model = { providerId: 'synthetic-provider', model: 'synthetic-model' };
+  const tts = {
+    id: 'synthetic-tts',
+    name: '合成语音',
+    vendor: 'minimax' as const,
+    baseUrl: 'https://tts.synthetic.invalid',
+    apiKey: 'synthetic-tts-key',
+    model: 'custom-tts',
+    cloneModel: 'custom-clone',
+    voice: 'custom-voice',
+    createdAt: 1,
+    updatedAt: 1,
+  };
+  f.config.setSettings({
+    agentLab: {
+      defaultModel: model,
+      defaultVisionModel: model,
+      defaultEmbeddingModel: model,
+      defaultMaxOutputTokens: 1234,
+    },
+    voiceTranscribe: { ttsProviders: [tts] },
+    qqCapabilityMode: 'online',
+    webServiceAutoStart: true,
+    defaultExportDir: '/synthetic/export',
+    windowCloseBehavior: 'quit',
+  });
+  f.config.patchSharedPreference('assistant', {
+    model,
+    mcpServers: 'synthetic=https://mcp.invalid',
+  });
+  f.config.patchSharedPreference('intent', { providerRef: model });
+  const intent = weqAccountSettingPath(f.root, f.cache, '10001', 'intent.json');
+  const recall = weqAccountSettingPath(f.root, f.cache, '10001', 'anti-recall.json');
+  write(intent, { providerRef: model });
+  write(recall, { enabled: true });
+  const before = f.config.getSettings();
+
+  f.service.stageDefaults(undefined, { groups: clearApi ? ['api'] : [] });
+  expect(applyPendingWeqBackupRestore(f.root, f.cache)?.status).toBe('applied');
+  const restored = new UserConfigService(f.platform);
+  const settings = restored.getSettings();
+  expect(settings.agentLab).toEqual({
+    ...DEFAULT_APP_SETTINGS.agentLab,
+    providers: clearApi ? [] : before.agentLab.providers,
+  });
+  expect(settings.voiceTranscribe.ttsProviders).toEqual(
+    clearApi
+      ? []
+      : [expect.objectContaining({ id: tts.id, baseUrl: tts.baseUrl, apiKey: tts.apiKey })],
+  );
+  if (!clearApi) expect(settings.voiceTranscribe.ttsProviders[0]).not.toHaveProperty('model');
+  expect(restored.getSharedPreference('assistant')).toMatchObject({
+    model: { useDefault: true },
+    mcpServers: '',
+  });
+  expect(
+    normalizeSharedIntentPreferences(restored.getSharedPreference('intent')).providerRef,
+  ).toEqual({ useDefault: true });
+  expect(JSON.parse(readFileSync(intent, 'utf8'))).toEqual(DEFAULT_INTENT_SENSE_CONFIG);
+  expect(JSON.parse(readFileSync(recall, 'utf8'))).toEqual({ enabled: true });
+  expect(settings).toMatchObject({
+    mcp: before.mcp,
+    qqCapabilityMode: 'online',
+    webServiceAutoStart: true,
+    defaultExportDir: '/synthetic/export',
+    windowCloseBehavior: 'quit',
+  });
+});
+
+it('服务、自启与账号恢复互不替代，也不清除 API 或浏览器访问', () => {
+  const f = fixture();
+  f.config.setSettings({
+    mcp: { enabled: true, port: 43210 },
+    weqAssistant: { enabled: true, port: 43211 },
+    webServiceAutoStart: true,
+    showWindowOnAutostart: true,
+    defaultExportDir: '/synthetic/export',
+    callRecording: { dir: '/synthetic/recordings' },
+    qqCapabilityMode: 'online',
+  });
+  const recall = weqAccountSettingPath(f.root, f.cache, '10001', 'anti-recall.json');
+  write(recall, { enabled: true });
+  f.service.stageDefaults(undefined, { groups: ['services', 'startup', 'accountPreferences'] });
+  expect(applyPendingWeqBackupRestore(f.root, f.cache)?.status).toBe('applied');
+  const restored = new UserConfigService(f.platform);
+  expect(restored.getSettings()).toMatchObject({
+    mcp: DEFAULT_APP_SETTINGS.mcp,
+    weqAssistant: DEFAULT_APP_SETTINGS.weqAssistant,
+    webServiceAutoStart: true,
+    showWindowOnAutostart: false,
+    defaultExportDir: null,
+    callRecording: { dir: DEFAULT_APP_SETTINGS.callRecording.dir },
+    qqCapabilityMode: DEFAULT_APP_SETTINGS.qqCapabilityMode,
+    agentLab: { providers: [expect.objectContaining({ apiKey: 'synthetic-api-secret' })] },
+  });
+  expect(JSON.parse(readFileSync(recall, 'utf8'))).toEqual({});
+  expect(restored.listAccountConfigs()[0]?.dbKey).toBe('synthetic-db-key');
 });
 
 it.each([false, true])('恢复所有账号偏好，API 清除选择=%s，数据与凭据保持原样', (clearApi) => {

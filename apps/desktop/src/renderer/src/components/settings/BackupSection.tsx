@@ -25,6 +25,7 @@ import { settlePreferenceWrites } from '../../lib/clientPreferences';
 import { DefaultsOptions, type DefaultsInfo } from './DefaultsOptions';
 import { DEFAULTS_DESCRIPTION } from './DefaultsOptions.shared';
 import { useRenderDocument } from '../../lib/renderDocument';
+import { resumeRemoteAccount } from '../../lib/accountGateway';
 import { describeLogPruneImpact } from '../../lib/settingsResetPreview';
 import '../../styles/backup.css';
 import {
@@ -137,7 +138,7 @@ export function BackupSection({ api = backupApi }: { api?: BackupApi }) {
     'export' | 'import' | 'defaults' | 'apply' | 'claim' | 'skip' | null
   >(null);
   const [defaultsInfo, setDefaultsInfo] = useState<DefaultsInfo | null>(null);
-  const [defaultsChoice, setDefaultsChoice] = useState<WeqDefaultsChoice>({});
+  const [defaultsChoice, setDefaultsChoice] = useState<WeqDefaultsChoice>({ groups: [] });
   const [busy, setBusy] = useState<string | null>('正在读取');
   const [error, setError] = useState<string | null>(null);
   const acting = useRef(false);
@@ -416,7 +417,7 @@ export function BackupSection({ api = backupApi }: { api?: BackupApi }) {
     if (value === 'defaults') {
       defaultsFailed.current = false;
       setDefaultsInfo(null);
-      setDefaultsChoice({});
+      setDefaultsChoice({ groups: [] });
       void readDefaultsInfo();
     }
   }
@@ -863,6 +864,11 @@ export function BackupSection({ api = backupApi }: { api?: BackupApi }) {
                           title: '设置已恢复，部分操作未完成',
                           detail: restored.warnings.join('；'),
                         });
+                      if (defaultsInfo?.access === 'remote') {
+                        setConfirm(null);
+                        resumeRemoteAccount();
+                        return;
+                      }
                     } else if (confirm === 'apply') await api.apply();
                     else if (result) {
                       const ok =
