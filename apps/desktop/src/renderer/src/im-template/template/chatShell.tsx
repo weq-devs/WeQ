@@ -1,6 +1,6 @@
 ﻿// @ts-nocheck
 import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react';
-import { ShieldAlert } from 'lucide-react';
+import { Plug, ShieldAlert } from 'lucide-react';
 import { useMobileWebLayout, useMobileWebViewport } from '../../hooks/useMobileWebViewport';
 import type { ShellNavigation } from './shellController';
 import { TitleBarSearch } from '../../components/TitleBarSearch';
@@ -63,6 +63,8 @@ export function ChatShell({
   onOpenInvite,
   onOpenWonderfulTools,
   onOpenAntiRecall,
+  apiPending = false,
+  onOpenApiSettings,
   onOpenDbRepair,
   onOpenQzoneAlbum,
   onQueryChange,
@@ -112,6 +114,8 @@ export function ChatShell({
   onOpenInvite: () => void;
   onOpenWonderfulTools: () => void;
   onOpenAntiRecall: () => void;
+  apiPending?: boolean;
+  onOpenApiSettings?: () => void;
   onOpenDbRepair: () => void;
   onOpenQzoneAlbum: () => void;
   onQueryChange: (query: string) => void;
@@ -157,7 +161,7 @@ export function ChatShell({
   const antiRecallIndicator = triggerNotice && (
     <button
       type="button"
-      className="weq-set-status-badge weq-ar-trigger-indicator"
+      className="weq-set-status-badge weq-title-status-indicator weq-ar-trigger-indicator"
       data-tone="warning"
       title={`防撤回：${antiRecallStateLabels[triggerNotice.state]}`}
       aria-label={`防撤回：${antiRecallStateLabels[triggerNotice.state]}，打开设置`}
@@ -166,6 +170,24 @@ export function ChatShell({
       <ShieldAlert size={15} aria-hidden />
       <span>防撤回待处理</span>
     </button>
+  );
+  const statusIndicators = (
+    <>
+      {antiRecallIndicator}
+      {apiPending ? (
+        <button
+          type="button"
+          className="weq-set-status-badge weq-title-status-indicator"
+          data-tone="warning"
+          title="打开 API 配置"
+          aria-label="API 待配置，打开设置"
+          onClick={onOpenApiSettings}
+        >
+          <Plug size={15} aria-hidden />
+          <span>API 待配置</span>
+        </button>
+      ) : null}
+    </>
   );
   const renderSidebarHeader = (page: MainView, preview = false) => (
     <SidebarHeader
@@ -211,7 +233,7 @@ export function ChatShell({
         windowOnly={!IS_WEB && singleColumn}
         homeActive={view === 'home'}
         onGoHome={onGoHome}
-        antiRecallIndicator={!singleColumn ? antiRecallIndicator : undefined}
+        statusIndicators={!singleColumn ? statusIndicators : undefined}
         search={
           <TitleBarSearch
             persistent
@@ -236,7 +258,7 @@ export function ChatShell({
           onSearchFocus={onSearchFocus}
           onSearchDismiss={onSearchDismiss}
           searchPanel={searchPanel}
-          antiRecallIndicator={singleColumn ? antiRecallIndicator : undefined}
+          statusIndicators={singleColumn ? statusIndicators : undefined}
           messageBadgeCount={messageBadgeCount}
           onMessageBadgeClick={onMessageBadgeClick}
           contactBadgeCount={contactBadgeCount}

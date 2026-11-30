@@ -246,12 +246,14 @@ export function AgentLabView({
   mode = 'clones',
   searchTarget,
   openTarget,
+  apiBlockedReason,
   embedded = false,
   onBackToDirectory,
 }: {
   mode?: 'clones' | 'assistant';
   searchTarget?: GeneratedSearchHit | null;
   openTarget?: { kind: 'persona' | 'group'; id: string; revision: number } | null;
+  apiBlockedReason?: string;
   embedded?: boolean;
   onBackToDirectory?: () => void;
 }): ReactElement {
@@ -453,6 +455,7 @@ export function AgentLabView({
 
   /** 打开一个全新草稿会话（不落库；用户真发消息才由 AssistantPanel 建会话）。 */
   function openAssistantDraft(): void {
+    if (apiBlockedReason) return;
     navSeq.current += 1;
     setSel({ kind: 'assistant', sessionId: null, navKey: navSeq.current });
   }
@@ -556,7 +559,12 @@ export function AgentLabView({
             <div className="weq-agentlab-list-head weq-asst-list-head">
               <Sparkles size={15} /> WeQ 助手 · 对话
             </div>
-            <button className="weq-agentlab-newclone" onClick={openAssistantDraft}>
+            <button
+              className="weq-agentlab-newclone"
+              disabled={Boolean(apiBlockedReason)}
+              title={apiBlockedReason}
+              onClick={openAssistantDraft}
+            >
               <MessageSquarePlus size={15} /> 新建对话
             </button>
             <div className="weq-agentlab-list-scroll">
@@ -629,6 +637,8 @@ export function AgentLabView({
               {/* 列表末尾常驻新建：列表为空时它就是唯一的行（替代「还没有克隆体。」）。 */}
               <button
                 className="weq-agentlab-newclone"
+                disabled={Boolean(apiBlockedReason)}
+                title={apiBlockedReason}
                 onClick={() => setCreationRequest({ kind: 'persona' })}
               >
                 <Plus size={15} /> 新建克隆
@@ -666,6 +676,8 @@ export function AgentLabView({
               })}
               <button
                 className="weq-agentlab-newclone"
+                disabled={Boolean(apiBlockedReason)}
+                title={apiBlockedReason}
                 onClick={() => setCreationRequest({ kind: 'group' })}
               >
                 <Plus size={15} /> 新建群聊
@@ -698,6 +710,8 @@ export function AgentLabView({
                 <button
                   type="button"
                   className="weq-set-btn"
+                  disabled={Boolean(apiBlockedReason)}
+                  title={apiBlockedReason}
                   onClick={() => setCreationRequest({ kind: 'persona' })}
                 >
                   新建克隆
@@ -711,6 +725,7 @@ export function AgentLabView({
             sessionId={sel.sessionId}
             searchTarget={sel.searchTarget}
             chatModels={flatModels.chat}
+            apiBlockedReason={apiBlockedReason}
             onBack={openAssistantDraft}
             onSessionCreated={(newId) =>
               setSel((cur) =>
@@ -723,6 +738,7 @@ export function AgentLabView({
         ) : sel.kind === 'group' ? (
           <GroupChatPanel
             key={sel.navKey}
+            apiBlockedReason={apiBlockedReason}
             groupId={sel.id}
             sessionId={sel.sessionId}
             searchTarget={sel.searchTarget}
@@ -748,6 +764,7 @@ export function AgentLabView({
         ) : sel.kind === 'persona' && activePersona ? (
           <CloneChatPanel
             key={sel.navKey}
+            apiBlockedReason={apiBlockedReason}
             personaId={sel.id}
             persona={activePersona}
             sessionId={sel.sessionId}
@@ -794,6 +811,7 @@ export function AgentLabView({
 
       {creationRequest ? (
         <CloneCreationDialog
+          apiBlockedReason={apiBlockedReason}
           request={creationRequest}
           profiles={buddyProfiles}
           resolveProfiles={resolveProfiles}

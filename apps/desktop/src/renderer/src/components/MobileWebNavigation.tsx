@@ -52,7 +52,7 @@ export function MobileWebNavigation({
   onSearchFocus,
   onSearchDismiss,
   searchPanel,
-  antiRecallIndicator,
+  statusIndicators,
   messageBadgeCount,
   onMessageBadgeClick,
   contactBadgeCount,
@@ -72,7 +72,7 @@ export function MobileWebNavigation({
   onSearchFocus?: () => void;
   onSearchDismiss?: () => void;
   searchPanel?: ReactNode;
-  antiRecallIndicator?: ReactNode;
+  statusIndicators?: ReactNode;
   messageBadgeCount: number;
   onMessageBadgeClick?: () => void;
   contactBadgeCount: number;
@@ -236,7 +236,7 @@ export function MobileWebNavigation({
           results={searchPanel}
         />
         <DataSaverMenu />
-        {antiRecallIndicator}
+        {statusIndicators}
         <RemoteShellMenuButton />
       </header>
       {moreOpen ? moreContent : null}

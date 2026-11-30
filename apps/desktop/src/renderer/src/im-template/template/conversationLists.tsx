@@ -308,6 +308,7 @@ export function ConversationList({
   const view = directory?.view ?? localView;
   const createAssistantDirectly = view === 'assistant';
   const createLabel = createAssistantDirectly ? '新建 WeQ 助手会话' : '添加会话';
+  const aiCreateBlockedReason = directory?.aiCreateBlockedReason;
   const ViewIcon = VIEW_ICONS[view];
   const searchReturnView = directory?.searchReturnView;
   const backView = searchReturnView ?? (directory?.returnToRegular ? 'regular' : undefined);
@@ -632,7 +633,7 @@ export function ConversationList({
   }, [scopeOpen]);
   useEffect(() => {
     if (!createOpen) return;
-    createMenuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
+    createMenuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]:enabled')?.focus();
     const close = (event: PointerEvent) => {
       if (event.target instanceof Node && !createMenuRef.current?.contains(event.target))
         setCreateOpen(false);
@@ -704,12 +705,19 @@ export function ConversationList({
             <button
               ref={createTriggerRef}
               type="button"
-              title={searching ? '退出搜索会话' : createLabel}
+              title={
+                searching
+                  ? '退出搜索会话'
+                  : (createAssistantDirectly && aiCreateBlockedReason) || createLabel
+              }
               aria-label={searching ? '退出搜索会话' : createLabel}
               aria-haspopup={searching || createAssistantDirectly ? undefined : 'menu'}
               aria-expanded={searching || createAssistantDirectly ? undefined : createOpen}
               disabled={
-                !searching && (createAssistantDirectly ? !directory?.onCreateAssistant : !directory)
+                !searching &&
+                (createAssistantDirectly
+                  ? Boolean(aiCreateBlockedReason) || !directory?.onCreateAssistant
+                  : !directory)
               }
               onClick={() => {
                 if (searching) {
@@ -735,6 +743,8 @@ export function ConversationList({
                 <button
                   type="button"
                   role="menuitem"
+                  title={aiCreateBlockedReason}
+                  disabled={Boolean(aiCreateBlockedReason)}
                   onKeyDown={(event) => {
                     if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key))
                       event.preventDefault();
@@ -760,7 +770,8 @@ export function ConversationList({
                     setCreateOpen(false);
                     if (directory?.onCreateGroup) directory.onCreateGroup();
                   }}
-                  disabled={!directory?.onCreateGroup}
+                  title={aiCreateBlockedReason}
+                  disabled={Boolean(aiCreateBlockedReason) || !directory?.onCreateGroup}
                 >
                   <Users size={16} />
                   新建克隆体群聊
@@ -796,7 +807,8 @@ export function ConversationList({
                         setCreateOpen(false);
                         directory?.onCreateAssistant?.();
                       }}
-                      disabled={!directory?.onCreateAssistant}
+                      title={aiCreateBlockedReason}
+                      disabled={Boolean(aiCreateBlockedReason) || !directory?.onCreateAssistant}
                     >
                       <Sparkles size={16} />
                       新建 WeQ 助手会话

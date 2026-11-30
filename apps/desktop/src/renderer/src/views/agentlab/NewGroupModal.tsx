@@ -24,11 +24,13 @@ export function NewGroupModal({
   personas,
   onClose,
   onCreate,
+  apiBlockedReason,
   creating = false,
 }: {
   personas: GroupPersonaOption[];
   onClose: () => void;
   onCreate: (input: { name: string; personaIds: string[] }) => void;
+  apiBlockedReason?: string;
   creating?: boolean;
 }): ReactElement {
   const [name, setName] = useState('');
@@ -42,7 +44,8 @@ export function NewGroupModal({
     onExit: requestClose,
   });
 
-  const canCreate = !creating && name.trim().length > 0 && selected.length >= 2;
+  const canCreate =
+    !apiBlockedReason && !creating && name.trim().length > 0 && selected.length >= 2;
 
   return (
     <Modal
@@ -118,7 +121,12 @@ export function NewGroupModal({
           <button type="button" className="weq-set-btn weq-set-btn-soft" onClick={requestClose}>
             取消
           </button>
-          <button type="submit" className="weq-set-btn weq-set-btn-primary" disabled={!canCreate}>
+          <button
+            type="submit"
+            className="weq-set-btn weq-set-btn-primary"
+            disabled={!canCreate}
+            title={apiBlockedReason}
+          >
             <Plus size={14} aria-hidden="true" />
             创建群聊
           </button>

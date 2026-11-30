@@ -90,6 +90,7 @@ const QueueTextEditor = memo(function QueueTextEditor({
 export function AssistantPanel({
   sessionId,
   searchTarget,
+  apiBlockedReason,
   onBack,
   onBackToDirectory,
   onSessionCreated,
@@ -101,6 +102,7 @@ export function AssistantPanel({
   sessionId: string | null;
   searchTarget?: GeneratedSearchHit;
   chatModels: FlatModels['chat'];
+  apiBlockedReason?: string;
   onBack: () => void;
   onBackToDirectory?: () => void;
   onSessionCreated: (id: string) => void;
@@ -368,7 +370,8 @@ export function AssistantPanel({
     void editQueuedMessage(id, { text: value });
   });
   async function send(body: string, preset = false) {
-    if (!binding || sending || imageUploading || generationWrite.current) return;
+    if (apiBlockedReason || !binding || sending || imageUploading || generationWrite.current)
+      return;
     const text = cloneChatInput(body, new Map());
     const images = preset ? [] : parseAiImageDraft(input).images;
     if (!text.trim() && !images.length) return;
@@ -582,6 +585,7 @@ export function AssistantPanel({
   };
   const canSend = Boolean(
     binding &&
+      !apiBlockedReason &&
       config.data &&
       !sending &&
       !stopping &&
@@ -595,7 +599,7 @@ export function AssistantPanel({
         value={input}
         setValue={setInput}
         onBusyChange={setImageUploading}
-        onSendImages={() => void send(parseAiImageDraft(input).text)}
+        onSendImages={apiBlockedReason ? undefined : () => void send(parseAiImageDraft(input).text)}
       >
         {(attachments, imageButton) => (
           <ChatPane
@@ -612,7 +616,8 @@ export function AssistantPanel({
             onSend={(body) => send(body)}
             sendAvailable={canSend}
             sendBlockedReason={
-              stopping
+              apiBlockedReason ??
+              (stopping
                 ? '任务正在停止'
                 : sending
                   ? '正在提交消息'
@@ -622,7 +627,7 @@ export function AssistantPanel({
                       ? '账号未就绪'
                       : !config.data
                         ? '参数读取中'
-                        : undefined
+                        : undefined)
             }
             onBack={onBackToDirectory ?? onBack}
             hasExternalAttachments={parseAiImageDraft(input).images.length > 0}
@@ -649,6 +654,7 @@ export function AssistantPanel({
                       <button
                         type="button"
                         disabled={!canSend}
+                        title={apiBlockedReason}
                         onClick={() => void send(text, true).catch(() => {})}
                       >
                         <Icon size={16} aria-hidden />

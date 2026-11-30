@@ -163,6 +163,11 @@
   color: var(--weq-accent-effective);
   background: color-mix(in srgb, var(--weq-accent-effective) 12%, transparent);
 }
+.weq-directory-scope-menu button:disabled {
+  color: var(--weq-fg-muted);
+  background: transparent;
+  cursor: not-allowed;
+}
 /* 选择器带上 `.list-stack`：根节点同时带两个类，而 `.list-stack { display: grid }`
  * 在 sidebar.css 里、加载顺序更靠后，同特异性的 `.weq-conversation-directory`
  * 会被它覆盖成 grid —— grid 默认 align-content: stretch 会把剩余高度平分给

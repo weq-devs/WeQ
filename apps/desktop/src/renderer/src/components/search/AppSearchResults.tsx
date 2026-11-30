@@ -11,12 +11,14 @@ export function AppSearchResults({
   expanded = false,
   onExpand,
   entries: providedEntries,
+  aiCreateBlockedReason,
 }: {
   keyword: string;
   onSelect: (entry: AppSearchEntry) => void;
   expanded?: boolean;
   onExpand: () => void;
   entries?: AppSearchEntry[];
+  aiCreateBlockedReason?: string;
 }) {
   const developmentDressTools = useDevelopmentDressTools();
   const entries = (providedEntries ?? searchAppEntries(keyword, developmentDressTools)).filter(
@@ -37,11 +39,15 @@ export function AppSearchResults({
       {!entries.length ? <EmptyState variant="inline" icon={<SearchX />} title="无结果" /> : null}
       {(expanded ? entries : entries.slice(0, 6)).map((entry) => {
         const Icon = appSearchIcon(entry.target);
+        const blockedReason =
+          entry.target.kind === 'clone-create' ? aiCreateBlockedReason : undefined;
         return (
           <button
             key={entry.id}
             type="button"
             role="option"
+            title={blockedReason}
+            disabled={Boolean(blockedReason)}
             className="weq-search-row"
             data-search-hit-key={`app:${entry.id}`}
             data-search-keep-open={

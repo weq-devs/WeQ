@@ -1223,6 +1223,8 @@ function MainWorkspace(): ReactElement {
     refetchOnWindowFocus: false,
     staleTime: 60_000,
   });
+  const aiApiStatus = displaySettings.data?.aiApiStatus;
+  const aiApiBlockedReason = aiApiStatus?.blockedReason ?? undefined;
   const qqReadOnly = displaySettings.data?.qqCapabilityMode === 'read-only';
   const qqReadOnlyRef = useRef(qqReadOnly);
   qqReadOnlyRef.current = qqReadOnly;
@@ -10138,6 +10140,7 @@ function MainWorkspace(): ReactElement {
     (!currentViewPaged || !contacts.hasNextPage || Boolean(contacts.error));
 
   async function createAssistantConversation(): Promise<void> {
+    if (aiApiBlockedReason) return;
     const pushToast = sourceToastPush(notificationSource({ kind: 'assistant' }));
     const source = messageScope;
     try {
@@ -10296,9 +10299,11 @@ function MainWorkspace(): ReactElement {
     request: CloneCreationRequest;
   } | null>(null);
   function handleCreateClone(friendUids?: string[]): void {
+    if (aiApiBlockedReason) return;
     setCloneCreation({ scope: messageScope, request: { kind: 'persona', friendUids } });
   }
   function handleCreateCloneGroup(): void {
+    if (aiApiBlockedReason) return;
     setCloneCreation({ scope: messageScope, request: { kind: 'group' } });
   }
   const [overviewCalendar, setOverviewCalendar] = useState<{
@@ -11671,6 +11676,14 @@ function MainWorkspace(): ReactElement {
                 setSettingsOpen(true);
               });
             }}
+            apiPending={aiApiStatus?.pending}
+            onOpenApiSettings={() => {
+              settingsNavigation.navigate(() => {
+                setSettingsSearchTarget(null);
+                setSettingsSection('agentlab');
+                setSettingsOpen(true);
+              });
+            }}
             onOpenDbRepair={() => openMaintenance('db-repair')}
             onOpenQzoneAlbum={() => setQzoneAlbumOpen(true)}
             onOpenDressUp={() =>
@@ -11823,6 +11836,7 @@ function MainWorkspace(): ReactElement {
                   onRetry={globalSearch.retry}
                   onSelect={openSearchHit}
                   appSearchEnabled={appSearchEnabled}
+                  aiCreateBlockedReason={aiApiBlockedReason}
                   numberLookupEnabled={numberLookupEnabled}
                   onNumberLookupEnabledChange={setNumberLookupEnabled}
                   onAppSearchEnabledChange={(enabled) => {
@@ -11943,6 +11957,7 @@ function MainWorkspace(): ReactElement {
                 {assistantVisited ? (
                   <AssistantConversationPane
                     accountScope={messageScope}
+                    apiBlockedReason={aiApiBlockedReason}
                     sessionId={assistantSessionId}
                     deletedSessionIds={deletedAssistantSessions}
                     searchTarget={assistantSearchTarget}
@@ -12007,6 +12022,7 @@ function MainWorkspace(): ReactElement {
                     ) : shell.view === 'agentlab' ? (
                       <Suspense fallback={workspaceLoading}>
                         <AgentLabView
+                          apiBlockedReason={aiApiBlockedReason}
                           searchTarget={cloneSearchTarget}
                           openTarget={virtualOpen}
                           embedded
@@ -12915,6 +12931,7 @@ function MainWorkspace(): ReactElement {
           )}
           {cloneCreation?.scope === messageScope ? (
             <CloneCreationDialog
+              apiBlockedReason={aiApiBlockedReason}
               request={cloneCreation.request}
               profiles={profileByUid}
               resolveProfiles={resolveProfiles}
@@ -13382,6 +13399,7 @@ function MainWorkspace(): ReactElement {
                             onReturnToRegular: () => switchConversationView('regular'),
                             onReturnToSearchView: returnToSearchView,
                             onAssistant: (id) => openAssistantConversation(id),
+                            aiCreateBlockedReason: aiApiBlockedReason,
                             onCreateAssistant: () => void createAssistantConversation(),
                             onDelete: deleteAiConversations,
                             deleteBusy: deletingAi,

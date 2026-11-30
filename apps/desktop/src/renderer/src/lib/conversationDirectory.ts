@@ -70,6 +70,7 @@ export const ConversationDirectoryContext = createContext<{
   onViewChange?: (view: ConversationView, fromAggregate?: boolean) => void;
   onReturnToRegular?: () => void;
   onReturnToSearchView?: () => void;
+  aiCreateBlockedReason?: string;
   onCreateAssistant?: () => void;
   onAssistant?: (sessionId: string) => void;
   onDelete?: (rows: Conversation[]) => Promise<void>;

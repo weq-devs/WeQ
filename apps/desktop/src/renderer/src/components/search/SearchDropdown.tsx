@@ -75,6 +75,7 @@ export function SearchDropdown({
   initialPosition,
   onNavigate,
   appSearchEnabled = false,
+  aiCreateBlockedReason,
   onAppSearchEnabledChange,
   onSelectAppEntry,
   categoryStates,
@@ -100,6 +101,7 @@ export function SearchDropdown({
   initialPosition?: SearchPosition;
   onNavigate?: (position: SearchPosition) => void;
   appSearchEnabled?: boolean;
+  aiCreateBlockedReason?: string;
   onAppSearchEnabledChange?: (enabled: boolean) => void;
   onSelectAppEntry?: (entry: AppSearchEntry) => void;
   categoryStates?: SearchCategoryStates;
@@ -484,6 +486,7 @@ export function SearchDropdown({
                     key="app"
                     keyword={keyword}
                     entries={appEntries}
+                    aiCreateBlockedReason={aiCreateBlockedReason}
                     expanded={appResultsExpanded}
                     onExpand={() => setExpandedAppKeyword(keyword)}
                     onSelect={(entry) => {

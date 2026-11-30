@@ -1,13 +1,21 @@
 // @vitest-environment node
 import { EventEmitter } from 'node:events';
+import { DEFAULT_APP_SETTINGS } from '@weq/service';
+import type { AgentLabProviderConfig } from '@weq/agentlab';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { accountRouter } from '../src/main/ipc/routers/account';
+import { aiApiStatus } from '../src/main/ipc/routers/ai_api_status';
 
 const f = vi.hoisted(() => ({
   get: vi.fn(() => ({ id: 'valid-old_id-123' })),
   remove: vi.fn(() => true),
   refresh: vi.fn(async () => ({ id: 'valid-old_id-123' })),
   saveConfig: vi.fn(() => ({})),
+  build: vi.fn(),
+  createGroup: vi.fn(),
+  createSession: vi.fn(),
+  cloneSend: vi.fn(),
+  assistantSend: vi.fn(),
 }));
 vi.mock('../src/main/context/app_context', () => {
   const record = { uin: '10001', configId: 'fixture' };
@@ -19,14 +27,25 @@ vi.mock('../src/main/context/app_context', () => {
         getPersona: f.get,
         deletePersona: f.remove,
         refreshFromC2c: f.refresh,
+        buildFromC2c: f.build,
+        createGroup: f.createGroup,
+        submitCloneMessage: f.cloneSend,
       }),
-      assistant: { setConfig: f.saveConfig },
+      assistant: {
+        setConfig: f.saveConfig,
+        createSession: f.createSession,
+        bindRuntime() {},
+        submitMessage: f.assistantSend,
+      },
     },
   };
   return {
     accountEventBus: new EventEmitter(),
     accountRuntimeCacheRoot: () => undefined,
     getAppContext: () => context,
+    requireBootstrap: () => ({
+      userConfig: { getSetting: () => ({ providers: [] }) },
+    }),
   };
 });
 beforeEach(() => vi.clearAllMocks());
@@ -82,4 +101,61 @@ it('validates permission mode and forwards explicit risk acknowledgment to the s
   expect(f.saveConfig).toHaveBeenCalledWith(
     expect.objectContaining({ permissionMode: 'unrestricted', confirmUnrestricted: true }),
   );
+});
+
+it('未配置聊天 API 时在创建或写入消息前拒绝操作', async () => {
+  const caller = accountRouter.createCaller({});
+  const binding = { expectedAccountUin: '10001', expectedAccountConfigId: 'fixture' };
+  const message = {
+    ...binding,
+    requestId: 'e7bb6695-0a0a-4673-8aa2-6d70492e759a',
+    text: '合成草稿',
+  };
+  await expect(
+    caller.buildAgentLabFromC2c({
+      ...binding,
+      personaId: 'persona',
+      targetUid: 'buddy',
+      models: { chat: { useDefault: true } },
+    }),
+  ).rejects.toThrow('尚未配置 API');
+  await expect(
+    caller.createAgentLabGroup({ name: '合成群', personaIds: ['persona'] }),
+  ).rejects.toThrow('尚未配置 API');
+  await expect(caller.createAssistantSession(binding)).rejects.toThrow('尚未配置 API');
+  await expect(
+    caller.submitCloneMessage({ ...message, kind: 'persona', id: 'persona' }),
+  ).rejects.toThrow('尚未配置 API');
+  await expect(caller.submitAssistantMessage({ ...message, sessionId: 'session' })).rejects.toThrow(
+    '尚未配置 API',
+  );
+  for (const write of [f.build, f.createGroup, f.createSession, f.cloneSend, f.assistantSend])
+    expect(write).not.toHaveBeenCalled();
+});
+
+it('任一 AI 功能开启且没有聊天 API 时提示，本地无密钥的聊天服务也可解除提示', () => {
+  const provider: AgentLabProviderConfig = {
+    id: 'synthetic',
+    name: '合成服务商',
+    baseUrl: 'http://localhost:1234',
+    apiKey: '',
+    vendor: 'openai-compatible',
+    models: [{ id: 'embedding', capabilities: ['embedding'] }],
+    createdAt: 1,
+    updatedAt: 1,
+  };
+  const settings = {
+    ...DEFAULT_APP_SETTINGS,
+    agentLab: { ...DEFAULT_APP_SETTINGS.agentLab, providers: [provider] },
+  };
+  expect(aiApiStatus(settings)).toMatchObject({
+    pending: false,
+    blockedReason: expect.any(String),
+  });
+  for (const feature of ['enabled', 'suggestionsEnabled', 'profileEnabled'] as const) {
+    settings.sharedPreferences = { intent: { featureSettingsVersion: 2, [feature]: true } };
+    expect(aiApiStatus(settings).pending).toBe(true);
+  }
+  provider.models.push({ id: 'chat', capabilities: ['chat'] });
+  expect(aiApiStatus(settings)).toEqual({ blockedReason: null, pending: false });
 });

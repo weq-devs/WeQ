@@ -120,12 +120,14 @@ function Fixture({
   activeConversationId = null,
   entries = directory,
   pinScope = '',
+  aiCreateBlockedReason,
 }: {
   initialView?: ConversationView;
   active?: boolean;
   activeConversationId?: string | null;
   entries?: ConversationViewDirectory;
   pinScope?: string;
+  aiCreateBlockedReason?: string;
 }) {
   const [view, setView] = useState(initialView);
   const [back, setBack] = useState(false);
@@ -145,6 +147,7 @@ function Fixture({
       rows,
       views: entries,
       virtual: [],
+      aiCreateBlockedReason,
       returnToRegular: back,
       onViewChange: (next: ConversationView, aggregate = false) => {
         setBack(aggregate && view === 'regular');
@@ -164,7 +167,7 @@ function Fixture({
       onRoaming: roaming,
       onReadState: () => {},
     }),
-    [view, rows, entries, back],
+    [view, rows, entries, back, aiCreateBlockedReason],
   );
   return h(
     ContentSelectionProvider,
@@ -339,6 +342,34 @@ it('菜单直接切换保留视图菜单，助手视图的加号直接新建会�
   click('[aria-label="新建 WeQ 助手会话"]');
   expect(createAssistant).toHaveBeenCalledOnce();
   expect(host.querySelector('[aria-label="添加会话菜单"]')).toBeNull();
+});
+
+it('未配置 API 时仅停用 AI 会话创建，配置后恢复', () => {
+  const reason = '尚未配置 API';
+  act(() => root.render(h(Fixture, { aiCreateBlockedReason: reason })));
+  click('[aria-label="添加会话"]');
+  const items = [...host.querySelectorAll<HTMLButtonElement>('[aria-label="添加会话菜单"] button')];
+  expect(items.filter((item) => item.disabled).map((item) => item.textContent)).toEqual([
+    '新建好友克隆',
+    '新建克隆体群聊',
+    '新建 WeQ 助手会话',
+  ]);
+  expect(items.filter((item) => !item.disabled).map((item) => item.textContent)).toEqual([
+    'QQ 号搜索',
+    '群号搜索',
+  ]);
+  act(() =>
+    root.render(
+      h(Fixture, { key: 'assistant', initialView: 'assistant', aiCreateBlockedReason: reason }),
+    ),
+  );
+  const create = host.querySelector<HTMLButtonElement>('[aria-label="新建 WeQ 助手会话"]')!;
+  expect(create.disabled).toBe(true);
+  expect(create.title).toBe(reason);
+  act(() => root.render(h(Fixture, { key: 'assistant', initialView: 'assistant' })));
+  expect(create.disabled).toBe(false);
+  act(() => create.click());
+  expect(createAssistant).toHaveBeenCalledOnce();
 });
 it('助手视图支持导出、标为已读和永久删除，未选对象时禁用', () => {
   act(() => root.render(h(Fixture, { initialView: 'assistant' })));

@@ -73,12 +73,14 @@ export interface StartCloneArgs {
 export function NewCloneModal({
   buddies,
   initialSelectedUids,
+  apiBlockedReason,
   onClose,
   onStart,
 }: {
   buddies: BuddyOption[];
   /** 从会话列表多选好友进入时，预先勾上的 uid。 */
   initialSelectedUids?: string[];
+  apiBlockedReason?: string;
   flatModels?: FlatModels;
   onClose: () => void;
   /** 收集完配置后交给父级发起构建（多选时每个好友一条）。 */
@@ -359,7 +361,8 @@ export function NewCloneModal({
           <button
             type="button"
             className="weq-set-btn weq-set-btn-primary"
-            disabled={picking ? !targets.length : !chatSel}
+            disabled={Boolean(apiBlockedReason) || (picking ? !targets.length : !chatSel)}
+            title={apiBlockedReason}
             onClick={() => (picking ? setPicking(false) : onStartClick())}
           >
             {picking ? (

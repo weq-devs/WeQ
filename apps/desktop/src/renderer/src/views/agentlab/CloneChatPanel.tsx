@@ -53,6 +53,7 @@ export function CloneChatPanel({
   personaId,
   persona,
   searchTarget,
+  apiBlockedReason,
   readOnlyLegacy = false,
   selfUin,
   clonedUin,
@@ -65,6 +66,7 @@ export function CloneChatPanel({
   /** 真实会话 id；null = 草稿会话（首条消息才落库）。 */
   sessionId?: string | null;
   searchTarget?: GeneratedSearchHit;
+  apiBlockedReason?: string;
   readOnlyLegacy?: boolean;
   selfUin?: string;
   clonedUin?: string;
@@ -170,7 +172,7 @@ export function CloneChatPanel({
   );
 
   async function onSend(body: string): Promise<void> {
-    if (legacy || !ready || imageUploading) return;
+    if (apiBlockedReason || legacy || !ready || imageUploading) return;
     const text = cloneChatInput(body, faces?.descToId ?? new Map()).trim();
     const images = parseAiImageDraft(input).images;
     if (!text && !images.length) return;
@@ -189,9 +191,11 @@ export function CloneChatPanel({
         setValue={setInput}
         disabled={legacy || !ready}
         onBusyChange={setImageUploading}
-        onSendImages={() => {
-          void onSend(parseAiImageDraft(input).text).catch(() => {});
-        }}
+        onSendImages={
+          apiBlockedReason
+            ? undefined
+            : () => void onSend(parseAiImageDraft(input).text).catch(() => {})
+        }
       >
         {(attachments, imageButton) => (
           <ChatPane
@@ -212,10 +216,12 @@ export function CloneChatPanel({
             onDraftClear={() => setInput('')}
             onSend={onSend}
             onBack={onBack}
-            sendAvailable={!legacy && ready && !imageUploading}
+            sendAvailable={!apiBlockedReason && !legacy && ready && !imageUploading}
             readOnly={legacy}
             sendBlockedReason={
-              legacy ? '旧版对话（只读）' : imageUploading ? '正在准备图片' : '账号尚未就绪'
+              legacy
+                ? '旧版对话（只读）'
+                : (apiBlockedReason ?? (imageUploading ? '正在准备图片' : '账号尚未就绪'))
             }
             peerTyping={typing ? '对方正在输入…' : undefined}
             settingsLabel="克隆体设置"

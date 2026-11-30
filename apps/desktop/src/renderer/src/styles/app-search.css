@@ -3,6 +3,12 @@
   flex: 1;
 }
 
+.weq-app-search .weq-search-row:disabled {
+  opacity: 0.6;
+  background: transparent;
+  cursor: not-allowed;
+}
+
 .weq-app-search .weq-search-name,
 .weq-app-search .weq-search-snippet {
   display: block;

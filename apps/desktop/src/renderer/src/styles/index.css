@@ -10792,9 +10792,13 @@ html[data-theme='dark'] .weq-forward-row-name:where(:not(.message-name)) {
   cursor: pointer;
   font-size: 13px;
 }
-.weq-agentlab-newclone:hover {
+.weq-agentlab-newclone:hover:enabled {
   color: var(--weq-accent-effective);
   border-color: var(--weq-accent-effective);
+}
+.weq-agentlab-newclone:disabled {
+  color: var(--weq-fg-muted);
+  cursor: not-allowed;
 }
 
 /* ── 左栏克隆体/群聊条目：可展开的会话列表（分页/新建/删除） ────────────────── */

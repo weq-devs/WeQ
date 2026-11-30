@@ -22,6 +22,7 @@ interface PanelState {
 
 export interface AssistantConversationPaneProps {
   accountScope: string;
+  apiBlockedReason?: string;
   sessionId: string | null;
   searchTarget?: GeneratedSearchHit | null;
   active?: boolean;
@@ -39,6 +40,7 @@ function ConversationPanel({
   accountScope,
   title,
   models,
+  apiBlockedReason,
   onRunningChange,
   onCreated,
   onNewSession,
@@ -49,6 +51,7 @@ function ConversationPanel({
   accountScope: string;
   title: string;
   models: FlatModels['chat'];
+  apiBlockedReason?: string;
   onRunningChange: (key: number, running: boolean) => void;
   onCreated: (key: number, id: string) => void;
   onNewSession: () => void;
@@ -65,6 +68,7 @@ function ConversationPanel({
         sessionId={panel.sessionId}
         searchTarget={panel.searchTarget}
         chatModels={models}
+        apiBlockedReason={apiBlockedReason}
         draftAccount={accountScope}
         workspaceTitle={title}
         headless={!active}
@@ -84,6 +88,7 @@ export function AssistantConversationPane({ ...props }: AssistantConversationPan
 
 function AssistantConversationWorkspace({
   accountScope,
+  apiBlockedReason,
   sessionId,
   searchTarget,
   active = true,
@@ -220,7 +225,13 @@ function AssistantConversationWorkspace({
           body="可以从列表打开其他会话，或开始一段新对话。"
           action={
             onNewSession ? (
-              <button type="button" className="weq-set-btn" onClick={newSession}>
+              <button
+                type="button"
+                className="weq-set-btn"
+                disabled={Boolean(apiBlockedReason)}
+                title={apiBlockedReason}
+                onClick={newSession}
+              >
                 新建对话
               </button>
             ) : null
@@ -238,6 +249,7 @@ function AssistantConversationWorkspace({
             '新建 WeQ 助手会话'
           }
           models={models}
+          apiBlockedReason={apiBlockedReason}
           onRunningChange={onRunningChange}
           onCreated={onCreated}
           onNewSession={newSession}

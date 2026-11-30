@@ -13,6 +13,7 @@ type DirectoryProps = {
   profiles: ReadonlyMap<string, Pick<UserProfileWire, 'uin' | 'nick' | 'remark' | 'avatarUrl'>>;
   resolveProfiles: (uids: Iterable<string>) => void;
   onClose: () => void;
+  apiBlockedReason?: string;
 };
 
 function CreateCloneDialog({
@@ -20,6 +21,7 @@ function CreateCloneDialog({
   resolveProfiles,
   onClose,
   friendUids,
+  apiBlockedReason,
 }: DirectoryProps & { friendUids?: string[] }) {
   const buddies = trpc.account.listBuddies.useQuery(undefined);
   useEffect(() => {
@@ -44,6 +46,7 @@ function CreateCloneDialog({
     <NewCloneModal
       buddies={options}
       initialSelectedUids={friendUids}
+      apiBlockedReason={apiBlockedReason}
       onClose={onClose}
       onStart={(args) => {
         onClose();
@@ -58,6 +61,7 @@ function CreateCloneGroupDialog({
   resolveProfiles,
   onClose,
   onGroupCreated,
+  apiBlockedReason,
 }: DirectoryProps & { onGroupCreated?: (id: string) => void }) {
   const personas = trpc.account.listAgentLabPersonas.useQuery();
   const createGroup = trpc.account.createAgentLabGroup.useMutation();
@@ -83,6 +87,7 @@ function CreateCloneGroupDialog({
           : [],
       )}
       creating={createGroup.isLoading}
+      apiBlockedReason={apiBlockedReason}
       onClose={onClose}
       onCreate={async (args) => {
         try {

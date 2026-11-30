@@ -104,8 +104,7 @@ html[data-theme='dark'] .weq-ar-tool {
   color: var(--weq-warn-fg);
 }
 
-.weq-ar-trigger-warning-copy > svg,
-.weq-ar-trigger-indicator {
+.weq-ar-trigger-warning-copy > svg {
   flex-shrink: 0;
 }
 
@@ -116,12 +115,6 @@ html[data-theme='dark'] .weq-ar-tool {
 
 .weq-ar-trigger-warning > button {
   margin-inline-start: auto;
-}
-
-.app-title-bar .weq-ar-trigger-indicator {
-  -webkit-app-region: no-drag;
-  margin-inline-start: 8px;
-  white-space: nowrap;
 }
 
 @media (max-width: 720px) {

@@ -169,6 +169,53 @@ it('助手控制器复用会话页，默认模型设置及会话覆盖独立保�
     host.remove();
   }
 });
+it('已有助手会话缺少 API 时可以编辑草稿，尝试发送提示原因并保留内容', async () => {
+  vi.stubGlobal('localStorage', new Storage());
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const render = (apiBlockedReason?: string) =>
+    act(async () =>
+      root.render(
+        h(
+          ContentSelectionProvider,
+          null,
+          h(AssistantPanel, {
+            sessionId: 'session',
+            chatModels: [],
+            apiBlockedReason,
+            onBack() {},
+            onSessionCreated() {},
+          }),
+        ),
+      ),
+    );
+  try {
+    const reason = '尚未配置 API';
+    await render(reason);
+    requests.length = 0;
+    const editor = host.querySelector<HTMLDivElement>('.composer-editor')!;
+    const send = host.querySelector<HTMLButtonElement>('.composer-send')!;
+    expect(editor.getAttribute('contenteditable')).toBe('true');
+    expect(send.disabled).toBe(true);
+    await act(async () => {
+      editor.textContent = '保留草稿';
+      editor.dispatchEvent(new InputEvent('input', { bubbles: true }));
+      editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(host.querySelector('.composer-send-notice')?.textContent).toBe(reason);
+    expect(editor.textContent).toBe('保留草稿');
+    expect(requests.some((call) => call.name === 'submitAssistantMessage')).toBe(false);
+    await render();
+    expect(send.disabled).toBe(false);
+    expect(editor.textContent).toBe('保留草稿');
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
 it('流式正文不复制历史步骤数组，也不修改原回合对象', () => {
   const turn = {
     id: 'm',

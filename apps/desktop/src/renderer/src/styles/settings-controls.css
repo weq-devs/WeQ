@@ -59,6 +59,16 @@ html[data-theme]
   border-color: var(--weq-warn-border);
 }
 
+.weq-title-status-indicator {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.app-title-bar .weq-title-status-indicator {
+  -webkit-app-region: no-drag;
+  margin-inline-start: 8px;
+}
+
 button.weq-set-status-badge {
   cursor: pointer;
 }

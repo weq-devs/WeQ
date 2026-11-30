@@ -44,6 +44,7 @@ interface PersonaLite {
 export function GroupChatPanel({
   groupId,
   searchTarget,
+  apiBlockedReason,
   readOnlyLegacy = false,
   selfUin,
   personaList,
@@ -58,6 +59,7 @@ export function GroupChatPanel({
   /** 真实会话 id；null = 草稿会话（首条消息才落库建会话）。 */
   sessionId?: string | null;
   searchTarget?: GeneratedSearchHit;
+  apiBlockedReason?: string;
   readOnlyLegacy?: boolean;
   selfUin?: string;
   personaList: PersonaLite[];
@@ -161,7 +163,7 @@ export function GroupChatPanel({
   );
 
   async function onSend(body: string): Promise<void> {
-    if (legacy || !ready || imageUploading) return;
+    if (apiBlockedReason || legacy || !ready || imageUploading) return;
     const text = cloneChatInput(body, faceDescToId).trim();
     const images = parseAiImageDraft(input).images;
     if (!text && !images.length) return;
@@ -419,9 +421,11 @@ export function GroupChatPanel({
         setValue={setInput}
         disabled={legacy || !ready}
         onBusyChange={setImageUploading}
-        onSendImages={() => {
-          void onSend(parseAiImageDraft(input).text).catch(() => {});
-        }}
+        onSendImages={
+          apiBlockedReason
+            ? undefined
+            : () => void onSend(parseAiImageDraft(input).text).catch(() => {})
+        }
       >
         {(attachments, imageButton) => (
           <ChatPane
@@ -455,10 +459,12 @@ export function GroupChatPanel({
             onDraftClear={() => setInput('')}
             onSend={onSend}
             onBack={onBack}
-            sendAvailable={!legacy && ready && !imageUploading}
+            sendAvailable={!apiBlockedReason && !legacy && ready && !imageUploading}
             readOnly={legacy}
             sendBlockedReason={
-              legacy ? '旧版对话（只读）' : imageUploading ? '正在准备图片' : '账号尚未就绪'
+              legacy
+                ? '旧版对话（只读）'
+                : (apiBlockedReason ?? (imageUploading ? '正在准备图片' : '账号尚未就绪'))
             }
             peerTyping={busy ? '有成员正在输入…' : undefined}
             settingsLabel="克隆群聊设置"

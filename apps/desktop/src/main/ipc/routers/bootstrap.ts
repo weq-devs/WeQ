@@ -153,6 +153,7 @@ import { normalizeQqDataRoot } from '@weq/platform';
 import { intentSenseModelProcedures, isIntentModelDownloading } from './intent_sense';
 import { enhancementProcedures } from './enhancements';
 import { overviewStatus } from './overview_status';
+import { aiApiStatus } from './ai_api_status';
 import { startEnhancementDownloads } from '../../enhancements/tasks';
 import { ENHANCEMENT_PACK_IDS } from '../../../shared/enhancement_manifest';
 import { assertRuntimeFilesIdle, runtimeFileBusyPaths } from '../../context/runtime_files';
@@ -1001,6 +1002,7 @@ export const bootstrapRouter = router({
           }
         : {}),
       startupReadOnly: host.startupReadOnly,
+      aiApiStatus: aiApiStatus(settings),
     };
   }),
 

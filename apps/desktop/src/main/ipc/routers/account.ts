@@ -118,6 +118,7 @@ import { mkdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { basename, dirname, extname, join } from 'node:path';
+import { requireChatApi } from './ai_api_status';
 import {
   getAppContext,
   requireBootstrap,
@@ -1497,8 +1498,11 @@ export async function retryRecordedClone(id: string, scope: BackgroundTaskScope,
     .snapshot()
     .find((entry) => entry.id === id && entry.kind === 'clone' && entry.status !== 'running');
   if (!task) throw new Error('克隆任务已失效');
-  if (request.type === 'create' && services.agentLab.getPersona(request.params.personaId))
-    throw new Error('该克隆体已存在，不能用旧任务覆盖');
+  if (request.type === 'create') {
+    if (services.agentLab.getPersona(request.params.personaId))
+      throw new Error('该克隆体已存在，不能用旧任务覆盖');
+    requireChatApi();
+  }
   void executeRecordedClone(services, request, id).catch((error: unknown) => {
     if (backgroundTasks.snapshot().find((entry) => entry.id === id)?.status !== 'cancelled')
       console.warn('[克隆] 重新执行未完成', error);
@@ -1911,10 +1915,9 @@ export const accountRouter = router({
     )
     .mutation(async ({ input }) => {
       const { expectedAccountUin, expectedAccountConfigId, ...params } = input;
-      return executeRecordedClone(
-        requireExpectedAccount(expectedAccountUin, expectedAccountConfigId),
-        { type: 'create', params },
-      );
+      const services = requireExpectedAccount(expectedAccountUin, expectedAccountConfigId);
+      requireChatApi();
+      return executeRecordedClone(services, { type: 'create', params });
     }),
 
   refreshAgentLabFromC2c: procedure
@@ -1974,6 +1977,7 @@ export const accountRouter = router({
     .mutation(async ({ input }) => {
       if (!input.text.trim() && !input.images?.length) throw new Error('请输入消息或选择图片');
       const services = requireServices();
+      requireChatApi();
       const configId = services.accountConfig.getRecord()?.configId;
       const result = await services.agentLab.chat({
         personaId: input.personaId,
@@ -2023,6 +2027,7 @@ export const accountRouter = router({
         input.expectedAccountUin,
         input.expectedAccountConfigId,
       );
+      requireChatApi();
       return services.agentLab.submitCloneMessage(input, (reply) => {
         if (getAppContext().services !== services) return;
         const group =
@@ -2069,7 +2074,9 @@ export const accountRouter = router({
   createAgentLabPersonaSession: procedure
     .input(z.object({ personaId: agentLabPersonaId }))
     .mutation(({ input }) => {
-      return requireServices().agentLab.createPersonaSession(input.personaId);
+      const { agentLab } = requireServices();
+      requireChatApi();
+      return agentLab.createPersonaSession(input.personaId);
     }),
 
   /** 删除克隆体会话（含其对话内容）。 */
@@ -2101,7 +2108,9 @@ export const accountRouter = router({
   createAgentLabGroupSession: procedure
     .input(z.object({ groupId: z.string().min(1) }))
     .mutation(({ input }) => {
-      return requireServices().agentLab.createGroupSession(input.groupId);
+      const { agentLab } = requireServices();
+      requireChatApi();
+      return agentLab.createGroupSession(input.groupId);
     }),
 
   /** 删除群聊会话（含其消息记录）。 */
@@ -2338,7 +2347,9 @@ export const accountRouter = router({
   createAgentLabGroup: procedure
     .input(z.object({ name: z.string().min(1), personaIds: z.array(agentLabPersonaId).min(1) }))
     .mutation(({ input }) => {
-      return requireServices().agentLab.createGroup({
+      const { agentLab } = requireServices();
+      requireChatApi();
+      return agentLab.createGroup({
         name: input.name,
         personaIds: input.personaIds,
       });
@@ -2488,6 +2499,7 @@ export const accountRouter = router({
       if (!input.text.trim() && !input.images?.length) throw new Error('请输入消息或选择图片');
       const services = requireServices();
       const svc = services.agentLab;
+      requireChatApi();
       const configId = services.accountConfig.getRecord()?.configId;
       const groupRunId = randomUUID();
       const groupId = input.groupId;
@@ -2738,10 +2750,12 @@ export const accountRouter = router({
         .optional(),
     )
     .mutation(({ input }) => {
-      const result = requireExpectedAccount(
+      const { assistant } = requireExpectedAccount(
         input?.expectedAccountUin,
         input?.expectedAccountConfigId,
-      ).assistant.createSession(input?.generation);
+      );
+      requireChatApi();
+      const result = assistant.createSession(input?.generation);
       currentDraftState().announceDrafts();
       return result;
     }),
@@ -2861,6 +2875,7 @@ export const accountRouter = router({
     )
     .mutation(({ input }) => {
       const assistant = assistantRuntime(input);
+      requireChatApi();
       return assistant.submitMessage(input);
     }),
 
@@ -2922,6 +2937,7 @@ export const accountRouter = router({
     .mutation(({ input }) => {
       if (!input.text.trim() && !input.images?.length) throw new Error('请输入消息或选择图片');
       const services = requireServices();
+      requireChatApi();
       const assistant = services.assistant;
       const accountConfigId = services.accountConfig.getRecord()?.configId;
       const state = currentDraftState();
