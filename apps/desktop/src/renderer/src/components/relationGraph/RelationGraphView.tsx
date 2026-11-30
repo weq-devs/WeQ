@@ -17,7 +17,7 @@ import { profileTargetUser } from '../../lib/profileNavigation';
 import { NumericText } from '../NumericText';
 import { EmptyState } from '../EmptyState';
 import { createPortal } from 'react-dom';
-import { useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { type KeyboardEvent, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   CheckCheck,
@@ -248,6 +248,7 @@ export function RelationGraphView({
   const mode = settings.mode;
   const commonRange = overlapMode ? null : COMMON_THRESHOLD_RANGES[mode];
   const hasNodes = graph ? graph.nodes.some((node) => node.kind !== 'self') : false;
+  const maxNodes = graph?.availableNodeCount ?? 0;
   const filterActive = settings.groupFilterMode !== 'all';
 
   return (
@@ -489,10 +490,11 @@ export function RelationGraphView({
             <div className="weq-graph-col weq-graph-col-sliders">
               <span className="weq-graph-col-label">范围</span>
               <RangeControl
+                key={mode}
                 value={settings.nodeLimit}
-                min={10}
-                max={1000}
-                step={5}
+                min={maxNodes > 0 ? 1 : 0}
+                max={maxNodes}
+                logarithmic
                 onCommit={(value) => patch({ nodeLimit: value })}
                 label="节点数量"
               />
@@ -743,33 +745,58 @@ function GroupPickerModal({ groups, mode, value, onClose, onConfirm }) {
 
 /**
  * Slider with a local "live" value (so the thumb follows the cursor smoothly)
- * and a debounced commit — the expensive graph rebuild only fires ~140ms after
- * the user stops dragging, so dragging never feels stuck. The filled track is
- * driven by a `--pct` CSS var so the progress reads at a glance.
+ * and a debounced commit so dragging does not rebuild the graph on every move.
  */
-function RangeControl({ value, min, max, step, onCommit, label, unit }) {
+function RangeControl({
+  value,
+  min,
+  max,
+  step = 1,
+  logarithmic = false,
+  onCommit,
+  label,
+  unit,
+}: {
+  value: number;
+  min: number;
+  max: number;
+  step?: number;
+  logarithmic?: boolean;
+  onCommit: (value: number) => void;
+  label: string;
+  unit?: string;
+}) {
   const [local, setLocal] = useState(value);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    setLocal(clampNumber(value, min, max));
-  }, [value, min, max]);
-
-  useEffect(
-    () => () => {
+    setLocal(value);
+    return () => {
       if (timer.current) clearTimeout(timer.current);
-    },
-    [],
-  );
+    };
+  }, [value, min, max]);
 
   function change(next: number) {
     const clamped = clampNumber(next, min, max);
     setLocal(clamped);
     if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => onCommit(clamped), 140);
+    if (clamped !== value) timer.current = setTimeout(() => onCommit(clamped), 140);
   }
 
   const clampedLocal = clampNumber(local, min, max);
+  const useLogScale = logarithmic && max > 1;
+
+  function stepNodeCount(event: KeyboardEvent<HTMLInputElement>) {
+    // A native step in log space can round back to the same count near 1.
+    const { key } = event;
+    if (key === 'ArrowUp' || key === 'ArrowRight') {
+      event.preventDefault();
+      change(clampedLocal + 1);
+    } else if (key === 'ArrowDown' || key === 'ArrowLeft') {
+      event.preventDefault();
+      change(clampedLocal - 1);
+    }
+  }
 
   return (
     <label className="weq-graph-slider">
@@ -777,16 +804,25 @@ function RangeControl({ value, min, max, step, onCommit, label, unit }) {
         <span className="weq-graph-slider-label">{label}</span>
         <span className="weq-graph-slider-value">
           {unit ? `${unit} ` : ''}
-          <span className="weq-number weq-number-inherit">{clampedLocal}</span>
+          <span className="weq-number weq-number-inherit">
+            {logarithmic ? `${clampedLocal} / ${max}` : clampedLocal}
+          </span>
         </span>
       </span>
       <FormRange
         className="weq-graph-range"
-        min={min}
-        max={max}
-        step={step}
-        value={clampedLocal}
-        onChange={(event) => change(Number(event.target.value))}
+        min={useLogScale ? 0 : min}
+        max={useLogScale ? 1 : max}
+        step={useLogScale ? 'any' : step}
+        value={useLogScale ? Math.log(clampedLocal) / Math.log(max) : clampedLocal}
+        disabled={logarithmic && max <= min}
+        aria-label={logarithmic ? label : undefined}
+        aria-valuetext={logarithmic ? `${clampedLocal} 个节点，最多 ${max} 个` : undefined}
+        onKeyDown={useLogScale ? stepNodeCount : undefined}
+        onChange={(event) => {
+          const position = event.currentTarget.valueAsNumber;
+          change(useLogScale ? Math.round(max ** position) : position);
+        }}
       />
     </label>
   );

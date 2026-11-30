@@ -73,6 +73,83 @@ afterEach(() => {
   renderedGraphs.length = 0;
 });
 
+it('节点滑动条按对数取整，覆盖实际群友和群聊数量，筛选后更新上限', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.useFakeTimers();
+  query.isLoading = false;
+  query.data = {
+    selfUin: '',
+    nodes: Array.from({ length: 1600 }, (_, i) => ({
+      uid: `u${i}`,
+      uin: '',
+      nick: `成员${i}`,
+      card: '',
+      groupCount: 2,
+      groupCodes: ['g0', `g${i + 1}`],
+      intimacy: 0,
+      isFriend: i % 4 === 0,
+    })),
+    groups: Array.from({ length: 1601 }, (_, i) => ({
+      code: `g${i}`,
+      name: `群${i}`,
+      memberCount: i === 0 ? 1600 : 1,
+      sharedCount: i === 0 ? 1600 : 1,
+      myLevel: 0,
+    })),
+    scannedGroups: 1601,
+    builtAt: 0,
+  };
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const slider = () => host.querySelector<HTMLInputElement>('input[aria-label="节点数量"]')!;
+  const displayedCount = () => renderedGraphs.at(-1)!.nodes.length - 1;
+  const commit = () => act(() => vi.advanceTimersByTime(140));
+  const moveThumb = (fraction: number) => {
+    const input = slider();
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+        input,
+        String(Number(input.max) * fraction),
+      );
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    commit();
+  };
+  try {
+    act(() => root.render(h(RelationGraphView)));
+    act(() => host.querySelector<HTMLButtonElement>('.weq-relhome-cta')!.click());
+    expect(displayedCount()).toBe(100);
+    moveThumb(0.5);
+    expect(displayedCount()).toBe(40);
+    moveThumb(1);
+    expect(displayedCount()).toBe(1600);
+    moveThumb(0);
+    expect(displayedCount()).toBe(1);
+    act(() =>
+      slider().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })),
+    );
+    commit();
+    expect(displayedCount()).toBe(2);
+
+    const friendsOnly = [...host.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find(
+      (button) => button.textContent === '仅显示好友',
+    )!;
+    act(() => friendsOnly.click());
+    moveThumb(1);
+    expect(displayedCount()).toBe(400);
+    expect(renderedGraphs.at(-1)!.nodes.every((node) => node.isFriend)).toBe(true);
+
+    act(() => host.querySelector<HTMLButtonElement>('[title="群聊网络"]')!.click());
+    moveThumb(1);
+    expect(displayedCount()).toBe(1601);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.useRealTimers();
+  }
+});
+
 it('显示备注名即时切换且不重建布局，选项按范围、显示与权重、筛选分组', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   query.isLoading = false;
@@ -133,7 +210,12 @@ it.each([false, true])('首页和图谱共用群成员刷新，更新时保留�
   const root = createRoot(host);
   try {
     act(() => root.render(h(RelationGraphView)));
-    if (entered) act(() => host.querySelector<HTMLButtonElement>('.weq-relhome-cta')!.click());
+    if (entered) {
+      act(() => host.querySelector<HTMLButtonElement>('.weq-relhome-cta')!.click());
+      expect(host.querySelector<HTMLInputElement>('input[aria-label="节点数量"]')?.disabled).toBe(
+        true,
+      );
+    }
     const button = host.querySelector<HTMLButtonElement>('[title="更新全部群成员并重新计算"]')!;
     act(() => button.click());
     expect(memberRefresh.refresh).toHaveBeenCalledTimes(1);

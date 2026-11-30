@@ -10,6 +10,8 @@ import type { BuiltGraph, GEdge, GNode, GraphSettings, RawNode, RelationGraphDat
 const NON_FRIEND_WEIGHT = 80;
 const FRIEND_BASE_WEIGHT = 100;
 
+type GraphModel = BuiltGraph & { availableNodeCount: number };
+
 export function graphNodeLabel(
   node: Pick<GNode, 'kind' | 'label' | 'remark'>,
   showRemarks: boolean,
@@ -108,7 +110,7 @@ function makeSelfNode(data: RelationGraphData, label: string): GNode {
 }
 
 /** People mode: one node per shared contact, edges = shared-group count. */
-function buildPeople(data: RelationGraphData, settings: GraphSettings): BuiltGraph {
+function buildPeople(data: RelationGraphData, settings: GraphSettings): GraphModel {
   const allow = allowedGroupPredicate(settings);
 
   const prepared: Array<{ raw: RawNode; groups: string[] }> = [];
@@ -189,11 +191,11 @@ function buildPeople(data: RelationGraphData, settings: GraphSettings): BuiltGra
   }
   nodes.push(self);
 
-  return { nodes, edges, communityCount };
+  return { nodes, edges, communityCount, availableNodeCount: prepared.length };
 }
 
 /** Group mode: one node per group, edges = members shared between two groups. */
-function buildGroups(data: RelationGraphData, settings: GraphSettings): BuiltGraph {
+function buildGroups(data: RelationGraphData, settings: GraphSettings): GraphModel {
   const allow = allowedGroupPredicate(settings);
   const groups = data.groups.filter((g) => allow(g.code));
   groups.sort((a, b) => b.sharedCount - a.sharedCount);
@@ -253,14 +255,14 @@ function buildGroups(data: RelationGraphData, settings: GraphSettings): BuiltGra
   }
   nodes.push(self);
 
-  return { nodes, edges, communityCount };
+  return { nodes, edges, communityCount, availableNodeCount: groups.length };
 }
 
 export function buildGraph(
   data: RelationGraphData | undefined,
   settings: GraphSettings,
-): BuiltGraph {
-  if (!data) return { nodes: [], edges: [], communityCount: 0 };
+): GraphModel {
+  if (!data) return { nodes: [], edges: [], communityCount: 0, availableNodeCount: 0 };
   return settings.mode === 'groups' ? buildGroups(data, settings) : buildPeople(data, settings);
 }
 
