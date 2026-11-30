@@ -6211,25 +6211,6 @@ html[data-theme='dark'] .weq-set-agent-tag {
   color: #ef4444;
 }
 
-.weq-set-linkbtn {
-  margin-top: 7px;
-  padding: 1px 0;
-  border: 0;
-  background: transparent;
-  color: var(--weq-accent-effective);
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.weq-set-linkbtn:hover:not(:disabled) {
-  text-decoration: underline;
-}
-
-.weq-set-linkbtn:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
 .weq-set-btn svg.is-spin {
   animation: weq-set-spin 0.8s linear infinite;
 }

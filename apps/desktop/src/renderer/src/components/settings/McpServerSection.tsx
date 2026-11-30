@@ -19,6 +19,7 @@
 import { NumericText } from '../NumericText';
 import { useEffect, useId, useMemo, useRef, useState, type ReactElement } from 'react';
 import { usePageDraftConfirmation, usePageState } from '../PageSnapshots.shared';
+import { allSelectionIdsSelected } from '../../lib/multiSelection';
 import { pageValue } from '../../lib/pageSnapshots';
 import {
   AlertCircle,
@@ -122,10 +123,11 @@ export function McpServerSection(): ReactElement {
     () => (agentTargets.data ?? []).filter((t) => t.available),
     [agentTargets.data],
   );
-  const actionableTargets = useMemo(
-    () => visibleTargets.filter((t) => !t.installed || !t.upToDate),
+  const actionableAgentIds = useMemo(
+    () => visibleTargets.filter((t) => !t.installed || !t.upToDate).map((t) => t.key),
     [visibleTargets],
   );
+  const allAgentsSelected = allSelectionIdsSelected(actionableAgentIds, selectedAgents);
 
   // 首次扫描完成时默认勾选所有可安装 / 可更新的客户端；之后用户手动改选不覆盖。
   useEffect(() => {
@@ -142,7 +144,7 @@ export function McpServerSection(): ReactElement {
 
   // 扫描结果变化后，把已不存在的勾选清掉（例如刚安装完已变成「已是最新」）。
   useEffect(() => {
-    const actionableKeys = new Set(actionableTargets.map((t) => t.key));
+    const actionableKeys = new Set(actionableAgentIds);
     setSelectedAgents((prev) => {
       let changed = false;
       const next = new Set<string>();
@@ -155,7 +157,7 @@ export function McpServerSection(): ReactElement {
       }
       return changed ? next : prev;
     });
-  }, [actionableTargets]);
+  }, [actionableAgentIds]);
 
   // Sync the port input whenever the server reports a (possibly changed) port.
   useEffect(() => {
@@ -266,7 +268,7 @@ export function McpServerSection(): ReactElement {
   }
 
   const agentsMulti = useMultiSelection({
-    ids: actionableTargets.map((item) => item.key),
+    ids: actionableAgentIds,
     selected: selectedAgents,
     onChange: setSelectedAgents,
     disabled: installToAgents.isLoading,
@@ -589,6 +591,23 @@ export function McpServerSection(): ReactElement {
           )
         ) : (
           <div className="weq-set-agent-list" {...agentsMulti.rootProps}>
+            {actionableAgentIds.length > 1 ? (
+              <button
+                type="button"
+                className="weq-set-btn weq-set-btn-sm"
+                disabled={installToAgents.isLoading}
+                onClick={() =>
+                  setSelectedAgents(allAgentsSelected ? new Set() : new Set(actionableAgentIds))
+                }
+              >
+                {allAgentsSelected ? (
+                  <Square size={13} aria-hidden />
+                ) : (
+                  <CheckCheck size={13} aria-hidden />
+                )}
+                {allAgentsSelected ? '取消全选' : '全选'}
+              </button>
+            ) : null}
             {visibleTargets.map((t) => {
               const actionable = !t.installed || !t.upToDate;
               const status = agentStatus(t);
@@ -632,28 +651,6 @@ export function McpServerSection(): ReactElement {
             })}
           </div>
         )}
-
-        {actionableTargets.length > 1 ? (
-          <button
-            type="button"
-            className="weq-set-linkbtn"
-            disabled={installToAgents.isLoading}
-            onClick={() =>
-              setSelectedAgents((prev) =>
-                prev.size === actionableTargets.length
-                  ? new Set()
-                  : new Set(actionableTargets.map((t) => t.key)),
-              )
-            }
-          >
-            {selectedAgents.size === actionableTargets.length ? (
-              <Square size={13} aria-hidden="true" />
-            ) : (
-              <CheckCheck size={13} aria-hidden="true" />
-            )}
-            {selectedAgents.size === actionableTargets.length ? '清空选择' : '全选'}
-          </button>
-        ) : null}
 
         <div className="weq-set-actions">
           <button
