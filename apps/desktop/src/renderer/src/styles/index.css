@@ -3630,7 +3630,8 @@ html *::-webkit-scrollbar-corner {
   flex-shrink: 0;
   background: rgba(255, 255, 255, 0.4);
   backdrop-filter: blur(12px);
-  border-bottom: 1px solid var(--weq-border-subtle);
+  border: solid var(--weq-border-subtle);
+  border-width: 0 0 1px;
   z-index: 100;
   padding: 0;
   -webkit-app-region: no-drag;
@@ -3656,20 +3657,26 @@ html[data-theme='dark'] .app-title-bar {
   transition: background 0.16s ease;
 }
 
+.app-title-bar-logo-wrap:has(+ .app-title-bar-user) {
+  border-right: 1px solid;
+  border-right-color: inherit;
+  background-clip: padding-box;
+}
+
 .app-title-bar-logo-wrap:hover {
-  background: rgba(0, 153, 255, 0.1);
+  background-color: rgba(0, 153, 255, 0.1);
 }
 
 html[data-theme='dark'] .app-title-bar-logo-wrap:hover {
-  background: rgba(100, 180, 255, 0.15);
+  background-color: rgba(100, 180, 255, 0.15);
 }
 
 .app-title-bar-logo-wrap.is-active {
-  background: rgba(0, 153, 255, 0.16);
+  background-color: rgba(0, 153, 255, 0.16);
 }
 
 html[data-theme='dark'] .app-title-bar-logo-wrap.is-active {
-  background: rgba(100, 180, 255, 0.2);
+  background-color: rgba(100, 180, 255, 0.2);
 }
 
 .app-title-bar-logo,
@@ -3697,12 +3704,7 @@ html[data-theme='dark'] .app-title-bar-logo {
   gap: 8px;
   padding: 0 12px;
   height: 100%;
-  border-left: 1px solid rgba(0, 153, 255, 0.1);
   -webkit-app-region: no-drag;
-}
-
-html[data-theme='dark'] .app-title-bar-user {
-  border-left-color: rgba(255, 255, 255, 0.08);
 }
 
 .app-title-bar-user .avatar {

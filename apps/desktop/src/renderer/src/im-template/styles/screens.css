@@ -122,7 +122,6 @@ html[data-theme='dark'] .unread-dock-button:focus-visible {
 
 html[data-theme='dark'] .app-rail {
   background: #343638;
-  border-right-color: #1f1f1f;
 }
 
 html[data-theme='dark'] .rail-avatar span {
