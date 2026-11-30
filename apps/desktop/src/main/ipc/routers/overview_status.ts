@@ -147,11 +147,9 @@ const remoteUnavailable = {
 };
 
 async function desktopServicesStatus(ctx: Context, settings: Settings, desktopClient: boolean) {
-  const host = getHost();
-  const mcpAvailable = !(host.accountScoped && host.remoteClient);
   const hosted = hasDesktopServices();
   const services =
-    hosted && (desktopClient || (mcpAvailable && settings.mcp.enabled))
+    hosted && (desktopClient || settings.mcp.enabled)
       ? await inspectDesktopOverviewServices()
       : null;
   const remote = !desktopClient
@@ -160,8 +158,7 @@ async function desktopServicesStatus(ctx: Context, settings: Settings, desktopCl
   const running = hosted ? services?.mcp.running : isMcpRunning();
   const port = hosted ? services?.mcp.port : runningMcpConfig()?.port;
   let state: 'off' | 'listening' | 'account-required' | 'error' | 'unavailable' = 'error';
-  if (!mcpAvailable) state = 'unavailable';
-  else if (!settings.mcp.enabled) state = 'off';
+  if (!settings.mcp.enabled) state = 'off';
   else if (running) state = 'listening';
   else if (!hosted && !ctx.services) state = 'account-required';
   else if (hosted && !services) state = 'unavailable';

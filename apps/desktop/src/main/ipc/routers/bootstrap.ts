@@ -988,9 +988,9 @@ export const bootstrapRouter = router({
     const remoteAccount = host.accountScoped && host.remoteClient;
     return {
       ...settings,
+      ...(host.remoteClient ? { mcp: { ...settings.mcp, token: '' } } : {}),
       ...(remoteAccount
         ? {
-            mcp: { ...settings.mcp, token: '' },
             oneBotByUin: {},
             typingStatus: {
               ...settings.typingStatus,
@@ -2136,14 +2136,13 @@ export const bootstrapRouter = router({
       return { config: validated, listeners: [], daemonCheck: null };
     }),
 
-  // ---- MCP server (account-bound) ----
+  // ---- MCP server ----
 
   /**
-   * Current MCP server config + live state. `token` is returned in full (like
-   * the db key in 账号基础); the renderer masks it for display. `running` is
-   * true only while an account is open AND the server is listening.
+   * Current MCP server config and listener state. Remote only manages the
+   * service itself; the default token can authorize other account sources.
    */
-  getMcpStatus: procedure.query(async () => {
+  getMcpStatus: procedure.query(async ({ ctx }) => {
     const mcp = requireBootstrap().userConfig.getSettings().mcp;
     const status = hasDesktopServices() ? await desktopMcpStatus() : null;
     const running = status?.running ?? isMcpRunning();
@@ -2152,7 +2151,7 @@ export const bootstrapRouter = router({
     return {
       enabled: mcp.enabled,
       port,
-      token: mcp.token,
+      token: ctx.host?.remoteClient ? '' : mcp.token,
       host: '127.0.0.1',
       url: `http://127.0.0.1:${port}`,
       running,
@@ -2168,27 +2167,38 @@ export const bootstrapRouter = router({
    * then applies live to the open account (starts/stops the HTTP server without
    * re-opening). Throws (e.g. port already in use) so the renderer can report it.
    */
-  setMcpEnabled: procedure.input(z.object({ enabled: z.boolean() })).mutation(async ({ input }) => {
-    const userConfig = requireBootstrap().userConfig;
-    const current = userConfig.getSettings().mcp;
-    const token = input.enabled && !current.token ? randomBytes(32).toString('hex') : current.token;
-    userConfig.setSettings({ mcp: { enabled: input.enabled, token } });
-    await getAppContext().applyMcp(userConfig.getSettings().mcp);
-    const saved = userConfig.getSettings().mcp;
-    const hosted = hasDesktopServices() ? await desktopMcpStatus() : null;
-    return { ...saved, port: hosted?.port ?? runningMcpConfig()?.port ?? saved.port };
-  }),
+  setMcpEnabled: procedure
+    .input(z.object({ enabled: z.boolean() }))
+    .mutation(async ({ input, ctx }) => {
+      const userConfig = requireBootstrap().userConfig;
+      const current = userConfig.getSettings().mcp;
+      const token =
+        input.enabled && !current.token ? randomBytes(32).toString('hex') : current.token;
+      userConfig.setSettings({ mcp: { enabled: input.enabled, token } });
+      await getAppContext().applyMcp(userConfig.getSettings().mcp);
+      const saved = userConfig.getSettings().mcp;
+      const hosted = hasDesktopServices() ? await desktopMcpStatus() : null;
+      return {
+        ...saved,
+        token: ctx.host?.remoteClient ? '' : saved.token,
+        port: hosted?.port ?? runningMcpConfig()?.port ?? saved.port,
+      };
+    }),
 
   /** Change the listen port. Persists and restarts the server if it's running. */
   setMcpPort: procedure
     .input(z.object({ port: z.number().int().min(1).max(65535) }))
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const userConfig = requireBootstrap().userConfig;
       userConfig.setSettings({ mcp: { port: input.port } });
       await getAppContext().applyMcp(userConfig.getSettings().mcp);
       const saved = userConfig.getSettings().mcp;
       const hosted = hasDesktopServices() ? await desktopMcpStatus() : null;
-      return { ...saved, port: hosted?.port ?? runningMcpConfig()?.port ?? saved.port };
+      return {
+        ...saved,
+        token: ctx.host?.remoteClient ? '' : saved.token,
+        port: hosted?.port ?? runningMcpConfig()?.port ?? saved.port,
+      };
     }),
 
   /** Generate a fresh bearer token. Persists and restarts the server if running. */

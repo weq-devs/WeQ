@@ -98,6 +98,8 @@
 
 内置 Web 与手机配对的跨网连接、HTTPS 入口配置见 [Web 服务与手机连接](https://weq-devs.github.io/WeqDocs/guide/remote-web)。
 
+WeQ Remote 连接后，可在「设置 → 服务 → MCP 服务器」查看电脑上的服务状态、启停服务和修改端口。MCP 仍只在电脑本机监听，令牌与账号授权在电脑端管理。
+
 ## 参与开发
 
 ```sh

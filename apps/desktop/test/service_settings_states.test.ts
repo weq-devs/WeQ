@@ -8,7 +8,10 @@ import { TabActivityContext } from '../src/renderer/src/components/RetainedTabs.
 
 const api = vi.hoisted(() => ({
   mode: 'ready',
+  remote: false,
+  query: vi.fn(),
   retry: vi.fn(),
+  invalidate: vi.fn(),
   mutate: vi.fn(),
   createToken: vi.fn(),
   setAccountGrant: vi.fn(),
@@ -38,6 +41,10 @@ const api = vi.hoisted(() => ({
     },
   },
 }));
+vi.mock('../src/renderer/src/lib/remoteClient', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/renderer/src/lib/remoteClient')>()),
+  useRemoteClient: () => api.remote,
+}));
 vi.mock('../src/renderer/src/trpc/client', () => {
   const targets = [
     {
@@ -52,32 +59,37 @@ vi.mock('../src/renderer/src/trpc/client', () => {
   const proxy = (path = ''): unknown =>
     new Proxy(() => {}, {
       get(_target, key) {
+        if (key === 'useUtils') return () => proxy();
+        if (key === 'invalidate') return () => api.invalidate(path);
         if (key === 'useQuery')
-          return () => ({
-            data:
-              api.mode === 'error' || api.mode === 'loading'
-                ? undefined
-                : path.endsWith('getSettings')
-                  ? api.settings
-                  : path.endsWith('getMcpStatus')
-                    ? {
-                        enabled: false,
-                        running: false,
-                        port: 48765,
-                        token: 'synthetic',
-                        url: 'http://127.0.0.1:48765',
-                        sharedService: api.mcpGrants !== null,
-                      }
-                    : path.endsWith('getMcpAccountGrants')
-                      ? api.mcpGrants
-                      : path.endsWith('listMcpAgentTargets')
-                        ? targets
-                        : '{}',
-            error: ['error', 'stale'].includes(api.mode) ? Error('合成服务读取失败') : null,
-            isLoading: api.mode === 'loading',
-            isFetching: false,
-            refetch: api.retry,
-          });
+          return (_input: unknown, options?: { enabled?: boolean }) => {
+            if (options?.enabled !== false) api.query(path);
+            return {
+              data:
+                api.mode === 'error' || api.mode === 'loading'
+                  ? undefined
+                  : path.endsWith('getSettings')
+                    ? api.settings
+                    : path.endsWith('getMcpStatus')
+                      ? {
+                          enabled: false,
+                          running: false,
+                          port: 48765,
+                          token: 'synthetic',
+                          url: 'http://127.0.0.1:48765',
+                          sharedService: api.mcpGrants !== null,
+                        }
+                      : path.endsWith('getMcpAccountGrants')
+                        ? api.mcpGrants
+                        : path.endsWith('listMcpAgentTargets')
+                          ? targets
+                          : '{}',
+              error: ['error', 'stale'].includes(api.mode) ? Error('合成服务读取失败') : null,
+              isLoading: api.mode === 'loading',
+              isFetching: false,
+              refetch: () => api.retry(path),
+            };
+          };
         if (key === 'useMutation') return () => ({ isLoading: false, mutateAsync: api.mutate });
         if (key === 'mutate' && path.endsWith('createMcpAccountToken')) return api.createToken;
         if (key === 'mutate' && path.endsWith('setMcpAccountGrant')) return api.setAccountGrant;
@@ -91,7 +103,10 @@ let host: HTMLDivElement, root: Root;
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   api.mode = 'ready';
+  api.remote = false;
+  api.query.mockClear();
   api.retry.mockClear();
+  api.invalidate.mockClear();
   api.mutate.mockClear();
   api.createToken.mockReset();
   api.setAccountGrant.mockReset();
@@ -156,6 +171,21 @@ describe.each(['rkey', 'sse', 'mcp'] as const)('%s 服务设置读取状态', (k
       host.querySelectorAll(kind === 'mcp' ? '.weq-set-agent-item' : '.weq-set-server-item'),
     ).toHaveLength(1);
   });
+});
+
+it('Remote 切换 MCP 服务后更新状态和总览，不查询桌面配置', async () => {
+  api.remote = true;
+  api.mutate.mockResolvedValueOnce({ port: 48765 });
+  render('mcp');
+  expect(new Set(api.query.mock.calls.map(([path]) => path))).toEqual(
+    new Set(['.bootstrap.getMcpStatus']),
+  );
+  const toggle = host.querySelector<HTMLButtonElement>('[aria-label="启用 MCP 服务器"]')!;
+  await act(async () => toggle.click());
+  expect(api.mutate).toHaveBeenCalledWith({ enabled: true });
+  expect(api.retry.mock.calls).toEqual([['.bootstrap.getMcpStatus']]);
+  expect(api.invalidate.mock.calls).toEqual([['.bootstrap.getOverviewStatus']]);
+  expect(host.querySelector<HTMLInputElement>('[aria-label="MCP 端口"]')?.disabled).toBe(false);
 });
 
 const testAccount = { configId: 'account', displayName: '测试账号', uin: '10001', static: false };

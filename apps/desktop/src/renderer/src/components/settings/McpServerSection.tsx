@@ -1,9 +1,8 @@
 /**
  * 设置 → MCP 服务器.
  *
- * 让外部 AI 客户端（Claude Desktop 等）通过本地 HTTP 读取*当前账号*的聊天数据。
- * 服务与账号绑定：仅在账号登录时监听，切换/退出账号自动停止。只绑 127.0.0.1，
- * 每个请求需带 Bearer 令牌。
+ * 电脑上的 MCP 服务只监听 127.0.0.1。Remote 可调整服务开关和端口，
+ * 不读取令牌或管理电脑上的 AI 客户端。
  *
  * 后端契约（bootstrap router）：
  *   - getMcpStatus        — { enabled, running, port, token(全量), host, url }
@@ -82,7 +81,7 @@ export function McpServerSection(): ReactElement {
     refetchOnMount: 'always',
   });
   const clientConfig = trpc.bootstrap.getMcpClientConfig.useQuery(undefined, {
-    enabled: active,
+    enabled: active && !remote,
     refetchOnWindowFocus: false,
     staleTime: 0,
     refetchOnMount: 'always',
@@ -198,11 +197,12 @@ export function McpServerSection(): ReactElement {
     }
   }
 
-  async function refreshTokenSettings(): Promise<void> {
+  async function refreshMcpSettings(): Promise<void> {
     await Promise.all([
       status.refetch(),
-      clientConfig.refetch(),
-      agentTargets.refetch(),
+      utils.bootstrap.getOverviewStatus.invalidate(),
+      !remote ? clientConfig.refetch() : undefined,
+      !remote ? agentTargets.refetch() : undefined,
       data?.sharedService && !IS_WEB ? utils.bootstrap.getMcpAccountGrants.invalidate() : undefined,
     ]);
   }
@@ -221,7 +221,7 @@ export function McpServerSection(): ReactElement {
     } catch (e) {
       showError(next ? '启动 MCP 服务器失败' : '停止 MCP 服务器失败', errMsg(e));
     } finally {
-      await refreshTokenSettings();
+      await refreshMcpSettings();
     }
   }
 
@@ -233,9 +233,7 @@ export function McpServerSection(): ReactElement {
     }
     try {
       const result = await setPort.mutateAsync({ port });
-      await status.refetch();
-      await clientConfig.refetch();
-      await agentTargets.refetch();
+      await refreshMcpSettings();
       if (result.port !== port) {
         pushToast({
           tone: 'info',
@@ -247,7 +245,7 @@ export function McpServerSection(): ReactElement {
       }
     } catch (e) {
       showError('无法修改 MCP 服务器端口', errMsg(e));
-      await status.refetch();
+      await refreshMcpSettings();
     }
   }
 
@@ -258,7 +256,7 @@ export function McpServerSection(): ReactElement {
     } catch (e) {
       showError('重新生成令牌失败', errMsg(e));
     } finally {
-      await refreshTokenSettings();
+      await refreshMcpSettings();
     }
   }
 
@@ -311,7 +309,7 @@ export function McpServerSection(): ReactElement {
     } catch (e) {
       showError('安装到客户端失败', errMsg(e));
     } finally {
-      await refreshTokenSettings();
+      await refreshMcpSettings();
     }
   }
 
@@ -320,6 +318,7 @@ export function McpServerSection(): ReactElement {
   /** 已启用、但当前没有账号打开 —— 服务等下一个账号起来才监听。 */
   const waitingForAccount =
     enabled && !running && data?.accountOpen === false && !data.sharedService;
+  const serviceAddress = data ? `${remote ? '电脑本机：' : ''}${data.url}` : '';
 
   return (
     <div className="weq-set weq-service-settings">
@@ -343,13 +342,16 @@ export function McpServerSection(): ReactElement {
           />
         ) : null}
         <Row
+          settingId="mcp-enabled"
           label="启用 MCP 服务器"
           desc={
-            data && !token
-              ? '首次启用会自动生成默认令牌。'
-              : data?.sharedService
-                ? '整台电脑共用一个入口，各 MCP 会话独立选择账号。'
-                : '打开账号后开始监听。'
+            remote
+              ? '修改后在连接的电脑上生效。'
+              : data && !token
+                ? '首次启用会自动生成默认令牌。'
+                : data?.sharedService
+                  ? '整台电脑共用一个入口，各 MCP 会话独立选择账号。'
+                  : '打开账号后开始监听。'
           }
           control={
             <Toggle
@@ -381,8 +383,8 @@ export function McpServerSection(): ReactElement {
           desc={
             data
               ? !enabled || running || waitingForAccount
-                ? data.url
-                : `${data.url} · 服务未监听，可尝试关闭后重新开启`
+                ? serviceAddress
+                : `${serviceAddress} · 服务未监听，可尝试关闭后重新开启`
               : '—'
           }
           control={
@@ -422,8 +424,12 @@ export function McpServerSection(): ReactElement {
       </Card>
 
       {/* Connection details */}
-      <Card title="连接信息" icon={<Link size={15} strokeWidth={1.8} />}>
-        {clientConfig.error ? (
+      <Card
+        settingId={remote ? undefined : 'mcp-connection'}
+        title="连接信息"
+        icon={<Link size={15} strokeWidth={1.8} />}
+      >
+        {!remote && clientConfig.error ? (
           <QueryError
             message={`MCP 客户端配置读取失败：${clientConfig.error.message}`}
             retryLabel="重新读取 MCP 客户端配置"
@@ -432,6 +438,7 @@ export function McpServerSection(): ReactElement {
           />
         ) : null}
         <Row
+          settingId="mcp-port"
           label="端口"
           desc="修改后会立即重启服务（若正在运行）。"
           control={
@@ -441,7 +448,7 @@ export function McpServerSection(): ReactElement {
                 value={portDraft}
                 inputMode="numeric"
                 spellCheck={false}
-                disabled={busy}
+                disabled={busy || status.isLoading || !data}
                 onChange={(e) => setPortDraft(e.target.value.replace(/[^0-9]/g, ''))}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') void onSavePort();
@@ -461,79 +468,85 @@ export function McpServerSection(): ReactElement {
           }
         />
 
-        <div className="weq-set-keyfield">
-          <KeyRound size={15} strokeWidth={1.8} className="weq-set-keyfield-icon" aria-hidden />
-          <code className="weq-set-keyval">
-            {token
-              ? reveal
-                ? token
-                : maskedToken
-              : status.isLoading
-                ? '读取中…'
-                : status.error
-                  ? '读取失败'
-                  : '未生成'}
-          </code>
-          <div className="weq-set-keyfield-actions">
-            <button
-              type="button"
-              className="weq-set-iconbtn"
-              title={reveal ? '隐藏' : '显示'}
-              aria-label={reveal ? '隐藏令牌' : '显示令牌'}
-              disabled={!token}
-              onClick={() => setReveal((v) => !v)}
-            >
-              {reveal ? <EyeOff size={15} /> : <Eye size={15} />}
-            </button>
-            <button
-              type="button"
-              className="weq-set-iconbtn"
-              title="复制"
-              aria-label="复制令牌"
-              disabled={!token}
-              onClick={() => void copyText(token, () => setCopiedToken(true))}
-            >
-              {copiedToken ? <Check size={15} className="weq-set-ok" /> : <Copy size={15} />}
-            </button>
-            {token && (
+        {remote ? (
+          <p className="weq-set-note">令牌和账号授权请在电脑端管理。</p>
+        ) : (
+          <>
+            <div className="weq-set-keyfield">
+              <KeyRound size={15} strokeWidth={1.8} className="weq-set-keyfield-icon" aria-hidden />
+              <code className="weq-set-keyval">
+                {token
+                  ? reveal
+                    ? token
+                    : maskedToken
+                  : status.isLoading
+                    ? '读取中…'
+                    : status.error
+                      ? '读取失败'
+                      : '未生成'}
+              </code>
+              <div className="weq-set-keyfield-actions">
+                <button
+                  type="button"
+                  className="weq-set-iconbtn"
+                  title={reveal ? '隐藏' : '显示'}
+                  aria-label={reveal ? '隐藏令牌' : '显示令牌'}
+                  disabled={!token}
+                  onClick={() => setReveal((v) => !v)}
+                >
+                  {reveal ? <EyeOff size={15} /> : <Eye size={15} />}
+                </button>
+                <button
+                  type="button"
+                  className="weq-set-iconbtn"
+                  title="复制"
+                  aria-label="复制令牌"
+                  disabled={!token}
+                  onClick={() => void copyText(token, () => setCopiedToken(true))}
+                >
+                  {copiedToken ? <Check size={15} className="weq-set-ok" /> : <Copy size={15} />}
+                </button>
+                {token && (
+                  <button
+                    type="button"
+                    className="weq-set-iconbtn"
+                    title="重新生成"
+                    aria-label="重新生成令牌"
+                    disabled={busy}
+                    onClick={() => void onRegen()}
+                  >
+                    <RotateCcw size={15} />
+                  </button>
+                )}
+              </div>
+            </div>
+            <p className="weq-set-note">
+              访问令牌（Bearer Token）。客户端每次请求需在 <code>Authorization</code> 头携带它。
+            </p>
+
+            <div className="weq-set-actions">
               <button
                 type="button"
-                className="weq-set-iconbtn"
-                title="重新生成"
-                aria-label="重新生成令牌"
-                disabled={busy}
-                onClick={() => void onRegen()}
+                className="weq-set-btn"
+                disabled={!token || !clientConfig.data || clientConfig.isFetching}
+                onClick={() => void copyText(clientConfig.data ?? '', () => setCopiedConfig(true))}
               >
-                <RotateCcw size={15} />
+                {copiedConfig ? (
+                  <Check size={14} className="weq-set-ok" />
+                ) : (
+                  <ClipboardCopy size={14} strokeWidth={1.8} />
+                )}
+                复制客户端配置
               </button>
-            )}
-          </div>
-        </div>
-        <p className="weq-set-note">
-          访问令牌（Bearer Token）。客户端每次请求需在 <code>Authorization</code> 头携带它。
-        </p>
-
-        <div className="weq-set-actions">
-          <button
-            type="button"
-            className="weq-set-btn"
-            disabled={!token || !clientConfig.data || clientConfig.isFetching}
-            onClick={() => void copyText(clientConfig.data ?? '', () => setCopiedConfig(true))}
-          >
-            {copiedConfig ? (
-              <Check size={14} className="weq-set-ok" />
-            ) : (
-              <ClipboardCopy size={14} strokeWidth={1.8} />
-            )}
-            复制客户端配置
-          </button>
-        </div>
+            </div>
+          </>
+        )}
       </Card>
 
       {/* Install into local agents */}
       <Card
+        settingId="mcp-install"
         title="安装到本机 AI 客户端"
-        remoteUnsupported
         icon={<Download size={15} strokeWidth={1.8} />}
         action={
           !agentTargets.error && (
