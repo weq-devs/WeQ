@@ -22,8 +22,9 @@ export interface GraphView {
 export type GraphPosition = Pick<GNode, 'id' | 'x' | 'y' | 'vx' | 'vy'>;
 export type GraphSimulationGraph = Omit<BuiltGraph, 'edges'> & { edges: GEdge[] | PackedLinkEdges };
 const PREPARED_TREE_NODE_THRESHOLD = 1000;
+const GROUP_CHARGE_STRENGTH = -100;
 
-/** 保留紧凑的初始占位；连续受力沿用原版 D3 图谱参数。 */
+/** 先按圈子紧凑占位，再用 D3 模拟连续受力。 */
 export function createGraphSimulation(graph: GraphSimulationGraph, previous: GraphPosition[] = []) {
   const clusters = new Map<string, GNode[]>();
   for (const node of graph.nodes) {
@@ -64,6 +65,10 @@ export function createGraphSimulation(graph: GraphSimulationGraph, previous: Gra
       ? graph.edges
       : null;
   const largeTree = graph.nodes.length >= PREPARED_TREE_NODE_THRESHOLD;
+  // 群聊交集较少时，过强的斥力会把节点推远，导致自适应取景把头像缩得很小。
+  const chargeStrength = graph.nodes.some((node) => node.kind === 'group')
+    ? GROUP_CHARGE_STRENGTH
+    : GRAPH_CHARGE_STRENGTH;
   const degree = new Map<string, number>();
   for (const edge of smallEdges ?? []) {
     for (const endpoint of [edge.source, edge.target]) {
@@ -89,7 +94,9 @@ export function createGraphSimulation(graph: GraphSimulationGraph, previous: Gra
     )
     .force(
       'charge',
-      largeTree ? preparedChargeForce() : d3.forceManyBody<GNode>().strength(GRAPH_CHARGE_STRENGTH),
+      largeTree
+        ? preparedChargeForce(chargeStrength)
+        : d3.forceManyBody<GNode>().strength(chargeStrength),
     )
     .force(
       'collide',

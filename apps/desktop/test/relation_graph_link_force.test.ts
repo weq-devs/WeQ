@@ -83,37 +83,40 @@ describe('密集图双精度连线内核', () => {
   });
 });
 
-it('预排四叉树与 D3 的斥力和两轮碰撞保持逐步相同，包括重合叶、不同半径和拖动', () => {
-  const { nodes } = physicsFixture(150, 'clusters');
-  for (const [i, node] of nodes.entries()) {
-    node.x = 16 * (i % 5);
-    node.y = 11 * (i % 6);
-    node.radius = 8 + (i % 19);
-    node.vx = 0;
-    node.vy = 0;
-  }
-  const other = structuredClone(nodes);
-  const actual = forceSimulation(nodes)
-    .stop()
-    .force('charge', preparedChargeForce())
-    .force('collide', preparedCollisionForce());
-  const reference = forceSimulation(other)
-    .stop()
-    .force('charge', forceManyBody<GNode>().strength(-300))
-    .force(
-      'collide',
-      forceCollide<GNode>()
-        .radius((node) => node.radius + 3)
-        .iterations(2),
-    );
-  const positions = (input: GNode[]) => input.map(({ x, y, vx, vy }) => [x, y, vx, vy]);
-  for (let i = 0; i < 80; i++) {
-    for (const sim of [actual, reference]) {
-      const target = sim.nodes()[27]!;
-      target.fx = i >= 20 && i < 50 ? i * 2 : null;
-      target.fy = i >= 20 && i < 50 ? i : null;
-      sim.alphaTarget(target.fx === null ? 0 : 0.3).tick();
+it.each([-300, -100])(
+  '斥力为 %i 时，预排四叉树在重合叶、不同半径和拖动下与 D3 逐步相同',
+  (strength) => {
+    const { nodes } = physicsFixture(150, 'clusters');
+    for (const [i, node] of nodes.entries()) {
+      node.x = 16 * (i % 5);
+      node.y = 11 * (i % 6);
+      node.radius = 8 + (i % 19);
+      node.vx = 0;
+      node.vy = 0;
     }
-    expect(positions(nodes)).toEqual(positions(other));
-  }
-});
+    const other = structuredClone(nodes);
+    const actual = forceSimulation(nodes)
+      .stop()
+      .force('charge', preparedChargeForce(strength))
+      .force('collide', preparedCollisionForce());
+    const reference = forceSimulation(other)
+      .stop()
+      .force('charge', forceManyBody<GNode>().strength(strength))
+      .force(
+        'collide',
+        forceCollide<GNode>()
+          .radius((node) => node.radius + 3)
+          .iterations(2),
+      );
+    const positions = (input: GNode[]) => input.map(({ x, y, vx, vy }) => [x, y, vx, vy]);
+    for (let i = 0; i < 80; i++) {
+      for (const sim of [actual, reference]) {
+        const target = sim.nodes()[27]!;
+        target.fx = i >= 20 && i < 50 ? i * 2 : null;
+        target.fy = i >= 20 && i < 50 ? i : null;
+        sim.alphaTarget(target.fx === null ? 0 : 0.3).tick();
+      }
+      expect(positions(nodes)).toEqual(positions(other));
+    }
+  },
+);

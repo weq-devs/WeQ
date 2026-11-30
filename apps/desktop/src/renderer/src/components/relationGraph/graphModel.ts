@@ -70,8 +70,8 @@ function radiusBySqrt(value: number, divisor: number, min: number, max: number):
  * {@link radiusByIntimacy} (group levels run in the tens, so a smaller scale).
  */
 function radiusByLevel(level: number): number {
-  const MIN_R = 10;
-  const MAX_R = 24;
+  const MIN_R = 17;
+  const MAX_R = 31;
   const SCALE = 60;
   const t = 1 - Math.exp(-Math.max(level, 0) / SCALE);
   return MIN_R + t * (MAX_R - MIN_R);
@@ -211,7 +211,7 @@ function buildGroups(data: RelationGraphData, settings: GraphSettings): GraphMod
     weight: g.sharedCount,
     radius: settings.groupLevelSize
       ? radiusByLevel(g.myLevel)
-      : radiusBySqrt(g.sharedCount, 8, 10, 22),
+      : radiusBySqrt(g.sharedCount, 8, 17, 29),
     code: g.code,
     memberCount: g.memberCount,
     sharedCount: g.sharedCount,

@@ -85,7 +85,7 @@ const CHARGE_THETA_SQUARED = 0.81;
 export const GRAPH_COLLISION_ITERATIONS = 2;
 export const graphCollisionRadius = (node: GNode) => node.radius + 3;
 
-export function preparedChargeForce(): Force<GNode, undefined> {
+export function preparedChargeForce(strength: number): Force<GNode, undefined> {
   let nodes: GNode[] = [];
   let random = Math.random;
   let node: GNode;
@@ -114,7 +114,7 @@ export function preparedChargeForce(): Force<GNode, undefined> {
       cell.x = quad.data.x;
       cell.y = quad.data.y;
       for (let leaf: QuadtreeLeaf<SimNode> | undefined = quad; leaf; leaf = leaf.next)
-        value += GRAPH_CHARGE_STRENGTH;
+        value += strength;
     }
     cell.value = value;
   }
@@ -156,7 +156,7 @@ export function preparedChargeForce(): Force<GNode, undefined> {
     }
     for (let leaf: QuadtreeLeaf<SimNode> | undefined = quad; leaf; leaf = leaf.next) {
       if (leaf.data === node) continue;
-      const w = (GRAPH_CHARGE_STRENGTH * alpha) / l;
+      const w = (strength * alpha) / l;
       node.vx += x * w;
       node.vy += y * w;
     }
