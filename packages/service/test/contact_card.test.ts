@@ -42,9 +42,13 @@ describe('联系人名片偏好', () => {
   it('按确认默认值配置，能量值独立且不含等级或动作开关', () => {
     const value = normalizeContactCard(null);
     expect(value).toEqual(DEFAULT_CONTACT_CARD);
-    for (const key of ['age', 'birthday', 'status', 'constellation'] as const)
+    for (const key of ['age', 'birthday', 'status', 'constellation', 'groupNickname'] as const)
       expect(value.visible[key]).toBe(true);
     for (const key of [
+      'pendant',
+      'friendRelationship',
+      'category',
+      'qid',
       'qqShow',
       'company',
       'description',
@@ -53,9 +57,14 @@ describe('联系人名片偏好', () => {
       'labels',
       'common',
       'relations',
+      'groupTitle',
+      'groupRole',
+      'leftGroup',
       'groupLevel',
       'joinedAt',
       'lastSpeakAt',
+      'muteUntil',
+      'senderNameHistory',
       'signatureUpdated',
       'occupation',
       'zodiac',
@@ -64,6 +73,20 @@ describe('联系人名片偏好', () => {
       'friendClue',
     ] as const)
       expect(value.visible[key]).toBe(false);
+    expect(value.order.filter(isContactIdentityBodyField)).toEqual([
+      'qqNumber',
+      'qid',
+      'uid',
+      'remark',
+      'signature',
+    ]);
+    expect(value.groupOrder.slice(0, 4)).toEqual([
+      'leftGroup',
+      'groupNickname',
+      'groupRole',
+      'groupTitle',
+    ]);
+    expect(normalizeContactCard({ order: [], groupOrder: [] })).toEqual(value);
     expect(CONTACT_CARD_FIELDS.map(([key]) => key)).not.toContain('energyLevel');
     expect(Object.keys(value.visible)).not.toContain('edit');
   });
@@ -74,6 +97,7 @@ describe('联系人名片偏好', () => {
         company: false,
         description: false,
         email: false,
+        senderNameHistory: true,
         energyLevel: true,
       },
       order: ['energy', 'energy', 'unknown', 'company'],

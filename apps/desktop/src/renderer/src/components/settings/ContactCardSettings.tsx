@@ -13,7 +13,6 @@ import {
 import {
   CONTACT_CARD_FIELDS,
   CONTACT_GROUP_FIELDS,
-  DEFAULT_CONTACT_CARD,
   isContactIdentityBodyField,
   moveContactCardField,
   normalizeContactCard,
@@ -66,7 +65,7 @@ export function ContactCardSettings() {
   const disabled = !source.ready || mutation.isLoading;
   const allFields = [...value.order, ...value.groupOrder];
   const identityFields = [
-    ...DEFAULT_CONTACT_CARD.order.filter(
+    ...CONTACT_CARD_FIELDS.map(([key]) => key).filter(
       (key) => contactCardFieldGroup(key) === 'identity' && !isContactIdentityBodyField(key),
     ),
     ...value.order.filter(isContactIdentityBodyField),

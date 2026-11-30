@@ -1,15 +1,15 @@
 export const CONTACT_CARD_FIELDS = [
   ['avatar', '头像', true],
-  ['pendant', '头像挂件', true],
+  ['pendant', '头像挂件', false],
   ['nickname', '昵称', true],
   ['status', '在线状态', true],
-  ['friendRelationship', '好友关系', true],
-  ['category', '好友分组', true],
+  ['friendRelationship', '好友关系', false],
+  ['category', '好友分组', false],
   ['accountIdentity', '账号身份（机器人、企业用户）', true],
   ['signatureUpdated', '签名更新时间', false],
   ['remark', '备注', true],
   ['qqNumber', 'QQ 号', true],
-  ['qid', 'QID', true],
+  ['qid', 'QID', false],
   ['uid', 'UID', false],
   ['signature', '当前签名', true],
   ['qqShow', '当前 QQ 秀', false],
@@ -41,14 +41,14 @@ export const CONTACT_CARD_FIELDS = [
 ] as const;
 export const CONTACT_GROUP_FIELDS = [
   ['groupNickname', '群昵称', true],
-  ['groupTitle', '专属头衔', true],
-  ['groupRole', '群角色', true],
-  ['leftGroup', '退群状态', true],
+  ['groupTitle', '专属头衔', false],
+  ['groupRole', '群角色', false],
+  ['leftGroup', '退群状态', false],
   ['groupLevel', '群等级', false],
   ['joinedAt', '入群时间', false],
   ['lastSpeakAt', '最后群发言时间', false],
-  ['muteUntil', '禁言截止', true],
-  ['senderNameHistory', '历史称呼', true],
+  ['muteUntil', '禁言截止', false],
+  ['senderNameHistory', '历史称呼', false],
 ] as const;
 export type ContactCardField = (typeof CONTACT_CARD_FIELDS)[number][0];
 export const CONTACT_IDENTITY_BODY_FIELDS = [
@@ -76,8 +76,54 @@ export const DEFAULT_CONTACT_CARD: ContactCardSettings = {
     ContactCardContent,
     boolean
   >,
-  order: CONTACT_CARD_FIELDS.map(([key]) => key),
-  groupOrder: CONTACT_GROUP_FIELDS.map(([key]) => key),
+  order: order(
+    [
+      'qqShow',
+      'pendant',
+      'qqNumber',
+      'signatureUpdated',
+      'gender',
+      'age',
+      'birthday',
+      'constellation',
+      'region',
+      'zodiac',
+      'bloodType',
+      'school',
+      'occupation',
+      'labels',
+      'photos',
+      'status',
+      'common',
+      'category',
+      'intimacy',
+      'relations',
+      'marks',
+      'privileges',
+      'level',
+      'energy',
+      'likes',
+      'qid',
+      'uid',
+      'company',
+      'email',
+      'description',
+      'friendClue',
+      'botDescription',
+      'botFeatures',
+      'avatar',
+      'nickname',
+      'friendRelationship',
+      'accountIdentity',
+      'remark',
+      'signature',
+    ] satisfies ContactCardField[],
+    CONTACT_CARD_FIELDS.map(([key]) => key),
+  ),
+  groupOrder: order(
+    ['leftGroup', 'groupNickname', 'groupRole', 'groupTitle'] satisfies ContactGroupField[],
+    CONTACT_GROUP_FIELDS.map(([key]) => key),
+  ),
 };
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -90,16 +136,20 @@ function order<T extends string>(value: unknown, defaults: readonly T[]): T[] {
   return [...new Set([...selected, ...defaults])];
 }
 function groupOrder(value: unknown): ContactGroupField[] {
-  const saved = Array.isArray(value) ? value : [];
+  if (!Array.isArray(value) || value.length === 0) return [...DEFAULT_CONTACT_CARD.groupOrder];
   // 旧版只能为等级和时间排序，新开关沿用这些字段前后的原有位置。
   const leading = (['groupNickname', 'groupTitle', 'groupRole', 'leftGroup'] as const).filter(
-    (key) => !saved.includes(key),
+    (key) => !value.includes(key),
   );
-  return order([...leading, ...saved], DEFAULT_CONTACT_CARD.groupOrder);
+  return order([...leading, ...value], DEFAULT_CONTACT_CARD.groupOrder);
 }
 function cardOrder(value: unknown): ContactCardField[] {
   const normalized = order(value, DEFAULT_CONTACT_CARD.order);
-  if (!Array.isArray(value) || (value.includes('remark') && value.includes('qqNumber')))
+  if (
+    !Array.isArray(value) ||
+    value.length === 0 ||
+    (value.includes('remark') && value.includes('qqNumber'))
+  )
     return normalized;
   // 旧版身份正文使用固定顺序，保留其渲染顺序和其他分区已保存的排序。
   let index = 0;

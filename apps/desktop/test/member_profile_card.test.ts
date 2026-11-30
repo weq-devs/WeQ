@@ -436,8 +436,7 @@ describe('群成员资料卡浮层', () => {
     expect(titles[0]).toBe('群内资料 · 合成群');
     expect(titles.indexOf('个人资料')).toBeGreaterThan(0);
   });
-  it('身份正文按备注、QQ、QID、UID、签名分行，状态仍位于昵称旁', async () => {
-    preferences.uid = true;
+  it('身份正文默认按 QQ、备注和签名分行，状态位于昵称旁', async () => {
     await mountCard(() => {}, undefined, {
       ...MEMBER,
       remark: '合成备注',
@@ -450,8 +449,8 @@ describe('群成员资料卡浮层', () => {
     const body = layer().querySelector('.weq-contact-identity-body')!;
     expect(
       [...body.querySelectorAll('.weq-profile-data-label')].map((el) => el.textContent),
-    ).toEqual(['备注', 'QQ', 'QID', 'UID', '个性签名']);
-    expect(body.textContent).toContain('synthetic-qid');
+    ).toEqual(['QQ', '备注', '个性签名']);
+    expect(body.textContent).not.toContain('synthetic-qid');
     expect(body.textContent).toContain('10001');
     expect(layer().querySelector('.weq-contact-meta:has(.weq-contact-number)')).toBeNull();
     expect(layer().querySelectorAll('.weq-contact-signature')).toHaveLength(1);
@@ -464,6 +463,7 @@ describe('群成员资料卡浮层', () => {
     expect(contactCardFieldGroup('level')).toBe('account');
   });
   it('名片身份正文按保存的顺序显示', async () => {
+    preferences.visible = { qid: true };
     preferences.order = ['qid', 'signature', 'qqNumber', 'remark', 'uid'];
     await mountCard(() => {}, undefined, {
       ...MEMBER,
@@ -629,6 +629,7 @@ describe('群成员资料卡浮层', () => {
     }
   });
   it('UID 开启时独立成行且可复制，其他分区不重复', async () => {
+    preferences.visible = { qid: true };
     preferences.uid = true;
     await mountCard(() => {}, undefined, { ...MEMBER, qid: 'synthetic-qid' });
     const numbers = layer().querySelector('.weq-contact-identity-body');
@@ -685,7 +686,13 @@ describe('群成员资料卡浮层', () => {
     expect(layer().textContent).not.toContain('最后群发言');
   });
   it('打开名片自动补全群内资料，禁言截止紧随最后群发言；普通成员也能查看', async () => {
-    preferences.visible = { groupLevel: true, joinedAt: true, lastSpeakAt: true };
+    preferences.visible = {
+      groupLevel: true,
+      joinedAt: true,
+      lastSpeakAt: true,
+      muteUntil: true,
+      senderNameHistory: true,
+    };
     preferences.memberDetails = {
       uid: MEMBER.id,
       uin: MEMBER.identityValue,
@@ -787,6 +794,7 @@ describe('群成员资料卡浮层', () => {
     expect(layer().querySelector('[data-member-editor]')).not.toBeNull();
   });
   it('群外保留历史群昵称和头衔，但不挂载成员编辑器；好友关系在资料失败时仍保留', async () => {
+    preferences.visible = { friendRelationship: true, groupTitle: true };
     preferences.friendClue = true;
     vi.spyOn(client.account.getProfile, 'query').mockRejectedValueOnce(new Error('合成错误'));
     await mountCard(
@@ -809,6 +817,7 @@ describe('群成员资料卡浮层', () => {
     );
   });
   it.each([true, false])('资料补全后显示明确好友关系 %s', async (isFriend) => {
+    preferences.visible = { friendRelationship: true };
     preferences.friendClue = true;
     vi.spyOn(client.account.getProfile, 'query').mockResolvedValueOnce({
       uid: MEMBER.id,
@@ -823,6 +832,7 @@ describe('群成员资料卡浮层', () => {
   });
 
   it('资料读取失败显示待确认，不显示非好友', async () => {
+    preferences.visible = { friendRelationship: true };
     vi.spyOn(client.account.getProfile, 'query').mockRejectedValueOnce(new Error('合成错误'));
     await mountCard(() => {});
     expect(layer().querySelector('.weq-relationship-status')?.textContent).toBe('关系待确认');

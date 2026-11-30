@@ -75,7 +75,9 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
     },
   },
   trpc: {
-    bootstrap: { getSettings: { useQuery: () => ({ data: {} }) } },
+    bootstrap: {
+      getSettings: { useQuery: () => ({ data: { contactCard: { visible: { common: true } } } }) },
+    },
     useUtils: () => ({
       invalidate: async () => undefined,
       account: { intentSense: { getProfile: { setData: vi.fn() } } },

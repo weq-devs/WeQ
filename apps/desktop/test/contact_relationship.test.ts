@@ -55,6 +55,7 @@ vi.mock('../src/renderer/src/trpc/client', () => {
           'photos',
           'status',
           'common',
+          'friendRelationship',
           'category',
           'intimacy',
           'relations',

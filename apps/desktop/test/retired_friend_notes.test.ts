@@ -21,7 +21,10 @@ describe('撤下好友扩展备注资料', () => {
     expect(AccountWriteService.prototype).not.toHaveProperty('friendNotes');
   });
   it('旧显示偏好不恢复已撤下字段，公开资料字段不受影响', () => {
-    const settings = normalizeContactCard({ visible: { notes: true }, order: ['notes'] });
+    const settings = normalizeContactCard({
+      visible: { notes: true, company: true, description: true },
+      order: ['notes'],
+    });
     expect(CONTACT_CARD_FIELDS.map(([key]) => key)).not.toContain('notes');
     expect(settings.order).not.toContain('notes');
     expect(settings.visible).not.toHaveProperty('notes');

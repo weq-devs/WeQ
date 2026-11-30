@@ -69,7 +69,9 @@ describe('恢复默认设置的可读预览', () => {
     const current = structuredClone(DEFAULT_CONTACT_CARD);
     current.visible.school = true;
     current.visible.age = false;
-    [current.order[4], current.order[5]] = [current.order[5]!, current.order[4]!];
+    const gender = current.order.indexOf('gender');
+    const age = current.order.indexOf('age');
+    [current.order[gender], current.order[age]] = [current.order[age]!, current.order[gender]!];
     expect(
       describeSettingsReset(item('contact-card:contactCard', current, DEFAULT_CONTACT_CARD)),
     ).toEqual([
@@ -91,7 +93,12 @@ describe('恢复默认设置的可读预览', () => {
     current.groupOrder.reverse();
     expect(
       describeSettingsReset(item('contact-card:contactCard', current, DEFAULT_CONTACT_CARD)),
-    ).toEqual([{ label: '群内资料顺序', text: '群等级 → 入群时间 → 最后群发言时间' }]);
+    ).toEqual([
+      {
+        label: '群内资料顺序',
+        text: '退群状态 → 群昵称 → 群角色 → 专属头衔 → 群等级 → 入群时间 → 最后群发言时间 → 禁言截止 → 历史称呼',
+      },
+    ]);
   });
   it('复杂值不泄露 JSON 或内部会话标识', () => {
     expect(formatResetValue({ enabled: true, autoFetch: false, screenshot: false })).toBe(

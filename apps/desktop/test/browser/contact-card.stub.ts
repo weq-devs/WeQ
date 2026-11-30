@@ -10,7 +10,17 @@ export const fixturePrivileges = [
 ];
 export const qa = {
   calls: [] as Array<{ path: string; input: Record<string, unknown> }>,
-  settings: normalizeContactCard(DEFAULT_CONTACT_CARD),
+  settings: normalizeContactCard({
+    visible: {
+      qid: true,
+      company: true,
+      description: true,
+      email: true,
+      labels: true,
+      common: true,
+    },
+    order: ['remark', 'qqNumber', 'qid', 'uid', 'signature'],
+  }),
   account: '10001',
   config: 'source',
   online: true,
