@@ -365,7 +365,7 @@ it('缓存命中与逐图成功只记 debug，批量来源按短窗口汇总且�
     JSON.stringify([...debug.mock.calls, ...info.mock.calls, ...warn.mock.calls]),
   ).not.toContain('synthetic-secret-token');
 });
-it('本机失败后外部 rkey 成功，所有来源失败保留阶段摘要，中途禁用不告警', async () => {
+it('本机失败后可用外部 rkey，自动补图失败记 DEBUG，主动下载失败记 WARN', async () => {
   const debug = vi.fn(),
     warn = vi.fn();
   vi.spyOn(getLogger(), 'child').mockReturnValue({
@@ -387,14 +387,23 @@ it('本机失败后外部 rkey 成功，所有来源失败保留阶段摘要，�
     expect.objectContaining({ source: 'external-rkey' }),
   );
   f.fetch.mockImplementation(async () => new Response('missing', { status: 404 }));
+  const failure = expect.objectContaining({
+    event: 'media-download-failed',
+    failures: { 'local-rkey:http-404': 1, 'external:http-404': 1 },
+    externalCandidateCount: 1,
+  });
   expect(await f.service.download('failed-token')).toBeNull();
-  expect(warn).toHaveBeenCalledWith(
-    'media download exhausted all candidates',
-    expect.objectContaining({
-      failures: { 'local-rkey:http-404': 1, 'external:http-404': 1 },
-      externalCandidateCount: 1,
-    }),
-  );
+  expect(debug).toHaveBeenCalledWith(expect.any(String), failure);
+  expect(warn).not.toHaveBeenCalled();
+
+  f.fetch.mockClear();
+  const automatic = f.service.download('failed-token');
+  const manual = f.service.download('failed-token', { reportActivity: true });
+  expect(await Promise.all([automatic, manual])).toEqual([null, null]);
+  expect(f.fetch).toHaveBeenCalledTimes(2);
+  expect(warn).toHaveBeenCalledOnce();
+  expect(warn).toHaveBeenCalledWith(expect.any(String), failure);
+
   warn.mockClear();
   f.fetch.mockImplementationOnce(async () => {
     f.allow(false);

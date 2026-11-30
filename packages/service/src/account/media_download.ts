@@ -92,7 +92,7 @@ export interface ExternalRkeySource {
 
 const mediaSummary = new Map<string, { count: number; failed: number; durationMs: number }>();
 type MediaProgress = (received: number, total: number) => void;
-type Consumer = { progress?: MediaProgress };
+type Consumer = { progress?: MediaProgress; reportActivity: boolean };
 type Transfer = {
   controller: AbortController;
   consumers: Set<Consumer>;
@@ -325,14 +325,15 @@ export class MediaDownloadService {
       this.downloading,
       path,
       opts.signal,
-      (signal, progress) =>
+      (signal, progress, hasInteractiveConsumer) =>
         writeMedia(path, signal, () =>
-          this.runDownload(fileToken, path, opts, progress, signal),
+          this.runDownload(fileToken, path, opts, progress, signal, hasInteractiveConsumer),
         ).catch((error: unknown) => {
           if (error instanceof TransferDeferredError) return null;
           throw error;
         }),
       onProgress,
+      opts.reportActivity,
     );
   }
 
@@ -340,8 +341,13 @@ export class MediaDownloadService {
     tasks: Map<string, Transfer>,
     key: string,
     signal: AbortSignal | undefined,
-    load: (signal: AbortSignal, progress: MediaProgress) => Promise<string | null>,
+    load: (
+      signal: AbortSignal,
+      progress: MediaProgress,
+      hasInteractiveConsumer: () => boolean,
+    ) => Promise<string | null>,
     onProgress?: MediaProgress,
+    reportActivity = false,
   ): Promise<string | null> {
     let task: Transfer | undefined;
     for (;;) {
@@ -367,14 +373,18 @@ export class MediaDownloadService {
         }
       };
       const work = Promise.resolve()
-        .then(() => load(controller.signal, report))
+        .then(() =>
+          load(controller.signal, report, () =>
+            [...consumers].some((consumer) => consumer.reportActivity),
+          ),
+        )
         .finally(() => tasks.delete(key));
       void work.catch(() => undefined);
       task = { controller, consumers, progress, work };
       tasks.set(key, task);
     }
     const active = task;
-    const consumer: Consumer = { progress: onProgress };
+    const consumer: Consumer = { progress: onProgress, reportActivity };
     active.consumers.add(consumer);
     const release = () => {
       active.consumers.delete(consumer);
@@ -397,6 +407,7 @@ export class MediaDownloadService {
     opts: DownloadOptions,
     onProgress: MediaProgress,
     signal: AbortSignal,
+    hasInteractiveConsumer: () => boolean,
   ): Promise<string | null> {
     signal.throwIfAborted();
     const began = performance.now();
@@ -515,7 +526,8 @@ export class MediaDownloadService {
     }
     if (!this.allowOnline()) return null;
     summarizeMedia(source, Math.round(performance.now() - began), true);
-    this.logger.warn('media download exhausted all candidates', {
+    const level = hasInteractiveConsumer() ? 'warn' : 'debug';
+    this.logger[level]('media download exhausted all candidates', {
       event: 'media-download-failed',
       mediaId,
       failures,
