@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useState, type ReactElement, type ReactNode } from 'react';
 import { formatDate, formatRelativeTime } from '@weq/time';
 import {
   QQ_CAPABILITY_MODES,
@@ -26,8 +26,8 @@ type StatusDot = { label: string; filled: boolean };
 type CardStatus = {
   page: SettingsPageId;
   label: string;
-  value: string;
-  detail?: string;
+  value: string | ReactElement;
+  detail?: string | ReactElement;
   dots?: StatusDot[];
   dotsLabel?: string;
   tone?: Tone;
@@ -273,20 +273,31 @@ function cardStatuses(
   if (enhancement.pausedCount || enhancement.updateCount) packs.tone = 'attention';
 
   const app = data.version;
-  version.value = app.version ? `v${app.version.replace(/^v/, '')}` : '—';
+  if (app.version) {
+    version.value = (
+      <span className="weq-number weq-number-inherit">v{app.version.replace(/^v/, '')}</span>
+    );
+  }
   const update = {
     unchecked: '',
     unavailable: '',
     uptodate: '已是最新',
-    available: app.latest ? `发现 v${app.latest.replace(/^v/, '')}` : '发现新版本',
+    available: '发现新版本',
     downloading: app.progress === null ? '下载中' : `下载中 ${Math.round(app.progress)}%`,
     paused: '下载已暂停',
     downloaded: '待重启安装',
     error: '更新失败',
   }[app.state];
-  version.detail = [app.prerelease ? '测试版通道' : '正式版通道', update]
-    .filter(Boolean)
-    .join(' · ');
+  const channel = app.prerelease ? '测试版通道' : '正式版通道';
+  version.detail =
+    app.state === 'available' && app.latest ? (
+      <>
+        {channel} · 发现{' '}
+        <span className="weq-number weq-number-inherit">v{app.latest.replace(/^v/, '')}</span>
+      </>
+    ) : (
+      [channel, update].filter(Boolean).join(' · ')
+    );
   if (app.state === 'error') version.tone = 'error';
   if (['available', 'paused', 'downloaded'].includes(app.state)) version.tone = 'attention';
   return cards;
@@ -412,7 +423,7 @@ export function OverviewSettingsSection({
             <span className="weq-overview-card-content">
               <span className="weq-overview-card-summary">
                 <strong className="weq-overview-card-value">
-                  <NumericText>{value}</NumericText>
+                  {typeof value === 'string' ? <NumericText>{value}</NumericText> : value}
                 </strong>
                 {dots?.length ? (
                   <span
@@ -429,7 +440,7 @@ export function OverviewSettingsSection({
               </span>
               {detail ? (
                 <span className="weq-overview-detail">
-                  <NumericText>{detail}</NumericText>
+                  {typeof detail === 'string' ? <NumericText>{detail}</NumericText> : detail}
                 </span>
               ) : null}
             </span>

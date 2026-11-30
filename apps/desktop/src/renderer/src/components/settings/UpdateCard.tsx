@@ -157,7 +157,15 @@ export function UpdateCard(): ReactElement {
             </span>
           ) : null}
           <span className="weq-set-row-desc">
-            <NumericText>{`当前 v${current || '—'}${isDev ? '（开发版）' : ''}${hasNew && latest ? ` → v${latest}` : ''}`}</NumericText>
+            当前{' '}
+            {current ? <span className="weq-number weq-number-inherit">v{current}</span> : 'v—'}
+            {isDev ? '（开发版）' : null}
+            {hasNew && latest ? (
+              <>
+                {' → '}
+                <span className="weq-number weq-number-inherit">v{latest}</span>
+              </>
+            ) : null}
           </span>
         </div>
         <div className="weq-set-row-ctrl weq-update-actions">

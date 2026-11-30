@@ -69,11 +69,20 @@ export function VersionSection(): ReactElement {
           <div className="weq-set-hero-info">
             <span className="weq-set-hero-name">WeQ</span>
             <span className="weq-set-hero-sub">
-              版本 <NumericText>{v?.app ?? (version.isLoading ? '…' : '未知')}</NumericText>
+              版本{' '}
+              {v ? (
+                <span className="weq-number weq-number-inherit">{v.app}</span>
+              ) : version.isLoading ? (
+                '…'
+              ) : (
+                '未知'
+              )}
             </span>
             {v ? (
               <span className="weq-set-hero-sig">
-                Electron {v.electron} · Chrome {v.chrome} · Node {v.node}
+                Electron <span className="weq-number weq-number-inherit">{v.electron}</span> ·
+                Chrome <span className="weq-number weq-number-inherit">{v.chrome}</span> · Node{' '}
+                <span className="weq-number weq-number-inherit">{v.node}</span>
               </span>
             ) : null}
           </div>
