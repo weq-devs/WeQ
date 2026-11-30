@@ -8,6 +8,7 @@ import {
   applyPendingWeqBackupRestore,
   setHost,
   type HostBridge,
+  type WeqDefaultsChoice,
   type WeqFileStartup,
 } from '@weq/service';
 import { dataSaverSession } from '@weq/service/transfer-policy';
@@ -379,7 +380,7 @@ it('备份路由仍执行现有授权中间件，拒绝时不导出任何数据'
   await expect(caller.backupExport({ parts: ['api'] })).rejects.toThrow('synthetic-unauthorized');
 });
 
-it('已授权的 Remote 账号可使用现有备份流程，但不能恢复 Remote 连接选项', async () => {
+it('Remote 可恢复配置；Web 和 Remote 均不能恢复访问设置或清空账号列表', async () => {
   const f = fixture();
   const { bootstrap: remote } = router({ bootstrap: f.routes }).createCaller({
     host: { ...f.host, accountScoped: true, remoteClient: true },
@@ -436,30 +437,42 @@ it('已授权的 Remote 账号可使用现有备份流程，但不能恢复 Remo
     reveal: () => {},
   });
   try {
+    const route = (await new DesktopAccountRoutes(f.root, registry).find('10001'))!;
+    const restore = (client: 'browser' | 'remote', input: WeqDefaultsChoice) =>
+      fetch(`http://127.0.0.1:${route[client].port}/trpc/bootstrap.backupDefaults`, {
+        method: 'POST',
+        headers: {
+          [PRIVATE_TOKEN_HEADER]: route[client].token,
+          [PRIVATE_ACCOUNT_HEADER]: route.account.generation,
+          'Content-Type': 'application/json',
+        },
+        body: superjson.stringify(input),
+      });
+    for (const client of ['browser', 'remote'] as const) {
+      for (const input of [
+        { groups: ['access'] },
+        { groups: ['accountList'] },
+        { clearAccountList: true },
+      ] satisfies WeqDefaultsChoice[]) {
+        const response = await restore(client, input);
+        expect(response.status).toBe(403);
+        expect(await response.json()).toMatchObject({
+          error: { json: { data: { code: 'FORBIDDEN' } } },
+        });
+      }
+    }
     context.closing.mockImplementationOnce(async () => {
       active = false;
       closing?.();
     });
-    const route = (await new DesktopAccountRoutes(f.root, registry).find('10001'))!;
-    const response = await fetch(
-      `http://127.0.0.1:${route.remote.port}/trpc/bootstrap.backupDefaults`,
-      {
-        method: 'POST',
-        headers: {
-          [PRIVATE_TOKEN_HEADER]: route.remote.token,
-          [PRIVATE_ACCOUNT_HEADER]: route.account.generation,
-          'Content-Type': 'application/json',
-        },
-        body: superjson.stringify({ groups: ['access'] }),
-      },
-    );
+    const response = await restore('remote', { groups: ['startup'] });
     expect(await response.json()).toMatchObject({
       result: { data: { json: { status: 'applied' } } },
     });
   } finally {
     stop();
   }
-  expect(stopWeb).toHaveBeenCalledOnce();
+  expect(stopWeb).not.toHaveBeenCalled();
   expect(resetRemote).not.toHaveBeenCalled();
 });
 

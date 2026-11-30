@@ -1,4 +1,5 @@
 import { eventTimeFormatter } from '@weq/time';
+import { TRPCError } from '@trpc/server';
 import { z } from 'zod/v3';
 import { createHash } from 'node:crypto';
 import { basename, dirname, isAbsolute, join, relative } from 'node:path';
@@ -449,10 +450,11 @@ export const backupProcedures = {
       if (!Object.values(defaults).some((value) => value !== undefined)) defaults.groups = [];
       const groups = new Set(defaults.groups);
       const native = !ctx.authorize && !ctx.host?.remoteClient;
-      const remote = ctx.host?.remoteClient === true;
       const selected = input?.resetConnections ?? [];
-      if (groups.has('access') && !native && !remote)
-        throw new Error('请从桌面或手机端恢复访问设置');
+      if (groups.has('access') && !native)
+        throw new TRPCError({ code: 'FORBIDDEN', message: '请在桌面端恢复访问设置。' });
+      if (!native && (groups.has('accountList') || defaults.clearAccountList))
+        throw new TRPCError({ code: 'FORBIDDEN', message: '请在桌面端清空 WeQ 账号列表。' });
       if (
         !native &&
         selected.some((id) =>
@@ -515,14 +517,12 @@ export const backupProcedures = {
           if (selected.includes('webEnabled'))
             await attempt('恢复 Web 服务开关', () => setDesktopWebEnabled(false));
           if (groups.has('access')) {
-            if (native || remote)
-              await attempt('恢复浏览器访问', () => setDesktopWebEnabled(false));
-            if (native)
-              await attempt('恢复手机连接', () =>
-                desktopServiceCommand('remote.restore', ['remoteAccess'], () =>
-                  remoteRuntime.restorePreferences(['remoteAccess']),
-                ),
-              );
+            await attempt('恢复浏览器访问', () => setDesktopWebEnabled(false));
+            await attempt('恢复手机连接', () =>
+              desktopServiceCommand('remote.restore', ['remoteAccess'], () =>
+                remoteRuntime.restorePreferences(['remoteAccess']),
+              ),
+            );
           }
           if (groups.has('services')) {
             await attempt('清除 MCP 令牌授权', () =>

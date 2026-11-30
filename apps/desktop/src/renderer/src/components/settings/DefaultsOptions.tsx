@@ -20,6 +20,7 @@ export function DefaultsOptions({
   disabled: boolean;
 }) {
   const groups = choice.groups ?? [];
+  const desktop = info.access === 'desktop';
   const row = (id: WeqDefaultsGroup, label: string, desc: string, unavailable = false) => (
     <Row
       label={label}
@@ -44,7 +45,7 @@ export function DefaultsOptions({
           {row(
             'startup',
             '恢复本机启动与保存设置',
-            info.access === 'desktop'
+            desktop
               ? '恢复开机自启、窗口行为、默认导出目录和通话录音位置。不移动已有文件。'
               : '恢复窗口行为、默认导出目录和通话录音位置。系统登录自启仅在桌面端重置。',
           )}
@@ -62,17 +63,16 @@ export function DefaultsOptions({
           {row(
             'access',
             '恢复浏览器与手机访问设置',
-            info.access === 'remote'
-              ? '关闭浏览器访问及其自动启动，保留手机连接和配对。'
-              : info.access === 'none'
-                ? '请从桌面或手机端操作。'
-                : '关闭浏览器和手机访问，恢复连接方式并解除手机配对。',
-            info.access === 'none',
+            desktop ? '关闭浏览器和手机访问，恢复连接方式并解除手机配对。' : '请在桌面端操作。',
+            !desktop,
           )}
           {row(
             'accountList',
             '清空 WeQ 账号列表',
-            '移除已保存的账号和备份入口，需重新添加。不删除 QQ 原始数据或聊天记录。',
+            desktop
+              ? '移除已保存的账号和备份入口，需重新添加。不删除 QQ 原始数据或聊天记录。'
+              : '请在桌面端操作。',
+            !desktop,
           )}
         </div>
       </fieldset>

@@ -406,6 +406,21 @@ it('全局恢复的可选项默认关闭，没有 API 配置时也能主动选�
     'false',
   );
 });
+it.each(['desktop', 'none', 'remote'] as const)(
+  '恢复访问设置和清空账号只允许从桌面选择：%s',
+  async (access) => {
+    const f = fixture();
+    const info = await f.api.defaultsInfo();
+    f.api.defaultsInfo.mockResolvedValue({ ...info, access });
+    const ui = await mount(f.api);
+    await ui.click('恢复全局默认设置');
+    for (const label of ['恢复浏览器与手机访问设置', '清空 WeQ 账号列表']) {
+      const toggle = document.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!;
+      expect(toggle.disabled).toBe(access !== 'desktop');
+    }
+    expect(ui.button('确认恢复默认').disabled).toBe(false);
+  },
+);
 it('恢复默认需二次确认，未变化的命令仍可再次主动执行', async () => {
   const ui = await mountReset();
   expect(ui.button('恢复本页默认设置').disabled).toBe(false);
