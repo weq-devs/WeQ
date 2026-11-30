@@ -105,14 +105,18 @@ async function fixture(strict = false) {
   };
 }
 
-it('逐字输入只保存恢复快照，无关重绘不保存、不重建事件回调', async () => {
+it('草稿从无到有或删到只剩空白时立即更新列表，连续输入只保存恢复快照', async () => {
   const c = await fixture();
-  const renders = c.renders;
   const update = c.current.updateDraft;
-  await c.edit(c.direct.id, 'a');
-  await c.edit(c.direct.id, 'ab');
+  const id = c.direct.id;
+  await c.edit(id, 'a');
+  expect(c.current.drafts[id]).toBe('a');
+  const renders = c.renders;
+  await c.edit(id, 'ab');
   expect(c.renders).toBe(renders);
-  expect(composerDraftRecovery.load(c.input.messageScope)[c.direct.id]).toBe('ab');
+  expect(composerDraftRecovery.load(c.input.messageScope)[id]).toBe('ab');
+  await c.edit(id, ' ');
+  expect(c.current.drafts[id]?.trim()).toBe('');
   await c.render({ resolveConversation: (id) => (id === c.direct.id ? c.direct : undefined) });
   expect(c.current.updateDraft).toBe(update);
   expect(f.save).not.toHaveBeenCalled();

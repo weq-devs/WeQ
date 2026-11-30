@@ -895,9 +895,11 @@ export function ConversationList({
               unreadCount > 0 &&
               (conversation.type !== 'merged' || markers.aggregates[conversation.mergedKind]);
             const draft = drafts[conversation.id] ?? conversation.draftPreview;
-            const hasDraft = showPreview && !active && Boolean(draft?.trim());
+            const hasDraft = showPreview && Boolean(draft?.trim());
+            const showDraftSummary = hasDraft && !active;
             const lastMessage = conversation.lastMessage;
-            const preview = showPreview && !hasDraft ? conversationPreviewNodes(conversation) : [];
+            const preview =
+              showPreview && !showDraftSummary ? conversationPreviewNodes(conversation) : [];
             // 提醒高亮：来自 48902 的权威标记（特别关心 / @我 …）。
             const highlightKinds = new Set(
               (markers.important ? (conversation.highlights ?? []) : []).map((h) => h.kind),
@@ -1094,13 +1096,11 @@ export function ConversationList({
                       ) : null}
                     </>
                   }
+                  hasDraft={hasDraft}
                   preview={
-                    !showPreviewLine ? null : hasDraft ? (
-                      <span className={cn('row-draft')}>
-                        <PenLine size={15} />
-                        <span className={cn('row-draft-text')}>
-                          {conversation.generated ? draft : formatDraftPreview(draft)}
-                        </span>
+                    !showPreviewLine ? null : showDraftSummary ? (
+                      <span className={cn('row-draft-text')}>
+                        {conversation.generated ? draft : formatDraftPreview(draft)}
                       </span>
                     ) : (
                       <span className={cn('row-message-preview')}>

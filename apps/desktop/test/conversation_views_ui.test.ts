@@ -117,11 +117,13 @@ function Probe() {
 function Fixture({
   initialView = 'regular',
   active = true,
+  activeConversationId = null,
   entries = directory,
   pinScope = '',
 }: {
   initialView?: ConversationView;
   active?: boolean;
+  activeConversationId?: string | null;
   entries?: ConversationViewDirectory;
   pinScope?: string;
 }) {
@@ -173,7 +175,7 @@ function Fixture({
       h(ConversationList, {
         active,
         conversations: rows,
-        activeConversationId: null,
+        activeConversationId,
         preferences,
         drafts: {},
         onSelect: setChat,
@@ -374,7 +376,7 @@ it('助手摘要和克隆草稿服从会话预览开关，图片草稿与未读�
     }),
   ];
   const entries = { ...directory, assistant: [generated[0]!], clone: [generated[1]!] };
-  const render = (show: boolean, revision: number) =>
+  const render = (show: boolean, revision: number, activeConversationId?: string) =>
     act(() => {
       acceptPreferences(
         {
@@ -385,9 +387,10 @@ it('助手摘要和克隆草稿服从会话预览开关，图片草稿与未读�
         },
         false,
       );
-      root.render(h(Fixture, { initialView: 'all', entries }));
+      root.render(h(Fixture, { initialView: 'all', activeConversationId, entries }));
     });
   try {
+    const cloneRow = () => host.querySelector(`[data-conversation-id="${generated[1]!.id}"]`)!;
     const unreadBadges = () =>
       generated.map(
         (row) => host.querySelector(`[data-conversation-id="${row.id}"] .row-unread`)?.textContent,
@@ -396,13 +399,21 @@ it('助手摘要和克隆草稿服从会话预览开关，图片草稿与未读�
     expect(host.textContent).toContain('报告已完成');
     expect(host.textContent).toContain('[图片] 草稿');
     expect(host.textContent).not.toContain('上一条消息');
+    expect(cloneRow().querySelector('[aria-label="有草稿"]')).not.toBeNull();
     expect(unreadBadges()).toEqual(['1', '2']);
-    render(false, 2);
+    render(true, 2, generated[1]!.id);
+    expect(cloneRow().textContent).toContain('上一条消息');
+    expect(cloneRow().textContent).not.toContain('[图片] 草稿');
+    const icon = cloneRow().querySelector('[aria-label="有草稿"]')!;
+    const preview = cloneRow().querySelector('.row-message-preview')!;
+    expect(icon.compareDocumentPosition(preview) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    render(false, 3, generated[1]!.id);
     expect(host.textContent).not.toContain('报告已完成');
     expect(host.textContent).not.toContain('[图片] 草稿');
+    expect(cloneRow().querySelector('[aria-label="有草稿"]')).toBeNull();
     expect(unreadBadges()).toEqual(['1', '2']);
   } finally {
-    render(true, 3);
+    render(true, 4);
   }
 });
 it.each([

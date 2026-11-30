@@ -192,7 +192,7 @@ html:where([data-weq-layout='single'])[data-theme]
     .row-meta,
     .row-muted,
     .row-hidden,
-    .row-draft svg,
+    .row-draft > svg,
     .contact-card-status,
     .contact-card-signature
   ) {

@@ -483,14 +483,12 @@
   line-height: 1.2;
 }
 
-.row-draft {
-  display: inline-flex;
-  align-items: center;
+.row-preview-line.row-draft {
   gap: 4px;
 }
 
 .row-message-preview,
-.row-draft {
+.row-draft-text {
   min-width: 0;
   flex: 1 1 auto;
 }
@@ -525,13 +523,9 @@
   margin-right: 2px;
 }
 
-.row-draft svg {
+.row-draft > svg {
   flex: 0 0 auto;
   color: var(--weq-list-alert-ink);
-}
-
-.row-draft-text {
-  min-width: 0;
 }
 
 .row-meta {
@@ -552,7 +546,7 @@
   white-space: nowrap;
 }
 
-.conversation-row.active .row-draft svg {
+.conversation-row.active .row-draft > svg {
   color: var(--weq-accent-ink, var(--weq-fg-secondary));
 }
 

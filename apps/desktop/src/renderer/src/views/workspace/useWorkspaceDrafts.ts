@@ -113,8 +113,8 @@ export function useWorkspaceDrafts(input: DraftInput) {
   }, []);
 
   /**
-   * 普通输入只更新 ref 和恢复快照，避免逐字重渲 MainView。清空也立即更新回填用的
-   * state，避免页面重挂时读到上一份正文。
+   * 只有草稿从无到有、只剩空白或被清空时才立即更新列表。其余输入只更新 ref 和
+   * 恢复快照，避免逐字重渲 MainView。
    */
   const updateDraft = useCallback(
     (conversationId: string, value: string): void => {
@@ -126,10 +126,13 @@ export function useWorkspaceDrafts(input: DraftInput) {
           ? null
           : previous.baseVersion
         : (savedDraftsRef.current.get(conversationId)?.version ?? null);
+      const hadContent = Boolean(
+        (previous?.body ?? savedDraftsRef.current.get(conversationId)?.body)?.trim(),
+      );
       pendingDraftsRef.current.set(conversationId, { body: value, baseVersion });
-      if (value === '') {
+      if (value === '' || Boolean(value.trim()) !== hadContent) {
         setDrafts((current) => {
-          if (!Object.hasOwn(current, conversationId)) return current;
+          if (value === '' && !Object.hasOwn(current, conversationId)) return current;
           const next = { ...current };
           applyDraft(next, conversationId, value);
           return next;
