@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AccountSession } from '@weq/account';
-import type { Platform } from '@weq/platform';
+import type { Platform, QqSigningMode } from '@weq/platform';
 import type { AccountConfigService } from '../src/account/user_config';
 import { createCachedAttachHook, type AttachHook } from '../src/bootstrap/attach';
 import { AccountMonitorService } from '../src/account/monitor';
@@ -934,6 +934,35 @@ describe('account monitor closed-session isolation', () => {
     expect(tickets.clientKey).toHaveBeenCalledOnce();
     await vi.advanceTimersByTimeAsync(10000);
     expect(f.nt.setSsoSession).toHaveBeenCalledTimes(2);
+    f.monitor.stop();
+  });
+
+  it('re-registers for sign_core and restores VM signing material on the same PID', async () => {
+    const f = fixture(true);
+    let signingMode: QqSigningMode = 'vm';
+    f.platform.qqSigningMode = () => signingMode;
+    const qua = 'V1_fixture';
+    f.nt.resolveAppidFromMajor.mockReturnValue({ appid: '123', qua } as never);
+    f.monitor.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.nt.setSsoSession.mock.calls[0]?.[1]).toMatchObject({
+      secToken: material.secToken,
+      qua,
+    });
+
+    signingMode = 'sign_core';
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(f.nt.setSsoSession.mock.calls[1]?.[1]).toMatchObject({ subAppId: 123 });
+    expect(f.nt.setSsoSession.mock.calls[1]?.[1]).not.toHaveProperty('secToken');
+    expect(f.nt.setSsoSession.mock.calls[1]?.[1]).not.toHaveProperty('qua');
+
+    signingMode = 'vm';
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(f.nt.setSsoSession.mock.calls[2]?.[1]).toMatchObject({
+      secToken: material.secToken,
+      qua,
+    });
+    expect(f.hook.ensure).not.toHaveBeenCalled();
     f.monitor.stop();
   });
 

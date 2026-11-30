@@ -1730,7 +1730,12 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       : process.platform === 'darwin'
         ? createDarwinPlatform(bundle, () => readDataRootOverride(), resolveUid)
         : createWin32Platform(bundle, () => readDataRootOverride(), getQqProtocolExe);
-  const platform: Platform = { ...nativePlatform, appDataRoot: () => files.root };
+  const userConfig = files.config;
+  const platform: Platform = {
+    ...nativePlatform,
+    appDataRoot: () => files.root,
+    qqSigningMode: () => userConfig.getSetting('qqSigningMode'),
+  };
   const qqSyncRoot = hostRoot ?? files.root;
   const logger = getLogger().child({ scope: 'app-context' });
   logger.info('initializing app context', {
@@ -1738,7 +1743,6 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
     appDataRoot: platform.appDataRoot(),
     logDir: getLogDir(),
   });
-  const userConfig = files.config;
   readDataRootOverride = () => userConfig.read().tencentFilesRootOverride ?? null;
   const proxyEnabled = isQqSyncProxyEnabled(qqSyncRoot);
   try {

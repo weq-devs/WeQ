@@ -3,9 +3,11 @@ import { createSocket } from 'node:dgram';
 import {
   GroupCallSession,
   getLogger,
+  getSignerHints,
   isCompleteSessionMaterial,
   resolveDeviceGuid,
   resolveSsoClientSnapshot,
+  ssoSigningMaterial,
   type GroupCallSignaling,
   type GroupCallTransport,
 } from '@weq/service';
@@ -112,12 +114,14 @@ export async function startGroupCall(input: {
     if (!guid || !isCompleteSessionMaterial(material)) throw new Error('QQ 会话凭据未就绪');
     const client = await resolveSsoClientSnapshot(nt, platform, pid, { uin, uid, guid });
     const media = input.media === 'video' ? 2 : 1;
+    const { qua, ...identity } = client.identity;
+    const hints = getSignerHints(client.wrapperPath);
     const sessionConfig = {
-      ...client.identity,
+      ...identity,
       a2: Buffer.from(material.a2, 'hex'),
       d2: Buffer.from(material.d2, 'hex'),
       d2Key: Buffer.from(material.d2Key, 'hex'),
-      secToken: material.secToken,
+      ...ssoSigningMaterial(platform.qqSigningMode?.(), material.secToken, qua),
     };
     abort.signal.throwIfAborted();
 
@@ -126,6 +130,8 @@ export async function startGroupCall(input: {
       const opened = await nt.openSession({
         mode: 1,
         wrapperPath: client.wrapperPath,
+        signCoreRva: hints?.signCoreRva ?? null,
+        vmRva: hints?.vmRva ?? null,
         session: sessionConfig,
       });
       connection = opened.sessionId;
@@ -140,7 +146,13 @@ export async function startGroupCall(input: {
         }
       });
     } else {
-      await nt.setSsoSession(pid, sessionConfig, client.wrapperPath);
+      await nt.setSsoSession(
+        pid,
+        sessionConfig,
+        client.wrapperPath,
+        hints?.signCoreRva ?? null,
+        hints?.vmRva ?? null,
+      );
     }
     const transport = connection === undefined ? nt : { sendPacket: nt.sendPacketBySession! };
     const target = connection ?? pid;

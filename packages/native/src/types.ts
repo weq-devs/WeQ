@@ -1305,6 +1305,8 @@ export interface NtHelperBinding {
     mode: 1;
     session: SsoSessionConfig;
     wrapperPath?: string | null;
+    signCoreRva?: number | null;
+    vmRva?: number | null;
   }): Promise<{ sessionId: number }>;
   closeSession?(sessionId: number): Promise<boolean>;
   attachPushSink?(

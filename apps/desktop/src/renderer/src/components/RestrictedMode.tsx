@@ -335,7 +335,8 @@ export function RestrictedModeHost() {
     signer.data &&
       (signer.data.state === 'stale' ||
         signer.data.warmup?.outcome === 'failed' ||
-        (signer.data.state === 'hit' &&
+        (globalSettings.data?.qqSigningMode !== 'sign_core' &&
+          signer.data.state === 'hit' &&
           signer.data.signCoreRva !== null &&
           signer.data.vmRva === null)),
   );

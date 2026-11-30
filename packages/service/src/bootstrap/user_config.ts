@@ -51,7 +51,7 @@ import type {
   ControlWsClient,
   ControlWsServer,
 } from '@weqbot/control';
-import type { Platform } from '@weq/platform';
+import type { Platform, QqSigningMode } from '@weq/platform';
 import {
   DEFAULT_UPDATE_CHECK_INTERVAL_MINUTES,
   isUpdateCheckInterval,
@@ -952,6 +952,7 @@ export interface AppSettings {
    */
   autoAttachQq: boolean;
   qqCapabilityMode: QqCapabilityMode;
+  qqSigningMode: QqSigningMode;
   /** 当前账号在线能力或代理需要关注时显示窗口提示。 */
   qqStatusIndicatorEnabled: boolean;
   /** 进入受限状态的被动横幅；不隐藏真实授权请求或主动错误。 */
@@ -1339,6 +1340,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   // WELCOME_POLICY_VERSION / planWelcomePolicyMigration。
   autoAttachQq: false,
   qqCapabilityMode: 'local',
+  qqSigningMode: 'vm',
   restrictedModeBannerEnabled: true,
   qqStatusIndicatorEnabled: true,
   webServiceAutoStart: false,
@@ -2276,6 +2278,7 @@ export class UserConfigService {
           : d.exportSaveMode,
       autoAttachQq,
       qqCapabilityMode,
+      qqSigningMode: s?.qqSigningMode === 'sign_core' ? 'sign_core' : d.qqSigningMode,
       qqStatusIndicatorEnabled: qqStatusIndicatorPreference(s) ?? d.qqStatusIndicatorEnabled,
       restrictedModeBannerEnabled: s?.restrictedModeBannerEnabled !== false,
       webServiceAutoStart: s?.webServiceAutoStart === true,
@@ -2517,6 +2520,7 @@ export class UserConfigService {
       realtimeEnabled: patch.realtimeEnabled ?? current.realtimeEnabled,
       autoAttachQq,
       qqCapabilityMode,
+      qqSigningMode: patch.qqSigningMode ?? current.qqSigningMode,
       qqStatusIndicatorEnabled: patch.qqStatusIndicatorEnabled ?? current.qqStatusIndicatorEnabled,
       restrictedModeBannerEnabled:
         patch.restrictedModeBannerEnabled ?? current.restrictedModeBannerEnabled,

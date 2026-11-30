@@ -299,6 +299,7 @@ export {
   attachAndRegisterSsoSession,
   registerSsoSession,
   registerSsoSessionFromStored,
+  ssoSigningMaterial,
   resolveDeviceGuid,
   resolveSsoClientSnapshot,
   resolveSubAppId,

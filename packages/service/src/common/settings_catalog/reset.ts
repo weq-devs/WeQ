@@ -73,6 +73,7 @@ export const SETTINGS_RESET_CARDS = [
   ['enhancement-packs', 'enhancement-updates', '增强包更新设置'],
   ['database-management', 'realtime', '监听与读取'],
   ['account', 'attach', 'QQ 能力档位'],
+  ['account', 'qq-signing', 'QQ 协议签名'],
   ['account', 'qq-status-reminders', '状态提醒'],
   ['accounts', 'auto-enter', '现有配置'],
   ['resource-loading', 'external-chatpic', '外部安卓图片缓存'],

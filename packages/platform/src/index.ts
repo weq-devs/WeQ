@@ -6,7 +6,7 @@
  * shape.
  */
 
-export type { Platform } from './types';
+export type { Platform, QqSigningMode } from './types';
 import { candidateQqRoots as darwinQqRoots } from './darwin/paths';
 import { candidateQqRoots as linuxQqRoots } from './linux/paths';
 import { candidateTencentFilesRoots } from './win32/paths';

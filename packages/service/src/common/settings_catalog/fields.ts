@@ -101,6 +101,7 @@ export const APP_SETTING_FIELDS = (
     ],
     ['realtime', 'realtimeEnabled', 'realtime-enabled', '数据库监听'],
     ['attach', 'qqCapabilityMode', 'auto-full-mode', 'QQ 能力档位'],
+    ['qq-signing', 'qqSigningMode', 'qq-signing-mode', '签名方式'],
     [
       'qq-status-reminders',
       'qqStatusIndicatorEnabled',

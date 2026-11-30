@@ -1,8 +1,11 @@
 /** Registration and cleanup share one queue for every native binding/PID. */
 
+import type { QqSigningMode } from '@weq/platform';
+
 export interface SsoWorkState {
   queue: Promise<void>;
   owner?: object;
+  signingMode?: QqSigningMode;
 }
 
 const work = new WeakMap<object, Map<number, SsoWorkState>>();

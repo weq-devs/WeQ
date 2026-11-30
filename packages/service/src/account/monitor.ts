@@ -603,6 +603,7 @@ export class AccountMonitorService {
     };
     const client = await resolveSsoClientSnapshot(this.nt, this.platform, pid, identity);
     this.assertCurrent(generation, pid);
+    const signingMode = this.platform.qqSigningMode?.() ?? 'vm';
     // Only a registration confirmed by this monitor can establish the fingerprint.
     // hasSsoSession alone says nothing about whether new material has been installed.
     const fingerprint = createHash('sha256')
@@ -614,6 +615,7 @@ export class AccountMonitorService {
           material.d2Key,
           client.wrapperPath,
           client.majorPath,
+          signingMode,
         ]),
       )
       .digest('hex');
@@ -632,6 +634,7 @@ export class AccountMonitorService {
       material,
       () => this.isCurrent(generation, pid),
       client,
+      signingMode,
     );
     this.assertCurrent(generation, pid);
     if (!registered) throw new Error('SSO 会话登记失败；未建立可用的原生发包会话。');
@@ -653,6 +656,7 @@ export class AccountMonitorService {
       // A closing monitor must not clear a replacement monitor's registration.
       if (state.owner !== undefined && state.owner !== owner) return;
       await this.nt.clearSsoSession(pid);
+      state.signingMode = undefined;
       if (state.owner === owner) state.owner = undefined;
     }).catch((error) => {
       this.logger.warn('failed to clear the native sso session (non-fatal)', {
@@ -799,7 +803,13 @@ export class AccountMonitorService {
     // Repair a lost native registration using saved material without another attach.
     try {
       const owner = this.ssoOwners.get(pid);
-      if ((owner && this.ssoState(pid).owner === owner) || !(await this.nt.hasSsoSession(pid)))
+      const state = this.ssoState(pid);
+      const signingMode = this.platform.qqSigningMode?.() ?? 'vm';
+      if (
+        (owner && state.owner === owner) ||
+        (state.signingMode !== undefined && state.signingMode !== signingMode) ||
+        !(await this.nt.hasSsoSession(pid))
+      )
         await this.storeSsoSession(pid, stored, generation);
       this.assertCurrent(generation, pid);
       this.credentialIssueState = null;

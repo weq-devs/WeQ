@@ -18,13 +18,29 @@ import {
   type AppidInfo,
   type NtHelperBinding,
   type SessionMaterial,
+  type SsoSessionConfig,
 } from '@weq/native';
-import type { Platform } from '@weq/platform';
+import type { Platform, QqSigningMode } from '@weq/platform';
 import type { AttachHook } from '../bootstrap/attach';
 import { getSignerHints } from '../bootstrap/signer_cache';
 import { getLogger } from '../common/logger';
 import { isCompleteSessionMaterial } from '../common/session_material';
 import { queueSsoWork, ssoWorkState } from './sso_lifecycle';
+
+type SsoRegistrationPlatform = Pick<
+  Platform,
+  'qqWrapperNodePath' | 'qqMajorNodePath' | 'prepareQqRuntimeModules' | 'qqSigningMode'
+>;
+
+export function ssoSigningMaterial(
+  mode: QqSigningMode | undefined,
+  secToken?: string,
+  qua?: string | null,
+): Pick<SsoSessionConfig, 'secToken' | 'qua'> {
+  // native 在两项物料都缺失时直接调用 sign_core。
+  if (mode === 'sign_core') return {};
+  return { ...(secToken ? { secToken } : {}), ...(qua ? { qua } : {}) };
+}
 
 /**
  * 兜底 `subAppId`：**仅**在 `major.node` 读不出 appid 时用。
@@ -234,7 +250,7 @@ function materialToBuffers(
  */
 export function registerSsoSession(
   nt: Pick<NtHelperBinding, 'setSsoSession' | 'resolveAppidFromMajor'>,
-  platform: Pick<Platform, 'qqWrapperNodePath' | 'qqMajorNodePath' | 'prepareQqRuntimeModules'>,
+  platform: SsoRegistrationPlatform,
   pid: number,
   identity: SsoIdentity,
   material: SessionMaterial,
@@ -259,12 +275,13 @@ export function registerSsoSession(
 /** Internal: caller must already hold queueSsoWork through registration and ownership publication. */
 export async function registerSsoSessionInTurn(
   nt: Pick<NtHelperBinding, 'setSsoSession' | 'resolveAppidFromMajor'>,
-  platform: Pick<Platform, 'qqWrapperNodePath' | 'qqMajorNodePath' | 'prepareQqRuntimeModules'>,
+  platform: SsoRegistrationPlatform,
   pid: number,
   identity: SsoIdentity,
   material: SessionMaterial,
   isCurrent: () => boolean = () => true,
   snapshot?: SsoClientSnapshot,
+  signingMode = platform.qqSigningMode?.() ?? 'vm',
 ): Promise<boolean> {
   const buffers = materialToBuffers(material);
   if (!buffers || !identity.uid || !identity.guid) {
@@ -309,15 +326,13 @@ export async function registerSsoSessionInTurn(
         subAppId,
         // 空串是有效值（真机抓包里 SSO 头的版本字段就是空的），所以只跳过 undefined。
         ...(clientVersion !== undefined ? { clientVersion } : {}),
-        // QUA 来自 major.node：签名时拼 SecExtra（protobuf `{2: QUA}`）。
-        ...(qua ? { qua } : {}),
-        // SecToken 来自 QQ 内存（随 a2/d2/d2key 同批扫出）：本进程签名算不出它。
-        ...(material.secToken ? { secToken: material.secToken } : {}),
+        ...ssoSigningMaterial(signingMode, material.secToken, qua),
       },
       client.wrapperPath,
       hints?.signCoreRva ?? null,
       hints?.vmRva ?? null,
     );
+    ssoWorkState(nt, pid).signingMode = signingMode;
     logger.info('stored session material for the native sso transport', {
       event: 'set-sso-session',
       pid,
@@ -364,7 +379,7 @@ export interface StoredSsoMaterial {
  */
 export async function registerSsoSessionFromStored(
   nt: Pick<NtHelperBinding, 'setSsoSession' | 'resolveAppidFromMajor'>,
-  platform: Pick<Platform, 'qqWrapperNodePath' | 'qqMajorNodePath' | 'prepareQqRuntimeModules'>,
+  platform: SsoRegistrationPlatform,
   pid: number,
   uin: string,
   stored: StoredSsoMaterial,

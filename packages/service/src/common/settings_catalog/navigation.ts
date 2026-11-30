@@ -858,6 +858,13 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
     from: ['account'],
   },
   {
+    id: 'qq-signing-mode',
+    section: 'account',
+    label: '签名方式',
+    aliases: ['QQ 协议签名', 'VM', 'sign_core', 'RVA'],
+    from: ['account'],
+  },
+  {
     id: 'qq-debug-copy',
     section: 'account',
     label: 'QQ 调试副本',

@@ -11,10 +11,12 @@ import * as timeFormat from '@weq/time';
  */
 
 import { useState, type ReactElement } from 'react';
+import type { QqSigningMode } from '@weq/platform';
 import { Info, RefreshCw, ShieldCheck, ShieldAlert, ShieldQuestion } from 'lucide-react';
 import { trpc } from '../../trpc/client';
 import { useQQAutoRefresh } from '../../hooks/useQQAutoRefresh';
-import { Card } from './controls';
+import { SegmentedControl } from '../SegmentedControl';
+import { Card, Row } from './controls';
 import '../../styles/signer-status.css';
 
 /** ISO → 「2026-10-16 08:39」本地时间；无效返回 null。 */
@@ -24,6 +26,76 @@ function fmtDateTime(ms: number | null | undefined): string | null {
 
 function fmtRva(rva: number | null | undefined): string {
   return typeof rva === 'number' ? `0x${rva.toString(16)}` : '未定位';
+}
+
+function SignerRvas({
+  data,
+}: {
+  data?: { signCoreRva: number | null; vmRva: number | null; vmKind: string | null };
+}) {
+  return (
+    <>
+      <dt>sign_core RVA</dt>
+      <dd className="weq-number">{fmtRva(data?.signCoreRva)}</dd>
+      <dt>VM RVA</dt>
+      <dd className="weq-number">
+        {fmtRva(data?.vmRva)}
+        {data?.vmKind ? `（${data.vmKind}）` : ''}
+      </dd>
+    </>
+  );
+}
+
+export function QqSigningSettingsCard({ mode }: { mode?: QqSigningMode }) {
+  const status = trpc.bootstrap.signerStatus.useQuery(undefined, useQQAutoRefresh(true));
+  const utils = trpc.useUtils();
+  const save = trpc.bootstrap.setQqSigningMode.useMutation({
+    onSuccess: (mode) => {
+      utils.bootstrap.getSettings.setData(undefined, (current) =>
+        current ? { ...current, qqSigningMode: mode } : current,
+      );
+    },
+  });
+
+  return (
+    <Card
+      title="QQ 协议签名"
+      icon={<ShieldCheck size={15} strokeWidth={1.8} />}
+      resetId="qq-signing"
+    >
+      <Row
+        settingId="qq-signing-mode"
+        label="签名方式"
+        desc="用于 WeQ 借用的 QQ 会话。已在线的账号会在下次刷新会话时应用。"
+        control={
+          <SegmentedControl<QqSigningMode>
+            label="签名方式"
+            value={mode ?? 'vm'}
+            disabled={mode === undefined || save.isPending}
+            onChange={(mode) => save.mutate({ mode })}
+            options={[
+              { value: 'vm', label: 'VM' },
+              { value: 'sign_core', label: 'sign_core' },
+            ]}
+          />
+        }
+      />
+      <dl className="weq-signer-kv" aria-busy={status.isLoading}>
+        <SignerRvas data={status.data} />
+      </dl>
+      {status.data?.state === 'stale' && <p className="weq-set-note">当前显示上次扫描的 RVA。</p>}
+      {save.error && (
+        <p className="weq-set-note weq-set-note-warn" role="alert">
+          {save.error.message}
+        </p>
+      )}
+      {status.error && (
+        <p className="weq-set-note weq-set-note-warn" role="alert">
+          {status.error.message}
+        </p>
+      )}
+    </Card>
+  );
 }
 
 /** 缓存状态 → 一行总结 + 图标。 */
@@ -48,12 +120,12 @@ function summarize(status: {
   if (status.vmRva === null)
     return {
       icon: <ShieldAlert size={16} strokeWidth={1.8} aria-hidden />,
-      text: '已定位 sign core，但没定位到 VM；签名会退回完整签名函数（较慢，且只发 SecSign）。',
+      text: '已定位 sign_core。选择 VM 签名时会回退到 sign_core。',
       tone: 'warn',
     };
   return {
     icon: <ShieldCheck size={16} strokeWidth={1.8} aria-hidden />,
-    text: '已定位 sign core 与 VM，签名走自建状态机（最快路径）。',
+    text: '已定位 sign_core 与 VM。可在「能力档位」选择签名方式。',
     tone: 'ok',
   };
 }
@@ -96,13 +168,7 @@ export function SignerStatusCard(): ReactElement {
         <dd className="weq-number">
           {data?.sha256 ? `${data.sha256.slice(0, 16)}…${data.sha256.slice(-8)}` : '—'}
         </dd>
-        <dt>sign core RVA</dt>
-        <dd className="weq-number">{fmtRva(data?.signCoreRva)}</dd>
-        <dt>VM RVA</dt>
-        <dd className="weq-number">
-          {fmtRva(data?.vmRva)}
-          {data?.vmKind ? `（${data.vmKind}）` : ''}
-        </dd>
+        <SignerRvas data={data} />
         <dt>上次确认</dt>
         <dd className="weq-number">{fmtDateTime(data?.verifiedAt) ?? '—'}</dd>
       </dl>

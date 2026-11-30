@@ -39,6 +39,7 @@ import { Card, Row, SectionHeader, Toggle } from './controls';
 import { DatabaseReadSettings } from './DatabaseReadSettings';
 import { QqCapabilitySetup } from './QqCapabilitySetup';
 import { QqStatusReminderSettings } from './QqStatusReminderSettings';
+import { QqSigningSettingsCard } from './SignerStatusCard';
 import { CopyButton } from '../CopyButton';
 import { formatExpiry } from './AccountBasicsSection.shared';
 import { SETTINGS_PAGE_LABELS } from './navigation';
@@ -461,6 +462,7 @@ export function AccountBasicsSection({
       {page === 'account' && (
         <>
           <QqCapabilitySetup mode={settings.data?.qqCapabilityMode} />
+          <QqSigningSettingsCard mode={settings.data?.qqSigningMode} />
           <QqStatusReminderSettings />
         </>
       )}

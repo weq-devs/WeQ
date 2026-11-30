@@ -9,11 +9,16 @@
 
 import type { NativeBundle } from '@weq/native';
 
+export type QqSigningMode = 'vm' | 'sign_core';
+
 export interface Platform {
   readonly kind: 'win32' | 'darwin' | 'linux';
 
   /** Loaded .node bundle + companion resources. */
   readonly native: NativeBundle;
+
+  /** 宿主为借用的 QQ 会话选择的签名方式。 */
+  qqSigningMode?(): QqSigningMode;
 
   /**
    * Per-user writable root for weq's own config + cache. On Windows this is

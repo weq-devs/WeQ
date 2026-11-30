@@ -17,6 +17,7 @@ export const APP_SETTINGS_RESET_POLICY = {
   realtimeEnabled: 'preference',
   autoAttachQq: 'preference',
   qqCapabilityMode: 'preference',
+  qqSigningMode: 'preference',
   qqStatusIndicatorEnabled: 'preference',
   restrictedModeBannerEnabled: 'preference',
   webServiceAutoStart: 'connection',
@@ -172,6 +173,7 @@ export function globalSettingsDefaults(
     if (!groups.has('accountPreferences'))
       retain([
         'qqCapabilityMode',
+        'qqSigningMode',
         'autoAttachQq',
         'qqClientSyncEnabled',
         'qqLiveMessagesEnabled',

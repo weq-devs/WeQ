@@ -1209,6 +1209,13 @@ export const bootstrapRouter = router({
     .input(z.object({ mode: z.enum(QQ_CAPABILITY_MODES), disconnectProxy: z.boolean().optional() }))
     .mutation(({ input }) => setQqCapabilityMode(input.mode, input.disconnectProxy)),
 
+  setQqSigningMode: procedure
+    .input(z.object({ mode: z.enum(['vm', 'sign_core']) }))
+    .mutation(
+      ({ input }) =>
+        requireBootstrap().userConfig.setSettings({ qqSigningMode: input.mode }).qqSigningMode,
+    ),
+
   /** 旧登录入口的快捷开启只选择在线能力档位。 */
   setAutoAttachQq: procedure.input(z.object({ enabled: z.boolean() })).mutation(({ input }) => {
     const { userConfig } = requireBootstrap();
