@@ -2,9 +2,8 @@
  * Install WeQ's local MCP server into AI coding agents (Claude Code, Codex,
  * Cursor, VS Code, Cline/Roo/Kilo, Gemini CLI, …).
  *
- * This is a direct TypeScript port of ida-pro-mcp's `installer_data.py` +
- * `installer.py` (the 10k-star MCP installer): the per-OS config paths and
- * "where does this client store its mcp servers" rules are copied verbatim.
+ * Based on ida-pro-mcp's `installer_data.py` and `installer.py`, with client
+ * configuration paths and formats updated as needed.
  * The differences are only WeQ-specific:
  *
  *   - server name is `weq` (instead of `ida-pro-mcp`);
@@ -22,19 +21,15 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import { applyEdits, modify, type ParseError, parse as parseJsonc } from 'jsonc-parser';
 
 /** Server key written into every agent's mcp server map. */
 export const MCP_SERVER_NAME = 'weq';
 
-/** A mcpServers container spec inside a JSON config file. */
+/** A top-level server map inside a JSON or JSONC config file. */
 interface JsonServersSpec {
-  kind: 'json';
-  /**
-   * Top-level wrapper key when the map is nested (VS Code global settings:
-   * `mcp.servers`), otherwise null (most clients: top-level `mcpServers`,
-   * Opencode: top-level `mcp`).
-   */
-  topKey: string | null;
+  kind: 'json' | 'jsonc';
   /** Key of the actual server map (`mcpServers` / `servers` / `mcp`). */
   serversKey: string;
 }
@@ -125,28 +120,16 @@ const rooGlobalStorage = (...parts: string[]): string =>
 const kiloGlobalStorage = (...parts: string[]): string =>
   codeUserDir('globalStorage', 'kilocode.kilo-code', 'settings', ...parts);
 
-const jsonServers = (key: string, spec: Partial<JsonServersSpec> = {}): ServersSpec => ({
-  kind: 'json',
-  topKey: null,
+const jsonServers = (key: string, kind: JsonServersSpec['kind'] = 'json'): JsonServersSpec => ({
+  kind,
   serversKey: key,
-  ...spec,
-});
-
-/** VSCode-family special structure: `mcp.servers` in settings.json. */
-const vscodeServers = (): JsonServersSpec => ({
-  kind: 'json',
-  topKey: 'mcp',
-  serversKey: 'servers',
 });
 
 const tomlServers = (): ServersSpec => ({ kind: 'toml' });
 
 const topMcpServers = (): ServersSpec => jsonServers('mcpServers');
 
-/**
- * Global (user-level) targets, mirroring ida-pro-mcp's `get_global_configs`.
- * Paths follow the OS conventions of that project exactly.
- */
+/** Global (user-level) targets. */
 function globalTargetDefs(): AgentTargetDef[] {
   const def = (
     key: string,
@@ -207,12 +190,12 @@ function globalTargetDefs(): AgentTargetDef[] {
     ),
     def('kiro', 'Kiro', homePath('.kiro', 'mcp_config.json'), topMcpServers()),
     def('trae', 'Trae', homePath('.trae', 'mcp_config.json'), topMcpServers()),
-    def('vs-code', 'VS Code', path.join(codeUserDir(), 'settings.json'), vscodeServers()),
+    def('vs-code', 'VS Code', codeUserDir('mcp.json'), jsonServers('servers', 'jsonc')),
     def(
       'vs-code-insiders',
       'VS Code Insiders',
-      path.join(codeInsidersUserDir(), 'settings.json'),
-      vscodeServers(),
+      codeInsidersUserDir('mcp.json'),
+      jsonServers('servers', 'jsonc'),
     ),
   ];
 
@@ -256,66 +239,29 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** Read a JSON config file. Returns null when missing or unreadable. */
-function readJsonConfig(configPath: string): Record<string, unknown> | null {
-  try {
-    const raw = fs.readFileSync(configPath, 'utf8').trim();
-    if (!raw) return {};
-    const parsed: unknown = JSON.parse(raw);
-    return isRecord(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
-}
+function parseJsonConfig(raw: string, kind: JsonServersSpec['kind']): Record<string, unknown> {
+  const text = raw.trim();
+  if (!text) return {};
 
-/**
- * Port of `_get_mcp_servers_view`: return (creating as needed) the object that
- * holds server entries inside `config`, based on the target's config shape.
- */
-function getOrCreateServersView(
-  config: Record<string, unknown>,
-  def: AgentTargetDef,
-): Record<string, unknown> {
-  const spec = def.spec;
-  if (spec.kind === 'toml') {
-    throw new Error('TOML server maps are managed via section edit, not JSON view');
+  if (kind === 'jsonc') {
+    const errors: ParseError[] = [];
+    const parsed: unknown = parseJsonc(text, errors, {
+      allowTrailingComma: true,
+      allowEmptyContent: true,
+    });
+    if (errors.length === 0) {
+      if (parsed === undefined) return {};
+      if (isRecord(parsed)) return parsed;
+    }
+  } else {
+    try {
+      const parsed: unknown = JSON.parse(text);
+      if (isRecord(parsed)) return parsed;
+    } catch {
+      // Use a generic error without including any settings values.
+    }
   }
-  let container: unknown = spec.topKey ? config[spec.topKey] : config;
-  if (spec.topKey && container === undefined) {
-    const next: Record<string, unknown> = {};
-    config[spec.topKey] = next;
-    container = next;
-  }
-  if (!isRecord(container)) {
-    throw new Error(`配置缺少 ${spec.topKey ? `"${spec.topKey}"` : '顶层'} 对象，已中止写入`);
-  }
-  const view = container[spec.serversKey];
-  if (view === undefined) {
-    const next: Record<string, unknown> = {};
-    container[spec.serversKey] = next;
-    return next;
-  }
-  if (!isRecord(view)) {
-    throw new Error(`"${spec.serversKey}" 不是对象，已中止写入`);
-  }
-  return view;
-}
-
-/** Read-only variant of `getOrCreateServersView` (never mutates config). */
-function findServersView(
-  config: Record<string, unknown>,
-  def: AgentTargetDef,
-): Record<string, unknown> | null {
-  const spec = def.spec;
-  if (spec.kind === 'toml') return null;
-  const container = spec.topKey ? config[spec.topKey] : config;
-  if (!isRecord(container)) return null;
-  const view = container[spec.serversKey];
-  return isRecord(view) ? view : null;
-}
-
-function isToml(def: AgentTargetDef): boolean {
-  return def.spec.kind === 'toml';
+  throw new Error('配置文件不是合法的 JSON 对象，未修改原文件');
 }
 
 /**
@@ -505,7 +451,7 @@ function writeTomlServer(
     const entry = readTomlWeqEntry(configPath);
     if (
       entry !== null &&
-      entriesEqual(entry, {
+      isDeepStrictEqual(entry, {
         url,
         authorization: `Bearer ${token}`,
       })
@@ -550,26 +496,36 @@ function writeJsonServer(
   def: AgentTargetDef,
   options: McpAgentInstallOptions,
 ): 'up-to-date' | 'installed' | 'updated' {
-  const existed = fs.existsSync(configPath);
-  let config: Record<string, unknown>;
-  if (existed) {
-    const parsed = readJsonConfig(configPath);
-    if (!parsed) {
-      throw new Error('配置文件不是合法 JSON，已跳过（避免覆盖）');
-    }
-    config = parsed;
-  } else {
-    config = {};
+  const spec = def.spec;
+  if (spec.kind === 'toml') throw new Error('Expected a JSON server map');
+
+  const raw = fs.existsSync(configPath) ? fs.readFileSync(configPath, 'utf8') : '';
+  const config = parseJsonConfig(raw, spec.kind);
+  const view = config[spec.serversKey];
+  if (view !== undefined && !isRecord(view)) {
+    throw new Error(`"${spec.serversKey}" 不是对象，已中止写入`);
   }
 
-  const view = getOrCreateServersView(config, def);
-  const wasInstalled = Object.hasOwn(view, MCP_SERVER_NAME);
+  const wasInstalled = view !== undefined && Object.hasOwn(view, MCP_SERVER_NAME);
   const expected = buildWeqEntry(def, options);
-  if (wasInstalled && JSON.stringify(view[MCP_SERVER_NAME]) === JSON.stringify(expected)) {
+  if (wasInstalled && isDeepStrictEqual(view[MCP_SERVER_NAME], expected)) {
     return 'up-to-date';
   }
-  view[MCP_SERVER_NAME] = expected;
-  atomicWriteFile(configPath, `${JSON.stringify(config, null, 2)}\n`);
+  if (spec.kind === 'jsonc') {
+    const bom = raw.startsWith('\uFEFF') ? '\uFEFF' : '';
+    const text = raw.slice(bom.length) || '{}\n';
+    const edits = modify(text, [spec.serversKey, MCP_SERVER_NAME], expected, {
+      formattingOptions: {
+        insertSpaces: true,
+        tabSize: 2,
+        eol: text.includes('\r\n') ? '\r\n' : '\n',
+      },
+    });
+    atomicWriteFile(configPath, bom + applyEdits(text, edits));
+  } else {
+    config[spec.serversKey] = { ...view, [MCP_SERVER_NAME]: expected };
+    atomicWriteFile(configPath, `${JSON.stringify(config, null, 2)}\n`);
+  }
   return wasInstalled ? 'updated' : 'installed';
 }
 
@@ -587,10 +543,6 @@ function statusMessage(def: AgentTargetDef, status: McpAgentInstallStatus, error
     case 'error':
       return error ?? `写入 ${def.name} 失败`;
   }
-}
-
-function entriesEqual(a: unknown, b: unknown): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
 }
 
 /**
@@ -611,7 +563,7 @@ export function listMcpAgentTargets(current?: McpAgentInstallOptions): McpAgentT
     if (!base.available || !fs.existsSync(def.configPath)) return base;
 
     try {
-      if (isToml(def)) {
+      if (def.spec.kind === 'toml') {
         const raw = fs.readFileSync(def.configPath, 'utf8');
         base.installed =
           tomlSectionHeaderIndexes(raw.split('\n'), ['mcp_servers', MCP_SERVER_NAME]).length > 0;
@@ -622,19 +574,19 @@ export function listMcpAgentTargets(current?: McpAgentInstallOptions): McpAgentT
           base.upToDate =
             base.installed &&
             entry !== null &&
-            entriesEqual(entry, {
+            isDeepStrictEqual(entry, {
               url: current.url,
               authorization: `Bearer ${current.token}`,
             });
         }
       } else {
-        const config = readJsonConfig(def.configPath);
-        const view = config ? findServersView(config, def) : null;
-        const existing = view?.[MCP_SERVER_NAME];
+        const config = parseJsonConfig(fs.readFileSync(def.configPath, 'utf8'), def.spec.kind);
+        const view = config[def.spec.serversKey];
+        const existing = isRecord(view) ? view[MCP_SERVER_NAME] : undefined;
         base.installed = existing !== undefined;
         base.upToDate =
           base.installed &&
-          (current === undefined || entriesEqual(existing, buildWeqEntry(def, current)));
+          (current === undefined || isDeepStrictEqual(existing, buildWeqEntry(def, current)));
       }
     } catch {
       base.error = '配置文件读取失败';
@@ -670,9 +622,10 @@ export function installMcpAgents(
         results.push(result);
         continue;
       }
-      const status = isToml(def)
-        ? writeTomlServer(def.configPath, options)
-        : writeJsonServer(def.configPath, def, options);
+      const status =
+        def.spec.kind === 'toml'
+          ? writeTomlServer(def.configPath, options)
+          : writeJsonServer(def.configPath, def, options);
       result.status = status;
       result.message = statusMessage(def, status);
     } catch (error) {
