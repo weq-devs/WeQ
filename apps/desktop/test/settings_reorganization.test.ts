@@ -379,7 +379,7 @@ describe('设置归位后的实际页面', () => {
       expect(f.body().querySelector('[data-setting-id="prefer-cdn"]')).toBeNull();
       expect(f.body().textContent).not.toContain('公众号本地推送');
       const remote = f.body().querySelector('.weq-remote')!;
-      const toggle = remote.querySelector('[aria-label="允许 Remote 连接"]')!;
+      const toggle = remote.querySelector('[aria-label="允许 WeQ Remote 连接"]')!;
       const addresses = remote.querySelector('.weq-remote-addresses')!;
       expect(toggle.compareDocumentPosition(addresses) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(
         0,
@@ -992,10 +992,10 @@ describe('设置归位后的实际页面', () => {
     const f = mount('remote');
     try {
       expect(f.host.querySelector('.weq-settings-nav-item.is-active')?.textContent).toContain(
-        'Remote 服务器',
+        '手机连接',
       );
       expect(f.body().querySelector('.weq-remote-settings')).not.toBeNull();
-      expect(f.body().querySelector('.weq-set-title')?.textContent).toBe('Remote 服务器');
+      expect(f.body().querySelector('.weq-set-title')?.textContent).toBe('手机连接');
       expect(f.body().querySelector('[data-setting-id="web-enabled"]')).toBeNull();
       f.render('browser-access');
       expect(f.body().querySelector('.weq-set-title')?.textContent).toBe('浏览器访问');

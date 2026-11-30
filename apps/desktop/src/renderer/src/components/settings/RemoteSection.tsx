@@ -8,11 +8,12 @@ import { Check, Copy, ExternalLink, Globe } from 'lucide-react';
 import { IS_WEB } from '../../lib/target.shared';
 import { copyTextToClipboard } from '../../im-template/template/clipboard';
 import { useRemotePairingReview } from '../RemoteRequests.shared';
+import { SETTINGS_PAGE_LABELS } from './navigation';
 
 export function RemoteSection() {
   return (
     <div className="weq-set weq-remote-settings">
-      <SectionHeader title="Remote 服务器" page="remote" />
+      <SectionHeader title={SETTINGS_PAGE_LABELS.remote} page="remote" />
       {IS_WEB ? (
         <p className="weq-remote-muted">请在电脑客户端管理远程连接和已配对设备。</p>
       ) : (

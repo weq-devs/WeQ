@@ -44,7 +44,7 @@ try {
     `http://127.0.0.1:${server.httpServer.address().port}/test/browser/remote-entry.html`,
   );
   const web = page.getByRole('switch', { name: '允许本机浏览器访问', exact: true });
-  const remote = page.getByRole('switch', { name: '允许 Remote 连接', exact: true });
+  const remote = page.getByRole('switch', { name: '允许 WeQ Remote 连接', exact: true });
   await web.waitFor();
   await remote.click();
   if ((await web.getAttribute('aria-checked')) !== 'false')

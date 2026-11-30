@@ -1,4 +1,4 @@
-import type { SettingsPageId } from './navigation';
+import { SETTINGS_PAGE_LABELS, type SettingsPageId } from './navigation';
 
 /** 设置注册表的恢复分区；前端、服务端和文档共用，不依赖已挂载的控件。 */
 export const SETTINGS_RESET_CARDS = [
@@ -82,7 +82,7 @@ export const SETTINGS_RESET_CARDS = [
   ['resource-loading', 'rkey', '外部 rKey 服务器'],
   ['data-saver', 'data-saver', '启用方式与行为'],
   ['browser-access', 'web', '本机浏览器访问'],
-  ['remote', 'remote', 'Remote 服务器'],
+  ['remote', 'remote', SETTINGS_PAGE_LABELS.remote],
   ['mcp', 'mcp', '服务开关'],
   ['onebot', 'onebot', '网络配置'],
   ['sse', 'sse-targets', '已配置的推送目标'],

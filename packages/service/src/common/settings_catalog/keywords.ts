@@ -121,7 +121,7 @@ export const SETTINGS_PAGE_ALIASES: Partial<Record<SettingsPageId, readonly stri
   assistant: ['QQ 公众号推送', '公众号推送', 'QQ 公众号'],
   onebot: ['cc-connect'],
   'browser-access': ['本机浏览器访问', 'Web 服务'],
-  remote: ['Web 与 Remote', 'WeQ Remote'],
+  remote: ['Remote 服务器', 'Web 与 Remote', 'WeQ Remote', '手机访问'],
   sse: ['SSE 消息推送'],
   backup: ['设置备份', '备份与恢复'],
 };

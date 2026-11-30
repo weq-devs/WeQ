@@ -15,7 +15,7 @@ import { NumericText } from '../NumericText';
 import { QueryError, SectionHeader } from './controls';
 import { SettingsNavigateContext } from './controls.shared';
 import { SettingsPageIcon } from './pageIcons';
-import type { SettingsPageId } from './navigation';
+import { SETTINGS_PAGE_LABELS, type SettingsPageId } from './navigation';
 import {
   antiRecallStateLabels,
   antiRecallRestartLabel,
@@ -140,7 +140,7 @@ function cardStatuses(
   const capability = emptyCard('account', '能力档位');
   const recall = emptyCard('anti-recall', '防撤回');
   const ai = emptyCard('agentlab', 'AI 功能');
-  const remote = emptyCard('remote', '手机连接');
+  const remote = emptyCard('remote', SETTINGS_PAGE_LABELS.remote);
   const mcp = emptyCard('mcp', 'MCP');
   const oneBot = emptyCard('onebot', 'OneBot');
   const packs = emptyCard('enhancement-packs', '增强包');

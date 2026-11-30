@@ -111,7 +111,7 @@ async function enable() {
     ),
   );
   await act(async () =>
-    container.querySelector<HTMLButtonElement>('[aria-label="允许 Remote 连接"]')!.click(),
+    container.querySelector<HTMLButtonElement>('[aria-label="允许 WeQ Remote 连接"]')!.click(),
   );
 }
 it('仅开启远程连接，不启动本机浏览器入口、不修改偏好或弹联动确认', async () => {
@@ -203,7 +203,7 @@ it('Remote 启动仍在等待时，本机浏览器可独立操作且只刷新自
   );
   await enable();
   const local = container.querySelector<HTMLButtonElement>('[aria-label="允许本机浏览器访问"]')!;
-  const remote = container.querySelector<HTMLButtonElement>('[aria-label="允许 Remote 连接"]')!;
+  const remote = container.querySelector<HTMLButtonElement>('[aria-label="允许 WeQ Remote 连接"]')!;
   expect(remote.disabled).toBe(true);
   expect(local.disabled).toBe(false);
   await act(async () => local.click());
@@ -233,7 +233,7 @@ it('本机浏览器操作仍在等待时，Remote 开关保持可用', async () 
     ),
   );
   const local = container.querySelector<HTMLButtonElement>('[aria-label="允许本机浏览器访问"]')!;
-  const remote = container.querySelector<HTMLButtonElement>('[aria-label="允许 Remote 连接"]')!;
+  const remote = container.querySelector<HTMLButtonElement>('[aria-label="允许 WeQ Remote 连接"]')!;
   await act(async () => local.click());
   expect(local.disabled).toBe(true);
   expect(remote.disabled).toBe(false);
@@ -264,7 +264,7 @@ it('本机入口失败只显示在本机区域，Remote 仍可操作且不会清
   );
   expect(container.querySelector('.weq-remote [role="alert"]')).toBeNull();
   await act(async () =>
-    container.querySelector<HTMLButtonElement>('[aria-label="允许 Remote 连接"]')!.click(),
+    container.querySelector<HTMLButtonElement>('[aria-label="允许 WeQ Remote 连接"]')!.click(),
   );
   expect(f.enabled).toHaveBeenCalledWith({ enabled: true });
   expect(container.querySelector('.weq-remote-web [role="alert"]')?.textContent).toBe(

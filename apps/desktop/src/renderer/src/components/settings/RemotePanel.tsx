@@ -2,6 +2,7 @@ import { AnimatedDetails } from '../AnimatedDetails';
 import { NumericText } from '../NumericText';
 import { RemoteDeviceDetails, RemoteDeviceTime } from '../RemoteDeviceDetails';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { SETTINGS_PAGE_LABELS, settingDefinition } from '@weq/service/settings-catalog';
 import { useTabActive } from '../RetainedTabs.shared';
 import {
   ChevronRight,
@@ -55,6 +56,8 @@ export interface RemoteStatus {
     lastConnection?: RemoteConnectionInfo;
   }[];
 }
+
+const remoteEnabledLabel = settingDefinition('remote-enabled').label;
 
 export function RemotePanel({
   data,
@@ -130,20 +133,24 @@ export function RemotePanel({
     starting: '正在启动',
     login: '等待登录',
     online: '已连接',
-    offline: enabled ? '未启动' : 'Remote 连接已关闭',
+    offline: enabled ? '未启动' : 'WeQ Remote 连接已关闭',
     error: '连接失败',
   };
   const message = error || data?.network.error || null;
   return (
     <div className="weq-set weq-remote">
-      <Card icon={<MonitorSmartphone size={17} />} title="Remote 服务器" resetId="remote">
+      <Card
+        icon={<MonitorSmartphone size={17} />}
+        title={SETTINGS_PAGE_LABELS.remote}
+        resetId="remote"
+      >
         <Row
           settingId="remote-enabled"
-          label="允许 Remote 连接"
+          label={remoteEnabledLabel}
           desc="新设备需要在这台电脑上确认。"
           control={
             <Toggle
-              label="允许 Remote 连接"
+              label={remoteEnabledLabel}
               checked={enabled}
               disabled={busy || !data?.helperInstalled}
               onChange={onToggle}
@@ -153,7 +160,7 @@ export function RemotePanel({
         <Row
           settingId="remote-pairing"
           label="配对新设备"
-          desc={enabled ? '生成配对码，用 WeQ Remote 扫码。' : '开启 Remote 连接后可配对新设备。'}
+          desc={enabled ? '生成配对码，用 WeQ Remote 扫码。' : '开启连接后可配对新设备。'}
           control={
             <button
               ref={pairButton}
