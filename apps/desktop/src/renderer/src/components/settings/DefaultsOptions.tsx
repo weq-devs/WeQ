@@ -1,11 +1,12 @@
 import type { WeqDefaultsChoice, WeqDefaultsGroup } from '@weq/service';
 import { Row, Toggle } from './controls';
 import { DEFAULTS_DESCRIPTION } from './DefaultsOptions.shared';
-import type { LogPrunePreview } from '../../../../shared/settings_reset';
+import type { LogPrunePreview, RecallResetOffer } from '../../../../shared/settings_reset';
 
 export interface DefaultsInfo {
   access: 'desktop' | 'remote' | 'none';
   logPrune: LogPrunePreview | null;
+  recallTriggers?: RecallResetOffer[];
 }
 
 export function DefaultsOptions({

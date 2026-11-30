@@ -4,6 +4,7 @@
  * 保存配置不改数据库；只在用户明确安装或移除时应用触发器。
  */
 
+import { createHash } from 'node:crypto';
 import {
   QqDb,
   AntiRecallDb,
@@ -13,6 +14,7 @@ import {
   withDatabasePriority,
   withDatabaseReadBudget,
   assertDatabaseWritable,
+  databaseUnderMaintenance,
   qqDatabaseReadOnly,
   withQqDatabaseWrite,
   type AntiRecallTarget,
@@ -675,6 +677,72 @@ export class AntiRecallService {
     const rules = compareAntiRecallRules(installed, targets, all);
     this.ruleSnapshot = { installed, config: this.config, rules };
     return rules;
+  }
+
+  private removalFingerprint(installed: readonly AntiRecallInstalledTrigger[]): string {
+    return createHash('sha256')
+      .update(
+        JSON.stringify([
+          this.session.msgDbPath,
+          installed.toSorted((a, b) => a.name.localeCompare(b.name)),
+        ]),
+      )
+      .digest('hex');
+  }
+
+  async previewResetTriggerRemoval() {
+    await this.readTriggerStatus(TRIGGER_READ_COALESCE_MS);
+    if (!this.installed?.length) return null;
+    return {
+      confirmation:
+        this.applying || qqDatabaseReadOnly() || databaseUnderMaintenance(this.session.msgDbPath)
+          ? null
+          : this.removalFingerprint(this.installed),
+    };
+  }
+
+  /** 独立于账号服务生命周期：全局恢复先关闭账号，成功后再执行已确认的移除。 */
+  prepareResetTriggerRemoval(confirmation: string): () => Promise<boolean> {
+    return async () => {
+      if (this.opts.readOnly || this.applying) throw new Error('暂不能移除当前来源的触发器。');
+      assertDatabaseWritable(this.session.msgDbPath);
+      this.applying = true;
+      let needsRestart = false;
+      this.triggerWrite = withQqDatabaseWrite(async () => {
+        await this.triggerRead?.catch(() => undefined);
+        const db = this.openDb();
+        try {
+          let qqPid: number | null = null;
+          const result = await db.reconcile(
+            [],
+            false,
+            () => {
+              qqPid = this.qqPid();
+            },
+            (installed) => {
+              if (installed.length && this.removalFingerprint(installed) !== confirmation)
+                throw new Error('数据库触发器已变化，请重新确认。');
+            },
+          );
+          this.installed = result.installed;
+          needsRestart = result.changed && qqPid !== null && this.qqPid() === qqPid;
+          if (needsRestart) this.restartQqPid = qqPid;
+        } catch (error) {
+          this.installed = await db.status().catch(() => undefined);
+          throw error;
+        } finally {
+          this.lastTriggerRead = performance.now();
+          db.close();
+        }
+      });
+      try {
+        await this.triggerWrite;
+      } finally {
+        this.applying = false;
+        this.triggerWrite = undefined;
+      }
+      return needsRestart;
+    };
   }
 
   /** Applies a user-requested action against the source/settings shown on the warning card. */

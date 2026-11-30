@@ -496,3 +496,46 @@ it('恢复服务配置会停掉其他已打开账号的 SSE 和 OneBot，不干�
   expect(stopWeb).not.toHaveBeenCalled();
   expect(resetRemote).not.toHaveBeenCalled();
 });
+
+it('全局恢复只在成功后移除确认过的已打开来源，不会扩大移除范围', async () => {
+  const f = fixture();
+  const remove = vi.fn(async () => {
+    expect(context.closing).toHaveBeenCalled();
+    return false;
+  });
+  const otherRemove = vi.fn(async () => false);
+  const account = (uin: string, confirmation: string, action: () => Promise<boolean>) => ({
+    account: { msgDbPath: `/${uin}/nt_msg.db` },
+    services: {
+      accountConfig: { getRecord: () => ({ uin, configId: uin, dataDir: `/${uin}` }) },
+      antiRecall: {
+        previewResetTriggerRemoval: async () => ({ confirmation }),
+        prepareResetTriggerRemoval: () => action,
+      },
+    },
+  });
+  const sources = [account('10001', 'first', remove), account('10002', 'second', otherRemove)];
+  context.visitOpenAccounts.mockImplementationOnce((visit) => sources.forEach(visit));
+  const preview = await f.caller.backupDefaultsInfo();
+  expect(preview.recallTriggers?.map(({ source }) => source)).toEqual(['10001', '10002']);
+  await expect(
+    f.caller.backupDefaults({ groups: ['startup'], recallConfirmations: ['first'] }),
+  ).rejects.toMatchObject({ code: 'CONFLICT' });
+  expect(remove).not.toHaveBeenCalled();
+  const kept = await f.caller.backupDefaults({ groups: ['accountPreferences'] });
+  expect(kept.status).toBe('applied');
+  expect(remove).not.toHaveBeenCalled();
+  await f.caller.backupAcknowledgeClient({ id: kept.id });
+  context.closing.mockClear();
+  context.visitOpenAccounts.mockImplementationOnce((visit) => sources.forEach(visit));
+  expect(
+    (
+      await f.caller.backupDefaults({
+        groups: ['accountPreferences'],
+        recallConfirmations: ['first'],
+      })
+    ).warnings,
+  ).toEqual([]);
+  expect(remove).toHaveBeenCalledOnce();
+  expect(otherRemove).not.toHaveBeenCalled();
+});

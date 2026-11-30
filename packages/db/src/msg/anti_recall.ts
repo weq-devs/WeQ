@@ -673,9 +673,11 @@ export class AntiRecallDb {
     targets: readonly AntiRecallTarget[],
     allConversations = false,
     beforeChange?: () => void,
+    verifyInstalled?: (installed: readonly AntiRecallInstalledTrigger[]) => void,
   ): Promise<{ changed: boolean; installed: AntiRecallInstalledTrigger[] }> {
     const planned = plannedTriggers(targets, allConversations);
     const installed = await this.status();
+    verifyInstalled?.(installed);
     if (planned.some(({ sql }) => sql !== null)) await this.ensureRecallLogSchema();
 
     let changed = false;

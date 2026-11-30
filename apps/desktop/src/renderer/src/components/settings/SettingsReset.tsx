@@ -5,12 +5,14 @@ import { SETTINGS_FIELDS } from '@weq/service/settings-catalog';
 import { RotateCcw } from 'lucide-react';
 import { Modal } from '../Dialog';
 import { LoadingIndicator } from '../LoadingIndicator';
+import { RecallResetChoice } from './RecallResetChoice';
 import { SegmentedControl } from '../SegmentedControl';
 import { client, trpc } from '../../trpc/client';
 import {
   SETTINGS_RESET_CARDS,
   resetCards,
   isLogPolicyResetItem,
+  RECALL_TRIGGER_RESET_ITEM,
   settingsResetScopeLabel,
   type SettingsResetTarget,
   type SettingsResetItem,
@@ -74,6 +76,11 @@ export function SettingsResetProvider({ page, children }: { page: string; childr
   const [notice, setNotice] = useState('');
   const [directories, setDirectories] = useState<string[]>([]);
   const [results, setResults] = useState<SettingsResetResult[]>([]);
+  const [removeRecall, setRemoveRecall] = useState(false);
+  const recallOffers = dialog?.recallTriggers ?? [];
+  const recallConfirmation = removeRecall
+    ? (recallOffers[0]?.confirmation ?? undefined)
+    : undefined;
   const failed = results.filter((result) => !result.ok).map((result) => result.id);
   const retriesLogPolicy = failed.some(isLogPolicyResetItem);
   const logPrune = !failed.length || retriesLogPolicy ? dialog?.logPrune : null;
@@ -112,6 +119,7 @@ export function SettingsResetProvider({ page, children }: { page: string; childr
     setNotice('');
     setDirectories([]);
     setResults([]);
+    setRemoveRecall(false);
     try {
       await settlePreferenceWrites();
       const preview = await client.settingsReset.preview.query(target);
@@ -127,6 +135,7 @@ export function SettingsResetProvider({ page, children }: { page: string; childr
     const preview = await client.settingsReset.preview.query(active.target);
     if (!alive.current) return;
     setDialog({ target: active.target, ...preview });
+    setRemoveRecall(false);
     if (preview.source !== active.source) {
       setResults([]);
       setDirectories([]);
@@ -152,6 +161,7 @@ export function SettingsResetProvider({ page, children }: { page: string; childr
         source: active.source,
         revision: active.revision,
         pruneConfirmation: logPrune?.confirmation,
+        ...(recallConfirmation ? { recallConfirmation } : {}),
         directories,
         retry,
       });
@@ -201,7 +211,12 @@ export function SettingsResetProvider({ page, children }: { page: string; childr
           utils.account.intentSense.getSuggestions.invalidate(),
           utils.account.intentSense.getProfile.invalidate(),
         );
-      if (cards.has('recall-scope')) refresh.push(utils.account.antiRecall.getStatus.invalidate());
+      if (cards.has('recall-scope'))
+        refresh.push(
+          utils.account.antiRecall.getStatus.invalidate(),
+          utils.settings.antiRecall.getStatus.invalidate(),
+          utils.account.antiRecall.getTriggerNotice.invalidate(),
+        );
       if (cards.has('mail')) refresh.push(utils.mail.preferences.invalidate());
       if (cards.has('remote')) refresh.push(utils.remote.status.invalidate());
       if (cards.has('web')) refresh.push(utils.remote.webStatus.invalidate());
@@ -338,6 +353,12 @@ export function SettingsResetProvider({ page, children }: { page: string; childr
                     </div>
                   ))}
               </div>
+              <RecallResetChoice
+                offers={recallOffers}
+                remove={removeRecall}
+                disabled={busy}
+                onChange={setRemoveRecall}
+              />
               {changed.some((item) => item.stopsService) ? (
                 <p>
                   将停用：
@@ -379,7 +400,9 @@ export function SettingsResetProvider({ page, children }: { page: string; childr
                     .filter((item) => !item.ok)
                     .map((item) => (
                       <p role="alert" key={item.id}>
-                        {dialog.items.find((entry) => entry.id === item.id)?.label}
+                        {item.id === RECALL_TRIGGER_RESET_ITEM
+                          ? '防撤回触发器'
+                          : dialog.items.find((entry) => entry.id === item.id)?.label}
                         ：未能恢复，可重试。
                         {item.error ? (
                           <AnimatedDetails className="weq-settings-reset-detail">
@@ -433,16 +456,22 @@ export function SettingsResetProvider({ page, children }: { page: string; childr
                 ref={confirmButton}
                 disabled={
                   busy ||
-                  (!changed.length && !results.some((item) => !item.ok)) ||
+                  (!recallConfirmation &&
+                    !changed.length &&
+                    !results.some((item) => !item.ok && item.id !== RECALL_TRIGGER_RESET_ITEM)) ||
                   (!!error && !dialog.items.length)
                 }
                 onClick={() => void apply()}
               >
-                {logPrune
-                  ? '恢复并删除'
-                  : results.some((item) => !item.ok)
-                    ? '重试失败项'
-                    : '确认恢复默认'}
+                {recallConfirmation
+                  ? '重置并移除触发器'
+                  : logPrune
+                    ? '恢复并删除'
+                    : results.some((item) => !item.ok)
+                      ? '重试失败项'
+                      : recallOffers.length
+                        ? '只重置设置'
+                        : '确认恢复默认'}
               </button>
             </div>
           </div>

@@ -44,6 +44,7 @@ import { observable } from '@trpc/server/observable';
 import { runtimeMaintenance } from '../../runtime_maintenance';
 import { readBackupHostPreferences } from '../../context/backup_host_preferences';
 import { applyBackupLive } from '../../context/runtime_files';
+import { inspectRecallReset } from '../recall_reset';
 import { FileUploadStaging, StagedUploadUnavailable } from './album_video_staging';
 import {
   desktopServiceCommand,
@@ -442,15 +443,17 @@ export const backupProcedures = {
           resetPaths: z.array(z.enum(WEQ_DEFAULTS_PATHS)).optional(),
           resetConnections: z.array(z.enum(WEQ_DEFAULTS_CONNECTIONS)).optional(),
           pruneConfirmation: z.string().optional(),
+          recallConfirmations: z.array(z.string()).optional(),
         })
         .optional(),
     )
-    .mutation(({ input, ctx }) => {
-      const { clientId, pruneConfirmation, ...defaults } = input ?? {};
+    .mutation(async ({ input, ctx }) => {
+      const { clientId, pruneConfirmation, recallConfirmations, ...defaults } = input ?? {};
       if (!Object.values(defaults).some((value) => value !== undefined)) defaults.groups = [];
       const groups = new Set(defaults.groups);
       const native = !ctx.authorize && !ctx.host?.remoteClient;
       const selected = input?.resetConnections ?? [];
+      const confirmedRecall = new Set(recallConfirmations);
       if (groups.has('access') && !native)
         throw new TRPCError({ code: 'FORBIDDEN', message: '请在桌面端恢复访问设置。' });
       if (!native && (groups.has('accountList') || defaults.clearAccountList))
@@ -470,6 +473,17 @@ export const backupProcedures = {
         )
       )
         throw new Error('请在桌面端恢复本机连接与自启设置');
+      const recallRemovals =
+        confirmedRecall.size && groups.has('accountPreferences')
+          ? (await inspectRecallReset(native)).filter(
+              ({ offer }) => offer.confirmation && confirmedRecall.has(offer.confirmation),
+            )
+          : [];
+      if (recallRemovals.length !== confirmedRecall.size)
+        throw new TRPCError({
+          code: 'CONFLICT',
+          message: '可移除防撤回触发器的数据源已变化，请重新确认。',
+        });
       let stagedId: string | undefined;
       function confirmedLogPlan() {
         const plan = planDefaultLogRetention(ready().config.getSettings());
@@ -489,6 +503,12 @@ export const backupProcedures = {
               );
             }
           };
+          for (const { offer, remove } of recallRemovals) {
+            await attempt(`移除 ${offer.label} 的防撤回触发器`, async () => {
+              if (await remove?.())
+                result.warnings.push(`${offer.label}：触发器已移除，重启 QQ 后应用变更。`);
+            });
+          }
           const confirmed = logPlan;
           if (confirmed?.targets.size)
             await attempt('清理应用日志', () => {
@@ -622,6 +642,9 @@ export const backupProcedures = {
           connections.push({ id: 'qqProxyPort', label: 'QQ 代理端口', value: String(proxy.port) });
       }
     }
+    const recallTriggers = (
+      await inspectRecallReset(!ctx.authorize && !ctx.host?.remoteClient)
+    ).map(({ offer }) => offer);
     return {
       ...boot.backups.defaultsInfo(),
       hasModelApi:
@@ -633,6 +656,7 @@ export const backupProcedures = {
           : ('desktop' as const),
       connections,
       logPrune: describeLogPrune(planDefaultLogRetention(settings)),
+      ...(recallTriggers.length ? { recallTriggers } : {}),
     };
   }),
   backupApply: procedure.mutation(({ ctx }) =>

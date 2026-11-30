@@ -479,3 +479,32 @@ it('QQ 运行时确实改动触发器才提示重启，QQ 换进程后自然消�
     databaseRules: { state: 'none' },
   });
 });
+
+it('恢复设置的移除确认绑定到原触发器，账号关闭后也只移除已确认的规则', async () => {
+  const { service, nt, path } = fixture(undefined, false, false);
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+  const db = fixtureDb(path);
+  db.exec(`CREATE TABLE group_msg_table (id INTEGER);
+    CREATE TRIGGER weq_anti_recall_group AFTER UPDATE ON group_msg_table BEGIN SELECT 1; END;
+    CREATE TRIGGER unrelated AFTER UPDATE ON group_msg_table BEGIN SELECT 1; END;`);
+  const writes = vi.spyOn(nt, 'executeSqlWrite');
+  const offered = (await service.previewResetTriggerRemoval())!.confirmation!;
+  expect(writes).not.toHaveBeenCalled();
+  configureQqDatabaseReadOnly(() => true);
+  expect(await service.previewResetTriggerRemoval()).toEqual({ confirmation: null });
+  await expect(service.prepareResetTriggerRemoval(offered)()).rejects.toThrow('只读模式');
+  configureQqDatabaseReadOnly(() => false);
+  db.exec(`DROP TRIGGER weq_anti_recall_group;
+    CREATE TRIGGER weq_anti_recall_group AFTER UPDATE ON group_msg_table BEGIN SELECT 2; END;`);
+  await expect(service.prepareResetTriggerRemoval(offered)()).rejects.toThrow('已变化');
+  expect(writes).not.toHaveBeenCalled();
+  clock.mockReturnValue(3_000);
+  const verified = (await service.previewResetTriggerRemoval())!.confirmation!;
+  const remove = service.prepareResetTriggerRemoval(verified);
+  await service.dispose();
+  await remove();
+  expect(writes).toHaveBeenCalledOnce();
+  expect(
+    fixtureDb(path).prepare("SELECT name FROM sqlite_master WHERE type='trigger'").all(),
+  ).toContainEqual({ name: 'unrelated' });
+});

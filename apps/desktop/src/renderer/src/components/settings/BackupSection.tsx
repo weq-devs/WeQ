@@ -23,6 +23,7 @@ import { useTabActive } from '../RetainedTabs.shared';
 import { Modal } from '../Dialog';
 import { settlePreferenceWrites } from '../../lib/clientPreferences';
 import { DefaultsOptions, type DefaultsInfo } from './DefaultsOptions';
+import { RecallResetChoice } from './RecallResetChoice';
 import { DEFAULTS_DESCRIPTION } from './DefaultsOptions.shared';
 import { useRenderDocument } from '../../lib/renderDocument';
 import { resumeRemoteAccount } from '../../lib/accountGateway';
@@ -139,6 +140,13 @@ export function BackupSection({ api = backupApi }: { api?: BackupApi }) {
   >(null);
   const [defaultsInfo, setDefaultsInfo] = useState<DefaultsInfo | null>(null);
   const [defaultsChoice, setDefaultsChoice] = useState<WeqDefaultsChoice>({ groups: [] });
+  const [removeRecall, setRemoveRecall] = useState(false);
+  const recallOffers = defaultsChoice.groups?.includes('accountPreferences')
+    ? (defaultsInfo?.recallTriggers ?? [])
+    : [];
+  const recallConfirmations = removeRecall
+    ? recallOffers.flatMap(({ confirmation }) => (confirmation ? [confirmation] : []))
+    : [];
   const [busy, setBusy] = useState<string | null>('正在读取');
   const [error, setError] = useState<string | null>(null);
   const acting = useRef(false);
@@ -386,7 +394,13 @@ export function BackupSection({ api = backupApi }: { api?: BackupApi }) {
         defaults: {
           title: '恢复全局默认设置？',
           message: '将关闭当前账号并刷新各端界面，无需重启 WeQ。请先保存正在编辑的内容。',
-          action: defaultsInfo?.logPrune ? '恢复并删除' : '确认恢复默认',
+          action: recallConfirmations.length
+            ? '重置并移除触发器'
+            : defaultsInfo?.logPrune
+              ? '恢复并删除'
+              : recallOffers.length
+                ? '只重置设置'
+                : '确认恢复默认',
           progress: '正在恢复…',
         },
         apply: {
@@ -418,6 +432,7 @@ export function BackupSection({ api = backupApi }: { api?: BackupApi }) {
       defaultsFailed.current = false;
       setDefaultsInfo(null);
       setDefaultsChoice({ groups: [] });
+      setRemoveRecall(false);
       void readDefaultsInfo();
     }
   }
@@ -746,8 +761,18 @@ export function BackupSection({ api = backupApi }: { api?: BackupApi }) {
                   <DefaultsOptions
                     info={defaultsInfo}
                     choice={defaultsChoice}
-                    onChange={setDefaultsChoice}
+                    onChange={(choice) => {
+                      setDefaultsChoice(choice);
+                      if (!choice.groups?.includes('accountPreferences')) setRemoveRecall(false);
+                    }}
                     disabled={Boolean(busy)}
+                  />
+                  <RecallResetChoice
+                    offers={recallOffers}
+                    remove={removeRecall}
+                    disabled={Boolean(busy)}
+                    onChange={setRemoveRecall}
+                    global
                   />
                   {defaultsInfo.logPrune ? (
                     <p>{describeLogPruneImpact(defaultsInfo.logPrune)}</p>
@@ -846,16 +871,18 @@ export function BackupSection({ api = backupApi }: { api?: BackupApi }) {
                       await settlePreferenceWrites();
                       const clientId = backupClientId(localStorage);
                       const prune = defaultsInfo?.logPrune?.confirmation;
-                      const restored = await api
-                        .defaults(clientId, defaultsChoice, ...(prune ? [prune] : []))
-                        .catch(async (error: unknown) => {
-                          defaultsFailed.current = true;
-                          if (error instanceof TRPCClientError && error.data?.code === 'CONFLICT') {
-                            setDefaultsInfo(null);
-                            setDefaultsInfo(await api.defaultsInfo());
-                          }
-                          throw error;
-                        });
+                      const restored = await (recallConfirmations.length
+                        ? api.defaults(clientId, defaultsChoice, prune, recallConfirmations)
+                        : api.defaults(clientId, defaultsChoice, ...(prune ? [prune] : []))
+                      ).catch(async (error: unknown) => {
+                        defaultsFailed.current = true;
+                        if (error instanceof TRPCClientError && error.data?.code === 'CONFLICT') {
+                          setRemoveRecall(false);
+                          setDefaultsInfo(null);
+                          setDefaultsInfo(await api.defaultsInfo());
+                        }
+                        throw error;
+                      });
                       defaultsFailed.current = false;
                       if (restored.warnings.length)
                         toast({

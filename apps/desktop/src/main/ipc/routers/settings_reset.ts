@@ -32,6 +32,7 @@ import {
 import { sharedSettingsRouter, sharedMailPreferences } from './shared_settings';
 import { isIntentModelDownloading, sharedIntentStatus } from './intent_sense';
 import { sharedAntiRecallStatus } from './anti_recall';
+import { inspectRecallReset } from '../recall_reset';
 import { clientStateRouter } from './client_state';
 import { dataSaverBehaviorDefaults } from '@weq/service/data-saver';
 import { dataSaverSession } from '@weq/service/transfer-policy';
@@ -52,6 +53,7 @@ import {
   resetCards,
   planSettingsReset,
   isLogPolicyResetItem,
+  RECALL_TRIGGER_RESET_ITEM,
   type SettingsResetCardId,
   type SettingsResetTarget,
   type SettingsResetItem,
@@ -628,11 +630,14 @@ async function preview(ctx: RpcContext, input: SettingsResetTarget) {
   const logPolicy = selected.has('logs')
     ? planDefaultLogRetention(getAppContext().bootstrap!.userConfig.getSettings())
     : null;
+  const recallRemoval = selected.has('recall-scope') ? (await inspectRecallReset())[0] : undefined;
+  if (usesAccount && source !== identity())
+    throw new Error('账号或数据源已切换，请重新读取恢复范围');
   const items = all.map(({ apply: _apply, card: _card, intentKey: _intentKey, ...item }) => item);
   const revision = createHash('sha256')
     .update(JSON.stringify([source, items]))
     .digest('hex');
-  return { source, items, entries: all, revision, logPolicy };
+  return { source, items, entries: all, revision, logPolicy, recallRemoval };
 }
 export const settingsResetRouter = router({
   preview: procedure.input(target).query(async ({ ctx, input }) => {
@@ -642,6 +647,7 @@ export const settingsResetRouter = router({
       items: result.items,
       revision: result.revision,
       logPrune: describeLogPrune(result.logPolicy),
+      ...(result.recallRemoval ? { recallTriggers: [result.recallRemoval.offer] } : {}),
     };
   }),
   restore: procedure
@@ -651,6 +657,7 @@ export const settingsResetRouter = router({
           source: z.string().nullable(),
           revision: z.string(),
           pruneConfirmation: z.string().optional(),
+          recallConfirmation: z.string().optional(),
           directories: z.array(z.string()).default([]),
           retry: z.array(z.string()).optional(),
         })
@@ -679,6 +686,15 @@ export const settingsResetRouter = router({
       }
       if (input.revision !== result.revision)
         throw new TRPCError({ code: 'CONFLICT', message: '设置已变化，请重新确认恢复范围。' });
+      if (
+        input.recallConfirmation &&
+        (input.recallConfirmation !== result.recallRemoval?.offer.confirmation ||
+          !result.recallRemoval?.remove)
+      )
+        throw new TRPCError({
+          code: 'CONFLICT',
+          message: '可移除的防撤回触发器已变化，请重新确认。',
+        });
       const isLogPolicy = (item: Entry) => isLogPolicyResetItem(item.id);
       if (candidates.some(isLogPolicy))
         assertLogPruneConfirmed(result.logPolicy, input.pruneConfirmation);
@@ -726,6 +742,30 @@ export const settingsResetRouter = router({
               error: error instanceof Error ? error.message : String(error),
             });
           });
+        }
+      }
+      if (input.recallConfirmation && result.recallRemoval?.remove) {
+        if (
+          input.source !== identity() ||
+          getAppContext().services?.antiRecall.protection().enabled ||
+          results.some((item) => item.id.startsWith('recall-scope:') && !item.ok)
+        ) {
+          results.push({
+            id: RECALL_TRIGGER_RESET_ITEM,
+            ok: false,
+            error: '防撤回设置未完成恢复，触发器已保留。',
+          });
+        } else {
+          try {
+            await result.recallRemoval.remove();
+            results.push({ id: RECALL_TRIGGER_RESET_ITEM, ok: true });
+          } catch (error) {
+            results.push({
+              id: RECALL_TRIGGER_RESET_ITEM,
+              ok: false,
+              error: error instanceof Error ? error.message : String(error),
+            });
+          }
         }
       }
       return results;

@@ -406,6 +406,35 @@ it('全局恢复的可选项默认关闭，没有 API 配置时也能主动选�
     'false',
   );
 });
+it('恢复全局账号偏好时默认保留触发器，可确认移除已列出的可写来源', async () => {
+  const f = fixture();
+  const info = await f.api.defaultsInfo();
+  f.api.defaultsInfo.mockResolvedValue({
+    ...info,
+    recallTriggers: [
+      { source: 'source-1', label: '10001 · 本机 QQ', confirmation: 'token' },
+      { source: 'source-2', label: '20002 · 只读来源', confirmation: null },
+    ],
+  });
+  const ui = await mount(f.api);
+  await ui.click('恢复全局默认设置');
+  expect(document.querySelector('[aria-label="防撤回触发器"]')).toBeNull();
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>('[aria-label="恢复账号与会话偏好"]')!.click(),
+  );
+  const modal = document.querySelector('[role="dialog"]')!;
+  expect(modal.textContent).toContain('10001 · 本机 QQ');
+  expect(modal.textContent).toContain('当前不能移除：20002 · 只读来源');
+  expect(ui.button('保留').getAttribute('aria-checked')).toBe('true');
+  await ui.click('一起移除');
+  await ui.click('重置并移除触发器');
+  expect(f.api.defaults).toHaveBeenCalledWith(
+    expect.any(String),
+    { groups: ['accountPreferences'] },
+    undefined,
+    ['token'],
+  );
+});
 it.each(['desktop', 'none', 'remote'] as const)(
   '恢复访问设置和清空账号只允许从桌面选择：%s',
   async (access) => {

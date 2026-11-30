@@ -26,6 +26,23 @@ const state = vi.hoisted(() => ({
   remote: { enabled: false, tailscaleEnabled: false },
   autostart: { enabled: false, registered: false, requiresApproval: false },
   logTargets: [] as string[],
+  recall: null as { enabled: boolean; confirmation: string | null } | null,
+  removeRecall: vi.fn(async () => false),
+}));
+const recallService = vi.hoisted(() => ({
+  getStatus: () => ({
+    enabled: state.recall!.enabled,
+    method: 'database',
+    mode: 'all',
+    targets: [],
+    notifyTargets: [],
+  }),
+  setMethod: async () => {
+    state.recall!.enabled = false;
+  },
+  protection: () => ({ enabled: state.recall!.enabled }),
+  previewResetTriggerRemoval: async () => ({ confirmation: state.recall!.confirmation }),
+  prepareResetTriggerRemoval: () => state.removeRecall,
 }));
 vi.mock('../src/main/log_retention', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/main/log_retention')>()),
@@ -84,7 +101,9 @@ vi.mock('../src/main/context/app_context', () => ({
           state.settings.sharedPreferences[key] ?? {},
       },
     },
-    account: state.account ? { context: { uin: 'synthetic' } } : undefined,
+    account: state.account
+      ? { context: { uin: 'synthetic' }, msgDbPath: '/synthetic/data/nt_msg.db' }
+      : undefined,
     platform: {
       native: {
         ntHelper: {
@@ -97,6 +116,7 @@ vi.mock('../src/main/context/app_context', () => ({
     },
     services: state.account
       ? {
+          antiRecall: state.recall ? recallService : undefined,
           mail: { status: () => ({ lastSync: null }) },
           accountConfig: {
             getRecord: () => ({
@@ -225,6 +245,8 @@ beforeEach(() => {
   state.remote = { enabled: false, tailscaleEnabled: false };
   state.autostart = { enabled: false, registered: false, requiresApproval: false };
   state.logTargets = [];
+  state.recall = null;
+  state.removeRecall.mockClear();
 });
 const rawCaller = () => settingsResetRouter.createCaller({});
 const caller = () => {
@@ -334,6 +356,36 @@ describe('分级恢复默认', () => {
       ok: true,
     });
     expect(await recall.getStatus()).toMatchObject({ enabled: false, mode: 'all' });
+  });
+  it('本页只重置设置时保留触发器，只有当前来源的有效确认才移除', async () => {
+    state.account = true;
+    state.recall = { enabled: true, confirmation: 'token' };
+    const api = rawCaller();
+    const target = { page: 'anti-recall', card: 'recall-scope' } as const;
+    const before = await api.preview(target);
+    expect(before.recallTriggers?.[0]?.confirmation).toBe('token');
+    await api.restore({ ...target, source: before.source, revision: before.revision });
+    expect(state.recall.enabled).toBe(false);
+    expect(state.removeRecall).not.toHaveBeenCalled();
+    const next = await api.preview(target);
+    await expect(
+      api.restore({
+        ...target,
+        source: next.source,
+        revision: next.revision,
+        recallConfirmation: 'stale',
+      }),
+    ).rejects.toMatchObject({ code: 'CONFLICT' });
+    expect(state.removeRecall).not.toHaveBeenCalled();
+    expect(
+      await api.restore({
+        ...target,
+        source: next.source,
+        revision: next.revision,
+        recallConfirmation: 'token',
+      }),
+    ).toContainEqual({ id: 'recall-scope:triggers', ok: true });
+    expect(state.removeRecall).toHaveBeenCalledOnce();
   });
   it('各 AI 页恢复本功能的图片与模型偏好，日志页复位档位和原生调试开关', async () => {
     Object.assign(state.settings.aiImages, {
