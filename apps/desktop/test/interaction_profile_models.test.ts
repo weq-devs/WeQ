@@ -17,7 +17,8 @@ vi.mock('../src/main/intent_sense/model_files', () => ({
   downloadLayaBundle: vi.fn(),
   layaBundleStore: (dir: string) => ({ resolveModelDir: () => dir }),
 }));
-vi.mock('node:child_process', async () => {
+vi.mock('node:child_process', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:child_process')>();
   const { EventEmitter } = await import('node:events');
   const mock = {
     fork: () => {
@@ -56,7 +57,7 @@ vi.mock('node:child_process', async () => {
       });
     },
   };
-  return { ...mock, default: mock };
+  return { ...actual, ...mock, default: { ...actual.default, ...mock } };
 });
 import { getIntentSenseLocalEngine } from '../src/main/intent_sense/bridge';
 import { downloadLayaBundle } from '../src/main/intent_sense/model_files';

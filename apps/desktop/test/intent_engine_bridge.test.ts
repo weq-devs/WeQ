@@ -7,7 +7,10 @@ import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ fork: vi.fn(), appDataRoot: vi.fn() }));
-vi.mock('node:child_process', () => ({ fork: mocks.fork }));
+vi.mock('node:child_process', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('node:child_process')>()),
+  fork: mocks.fork,
+}));
 vi.mock('@weq/service', () => ({
   getLogger: () => ({ child: () => ({ warn: vi.fn() }) }),
 }));
