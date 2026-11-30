@@ -1,4 +1,5 @@
 import { toJsonSchemaCompat } from '@modelcontextprotocol/sdk/server/zod-json-schema-compat.js';
+import { OperationError } from '@weq/service';
 import { findFeature, listFeatures, type FeatureDefinition } from '@weq/service/feature-catalog';
 import { searchNameRank } from '@weq/service/search-policy';
 import { z } from 'zod/v3';
@@ -98,7 +99,7 @@ function weqCapabilities() {
 function botAccount() {
   const { ctx, selfUin, services } = capabilityAccount();
   if (ctx.accountIsStatic || services.accountConfig.getRecord()?.static)
-    throw new Error('静态备份数据源不提供 OneBot 操作。');
+    throw new OperationError('静态备份数据源不提供 OneBot 操作。', 'expected');
   return selfUin;
 }
 

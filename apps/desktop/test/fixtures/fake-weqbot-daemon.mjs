@@ -57,6 +57,11 @@ const server = await listenControlSocket({
           case 'onebot.set':
             onebot = envelope.params?.config ?? null;
             return reply({ configured: onebot !== null, config: onebot, listeners: [] });
+          case 'onebot.mcpList':
+            if (envelope.params.offset < 0) throw new Error('OneBot 能力分页参数无效。');
+            if (opened === 'none' || onebot === null)
+              throw new Error('当前账号的 OneBot 尚未上线或启用。');
+            return reply({ entries: [], nextOffset: null });
           case 'shutdown':
             peer.send(controlSuccess(envelope.id, null));
             await new Promise((resolve) => setTimeout(resolve, 40));

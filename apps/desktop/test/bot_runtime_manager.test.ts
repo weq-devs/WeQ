@@ -91,6 +91,28 @@ it('同 uin 并发及后续 ensure 复用同一个 daemon', async () => {
   expect(runtime.size).toBe(1);
 });
 
+it('能力查询将 OneBot 尚未就绪视为预期失败，保留其他控制错误', async () => {
+  const list = (offset = 0) =>
+    runtime.oneBotCapability('10002', 'onebot.mcpList', {
+      allowWrites: false,
+      offset,
+      limit: 15,
+    });
+  await expect(list()).rejects.toMatchObject({ diagnostic: 'expected' });
+  expect(runtime.size).toBe(0);
+
+  await runtime.ensure('10002');
+  try {
+    await expect(list()).rejects.toMatchObject({
+      diagnostic: 'expected',
+      cause: { code: 'UNKNOWN' },
+    });
+    await expect(list(-1)).rejects.toMatchObject({ name: 'ControlRemoteError', code: 'UNKNOWN' });
+  } finally {
+    await runtime.shutdown('10002');
+  }
+});
+
 it('shutdown 让 daemon 退出并释放 socket', async () => {
   const path = socketOf('10002');
   await runtime.getOneBot('10002');

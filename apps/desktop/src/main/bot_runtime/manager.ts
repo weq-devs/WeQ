@@ -19,7 +19,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
-import { getLogger } from '@weq/service';
+import { getLogger, OperationError } from '@weq/service';
 import {
   connectControlSocket,
   type ControlEnvelope,
@@ -28,11 +28,13 @@ import {
   type ControlObservedMessage,
   type ControlParams,
   type ControlPeer,
+  ControlRemoteError,
   type ControlStatus,
 } from '@weqbot/control';
 import { resolveDaemonPaths, type DaemonPaths } from './paths';
 
 const logger = getLogger().child({ scope: 'bot-runtime' });
+const ONEBOT_NOT_READY = '当前账号的 OneBot 尚未上线或启用。';
 
 /** 一条 daemon 的连接。 */
 interface DaemonHandle {
@@ -179,16 +181,27 @@ export class BotRuntime {
   }
 
   /** 读取能力和调用操作只使用已经连接的 daemon。 */
-  oneBotCapability<M extends 'onebot.mcpList' | 'onebot.mcpDescribe' | 'onebot.mcpCall'>(
+  async oneBotCapability<M extends 'onebot.mcpList' | 'onebot.mcpDescribe' | 'onebot.mcpCall'>(
     uin: string,
     method: M,
     params: ControlParams<M>,
   ) {
     const handle = this.daemons.get(uin);
-    if (!handle || handle.peer.closed) throw new Error('当前账号的 OneBot 尚未上线或启用。');
-    return handle.peer.request(method, params, {
-      timeoutMs: method === 'onebot.mcpCall' ? 45_000 : 5_000,
-    });
+    if (!handle || handle.peer.closed) throw new OperationError(ONEBOT_NOT_READY, 'expected');
+    try {
+      return await handle.peer.request(method, params, {
+        timeoutMs: method === 'onebot.mcpCall' ? 45_000 : 5_000,
+      });
+    } catch (error) {
+      // 现有 daemon 对尚未上线或启用只返回 UNKNOWN 和固定文案。
+      if (
+        error instanceof ControlRemoteError &&
+        error.code === 'UNKNOWN' &&
+        error.message === ONEBOT_NOT_READY
+      )
+        throw new OperationError(ONEBOT_NOT_READY, 'expected', { cause: error });
+      throw error;
+    }
   }
 
   async observeMessage(uin: string, sessionId: number, message: ControlObservedMessage) {
