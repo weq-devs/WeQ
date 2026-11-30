@@ -407,6 +407,11 @@ function QqCapabilityActions({
             />
           }
         >
+          {hostProxy?.running && hostProxy.usingFallbackPort && (
+            <p className="weq-set-note">
+              默认代理端口已被占用。本次测试请连接 127.0.0.1:{hostProxy.port}。
+            </p>
+          )}
           {hostProxy?.running && !hostProxy.connected && !needsLogin && (
             <>
               <p className="weq-set-note">{qqProxySetupGuide(hostProxy.port)}</p>

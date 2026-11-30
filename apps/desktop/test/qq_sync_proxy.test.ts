@@ -134,22 +134,28 @@ it('切换端口保留已建立的隧道，端口占用或保存失败时保留�
   await expect(once(rejected, 'connect')).rejects.toMatchObject({ code: 'ECONNREFUSED' });
 });
 
-it('代理关闭后断开连接并释放端口，保存新端口后重启也保持关闭', async () => {
+async function occupyPort() {
+  const server = createServer();
+  servers.push(server);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  return { server, port: (server.address() as { port: number }).port };
+}
+
+function workerFixture(port: number, temporary = false) {
   const root = mkdtempSync(join(tmpdir(), 'wq-'));
   roots.push(root);
-  const occupied = createServer();
-  servers.push(occupied);
-  occupied.listen(0, '127.0.0.1');
-  await once(occupied, 'listening');
-  const port = (occupied.address() as { port: number }).port;
   const config: SyncProxyConfig = {
     port,
     enabled: false,
+    ...(temporary ? { portSelection: 'initial' } : {}),
     socket:
       process.platform === 'win32' ? `\\\\.\\pipe\\weq-test-${randomUUID()}` : join(root, 'c.sock'),
     token: 'test-token',
   };
-  const configPath = join(root, 'config.json');
+  const directory = join(root, 'qq-client-sync');
+  mkdirSync(directory);
+  const configPath = join(directory, 'config.json');
   const workerPath = fileURLToPath(new URL('../src/main/qq_sync/worker.ts', import.meta.url));
   writeFileSync(configPath, JSON.stringify(config));
   const request = <T>(input: Parameters<typeof requestProxy>[1]) =>
@@ -159,15 +165,35 @@ it('代理关闭后断开连接并释放端口，保存新端口后重启也保�
   async function stopWorker() {
     if (!worker || worker.exitCode !== null || worker.signalCode !== null) return;
     const exited = once(worker, 'exit');
-    worker.kill();
+    if (temporary) rmSync(configPath, { force: true });
+    else worker.kill();
     await exited;
   }
   async function startWorker() {
-    worker = spawn(process.execPath, ['--import', 'tsx', workerPath, '--config', configPath], {
-      stdio: 'ignore',
-    });
+    worker = spawn(
+      process.execPath,
+      [
+        '--import',
+        'tsx',
+        workerPath,
+        '--config',
+        configPath,
+        ...(temporary ? ['--supervise'] : []),
+      ],
+      {
+        stdio: 'ignore',
+        env: temporary ? { ...process.env, WEQ_DEV_DATA_ROOT: root } : process.env,
+      },
+    );
     await vi.waitFor(status, { timeout: 5000 });
+    return worker;
   }
+  return { root, configPath, request, status, stopWorker, startWorker };
+}
+
+it('代理关闭后断开连接并释放端口，保存新端口后重启也保持关闭', async () => {
+  const { server: occupied, port } = await occupyPort();
+  const { configPath, request, status, stopWorker, startWorker } = workerFixture(port);
   try {
     await startWorker();
     await expect(request({ op: 'set-enabled', enabled: true })).rejects.toThrow('已被占用');
@@ -197,6 +223,49 @@ it('代理关闭后断开连接并释放端口，保存新端口后重启也保�
     await stopWorker();
     await startWorker();
     expect(await status()).toMatchObject({ enabled: false, running: false, port: nextPort });
+  } finally {
+    await stopWorker();
+  }
+}, 15000);
+
+it('临时代理仅在初次冲突时自动绑定端口，保留原监听并随临时配置退出', async () => {
+  const { server: occupied, port } = await occupyPort();
+  const { root, configPath, request, status, stopWorker, startWorker } = workerFixture(port, true);
+  try {
+    await startWorker();
+    const selected = await request<{ port: number }>({ op: 'set-enabled', enabled: true });
+    expect(selected.port).toBeGreaterThan(0);
+    expect(selected.port).not.toBe(port);
+    expect(await status()).toMatchObject({ running: true, usingFallbackPort: true, ...selected });
+    const savedConfig = readFileSync(configPath, 'utf8');
+    expect(JSON.parse(savedConfig)).toMatchObject({ enabled: true, ...selected });
+    expect(occupied.listening).toBe(true);
+
+    await stopWorker();
+    writeFileSync(configPath, savedConfig);
+    const restarted = await startWorker();
+    expect(await status()).toMatchObject({ running: true, usingFallbackPort: true, ...selected });
+    const exited = once(restarted, 'exit');
+    rmSync(root, { recursive: true, force: true });
+    await exited;
+    expect(occupied.listening).toBe(true);
+    const rejected = connect(selected.port, '127.0.0.1');
+    sockets.push(rejected);
+    await expect(once(rejected, 'connect')).rejects.toMatchObject({ code: 'ECONNREFUSED' });
+  } finally {
+    await stopWorker();
+  }
+}, 15000);
+
+it('临时配置手动指定默认端口后遇到占用也不自动换端口', async () => {
+  const { port } = await occupyPort();
+  const { configPath, request, status, stopWorker, startWorker } = workerFixture(port, true);
+  try {
+    await startWorker();
+    await request({ op: 'listen', port });
+    expect(JSON.parse(readFileSync(configPath, 'utf8'))).not.toHaveProperty('portSelection');
+    await expect(request({ op: 'set-enabled', enabled: true })).rejects.toThrow('已被占用');
+    expect(await status()).toMatchObject({ enabled: false, running: false, port });
   } finally {
     await stopWorker();
   }

@@ -61,6 +61,7 @@ async function ensureConfig(root: string): Promise<SyncProxyConfig> {
   const config: SyncProxyConfig = {
     port: DEFAULT_QQ_SYNC_PORT,
     enabled: false,
+    ...(root === process.env.WEQ_DEV_DATA_ROOT ? { portSelection: 'initial' } : {}),
     token: randomBytes(32).toString('hex'),
     socket:
       process.platform === 'win32'

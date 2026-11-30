@@ -9,6 +9,7 @@ export interface SyncProxyConfig {
   token: string;
   port: number;
   enabled?: boolean;
+  portSelection?: 'initial' | 'fallback';
 }
 export interface SyncProxyStatus {
   running: boolean;
@@ -20,6 +21,7 @@ export interface SyncProxyStatus {
   delivered: number;
   pid: number;
   port?: number;
+  usingFallbackPort?: boolean;
   error?: string;
   protocolVersion?: number;
   recallError?: string;

@@ -187,7 +187,7 @@ export class QqSyncProxy {
       queuedLiveFrames: this.queuedLiveFrames,
     };
   }
-  async start(port: number, persist?: () => Promise<void>) {
+  async start(port: number, persist?: (boundPort: number) => Promise<void>) {
     const server = createServer({ allowHalfOpen: true }, (client) => {
       if (this.server === server) this.accept(client);
       else client.destroy();
@@ -201,7 +201,7 @@ export class QqSyncProxy {
     });
     const address = server.address() as { port: number };
     try {
-      await persist?.();
+      await persist?.(address.port);
     } catch (error) {
       server.close();
       throw error;

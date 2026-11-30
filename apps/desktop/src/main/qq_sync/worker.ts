@@ -1,4 +1,5 @@
 import { createServer } from 'node:net';
+import { type Stats, unwatchFile, watchFile } from 'node:fs';
 import { readFile, open, unlink, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { dirname, join } from 'node:path';
@@ -56,6 +57,13 @@ async function supervise() {
     stopped = true;
     child?.kill();
   };
+  const freshRoot = process.env.WEQ_DEV_DATA_ROOT;
+  const temporary = freshRoot && configPath === join(freshRoot, 'qq-client-sync', 'config.json');
+  const onConfigChange = (current: Stats) => {
+    if (current.nlink === 0) stop();
+  };
+  // 正常代理独立于桌面会话；临时代理只保留到 --fresh 启动器清理配置为止。
+  if (temporary) watchFile(configPath, { interval: 1000, persistent: false }, onConfigChange);
   process.on('SIGTERM', stop);
   process.on('SIGINT', stop);
   let failures = 0;
@@ -88,6 +96,7 @@ async function supervise() {
       await sleep(Math.min(30000, 500 * 2 ** Math.min(failures, 6)));
     }
   } finally {
+    if (temporary) unwatchFile(configPath, onConfigChange);
     await unlink(lockPath).catch(() => undefined);
   }
 }
@@ -155,6 +164,7 @@ async function serve() {
     enabled: config.enabled !== false,
     pid: process.pid,
     port: config.port,
+    usingFallbackPort: config.portSelection === 'fallback',
     error: listenError,
     protocolVersion: QQ_SYNC_CONTROL_VERSION,
   });
@@ -176,17 +186,32 @@ async function serve() {
   ) {
     const operation = pendingChange.then(async () => {
       if (stopping) throw new Error('QQ 同步代理正在退出');
-      const port = change.port ?? config.port;
+      let port = change.port ?? config.port;
       const enabled = change.enabled ?? config.enabled !== false;
       if (requireEnabled && !enabled) throw new Error('QQ 代理已关闭');
-      const changed = port !== config.port || enabled !== (config.enabled !== false);
+      let portSelection = change.port === undefined ? config.portSelection : undefined;
+      const tryDefault = enabled && portSelection === 'initial';
+      if (tryDefault) portSelection = undefined;
+      const changed =
+        port !== config.port ||
+        enabled !== (config.enabled !== false) ||
+        portSelection !== config.portSelection;
       if (!changed && enabled === proxy.status().running) return { port };
-      const persist = () =>
-        writeFileAtomic(configPath, JSON.stringify({ ...config, port, enabled }));
+      const persist = (boundPort: number) =>
+        writeFileAtomic(
+          configPath,
+          JSON.stringify({ ...config, port: boundPort, enabled, portSelection }),
+        );
       try {
-        if (enabled && (!proxy.status().running || port !== config.port))
-          await proxy.start(port, changed ? persist : undefined);
-        else if (changed) await persist();
+        if (enabled && (!proxy.status().running || port !== config.port)) {
+          try {
+            port = await proxy.start(port, changed ? persist : undefined);
+          } catch (error) {
+            if (!tryDefault || (error as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw error;
+            portSelection = 'fallback';
+            port = await proxy.start(0, persist);
+          }
+        } else if (changed) await persist(port);
       } catch (error) {
         const cause = error as NodeJS.ErrnoException;
         const message =
@@ -207,6 +232,7 @@ async function serve() {
       }
       config.port = port;
       config.enabled = enabled;
+      config.portSelection = portSelection;
       if (!enabled) await proxy.close();
       listenError = '';
       clearInterval(retryListen);

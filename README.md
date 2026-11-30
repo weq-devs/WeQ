@@ -110,6 +110,8 @@ pnpm dev
 
 环境要求、启动选项和 native 构建见[开发启动说明](https://weq-devs.github.io/WeqDocs/develop/dev-startup)。提交代码前请阅读[贡献指南](./CONTRIBUTING.md)，分支、Commit 与 PR 目标以其中说明为准。
 
+用 `pnpm dev --fresh` 创建临时开发环境时，首次启用 QQ 代理若默认端口已被占用，WeQ 会使用空闲端口并在「连接本机 QQ」显示实际地址。手动指定的端口不会被自动替换。
+
 ## 社区与致谢
 
 - **项目链接**：[问题反馈](https://github.com/weq-devs/WeQ/issues) · [QQ 交流群](https://qm.qq.com/q/ysMZoAcC1a) · [更新日志](./CHANGELOG.md) · [免责声明与使用说明](https://weq-devs.github.io/WeqDocs/guide/disclaimer) · [许可协议](./LICENSE)
