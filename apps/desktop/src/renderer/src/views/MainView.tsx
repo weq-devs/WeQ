@@ -549,6 +549,7 @@ import {
   type ToolSearchRequest,
 } from '../components/search/appSearchCatalog';
 import { OPEN_FEATURE_EVENT } from '../../../shared/feature_links';
+import { PROJECT_GROUP_CODE, PROJECT_GROUP_NAME } from '../../../shared/project_groups';
 import { useAppLock } from '../state/lock';
 import type { DressKind } from '../components/DressUpDialog';
 import type { SettingsSearchTarget } from '../components/settings/searchTarget';
@@ -11160,6 +11161,21 @@ function MainWorkspace(): ReactElement {
     if (restore) restoreGlobalSearch();
   };
 
+  const openJoinedProjectGroup = useStableCallback(async (isActive: () => boolean) => {
+    if (!pinSession.binding) throw new Error('账号与数据源尚未就绪，请稍后重试。');
+    const isCurrent = () => isActive() && messageScopeRef.current === messageScope;
+    const inGroup = await client.account.isProjectGroupJoined.query(pinSession.binding);
+    if (!isCurrent() || !inGroup) return false;
+    settingsNavigation.navigate(() => {
+      if (!isCurrent()) return;
+      searchOpenedSettings.current = null;
+      setSettingsOpen(false);
+      rememberSearchGroup({ code: PROJECT_GROUP_CODE, name: PROJECT_GROUP_NAME });
+      jumpToConvSeq('group', PROJECT_GROUP_CODE);
+    });
+    return true;
+  });
+
   const groupSearchTarget = activeSearchResourceGroup?.group;
   const closeGroupSearch = () => {
     setSearchResourceGroup((current) =>
@@ -12360,6 +12376,7 @@ function MainWorkspace(): ReactElement {
               searchTarget={settingsSearchTarget}
               onOpenMaintenance={openMaintenance}
               onOpenRecalls={handleOpenRecallsAt}
+              onOpenJoinedProjectGroup={openJoinedProjectGroup}
               recallDetails={recalls.origin === 'settings' ? recalledView : null}
               onCloseRecalls={closeSettingsRecalls}
               isCurrentSource={() => messageScopeRef.current === messageScope}

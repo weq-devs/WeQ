@@ -398,6 +398,11 @@ async function scopedGroupRead<T>(
   return result;
 }
 
+async function isProjectGroupJoined({ groupInfo }: AccountServices): Promise<boolean> {
+  const [entry] = await groupInfo.listGroupDirectory(BigInt(PROJECT_GROUP_CODE));
+  return entry?.groupCode === PROJECT_GROUP_CODE;
+}
+
 function groupAlbumReadScope(input: {
   expectedAccountUin?: string;
   expectedAccountConfigId?: string;
@@ -7240,6 +7245,10 @@ export const accountRouter = router({
 
   // ---- 加入交流群引导（分享码 → authKey → 入群申请 / 深链接 / 浏览器） ----
 
+  isProjectGroupJoined: procedure
+    .input(exportAccountBindingInput.required())
+    .query(({ input }) => scopedGroupRead(input, isProjectGroupJoined)),
+
   /**
    * 加群引导弹窗的**全部前置状态**，一次查询拿齐：
    *   - `inGroup`：本地群列表（`group_list`）里有没有这个群 → 决定是否还要引导加群；
@@ -7254,14 +7263,9 @@ export const accountRouter = router({
    * 注意 `inGroup`：为真时渲染层**整个弹窗都不显示**，`mode` 只是照常在算（不消费）。
    */
   getGroupJoinState: procedure.query(async (): Promise<GroupJoinState> => {
-    const state = albumAccessState(requireServices());
-    let inGroup = false;
-    try {
-      const directory = await requireServices().groupInfo.listGroupDirectory();
-      inGroup = directory.some((entry) => entry.groupCode === PROJECT_GROUP_CODE);
-    } catch {
-      // 群列表读不出来（库损坏 / 权限）不该挡住引导 —— 当作「不在群里」。
-    }
+    const services = requireServices();
+    const state = albumAccessState(services);
+    const inGroup = await isProjectGroupJoined(services).catch(() => false);
     const canInject =
       state.qqOnline &&
       state.attachEnabled &&

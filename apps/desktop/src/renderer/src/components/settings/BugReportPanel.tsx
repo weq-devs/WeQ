@@ -8,7 +8,7 @@
  * 底部三个出口：
  *   1. 打开 GitHub issue 页面（带标题与正文预填）
  *   2. 用本地 gh 直接创建 issue（正文末尾自动附上两份最新日志）
- *   3. 打包到缓存目录的新建文件夹 + 打开目录 + QQ 深链接
+ *   3. 打开 WeQ 交流群或显示加群方式
  */
 
 import { useContext, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
@@ -26,7 +26,6 @@ import {
   Github,
   Info,
   Loader2,
-  MessageCircle,
   PencilLine,
   RefreshCw,
   Send,
@@ -48,6 +47,7 @@ import { Card, CheckPill, SectionHeader } from './controls';
 import { BeforeLoginSettingsContext, OPEN_ACCOUNT_SETTINGS_HINT } from './controls.shared';
 import '../../styles/help-markdown.css';
 import { SegmentedControl } from '../SegmentedControl';
+import { ProjectGroupFeedback, type ProjectGroupFeedbackProps } from './ProjectGroupFeedback';
 
 const REMARK_PLUGINS = [remarkGfm];
 const PLUGINS = { code: shikiCodeHighlighter };
@@ -67,8 +67,6 @@ const DEFAULT_TEMPLATE = [
 
 const REPO = 'weq-devs/WeQ';
 const REPO_ISSUES = `https://github.com/${REPO}/issues`;
-const QQ_DEEP_LINK =
-  'tencent://ntqq-open/?subCmd=flashTransfer&action=openTransPage&actionParams={"fileSetId":"","allChecked":"","selectedItems":"","sourceType":"share"}';
 
 interface HexdumpView {
   path: string;
@@ -122,7 +120,9 @@ function toggleCheckboxInBody(body: string, label: string, checked: boolean): st
   return `${body.trimEnd()}\n- [${mark}] ${label}\n`;
 }
 
-export function BugReportPanel(): ReactElement {
+export function BugReportPanel({
+  onOpenJoinedProjectGroup,
+}: ProjectGroupFeedbackProps): ReactElement {
   const active = useTabActive();
   const activity = useRef(active);
   activity.current = active;
@@ -180,7 +180,7 @@ export function BugReportPanel(): ReactElement {
       if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
     };
   }, [active]);
-  const [submitting, setSubmitting] = useState<'gh' | 'qq' | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   // 生成时保存基准；自动模板及还原后的内容不参与离开检查。
   useEffect(() => {
     if (templateBody !== null) return;
@@ -290,7 +290,7 @@ export function BugReportPanel(): ReactElement {
       showError('内容不完整', c.error ?? '');
       return;
     }
-    setSubmitting('gh');
+    setSubmitting(true);
     try {
       const status = await client.help.ghStatus.query();
       if (!status.available) {
@@ -335,41 +335,7 @@ export function BugReportPanel(): ReactElement {
     } catch (e) {
       pushToast({ tone: 'error', title: '提交 issue 失败', detail: errMsg(e) });
     } finally {
-      setSubmitting(null);
-    }
-  };
-
-  /** 出口 3：打包到缓存目录 + 打开目录 + QQ 深链接。 */
-  const submitViaQqGroup = async (): Promise<void> => {
-    const c = requireContent();
-    if (!c.ok) {
-      showError('内容不完整', c.error ?? '');
-      return;
-    }
-    setSubmitting('qq');
-    try {
-      const res = await client.help.bundleFeedback.mutate({ title: c.title, body: c.body });
-      if (!res.ok) {
-        pushToast({ tone: 'error', title: '打包反馈文件失败', detail: res.errors?.join('\n') });
-        return;
-      }
-      const folderRes = await client.help.openFolder.mutate({ path: res.folder ?? '' });
-      const linkRes = await openExternalLink(QQ_DEEP_LINK);
-      const parts: string[] = [];
-      if (res.errors && res.errors.length > 0)
-        parts.push(`部分文件未打包：${res.errors.join('；')}`);
-      if (!folderRes.ok) parts.push(`打开目录失败：${folderRes.error}`);
-      if (!linkRes.ok) parts.push(`唤起 QQ 失败：${linkRes.error}`);
-      pushToast({
-        tone: 'info',
-        durationKind: parts.length ? 'failure' : 'success',
-        title: '已打包并打开反馈目录',
-        detail: res.folder + (parts.length > 0 ? `\n${parts.join('\n')}` : ''),
-      });
-    } catch (e) {
-      pushToast({ tone: 'error', title: '反馈打包失败', detail: errMsg(e) });
-    } finally {
-      setSubmitting(null);
+      setSubmitting(false);
     }
   };
 
@@ -378,7 +344,7 @@ export function BugReportPanel(): ReactElement {
       <SectionHeader
         title="反馈"
         page="feedback"
-        desc="写清复现步骤，反馈会自动附上 WeQ 版本和系统等运行环境。"
+        desc="写清复现步骤。通过 GitHub 提交时，正文会附上 WeQ 版本和系统等运行环境。"
       />
       {/* 顶部 banner：底部渐变模糊 */}
       <div className="weq-help-bug-banner" style={bannerStyle}>
@@ -410,7 +376,7 @@ export function BugReportPanel(): ReactElement {
           </li>
           <li>
             <FileCode2 size={13} aria-hidden />
-            提供当天的日志；UI 问题提供截图；密钥问题提供数据库头部 hexdump（见下方工具）。
+            提交 GitHub issue 时，可按问题附上相关日志、截图或数据库头部 hexdump（见下方工具）。
           </li>
         </ul>
       </Card>
@@ -592,11 +558,11 @@ export function BugReportPanel(): ReactElement {
           <button
             type="button"
             className="weq-help-bug-action"
-            disabled={submitting !== null}
+            disabled={submitting}
             onClick={() => void submitViaGh()}
           >
             <span className="weq-help-bug-action-ico is-cli">
-              {submitting === 'gh' ? (
+              {submitting ? (
                 <Loader2 size={16} className="weq-help-log-spin" aria-hidden />
               ) : (
                 <Terminal size={16} aria-hidden />
@@ -613,28 +579,11 @@ export function BugReportPanel(): ReactElement {
               </small>
             </span>
           </button>
-          <button
-            type="button"
-            className="weq-help-bug-action"
-            disabled={submitting !== null}
-            onClick={() => void submitViaQqGroup()}
-          >
-            <span className="weq-help-bug-action-ico is-qq">
-              {submitting === 'qq' ? (
-                <Loader2 size={16} className="weq-help-log-spin" aria-hidden />
-              ) : (
-                <MessageCircle size={16} aria-hidden />
-              )}
-            </span>
-            <span>
-              <strong>在 QQ 群提出</strong>
-              <small>打包正文、运行环境和近期日志</small>
-            </span>
-          </button>
+          <ProjectGroupFeedback onOpenJoinedProjectGroup={onOpenJoinedProjectGroup} />
         </div>
         <p className="weq-help-bug-foot">
           <ExternalLink size={11} aria-hidden />
-          提交前请再次确认没有重复 issue，且附上了当天的日志。
+          提交 GitHub issue 前请确认没有重复；需要提供日志时，请先检查内容。
         </p>
       </Card>
     </div>

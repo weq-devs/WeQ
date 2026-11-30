@@ -65,6 +65,7 @@ export type SettingsWorkspaceProps = {
   searchTarget?: SettingsSearchTarget | null;
   onOpenMaintenance?: (tool: MaintenanceTool) => void;
   onOpenRecalls?: (kind: 'c2c' | 'group', conv: string) => void;
+  onOpenJoinedProjectGroup?: (isActive: () => boolean) => Promise<boolean>;
   recallDetails?: ReactNode;
   onCloseRecalls?: () => void;
   isCurrentSource?: () => boolean;
@@ -73,7 +74,11 @@ export type SettingsWorkspaceProps = {
 
 export type SettingsPageContentProps = Pick<
   SettingsWorkspaceProps,
-  'searchTarget' | 'recallDetails' | 'onCloseRecalls' | 'isCurrentSource'
+  | 'searchTarget'
+  | 'recallDetails'
+  | 'onCloseRecalls'
+  | 'isCurrentSource'
+  | 'onOpenJoinedProjectGroup'
 > & {
   activePage: SettingsPageId;
   target: ResolvedSettingsTarget;
@@ -129,6 +134,7 @@ function SettingsContent({
   searchTarget,
   onOpenMaintenance = () => {},
   onOpenRecalls = () => {},
+  onOpenJoinedProjectGroup,
   recallDetails,
   onCloseRecalls,
   isCurrentSource,
@@ -444,6 +450,7 @@ function SettingsContent({
                   requestClose={requestClose}
                   onOpenMaintenance={onOpenMaintenance}
                   onOpenRecalls={onOpenRecalls}
+                  onOpenJoinedProjectGroup={onOpenJoinedProjectGroup}
                   recallDetails={recallDetails}
                   onCloseRecalls={onCloseRecalls}
                   isCurrentSource={isCurrentSource}

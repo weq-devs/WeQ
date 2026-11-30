@@ -13,6 +13,7 @@ import { SettingsPageIcon } from './pageIcons';
 import LogPerformanceSettings from './LogPerformanceSettings';
 import { FaqPanel } from './FaqPanel';
 import { BugReportPanel } from './BugReportPanel';
+import type { ProjectGroupFeedbackProps } from './ProjectGroupFeedback';
 import '../../styles/help-panels.css';
 import '../../styles/help-settings.css';
 
@@ -24,7 +25,10 @@ const HELP_TABS: ReadonlyArray<{ id: HelpTabId; label: string; icon: ReactElemen
   { id: 'feedback', label: '反馈', icon: <SettingsPageIcon page="feedback" /> },
 ];
 
-export function HelpSection({ page }: { page?: HelpTabId } = {}): ReactElement {
+export function HelpSection({
+  page,
+  onOpenJoinedProjectGroup,
+}: ProjectGroupFeedbackProps & { page?: HelpTabId } = {}): ReactElement {
   const [tab, setTab] = useState<HelpTabId>('logs');
   const active = page ?? tab;
   const { panel: helpBody, rememberScroll: rememberHelpScroll } = useTabPanelMotion(
@@ -58,7 +62,9 @@ export function HelpSection({ page }: { page?: HelpTabId } = {}): ReactElement {
       <div ref={helpBody} className="weq-help-body" role={page ? undefined : 'tabpanel'}>
         {active === 'logs' ? <LogPerformanceSettings /> : null}
         {active === 'faq' ? <FaqPanel /> : null}
-        {active === 'feedback' ? <BugReportPanel /> : null}
+        {active === 'feedback' ? (
+          <BugReportPanel onOpenJoinedProjectGroup={onOpenJoinedProjectGroup} />
+        ) : null}
       </div>
     </div>
   );

@@ -125,6 +125,7 @@ const SETTINGS_PAGE_RENDERERS: Record<
     onOpenMaintenance: (tool: MaintenanceTool) => void,
     target?: SettingsSearchTarget | null,
     hasFeedbackDraft?: boolean,
+    onOpenJoinedProjectGroup?: SettingsWorkspaceProps['onOpenJoinedProjectGroup'],
   ) => ReactNode
 > = {
   overview: (_, __, hasFeedbackDraft) => (
@@ -236,7 +237,9 @@ const SETTINGS_PAGE_RENDERERS: Record<
   logs: () => <LogPerformanceSettings />,
   version: () => <VersionSection />,
   faq: () => <HelpSection page="faq" />,
-  feedback: () => <HelpSection page="feedback" />,
+  feedback: (_, __, ___, onOpenJoinedProjectGroup) => (
+    <HelpSection page="feedback" onOpenJoinedProjectGroup={onOpenJoinedProjectGroup} />
+  ),
 };
 
 const ACCOUNT_ONLY_PAGE_DETAILS: Partial<Record<SettingsPageId, string>> = {
@@ -271,6 +274,7 @@ export function SettingsPageContent({
   requestClose,
   onOpenMaintenance,
   onOpenRecalls,
+  onOpenJoinedProjectGroup,
   recallDetails,
   onCloseRecalls,
   isCurrentSource,
@@ -348,6 +352,7 @@ export function SettingsPageContent({
                     onOpenMaintenance,
                     linkedTarget ?? searchTarget,
                     hasFeedbackDraft,
+                    onOpenJoinedProjectGroup,
                   )
                 )}
               </SettingsNavigateContext.Provider>

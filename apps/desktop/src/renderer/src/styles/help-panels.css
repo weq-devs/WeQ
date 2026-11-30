@@ -475,6 +475,19 @@
   flex: none;
 }
 
+.weq-feedback-group-close {
+  position: absolute;
+  inset-block-start: 0.6rem;
+  inset-inline-end: 0.6rem;
+}
+
+.weq-feedback-group-qr {
+  display: block;
+  inline-size: min(100%, 13.75rem);
+  block-size: auto;
+  border-radius: 6px;
+}
+
 /* ── 深色模式 ──────────────────────────────────────────────────────── */
 html[data-theme='dark'] .weq-help-tabs {
   border-color: rgba(255, 255, 255, 0.1);
