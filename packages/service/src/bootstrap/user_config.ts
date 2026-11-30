@@ -105,7 +105,11 @@ import {
   type SharedPreferenceGroups,
 } from '../common/shared_preferences';
 import { migrateSharedPreferences } from './shared_preferences_migration';
-import { displayPreferenceKeys, validatePreferencePatch } from '../common/client_preferences';
+import {
+  displayPreferenceKeys,
+  preferenceDefaults,
+  validatePreferencePatch,
+} from '../common/client_preferences';
 import { getLogger, logErrorContext } from '../common/logger';
 import {
   listStorageUsage,
@@ -226,7 +230,9 @@ type DeepPartial<T> = {
 function normalizeEnhancementUpdates(value?: DeepPartial<AppSettings['enhancementUpdates']>) {
   const autoUpdatePacks = Array.isArray(value?.autoUpdatePacks)
     ? [...new Set(value.autoUpdatePacks.filter((id) => typeof id === 'string'))]
-    : [];
+    : typeof value?.autoInstall === 'boolean'
+      ? []
+      : [...DEFAULT_APP_SETTINGS.enhancementUpdates.autoUpdatePacks];
   return {
     autoCheck: value?.autoCheck !== false,
     autoUpdatePacks,
@@ -749,15 +755,28 @@ export interface LocalModelResources {
   intent: string;
 }
 
+const DEFAULT_LOCAL_MODEL_RESOURCES: LocalModelResources = {
+  voice: '',
+  ocr: 'ppocr-v6-small',
+  filter: 'ppocr-v6-det-tiny',
+  intent: 'auto',
+};
+
 function localModelResources(settings: AppSettingsPatch | undefined): LocalModelResources {
   const refs = settings?.modelResources;
   const stringOr = (value: unknown, fallback: string): string =>
     typeof value === 'string' ? value : fallback;
   return {
-    voice: stringOr(refs?.voice, stringOr(settings?.voiceTranscribe?.modelId, '')),
-    ocr: stringOr(refs?.ocr, stringOr(settings?.ocr?.modelId, '')),
-    filter: stringOr(refs?.filter, stringOr(settings?.ocr?.filterModelId, '')),
-    intent: stringOr(refs?.intent, 'auto'),
+    voice: stringOr(
+      refs?.voice,
+      stringOr(settings?.voiceTranscribe?.modelId, DEFAULT_LOCAL_MODEL_RESOURCES.voice),
+    ),
+    ocr: stringOr(refs?.ocr, stringOr(settings?.ocr?.modelId, DEFAULT_LOCAL_MODEL_RESOURCES.ocr)),
+    filter: stringOr(
+      refs?.filter,
+      stringOr(settings?.ocr?.filterModelId, DEFAULT_LOCAL_MODEL_RESOURCES.filter),
+    ),
+    intent: stringOr(refs?.intent, DEFAULT_LOCAL_MODEL_RESOURCES.intent),
   };
 }
 
@@ -1311,7 +1330,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   contactCard: DEFAULT_CONTACT_CARD,
   updateCheckPrerelease: false,
   updateCheckIntervalMinutes: DEFAULT_UPDATE_CHECK_INTERVAL_MINUTES,
-  enhancementUpdates: { autoCheck: true, autoUpdatePacks: [] },
+  enhancementUpdates: { autoCheck: true, autoUpdatePacks: ['text', 'dress', 'market-emoji'] },
   toastDurations: { ...DEFAULT_TOAST_DURATIONS },
   notificationEvents: normalizeNotificationEvents(undefined),
   exportSaveMode: 'before',
@@ -1329,21 +1348,21 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   qqLiveMessagesEnabled: false,
   autoLockMinutes: 0,
   appLock: { enabled: false, method: 'totp' },
-  modelResources: { voice: '', ocr: '', filter: '', intent: 'auto' },
+  modelResources: { ...DEFAULT_LOCAL_MODEL_RESOURCES },
   voiceTranscribe: {
-    priority: 'local',
-    modelId: '',
+    priority: 'qq',
+    modelId: DEFAULT_LOCAL_MODEL_RESOURCES.voice,
     autoTranscribe: false,
     onlineConcurrency: 5,
     ttsProviders: [],
   },
-  // 本地图片文字识别：两个用途各自独立选模型（都空 = 未启用）。
+  // 文字识别和筛图各自引用模型，增强包装好后即可使用。
   ocr: {
     priority: 'qq',
-    modelId: '',
-    filterModelId: '',
+    modelId: DEFAULT_LOCAL_MODEL_RESOURCES.ocr,
+    filterModelId: DEFAULT_LOCAL_MODEL_RESOURCES.filter,
     prefilterEnabled: false,
-    autoDownloadOriginal: false,
+    autoDownloadOriginal: true,
     onlineConcurrency: 5,
   },
   // 8765 在 Windows 上常被百度输入法等占用，默认改用不常冲突的高端口；
@@ -1364,17 +1383,17 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   windowCloseBehavior: 'tray',
   windowsStyleControls: false,
   renderTextMarkdown: false,
-  showAvatarPendant: true,
+  showAvatarPendant: preferenceDefaults.showAvatarPendant,
   showChatQqShow: true,
   qqShowCacheMinutes: 5,
   linkPreview: { enabled: true, autoFetch: false, screenshot: false },
   preferCdn: false,
-  preferRemoteCdn: false,
+  preferRemoteCdn: true,
   home: DEFAULT_HOME_SETTINGS,
   typingStatus: { mode: 'off', hidden: [] },
   showMsgDecoration: true,
   showMessageBubble: true,
-  showMessageFont: true,
+  showMessageFont: preferenceDefaults.showMessageFont,
   showMessageSeq: false,
   showMessageDate: false,
   showMessageTime: false,
@@ -1388,7 +1407,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   chatImageCacheMiB: DEFAULT_CHAT_IMAGE_CACHE_MIB,
   chatMessagePrewarmMiB: DEFAULT_CHAT_MESSAGE_PREWARM_MIB,
   composerFont: { choice: 'default' },
-  defaultMessageFont: 'account',
+  defaultMessageFont: 'plain',
   showGroupAssistantMessageCount: false,
   externalChatpic: { dir: '', enabled: false },
   externalRkey: { servers: [], enabledServerId: null },

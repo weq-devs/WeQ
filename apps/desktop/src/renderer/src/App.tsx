@@ -84,6 +84,7 @@ import {
 import { ContentSelectionProvider } from './state/contentSelection';
 import { ChatImageCacheProvider } from './components/ChatImageCacheProvider';
 import { DEFAULT_CHAT_IMAGE_CACHE_MIB } from '@weq/service/chat-image-cache';
+import { preferenceDefaults } from '@weq/service/client-preferences';
 import { RendererRecoveryNotice } from './components/RendererRecoveryNotice';
 import { RemoteStartupReporter } from './components/RemoteStartupReporter';
 import { StartupProgressReporter } from './components/StartupProgressReporter';
@@ -112,8 +113,11 @@ function TextMarkdownProvider({
   });
   const settings = { ...query, data: query.data && effectiveDisplaySettings(query.data) };
   const bubble = settings.data?.showMessageBubble ?? settings.data?.showMsgDecoration ?? true;
-  const font = settings.data?.showMessageFont ?? settings.data?.showMsgDecoration ?? true;
-  const widget = settings.data?.showAvatarPendant ?? true;
+  const font =
+    settings.data?.showMessageFont ??
+    settings.data?.showMsgDecoration ??
+    preferenceDefaults.showMessageFont;
+  const widget = settings.data?.showAvatarPendant ?? preferenceDefaults.showAvatarPendant;
   const messageDecoration = useMemo(() => ({ bubble, font, widget }), [bubble, font, widget]);
   useLayoutEffect(() => {
     resetChatQqShowCache();
@@ -171,7 +175,7 @@ function SelfPendantProvider({
     refetchOnWindowFocus: false,
     staleTime: 60_000,
   });
-  const enabled = preferenceValue('showAvatarPendant', settings.data?.showAvatarPendant ?? true);
+  const enabled = preferenceValue('showAvatarPendant', settings.data?.showAvatarPendant);
   const url = enabled ? dressUrl(dress.data?.widgetUrl ?? '') : '';
   return (
     <SelfBubbleContext.Provider value={dress.data?.bubbleId ?? 0}>

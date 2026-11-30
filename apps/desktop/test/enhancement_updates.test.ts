@@ -270,10 +270,17 @@ function release(revision: string, minWeqVersion = '2.6.1') {
     minWeqVersion,
   );
 }
-async function fixture(installed = true, existingRoot?: string, currentVersion = '2.7.0') {
+async function fixture(
+  installed = true,
+  existingRoot?: string,
+  currentVersion = '2.7.0',
+  useDefaultAutoUpdates = false,
+) {
   const root = existingRoot ?? (await mkdtemp(join(tmpdir(), 'weq-enhancement-updates-')));
   if (!existingRoot) roots.push(root);
   const config = new UserConfigService({ appDataRoot: () => root } as unknown as Platform);
+  if (!existingRoot && !useDefaultAutoUpdates)
+    config.setSettings({ enhancementUpdates: { autoUpdatePacks: [] } });
   const base = release('old');
   const next = release('new');
   let active = base.contentVersion;
@@ -799,21 +806,19 @@ it('线上旧引擎清单可准备语音包，但拒绝清单中未实际发布�
   await expect(controller.check(['voice'])).rejects.toThrow('已发布资产');
 });
 
-it('默认只自动检查，发现更新不安装；列表查询不触发下载或检查', async () => {
-  const f = await fixture();
+it('默认给已安装的装扮增强包自动更新，列表查询不触发下载或检查', async () => {
+  const f = await fixture(true, undefined, '2.7.0', true);
   expect(f.config.getSettings().enhancementUpdates).toEqual({
     autoCheck: true,
-    autoUpdatePacks: [],
+    autoUpdatePacks: ['text', 'dress', 'market-emoji'],
   });
   await f.packs.list();
   expect(f.fetcher).not.toHaveBeenCalled();
-  await f.controller.check(['dress'], true);
-  expect((await f.packs.list())[0]).toMatchObject({
-    downloaded: true,
-    updateAvailable: true,
-    blocker: null,
-  });
   expect(f.ensure).not.toHaveBeenCalled();
+  await f.controller.check(['dress'], true);
+  await f.packs.wait();
+  expect(f.ensure).toHaveBeenCalledOnce();
+  expect((await f.packs.list())[0]).toMatchObject({ downloaded: true, updateAvailable: false });
 });
 it.each(['当前渠道', '上次运行', '旧发布渠道'] as const)(
   '开启自动安装时只使用本次运行中当前渠道的检查结果（%s）',
@@ -1297,7 +1302,7 @@ it('最新最低版本过高只提示，不回退到较旧兼容更新；最低�
   expect(f.ensure).not.toHaveBeenCalled();
   expect(enhancementReleaseBlocker(release('same', '2.7.0'), '2.7.0', nativeCommit)).toBeNull();
 });
-it('已安装包升级后缺项：默认等待一键补齐，自动安装开启后才补齐', async () => {
+it('已安装包升级后缺项：关闭自动安装时等待手动补齐，开启后自动补齐', async () => {
   const f = await fixture();
   Object.assign(f.state, { ready: false, sizeOnDisk: 32, downloadBytes: 64 });
   await f.controller.check(['dress'], true);

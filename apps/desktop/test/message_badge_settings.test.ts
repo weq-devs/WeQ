@@ -202,10 +202,10 @@ const sharedToggles = [
   ['显示会话预览', 'showConversationPreview', true],
   ['鼠标停留时保持会话位置', 'keepConversationPositionOnHover', false],
   ['消息气泡', 'showMessageBubble', true],
-  ['消息字体', 'showMessageFont', true],
-  ['聊天头像挂件', 'showAvatarPendant', true],
+  ['消息字体', 'showMessageFont', false],
+  ['聊天头像挂件', 'showAvatarPendant', false],
   ['聊天 QQ 秀替换头像', 'showChatQqShow', true],
-  ['群聊引用时自动 @ 对方', 'autoMentionOnQuote', false],
+  ['群聊引用时自动 @ 对方', 'autoMentionOnQuote', true],
   ['按退格键移除引用', 'backspaceRemovesQuote', true],
   ['显示群消息发送者名称', 'showGroupMemberName', true],
   ['显示群成员等级', 'showGroupMemberLevel', true],
@@ -331,7 +331,7 @@ it('阅读位置开关切换时显示相应子项，并保留未读计数偏好'
   const child = () => f.toggle('按阅读进度更新未读数');
   try {
     expect(child()).toBeUndefined();
-    expect(manualMode()?.textContent).toBe('切回后仍提示');
+    expect(manualMode()?.textContent).toBe('不显示');
     act(() => parent().click());
     f.render();
     expect(manual()).toBeNull();
@@ -343,7 +343,7 @@ it('阅读位置开关切换时显示相应子项，并保留未读计数偏好'
     act(() => parent().click());
     f.render();
     expect(child()).toBeUndefined();
-    expect(manualMode()?.textContent).toBe('切回后仍提示');
+    expect(manualMode()?.textContent).toBe('不显示');
     act(() => parent().click());
     f.render();
     expect(manual()).toBeNull();

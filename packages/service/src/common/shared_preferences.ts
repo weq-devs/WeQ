@@ -4,7 +4,12 @@ import type { AssistantConfig } from '../account/assistant';
 import type { DressConfig } from '../account/dress_config';
 import type { AnnualReportPreferences } from '../account/annual_report/types';
 import type { PreferencePatch } from './client_preferences';
-import { preferenceDefaults, displayPreferenceKeys } from './client_preferences';
+import {
+  preferenceDefaults,
+  displayPreferenceKeys,
+  readingPositionJumpModeFallback,
+} from './client_preferences';
+import { DEFAULT_NOTIFICATION_EVENTS } from './notification_settings';
 import { normalizeContactOrder } from './contact_directory_preferences';
 import { normalizeIntentSenseConfig, DEFAULT_INTENT_SENSE_CONFIG } from '../account/intent_sense';
 import { normalizeDressConfig } from '../account/dress_config';
@@ -73,9 +78,9 @@ export function normalizedSharedPreferences(
   return {
     client: {
       ...clientDefaults,
-      ...(raw.client?.showReadingPositionButton === false
-        ? { readingPositionJumpMode: 'off' }
-        : {}),
+      readingPositionJumpMode: readingPositionJumpModeFallback(
+        raw.client?.showReadingPositionButton,
+      ),
       ...Object.fromEntries(
         Object.entries(raw.client ?? {}).filter(([key]) => Object.hasOwn(clientDefaults, key)),
       ),
@@ -85,7 +90,7 @@ export function normalizedSharedPreferences(
     assistant: mergeAssistantConfig(raw.assistant ?? {}, {}),
     dress: normalizeDressConfig(raw.dress ?? {}),
     mail: {
-      mailNotifications: raw.mail?.mailNotifications === true,
+      mailNotifications: raw.mail?.mailNotifications ?? DEFAULT_NOTIFICATION_EVENTS.mail.system,
       mailShowUnread: raw.mail?.mailShowUnread !== false,
       mailPollIntervalMinutes: mailPollIntervalMinutes(raw.mail?.mailPollIntervalMinutes),
     },

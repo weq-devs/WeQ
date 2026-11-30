@@ -217,7 +217,7 @@ const DEFAULT_CONFIG: IntentSenseConfig = {
   engine: 'api',
   providerRef: { useDefault: true },
   suggestionProviderRef: { useDefault: true },
-  profileEngine: 'heuristic',
+  profileEngine: 'api',
   profileProviderRef: { useDefault: true },
   profileLocalModelId: 'auto',
   suggestionsEnabled: false,

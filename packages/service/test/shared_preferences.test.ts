@@ -27,7 +27,7 @@ describe('统一设置来源', () => {
       showGroupMemberName: true,
       showGroupMemberLevel: true,
       showGroupMemberTitle: true,
-      autoMentionOnQuote: false,
+      autoMentionOnQuote: true,
       backspaceRemovesQuote: true,
     };
     expect(snapshotWeqSettings(f.service.getSettings()).sharedPreferences.client).toMatchObject(
@@ -37,7 +37,7 @@ describe('统一设置来源', () => {
       showGroupMemberName: false,
       showGroupMemberLevel: false,
       showGroupMemberTitle: false,
-      autoMentionOnQuote: true,
+      autoMentionOnQuote: false,
       backspaceRemovesQuote: false,
     };
     f.service.patchSharedPreference('client', patch);
@@ -94,7 +94,10 @@ describe('统一设置来源', () => {
       mailShowUnread: false,
     });
     expect(f.service.getSharedPreference('mail').mailNotifications).toBeUndefined();
-    expect(f.service.getSettings().notificationEvents.mail).toEqual({ banner: true, system: true });
+    expect(f.service.getSettings().notificationEvents.mail).toEqual({
+      banner: false,
+      system: true,
+    });
     expect(f.service.getSharedPreference('dress')).toMatchObject({
       installedBubbles: [1, 2, 3],
       activeBubble: 1,
@@ -210,7 +213,7 @@ describe('统一设置来源', () => {
     const api = snapshotWeqApiSettings(settings);
     expect(app.sharedPreferences).not.toHaveProperty('assistant');
     expect(app.sharedPreferences.mail).toEqual({
-      mailNotifications: false,
+      mailNotifications: true,
       mailShowUnread: true,
       mailPollIntervalMinutes: 1,
     });

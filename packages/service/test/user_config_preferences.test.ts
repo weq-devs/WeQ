@@ -26,8 +26,10 @@ it('账号窗口在共享配置中接续不同字段的写入并收到外部更�
   }
 });
 
-it('桌面与 Remote 的图片加载来源分别持久化，旧设置不自动开启手机直取', () => {
+it('桌面与 Remote 的图片加载来源分别持久化，手机直取默认开启', () => {
   const f = fixture({ settings: { preferCdn: true } });
+  expect(f.open().getSettings()).toMatchObject({ preferCdn: true, preferRemoteCdn: true });
+  f.service.setSettings({ preferRemoteCdn: false });
   expect(f.open().getSettings()).toMatchObject({ preferCdn: true, preferRemoteCdn: false });
   f.service.setSettings({ preferRemoteCdn: true });
   f.service.setSettings({ preferCdn: false });
@@ -228,17 +230,17 @@ describe('输入框个性字体', () => {
     });
   });
 
-  it('默认使用账号字体，旧关闭偏好迁为普通字体，群聊恢复默认时保留该偏好', () => {
-    expect(fixture().service.getSetting('defaultMessageFont')).toBe('account');
-    const f = fixture({ settings: { composerFont: { choice: 8915, send: false, preview: true } } });
+  it('默认使用普通字体，迁移旧账号字体偏好，群聊恢复默认时保留该偏好', () => {
+    expect(fixture().service.getSetting('defaultMessageFont')).toBe('plain');
+    const f = fixture({ settings: { composerFont: { choice: 8915, send: true, preview: true } } });
     expect(f.service.getSettings()).toMatchObject({
       composerFont: { choice: 8915 },
-      defaultMessageFont: 'plain',
+      defaultMessageFont: 'account',
     });
     f.service.setSettings({ composerFont: { choice: 'default' } });
     expect(f.open().getSettings()).toMatchObject({
       composerFont: { choice: 'default' },
-      defaultMessageFont: 'plain',
+      defaultMessageFont: 'account',
     });
   });
 });

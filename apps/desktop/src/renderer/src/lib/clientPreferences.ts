@@ -5,6 +5,7 @@ import {
   displayPreferenceKeys,
   isRecord,
   preferenceDefaults,
+  readingPositionJumpModeFallback,
   validatePreferencePatch,
   type PreferenceKey,
   type PreferencePatch,
@@ -177,10 +178,10 @@ export function usePreferenceState<K extends PreferenceKey>(
 }
 
 export function readingPositionJumpMode() {
-  return preferenceValue(
-    'readingPositionJumpMode',
-    preferenceValue('showReadingPositionButton') ? 'keep' : 'off',
-  );
+  const legacyToggle = pending.has('showReadingPositionButton')
+    ? preferenceValue('showReadingPositionButton')
+    : shared.showReadingPositionButton;
+  return preferenceValue('readingPositionJumpMode', readingPositionJumpModeFallback(legacyToggle));
 }
 
 /** 恢复前先收齐已发出的偏好写入，避免迟到的保存再次覆盖默认值。 */

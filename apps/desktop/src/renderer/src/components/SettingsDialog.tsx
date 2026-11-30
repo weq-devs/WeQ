@@ -633,7 +633,6 @@ function AppearanceSection({
                   <SharedDisplayToggle
                     name="closeConversationOutsideView"
                     label="切换视图时关闭不在新视图中的会话"
-                    fallback={false}
                   />
                 }
               />
@@ -781,11 +780,7 @@ function AppearanceSection({
               <Row
                 settingId="quote-auto-mention"
                 control={
-                  <SharedDisplayToggle
-                    name="autoMentionOnQuote"
-                    label="群聊引用时自动 @ 对方"
-                    fallback={false}
-                  />
+                  <SharedDisplayToggle name="autoMentionOnQuote" label="群聊引用时自动 @ 对方" />
                 }
               />
               <Row

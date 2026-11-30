@@ -8,9 +8,9 @@ export const AI_IMAGE_DEFAULTS = {
   assistant: 'vision',
   cloneChat: 'vision',
   cloneTraining: 'placeholder',
-  intent: 'placeholder',
-  suggestions: 'placeholder',
-  profile: 'placeholder',
+  intent: 'ocr',
+  suggestions: 'ocr',
+  profile: 'ocr',
 } as const;
 export type AiImageFeature = keyof typeof AI_IMAGE_DEFAULTS;
 export type AiImageMode = 'placeholder' | 'ocr' | 'vision';

@@ -24,6 +24,7 @@ import { writeFileAtomicSync } from '../common/atomic_write';
 import { normalizeGroupKeywordRules, type GroupKeywordRules } from './group_keyword';
 import type { VipInfo } from './vip';
 import type { SharedPreferenceOwner } from '../common/shared_preferences';
+import { DEFAULT_NOTIFICATION_EVENTS } from '../common/notification_settings';
 
 /**
  * A download rkey issued by QQ's OIDB service (`FetchDownloadRkeys`). Used
@@ -381,7 +382,7 @@ export class AccountConfigService {
     const annualReport = this.sharedPreferences.getSharedPreference('annualReport');
     return {
       ...record,
-      mailNotifications: mail.mailNotifications ?? false,
+      mailNotifications: mail.mailNotifications ?? DEFAULT_NOTIFICATION_EVENTS.mail.system,
       mailShowUnread: mail.mailShowUnread ?? true,
       mailPollIntervalMinutes: mail.mailPollIntervalMinutes ?? 1,
       annualReport: Object.keys(annualReport).length

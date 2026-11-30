@@ -35,25 +35,22 @@ describe('联系人名片偏好', () => {
   it('按确认默认值配置，能量值独立且不含等级或动作开关', () => {
     const value = normalizeContactCard(null);
     expect(value).toEqual(DEFAULT_CONTACT_CARD);
+    for (const key of ['age', 'birthday', 'status', 'constellation'] as const)
+      expect(value.visible[key]).toBe(true);
     for (const key of [
-      'age',
-      'birthday',
+      'qqShow',
       'company',
       'description',
       'email',
       'school',
-      'status',
+      'labels',
       'common',
       'relations',
       'groupLevel',
       'joinedAt',
       'lastSpeakAt',
-    ] as const)
-      expect(value.visible[key]).toBe(true);
-    for (const key of [
       'signatureUpdated',
       'occupation',
-      'constellation',
       'zodiac',
       'bloodType',
       'energy',

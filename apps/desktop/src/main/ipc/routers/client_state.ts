@@ -12,6 +12,7 @@ import {
   legacyPreferenceKeys,
   MAX_SHARED_DRAFT_IMAGE_BYTES,
   preferenceDefaults,
+  readingPositionJumpModeFallback,
   validatePreferencePatch,
   directoryUnreadKey,
   isQqDirectoryReadKey,
@@ -188,20 +189,23 @@ function savePreferences(input: PreferencePatch, receiptId?: string, seeded = fa
   return preferenceSnapshot();
 }
 function preferenceSnapshot() {
-  const settings = requireBootstrap().userConfig.getSettings();
+  const config = requireBootstrap().userConfig;
+  const settings = config.getSettings();
+  const client = config.getSharedPreference('client');
   const values: PreferencePatch = {};
   for (const key of displayPreferenceKeys)
     if (key in settings) Object.assign(values, { [key]: settings[key as keyof typeof settings] });
   const serverId = store('global').identity();
   return {
     epoch: `unified-preferences-v1:${serverId}`,
-    settingsRevision: requireBootstrap().userConfig.sharedPreferenceRevision(),
+    settingsRevision: config.sharedPreferenceRevision(),
     records: {},
     values: {
       ...preferenceDefaults,
-      ...requireBootstrap().userConfig.getSharedPreference('client'),
+      readingPositionJumpMode: readingPositionJumpModeFallback(client.showReadingPositionButton),
+      ...client,
       ...values,
-      contactOrder: requireBootstrap().userConfig.getSharedPreference('order'),
+      contactOrder: config.getSharedPreference('order'),
     },
     revision: settingsRevision(),
     serverId,

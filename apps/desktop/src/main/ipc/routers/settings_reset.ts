@@ -36,7 +36,10 @@ import { inspectRecallReset } from '../recall_reset';
 import { clientStateRouter } from './client_state';
 import { dataSaverBehaviorDefaults } from '@weq/service/data-saver';
 import { dataSaverSession } from '@weq/service/transfer-policy';
-import { preferenceDefaults } from '@weq/service/client-preferences';
+import {
+  preferenceDefaults,
+  readingPositionJumpModeFallback,
+} from '@weq/service/client-preferences';
 import { DEFAULT_MONITOR_SETTINGS, getPerformanceMonitor } from '@weq/service/performance';
 import { TOAST_TIMED_KINDS } from '@weq/service/toast-settings';
 import {
@@ -215,7 +218,10 @@ async function entries(ctx: RpcContext, selected: Set<SettingsResetCardId>): Pro
     'enhancement-updates:autoUpdatePacks',
     current.enhancementUpdates.autoUpdatePacks,
     defaults.enhancementUpdates.autoUpdatePacks,
-    async () => config.setSettings({ enhancementUpdates: { autoUpdatePacks: [] } }),
+    async () =>
+      config.setSettings({
+        enhancementUpdates: { autoUpdatePacks: defaults.enhancementUpdates.autoUpdatePacks },
+      }),
   );
 
   if (!ctx.authorize && selected.has('startup-system')) {
@@ -250,7 +256,11 @@ async function entries(ctx: RpcContext, selected: Set<SettingsResetCardId>): Pro
     b.setAppLockMethod({ method: defaults.appLock.method }),
   );
 
-  const clientPreferences = config.getSharedPreference('client');
+  const client = config.getSharedPreference('client');
+  const clientPreferences = {
+    readingPositionJumpMode: readingPositionJumpModeFallback(client.showReadingPositionButton),
+    ...client,
+  };
   for (const spec of CLIENT_SETTING_FIELDS)
     bind(
       spec.id,

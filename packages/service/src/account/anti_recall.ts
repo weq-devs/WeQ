@@ -36,6 +36,7 @@ import { RecallArchive } from './recall_archive';
 import { createNtMsgDbHook } from './nt_msg_hook';
 import type { GapFetchedMessage } from './gap_history';
 import { getLogger, logErrorContext } from '../common/logger';
+import { DEFAULT_NOTIFICATION_EVENTS } from '../common/notification_settings';
 
 const logger = getLogger().child({ scope: 'anti-recall' });
 const SNAPSHOT_SCAN_INTERVAL_MS = 5_000;
@@ -139,7 +140,7 @@ const DEFAULT_CONFIG: AntiRecallConfig = {
   mode: 'all',
   method: 'database',
   targets: [],
-  notifyEnabled: false,
+  notifyEnabled: DEFAULT_NOTIFICATION_EVENTS.recall.system,
   notifyTargets: [],
 };
 
@@ -230,7 +231,10 @@ export class AntiRecallService {
                 )
                 .map(normalizeTarget)
             : [],
-          notifyEnabled: parsed.notifyEnabled === true,
+          notifyEnabled:
+            typeof parsed.notifyEnabled === 'boolean'
+              ? parsed.notifyEnabled
+              : DEFAULT_CONFIG.notifyEnabled,
           notifyTargets: Array.isArray(parsed.notifyTargets)
             ? parsed.notifyTargets.filter((k): k is string => typeof k === 'string' && k !== '')
             : [],

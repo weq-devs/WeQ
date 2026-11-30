@@ -16,13 +16,7 @@ export function SlashEmojiSettings() {
         <Row
           settingId="slash-emoji-auto-replace"
           indent
-          control={
-            <SharedDisplayToggle
-              name="slashEmojiAutoReplace"
-              label="无需回车即自动替换"
-              fallback={false}
-            />
-          }
+          control={<SharedDisplayToggle name="slashEmojiAutoReplace" label="无需回车即自动替换" />}
         />
       ) : null}
     </>

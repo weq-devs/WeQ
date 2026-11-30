@@ -82,7 +82,7 @@ it('挂件预览只取同款的已有尺寸，另一款不会误命中', async (
   await writeFile(join(root, 'dress', `${hash}.png`), bytes);
   const fetch = vi.fn();
   vi.stubGlobal('fetch', fetch);
-  updateTransferPolicy('always', UNKNOWN_NETWORK);
+  updateTransferPolicy('always', UNKNOWN_NETWORK, { dataSaverDress: false });
   const get = (id: number) =>
     handleMediaRequest(
       new Request(`weq-media://dress?${new URLSearchParams({ src: preview(id, 2), ds: '1' })}`),

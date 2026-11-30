@@ -94,8 +94,13 @@ vi.mock('../src/main/context/app_context', () => ({
       enhancements: { updates: { ready: async () => {} }, packs: { isPreparing: () => false } },
       userConfig: {
         getSettings: () => state.settings,
-        setSettings: (patch: { modelResources: Partial<AppSettings['modelResources']> }) =>
-          Object.assign(state.settings.modelResources, patch.modelResources),
+        setSettings: (patch: {
+          modelResources?: Partial<AppSettings['modelResources']>;
+          enhancementUpdates?: Partial<AppSettings['enhancementUpdates']>;
+        }) => {
+          Object.assign(state.settings.modelResources, patch.modelResources);
+          Object.assign(state.settings.enhancementUpdates, patch.enhancementUpdates);
+        },
         getAutoEnter: () => null,
         getSharedPreference: (key: keyof AppSettings['sharedPreferences']) =>
           state.settings.sharedPreferences[key] ?? {},
@@ -544,15 +549,28 @@ describe('分级恢复默认', () => {
     }
     expect(state.calls).toEqual([]);
   });
+  it('增强包页面把自动更新选择恢复为预设', async () => {
+    state.settings.enhancementUpdates.autoUpdatePacks = ['voice'];
+    await caller().restore({
+      page: 'enhancement-packs',
+      card: 'enhancement-updates',
+      source: null,
+    });
+    expect(state.settings.enhancementUpdates.autoUpdatePacks).toEqual([
+      'text',
+      'dress',
+      'market-emoji',
+    ]);
+  });
   it('斜杠表情、全部会话范围和 OCR 偏好均从统一字段目录恢复', async () => {
     state.settings.sharedPreferences.client = {
       slashEmojiEnabled: false,
-      slashEmojiAutoReplace: true,
+      slashEmojiAutoReplace: false,
       allConversationsIncludeHidden: true,
       allConversationsIncludeDeleted: true,
     };
     state.settings.ocr.prefilterEnabled = true;
-    state.settings.ocr.autoDownloadOriginal = true;
+    state.settings.ocr.autoDownloadOriginal = false;
     for (const page of ['chat-interaction', 'chat-messages', 'recognition'] as const)
       await caller().restore({ page, source: null });
     for (const key of [
@@ -566,7 +584,7 @@ describe('分级恢复默认', () => {
       'setOcrPrefilterEnabled',
       { enabled: DEFAULT_APP_SETTINGS.ocr.prefilterEnabled },
     ]);
-    expect(state.calls).toContainEqual(['setOcrAutoDownloadOriginal', { enabled: false }]);
+    expect(state.calls).toContainEqual(['setOcrAutoDownloadOriginal', { enabled: true }]);
   });
   it('窗口外观和关闭行为随各自页面恢复，不再互相影响', async () => {
     state.settings.windowsStyleControls = true;
@@ -603,7 +621,7 @@ describe('分级恢复默认', () => {
     [
       'chat-interaction',
       'quote-replies',
-      { autoMentionOnQuote: true, backspaceRemovesQuote: false },
+      { autoMentionOnQuote: false, backspaceRemovesQuote: false },
     ],
   ] as const)('%s 恢复包含新增设置且不改其他偏好', async (page, card, patch) => {
     state.settings.sharedPreferences.client = { ...patch, mailListWidth: 400 };

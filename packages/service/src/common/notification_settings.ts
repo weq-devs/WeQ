@@ -91,7 +91,15 @@ const BANNER_DISABLED_DEFAULTS = new Set<NotificationEvent>([
   'directMessage',
   'groupMessage',
   'assistantReply',
+  'specialCare',
+  'mentionMe',
+  'mentionAll',
+  'replyMe',
   'redPacket',
+  'keyword',
+  'recall',
+  'contact',
+  'mail',
 ]);
 const SYSTEM_DEFAULTS = new Set<NotificationEvent>([
   'directMessage',
@@ -102,6 +110,7 @@ const SYSTEM_DEFAULTS = new Set<NotificationEvent>([
   'mentionAll',
   'replyMe',
   'keyword',
+  'recall',
   'contact',
   'mail',
   'taskFailure',

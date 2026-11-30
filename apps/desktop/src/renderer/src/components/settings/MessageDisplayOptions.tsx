@@ -16,25 +16,25 @@ const groups = [
   {
     label: '个性装扮',
     options: [
-      ['showAvatarPendant', 'avatar-pendant', '头像挂件', true],
-      ['showMessageBubble', 'message-bubble', '消息气泡', true],
-      ['showMessageFont', 'message-font', '消息字体', true],
+      ['showAvatarPendant', 'avatar-pendant', '头像挂件'],
+      ['showMessageBubble', 'message-bubble', '消息气泡'],
+      ['showMessageFont', 'message-font', '消息字体'],
     ],
   },
   {
     label: '群消息发送者',
     options: [
-      ['showGroupMemberName', 'group-message-name', '昵称或备注', true],
-      ['showGroupMemberLevel', 'group-message-level', '等级', true],
-      ['showGroupMemberTitle', 'group-message-title', '头衔或身份', true],
+      ['showGroupMemberName', 'group-message-name', '昵称或备注'],
+      ['showGroupMemberLevel', 'group-message-level', '等级'],
+      ['showGroupMemberTitle', 'group-message-title', '头衔或身份'],
     ],
   },
   {
     label: '消息元数据',
     options: [
-      ['showMessageDate', 'message-date', '日期', false],
-      ['showMessageTime', 'message-time', '时间', false],
-      ['showMessageSeq', 'message-seq', '消息序号（seq）', false],
+      ['showMessageDate', 'message-date', '日期'],
+      ['showMessageTime', 'message-time', '时间'],
+      ['showMessageSeq', 'message-seq', '消息序号（seq）'],
     ],
   },
 ] as const;
@@ -53,16 +53,16 @@ export function MessageDisplayOptions() {
           role="group"
           aria-label={group.label}
         >
-          {group.options.map(([name, id, label, fallback]) => {
+          {group.options.map(([name, id, label]) => {
             const initial =
               name === 'showGroupMemberName' ||
               name === 'showGroupMemberLevel' ||
               name === 'showGroupMemberTitle'
-                ? fallback
+                ? undefined
                 : (settings.data?.[name] ??
                   (name === 'showMessageBubble' || name === 'showMessageFont'
-                    ? (settings.data?.showMsgDecoration ?? fallback)
-                    : fallback));
+                    ? settings.data?.showMsgDecoration
+                    : undefined));
             const checked = preferenceValue(name, initial);
             return (
               <button
