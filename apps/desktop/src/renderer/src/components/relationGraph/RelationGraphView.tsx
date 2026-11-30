@@ -494,7 +494,7 @@ export function RelationGraphView({
                 value={settings.nodeLimit}
                 min={maxNodes > 0 ? 1 : 0}
                 max={maxNodes}
-                logarithmic
+                squareRoot
                 onCommit={(value) => patch({ nodeLimit: value })}
                 label="节点数量"
               />
@@ -752,7 +752,7 @@ function RangeControl({
   min,
   max,
   step = 1,
-  logarithmic = false,
+  squareRoot = false,
   onCommit,
   label,
   unit,
@@ -761,7 +761,7 @@ function RangeControl({
   min: number;
   max: number;
   step?: number;
-  logarithmic?: boolean;
+  squareRoot?: boolean;
   onCommit: (value: number) => void;
   label: string;
   unit?: string;
@@ -784,10 +784,11 @@ function RangeControl({
   }
 
   const clampedLocal = clampNumber(local, min, max);
-  const useLogScale = logarithmic && max > 1;
+  const span = max - min;
+  const useSquareRootScale = squareRoot && span > 0;
 
   function stepNodeCount(event: KeyboardEvent<HTMLInputElement>) {
-    // A native step in log space can round back to the same count near 1.
+    // Arrow keys adjust the node count directly, independent of slider scaling.
     const { key } = event;
     if (key === 'ArrowUp' || key === 'ArrowRight') {
       event.preventDefault();
@@ -805,23 +806,23 @@ function RangeControl({
         <span className="weq-graph-slider-value">
           {unit ? `${unit} ` : ''}
           <span className="weq-number weq-number-inherit">
-            {logarithmic ? `${clampedLocal} / ${max}` : clampedLocal}
+            {squareRoot ? `${clampedLocal} / ${max}` : clampedLocal}
           </span>
         </span>
       </span>
       <FormRange
         className="weq-graph-range"
-        min={useLogScale ? 0 : min}
-        max={useLogScale ? 1 : max}
-        step={useLogScale ? 'any' : step}
-        value={useLogScale ? Math.log(clampedLocal) / Math.log(max) : clampedLocal}
-        disabled={logarithmic && max <= min}
-        aria-label={logarithmic ? label : undefined}
-        aria-valuetext={logarithmic ? `${clampedLocal} 个节点，最多 ${max} 个` : undefined}
-        onKeyDown={useLogScale ? stepNodeCount : undefined}
+        min={useSquareRootScale ? 0 : min}
+        max={useSquareRootScale ? 1 : max}
+        step={useSquareRootScale ? 'any' : step}
+        value={useSquareRootScale ? Math.sqrt((clampedLocal - min) / span) : clampedLocal}
+        disabled={squareRoot && span <= 0}
+        aria-label={squareRoot ? label : undefined}
+        aria-valuetext={squareRoot ? `${clampedLocal} 个节点，最多 ${max} 个` : undefined}
+        onKeyDown={useSquareRootScale ? stepNodeCount : undefined}
         onChange={(event) => {
           const position = event.currentTarget.valueAsNumber;
-          change(useLogScale ? Math.round(max ** position) : position);
+          change(useSquareRootScale ? Math.round(min + span * position ** 2) : position);
         }}
       />
     </label>

@@ -73,7 +73,7 @@ afterEach(() => {
   renderedGraphs.length = 0;
 });
 
-it('节点滑动条按对数取整，覆盖实际群友和群聊数量，筛选后更新上限', () => {
+it('节点滑动条使用平方根刻度，覆盖实际群友和群聊数量，筛选后更新上限', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.useFakeTimers();
   query.isLoading = false;
@@ -120,8 +120,11 @@ it('节点滑动条按对数取整，覆盖实际群友和群聊数量，筛选�
     act(() => root.render(h(RelationGraphView)));
     act(() => host.querySelector<HTMLButtonElement>('.weq-relhome-cta')!.click());
     expect(displayedCount()).toBe(100);
+    expect(slider().valueAsNumber).toBeCloseTo(0.25);
+    moveThumb(0.25);
+    expect(displayedCount()).toBe(101);
     moveThumb(0.5);
-    expect(displayedCount()).toBe(40);
+    expect(displayedCount()).toBe(401);
     moveThumb(1);
     expect(displayedCount()).toBe(1600);
     moveThumb(0);
