@@ -94,13 +94,13 @@ export function MainNavigationSettings() {
         />
         <MailNotificationSettings kind="unread" />
       </Card>
-      <Card icon={<Menu size={15} strokeWidth={1.8} />} resetId="menu-badges">
-        {MENU_BADGE_SETTINGS.map(([name, settingId, label]) => (
+      <Card icon={<Settings size={15} strokeWidth={1.8} />} resetId="settings-badges">
+        {SETTINGS_BADGE_SETTINGS.map(([name, settingId, label]) => (
           <BadgeSettingRow key={name} name={name} settingId={settingId} label={label} fallback />
         ))}
       </Card>
-      <Card icon={<Settings size={15} strokeWidth={1.8} />} resetId="settings-badges">
-        {SETTINGS_BADGE_SETTINGS.map(([name, settingId, label]) => (
+      <Card icon={<Menu size={15} strokeWidth={1.8} />} resetId="menu-badges">
+        {MENU_BADGE_SETTINGS.map(([name, settingId, label]) => (
           <BadgeSettingRow key={name} name={name} settingId={settingId} label={label} fallback />
         ))}
       </Card>

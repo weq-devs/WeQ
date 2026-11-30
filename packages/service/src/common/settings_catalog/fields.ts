@@ -178,10 +178,10 @@ export const CLIENT_SETTING_FIELDS = (
     ['application-badge', 'applicationBadge', 'application-unread-badge', '应用图标未读角标'],
     ['navigation-badges', ...CONTACT_NAVIGATION_BADGE_SETTING],
     ['contact-badges', ...CONTACT_REQUEST_BADGE_SETTING],
-    ...MENU_BADGE_SETTINGS.map(([key, id, label]) => ['menu-badges', key, id, label] as const),
     ...SETTINGS_BADGE_SETTINGS.map(
       ([key, id, label]) => ['settings-badges', key, id, label] as const,
     ),
+    ...MENU_BADGE_SETTINGS.map(([key, id, label]) => ['menu-badges', key, id, label] as const),
     [
       'conversation-markers',
       'showInteractionBadge',

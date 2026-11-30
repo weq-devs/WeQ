@@ -291,7 +291,7 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
       'version',
     ],
   },
-  ...[...MENU_BADGE_SETTINGS, ...SETTINGS_BADGE_SETTINGS].map(
+  ...[...SETTINGS_BADGE_SETTINGS, ...MENU_BADGE_SETTINGS].map(
     ([, id, label]): ItemRedirect => ({
       id,
       section: 'main-navigation',

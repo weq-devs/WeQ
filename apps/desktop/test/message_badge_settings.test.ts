@@ -234,6 +234,10 @@ it('主导航直接配置消息角标，常规视图角标由消息页配置', (
     expect(enhancementUpdate.compareDocumentPosition(softwareUpdate)).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING,
     );
+    const runningTask = navigation.querySelector('[role="switch"][aria-label="进行中任务"]')!;
+    expect(softwareUpdate.compareDocumentPosition(runningTask)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
     const interaction = f.toggle('会话互动红点');
     expect(interaction.closest('[data-settings-page]')?.getAttribute('data-settings-page')).toBe(
       'chat-messages',

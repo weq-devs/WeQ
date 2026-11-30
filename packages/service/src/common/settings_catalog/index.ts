@@ -38,7 +38,7 @@ const previousPageItems: Readonly<Record<string, readonly string[]>> = {
     'mail-unread-badge',
     CONTACT_REQUEST_BADGE_SETTING[1],
     'contact-unread-count',
-    ...[...MENU_BADGE_SETTINGS, ...SETTINGS_BADGE_SETTINGS].map(([, id]) => id),
+    ...[...SETTINGS_BADGE_SETTINGS, ...MENU_BADGE_SETTINGS].map(([, id]) => id),
   ],
   'qq-proxy': ['qq-proxy-connection'],
   'qq-status-reminders': ['qq-status-indicator', 'qq-online-notification'],
