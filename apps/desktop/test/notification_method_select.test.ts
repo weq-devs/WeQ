@@ -155,10 +155,10 @@ it('保存期间禁用，失败恢复原方式，能够重新选择并重试', a
   expect(select.dataset.value).toBe('off');
   await act(async () => reject(new Error('合成写入失败')));
   expect(select.disabled).toBe(false);
-  expect(select.dataset.value).toBe('both');
-  expect(host.querySelector('[role="alert"]')?.textContent).toContain('合成写入失败');
-  await act(async () => choose('system'));
   expect(select.dataset.value).toBe('system');
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain('合成写入失败');
+  await act(async () => choose('banner'));
+  expect(select.dataset.value).toBe('banner');
   expect(host.querySelector('[role="alert"]')).toBeNull();
 });
 it('未读到配置不冒充默认值，读取失败提供就地重试', () => {
@@ -176,7 +176,7 @@ it('未读到配置不冒充默认值，读取失败提供就地重试', () => {
   state.error = null;
   render();
   expect(select.disabled).toBe(false);
-  expect(select.dataset.value).toBe('both');
+  expect(select.dataset.value).toBe('system');
 });
 it('与统一设置表双向回显同一配置', async () => {
   const { host, select, choose, render } = mount('mail', true);

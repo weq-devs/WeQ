@@ -176,7 +176,10 @@ it('省流量下未加载的相册图保留静态占位，解除限制后恢复�
 
 it('省流量允许装扮后重试失败图片，不把主动预览降回自动请求', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  useDataSaver.setState({ enabled: true });
+  useDataSaver.setState({
+    enabled: true,
+    behavior: { ...initialPolicy.behavior, dataSaverDress: false },
+  });
   const host = document.createElement('div');
   const root = createRoot(host);
   try {

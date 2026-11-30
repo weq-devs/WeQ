@@ -133,6 +133,7 @@ it('商城表情复用聊天页取图服务后识别，不误走普通图片下�
 });
 
 it('意图感知的商城表情遵循文字占位设置，不下载或识别图片', async () => {
+  settings.aiImages.intent = 'placeholder';
   const result = await createAccountImagePort(account).prepare({
     feature: 'intent',
     text: '',

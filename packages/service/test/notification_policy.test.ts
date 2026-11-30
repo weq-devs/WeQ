@@ -23,7 +23,8 @@ it('通知目录四组且事件不重复，普通消息仅系统通知', () => {
     mixed: false,
   });
   expect(values.redPacket).toEqual({ banner: false, system: false });
-  expect(values.recall).toEqual({ banner: true, system: false });
+  expect(values.recall).toEqual({ banner: false, system: true });
+  expect(values.mail).toEqual({ banner: false, system: true });
 });
 it('只覆盖已提供的布尔渠道，显式关闭不丢失，也不固化其他事件默认值', () => {
   const patch = mergeNotificationEventOverrides(

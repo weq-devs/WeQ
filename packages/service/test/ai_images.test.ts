@@ -61,9 +61,9 @@ it('图片偏好与默认视觉模型独立全局保存、备份，旧设置不�
     assistant: 'vision',
     cloneChat: 'vision',
     cloneTraining: 'placeholder',
-    intent: 'placeholder',
-    profile: 'placeholder',
-    suggestions: 'placeholder',
+    intent: 'ocr',
+    profile: 'ocr',
+    suggestions: 'ocr',
   });
   expect(config.getDefaultVisionModelStatus().ref).toBeNull();
   f.service.setSettings({
@@ -83,9 +83,9 @@ it('图片偏好与默认视觉模型独立全局保存、备份，旧设置不�
     },
   });
   config.setDefaultVisionModel({ providerId: 'visual', model: 'visual' });
-  f.service.setSettings({ aiImages: { profile: 'ocr' } });
+  f.service.setSettings({ aiImages: { profile: 'placeholder' } });
   const reopened = f.open().getSettings();
-  expect(reopened.aiImages.profile).toBe('ocr');
+  expect(reopened.aiImages.profile).toBe('placeholder');
   expect(reopened.agentLab.defaultModel).toBeNull();
   expect(reopened.agentLab.defaultVisionModel).toEqual({ providerId: 'visual', model: 'visual' });
   expect(() => validateWeqApiSettings(snapshotWeqApiSettings(reopened))).not.toThrow();

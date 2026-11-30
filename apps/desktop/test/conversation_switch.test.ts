@@ -14,7 +14,7 @@ import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Storage } from 'happy-dom';
-import { afterEach, beforeAll, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, expect, it, onTestFinished, vi } from 'vitest';
 import { ShowMessageTimeContext } from '../src/renderer/src/components/MessageProvenance.shared';
 import { MainView } from '../src/renderer/src/views/MainView';
 import { GROUP_INITIAL_PAGE_SIZE, PAGE_SIZE } from '../src/renderer/src/views/workspace/paging';
@@ -622,6 +622,17 @@ vi.mock('../src/renderer/src/components/compose/GapMessagesModal', async (import
     },
   };
 });
+
+function showUnreadDivider() {
+  const epoch = crypto.randomUUID();
+  acceptPreferences(
+    { epoch, revision: 1, values: { showUnreadDivider: true }, records: {} },
+    false,
+  );
+  onTestFinished(() => {
+    acceptPreferences({ epoch, revision: 2, values: {}, records: {} }, false);
+  });
+}
 
 afterEach(() => {
   useViewState.getState().setOpenedUin(null);
@@ -1693,6 +1704,7 @@ it('首次会话未读读取失败后，收到该会话的有效快照会补交�
 });
 
 it.each([false, true])('首批消息立即显示未读分界线，进入会话后的快照延迟=%s', async (delayed) => {
+  showUnreadDivider();
   vi.useFakeTimers();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('localStorage', new Storage());
@@ -1786,7 +1798,7 @@ it.each([false, true])('切回会话保留未完成的跳转，按类别仅显�
   acceptPreferences({
     revision: 1,
     epoch,
-    values: { firstUnreadJumpMode: entryOnly ? 'entry' : 'keep' },
+    values: { mergeChatJumpButtons: false, firstUnreadJumpMode: entryOnly ? 'entry' : 'keep' },
     records: {},
   });
   const important = { kind: 'atMe', rawKind: 1, msgSeq: '104', senderUid: 'u_peer' };
@@ -1882,6 +1894,7 @@ it.each([false, true])('切回会话保留未完成的跳转，按类别仅显�
 });
 
 it.each([false, true])('当前会话收到新消息时不新增分界线：续读模式=%s', async (resume) => {
+  showUnreadDivider();
   vi.useFakeTimers();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('localStorage', new Storage());
@@ -1959,6 +1972,7 @@ it.each([false, true])('当前会话收到新消息时不新增分界线：续�
 });
 
 it('续读模式在消息滑出上沿或触底时提交已读，并保留跳过的序号', async () => {
+  showUnreadDivider();
   vi.useFakeTimers();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('localStorage', new Storage());
@@ -2124,6 +2138,14 @@ it.each([
 });
 
 it.each([false, true])('保留非底部阅读位置并在读到底后清除：自动续读=%s', async (resume) => {
+  const epoch = crypto.randomUUID();
+  acceptPreferences(
+    { epoch, revision: 1, values: { readingPositionJumpMode: 'keep' }, records: {} },
+    false,
+  );
+  onTestFinished(() => {
+    acceptPreferences({ epoch, revision: 2, values: {}, records: {} }, false);
+  });
   vi.useFakeTimers();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('localStorage', new Storage());

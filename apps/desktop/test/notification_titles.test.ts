@@ -50,6 +50,9 @@ afterEach(() => {
 });
 
 it('邮件主题和发件人只出现在未锁定的应用内横幅，系统只报有新邮件', () => {
+  useNotificationPolicy
+    .getState()
+    .setEvents(normalizeNotificationEvents({ mail: { banner: true } }));
   useViewState.setState({ openedUin: '10001' });
   useWebNotices.setState({ enabled: true });
   let deliver!: (notice: WebNoticeEvent) => void;

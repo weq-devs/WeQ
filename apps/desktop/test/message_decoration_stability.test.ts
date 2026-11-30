@@ -1,6 +1,7 @@
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
+import { MsgDecorationEnabledContext } from '../src/renderer/src/state/messageAppearance';
 import { useMsgDecoration } from '../src/renderer/src/hooks/useMsgDecoration';
 import { stubReadyDecorationResources } from './support/readyDecorationResources';
 
@@ -51,7 +52,15 @@ it('补齐字体和挂件、乐观消息被回读替换时，同款气泡和字�
     });
   }
   const render = (fontId: number, widgetId: number, key = 'optimistic') =>
-    act(async () => root.render(createElement(Probe, { fontId, widgetId, key })));
+    act(async () =>
+      root.render(
+        createElement(
+          MsgDecorationEnabledContext.Provider,
+          { value: { bubble: true, font: true, widget: true } },
+          createElement(Probe, { fontId, widgetId, key }),
+        ),
+      ),
+    );
   try {
     await render(0, 0);
     const bubbleStyle = document.head.querySelector('[data-weq-msg-decoration^="bubble:"]');

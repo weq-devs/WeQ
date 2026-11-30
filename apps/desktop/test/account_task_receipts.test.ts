@@ -18,6 +18,20 @@ vi.mock('../src/main/context/app_context', () => ({
   accountEventBus: new EventEmitter(),
   accountRuntimeCacheRoot: () => f.root,
   getAppContext: () => ({ account: f.account, services: f.services }),
+  requireBootstrap: () => ({
+    userConfig: {
+      getSetting: () => ({
+        providers: [
+          {
+            id: 'fixture',
+            name: '合成聊天服务商',
+            baseUrl: 'https://example.invalid',
+            models: [{ id: 'chat', capabilities: ['chat'] }],
+          },
+        ],
+      }),
+    },
+  }),
 }));
 
 it('旧克隆构建只恢复回执，用户重跑沿用原任务并能停止；原数据源不匹配不执行', async () => {

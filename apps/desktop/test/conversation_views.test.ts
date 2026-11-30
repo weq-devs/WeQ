@@ -319,10 +319,10 @@ it('未加载最近会话页也能从真实隐藏记录重建群聊和私聊，�
   expect(peer.type === 'direct' && peer.otherUser.displayName).toBe('本地备注');
   expect(peer.type === 'direct' && peer.otherUser.identityValue).toBe('10002');
 });
-it('会话视图的范围与关闭行为是独立的应用共享偏好，默认都关闭', () => {
+it('会话视图默认不含隐藏与已删除会话，切换视图时关闭范围外会话', () => {
   expect(preferenceDefaults.allConversationsIncludeHidden).toBe(false);
   expect(preferenceDefaults.allConversationsIncludeDeleted).toBe(false);
-  expect(preferenceDefaults.closeConversationOutsideView).toBe(false);
+  expect(preferenceDefaults.closeConversationOutsideView).toBe(true);
   expect(() =>
     validatePreferencePatch({
       allConversationsIncludeHidden: true,

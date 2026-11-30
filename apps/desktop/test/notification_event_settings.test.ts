@@ -132,6 +132,7 @@ it('数据库异常旧深链展开应用与任务，默认仅横幅开启，两�
   expect(host.textContent).not.toContain('数据库异常时弹窗提醒');
 });
 it('父项部分开启点击全开再全关，按列原子提交，不触发折叠或改动另一列', async () => {
+  state.settings.notificationEvents.specialCare.banner = true;
   const host = mount();
   const group = button(host, '重点消息：系统通知');
   expect(group.getAttribute('aria-checked')).toBe('mixed');
@@ -148,6 +149,7 @@ it('父项部分开启点击全开再全关，按列原子提交，不触发折�
   expect(group.getAttribute('aria-checked')).toBe('false');
 });
 it('旧深链自动展开对应组，子项双渠道分别保存，保存失败保留旧值并就地提示', async () => {
+  state.settings.notificationEvents.mail.banner = true;
   const host = mount('mail-banner');
   expect(button(host, '其他通知').getAttribute('aria-expanded')).toBe('true');
   const system = button(host, '新邮件：系统通知');

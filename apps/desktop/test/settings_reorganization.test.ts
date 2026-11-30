@@ -451,8 +451,7 @@ describe('设置归位后的实际页面', () => {
         '继续上次阅读按钮',
         '显示未读分界线',
         '合并首条未读和重要消息入口',
-        '首条未读入口',
-        '重要消息入口',
+        '合并入口',
         '在底部时跟随新消息',
         '发送后回到最新消息',
         '向下浏览时显示「回到最新」按钮',
@@ -543,7 +542,11 @@ describe('设置归位后的实际页面', () => {
           {
             revision: 1,
             records: {},
-            values: { autoFetchMissingMessages: false, autoFetchMissingContext: true },
+            values: {
+              autoFetchMissingMessages: false,
+              autoFetchMissingContext: true,
+              mergeChatJumpButtons: false,
+            },
           },
           false,
         ),

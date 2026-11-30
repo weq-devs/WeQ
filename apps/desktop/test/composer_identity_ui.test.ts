@@ -174,6 +174,7 @@ describe('真实输入区与 +1 操作', () => {
     async (type) => {
       const f = fixture(type);
       try {
+        setPreferences({ autoMentionOnQuote: false });
         const editor = await mountQuoted(f, false, '');
         act(() => {
           focusComposerEnd(editor);

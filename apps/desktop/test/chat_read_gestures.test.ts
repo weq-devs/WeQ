@@ -159,7 +159,10 @@ describe('新消息按钮已读行为', () => {
     const marker = () => host.querySelector('[role="separator"][aria-label="以下为未读消息"]');
     const markedId = () => marker()?.nextElementSibling?.getAttribute('data-message-id');
     const count = () => host.querySelector('.new-message-bottom')?.textContent;
+    const setDivider = (revision: number, showUnreadDivider: boolean) =>
+      act(() => acceptPreferences({ revision, values: { showUnreadDivider }, records: {} }, false));
     try {
+      setDivider(1, true);
       render([105, 106], '100', 5);
       expect(marker()).toBeNull();
       expect(count()).toContain('5 条新消息');
@@ -173,21 +176,17 @@ describe('新消息按钮已读行为', () => {
       render([100, 101, 105, 106], '105', 3);
       expect(markedId()).toBe('row-106');
       expect(count()).toContain('3 条新消息');
-      act(() =>
-        acceptPreferences(
-          { revision: 1, values: { showUnreadDivider: false }, records: {} },
-          false,
-        ),
-      );
+      setDivider(2, false);
       expect(marker()).toBeNull();
       expect(count()).toContain('3 条新消息');
-      act(() => acceptPreferences({ revision: 2, values: {}, records: {} }, false));
+      setDivider(3, true);
       expect(markedId()).toBe('row-106');
       render([100, 101, 105, 106], '106', 0);
       expect(marker()).toBeNull();
       expect(count()).toBeUndefined();
     } finally {
       act(() => root.unmount());
+      acceptPreferences({ revision: 4, values: {}, records: {} }, false);
       host.remove();
     }
   });

@@ -222,7 +222,7 @@ it('群消息与引用偏好经真实路由保存，切号、重开与恢复共�
     showGroupMemberName: true,
     showGroupMemberLevel: true,
     showGroupMemberTitle: true,
-    autoMentionOnQuote: false,
+    autoMentionOnQuote: true,
     backspaceRemovesQuote: true,
   };
   expect((await client.snapshot()).values).toMatchObject(defaults);
@@ -230,7 +230,7 @@ it('群消息与引用偏好经真实路由保存，切号、重开与恢复共�
     showGroupMemberName: false,
     showGroupMemberLevel: false,
     showGroupMemberTitle: false,
-    autoMentionOnQuote: true,
+    autoMentionOnQuote: false,
     backspaceRemovesQuote: false,
   };
   await client.patch(patch);

@@ -235,7 +235,7 @@ describe('跨端偏好与功能状态', () => {
     ['showGroupMemberName', true],
     ['showGroupMemberLevel', true],
     ['showGroupMemberTitle', true],
-    ['autoMentionOnQuote', false],
+    ['autoMentionOnQuote', true],
     ['backspaceRemovesQuote', true],
   ] as const)('%s 使用统一默认值、持久共享且只接受布尔值', (key, defaultValue) => {
     const state = store();

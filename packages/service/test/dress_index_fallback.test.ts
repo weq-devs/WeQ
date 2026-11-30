@@ -7,7 +7,7 @@ import type { NtHelperBinding } from '@weq/native';
 import type { TrpcNative } from '@weqbot/protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DressSharedCache } from '../src/account/dress_shared_cache';
-import { networkScope } from '../src/common/network_scope';
+import { networkScope, setBackgroundNetworkRestriction } from '../src/common/network_scope';
 import { ninePatch } from './support/nine_patch';
 import {
   configureDressIndexResources,
@@ -23,6 +23,7 @@ vi.mock('@weqbot/protocol', () => ({
 const directories: string[] = [];
 
 afterEach(async () => {
+  setBackgroundNetworkRestriction(false);
   vi.unstubAllGlobals();
   protocol.bubble.mockClear();
   await Promise.all(directories.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
@@ -69,6 +70,7 @@ describe('索引与装扮素材缓存分开处理', () => {
     native.queryDressResourceUrl = query;
     const fetch = vi.fn();
     vi.stubGlobal('fetch', fetch);
+    setBackgroundNetworkRestriction(false, { dataSaverDress: false });
     const part = await networkScope.run({ restricted: true, intent: 'prefetch' }, () =>
       Promise.all([cache.bubbleConfigFile(11), cache.pendantStaticFile(12)]),
     );

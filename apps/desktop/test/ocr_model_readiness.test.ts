@@ -29,6 +29,7 @@ function fixture() {
   roots.push(root);
   const platform = { appDataRoot: () => root } as unknown as Platform;
   const userConfig = new UserConfigService(platform);
+  userConfig.setSettings({ modelResources: { ocr: '', filter: '' } });
   const ocrModels = new OcrModelService(platform);
   state.bootstrap = { userConfig, ocrModels };
   function install(kind: 'ocr' | 'filter') {

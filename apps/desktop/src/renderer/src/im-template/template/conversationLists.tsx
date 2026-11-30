@@ -633,7 +633,9 @@ export function ConversationList({
   }, [scopeOpen]);
   useEffect(() => {
     if (!createOpen) return;
-    createMenuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]:enabled')?.focus();
+    createMenuRef.current
+      ?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')
+      ?.focus();
     const close = (event: PointerEvent) => {
       if (event.target instanceof Node && !createMenuRef.current?.contains(event.target))
         setCreateOpen(false);

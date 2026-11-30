@@ -93,7 +93,7 @@ describe('QQ 邮箱设置', () => {
       expect(view.toggle('邮箱导航未读角标').getAttribute('aria-checked')).toBe('false');
       expect(
         view.host.querySelector<HTMLButtonElement>('[aria-label="新邮件通知方式"]')?.dataset.value,
-      ).toBe('both');
+      ).toBe('system');
       expect(view.navigate).not.toHaveBeenCalled();
     } finally {
       view.close();

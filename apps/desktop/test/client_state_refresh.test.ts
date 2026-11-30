@@ -90,7 +90,7 @@ async function fixture(initialize = async () => {}) {
   return { event: mocks.subscribe.mock.calls[0]?.[1].onData, container };
 }
 
-it('单个普通页面设置变更只刷新全局设置，不访问其他业务或账号快照', async () => {
+it('单个普通页面设置变更刷新全局设置和预设匹配，不访问其他业务或账号快照', async () => {
   const { event } = await fixture();
   await act(async () =>
     event!({
@@ -99,7 +99,7 @@ it('单个普通页面设置变更只刷新全局设置，不访问其他业务�
       settings: { fields: ['qzoneNamePriority'], groups: [], clientFields: [] },
     }),
   );
-  expect(mocks.invalidations).toEqual(['bootstrap.getSettings']);
+  expect(mocks.invalidations).toEqual(['bootstrap.getSettings', 'settingsReset.presetMatch']);
   expect(mocks.snapshot).not.toHaveBeenCalled();
   expect(mocks.accountSnapshot).not.toHaveBeenCalled();
 });
@@ -115,6 +115,7 @@ it('装扮和省流量只刷新关联服务，旧事件仍触发完整校准', a
   );
   expect(mocks.invalidations).toEqual([
     'bootstrap.getSettings',
+    'settingsReset.presetMatch',
     'settings.dress.get',
     'account.dressup.getState',
     'settings.dataSaver.status',
@@ -153,6 +154,7 @@ it('收到其他端的 QQ 档位变更时立即刷新能力、代理和总览状
   );
   expect(mocks.invalidations).toEqual([
     'bootstrap.getSettings',
+    'settingsReset.presetMatch',
     'bootstrap.getFullModeState',
     'bootstrap.getQqClientSyncStatus',
     'account.getGroupAlbumAccessState',
