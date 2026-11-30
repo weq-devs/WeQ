@@ -3,6 +3,7 @@ import { AlertCircle, Loader2, Search } from 'lucide-react';
 import { trpc } from '../trpc/client';
 import { useQQWriteSession } from '../hooks/useQQWriteSession';
 import { Modal } from './Dialog';
+import { QQLevel } from './QQLevel';
 import { withQQAccountScope } from './qq-actions/shared.shared';
 import '../styles/friend-directory.css';
 import '../styles/qq-exact-lookup.css';
@@ -96,7 +97,9 @@ function QQExactLookupBody({
               {result.data.level !== null && (
                 <>
                   <dt>QQ 等级</dt>
-                  <dd className="weq-number weq-number-inherit">{result.data.level}</dd>
+                  <dd>
+                    <QQLevel level={result.data.level} />
+                  </dd>
                 </>
               )}
               {result.data.category && (

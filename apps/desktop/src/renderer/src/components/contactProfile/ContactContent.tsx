@@ -47,6 +47,7 @@ import { CommonRelationships } from '../qq-actions/CommonRelationships';
 import { FriendClue } from '../qq-actions/FriendClue';
 import { ProfileLikeAction } from '../qq-actions/ProfileLikeAction';
 import { QQProfileField } from '../QQProfileField';
+import { QQLevel } from '../QQLevel';
 import { VirtualConversationBadge } from '../VirtualConversationAvatar';
 import { QQGroupMemberControls } from '../QQGroupMemberControls';
 import { openMediaPreview } from '../mediaPreviewStore.shared';
@@ -469,10 +470,16 @@ function ContactStats({
   const value = query.data?.[field];
   const label = field === 'level' ? 'QQ 等级' : '累计获赞';
   if (typeof value !== 'number') return <ContactRow label={label} value={null} />;
+  if (field === 'level')
+    return (
+      <ContactRow label={label}>
+        <QQLevel level={value} />
+      </ContactRow>
+    );
   const readout = <NumericText>{value.toLocaleString('zh-CN')}</NumericText>;
   return (
     <ContactRow label={label}>
-      {field === 'likeCount' && !preview ? (
+      {!preview ? (
         <ProfileLikeAction uid={uid} uin={person.identityValue} name={displayUserName(person)}>
           {readout}
         </ProfileLikeAction>

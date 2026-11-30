@@ -12520,20 +12520,6 @@ html[data-theme='dark'] .weq-provider-modal {
   font-variant-numeric: tabular-nums;
 }
 
-.weq-perhome-level-icons {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-}
-
-.weq-perhome-level-icons img {
-  width: 17px;
-  height: 17px;
-  object-fit: contain;
-}
-
 /* 获赞徽章：粉色心 + 数字，跟等级徽章同尺寸、不抢戏。 */
 .weq-perhome-stat-like {
   border-color: color-mix(in srgb, #f25c8d 32%, transparent);

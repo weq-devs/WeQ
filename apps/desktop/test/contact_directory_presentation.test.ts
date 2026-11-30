@@ -170,9 +170,10 @@ it('共同群聊列表计数，与排序一样支持 UID 别名和真实零值',
     'friend:u_test': { commonGroups: { ...ready(0), value: [{ groupCode: '1', name: '合成群' }] } },
   };
   expect(friendSortDetail(friend, 'commonGroups', aliases)?.text).toBe('共同群聊：1 个');
-  expect(friendSortDetail(friend, 'level', { 'friend:12345': { level: ready(0) } })?.text).toBe(
-    'QQ 等级：0',
-  );
+  expect(friendSortDetail(friend, 'level', { 'friend:12345': { level: ready(0) } })).toMatchObject({
+    text: 'QQ 等级：0',
+    qqLevel: 0,
+  });
   expect(
     groupSortDetail(group, 'friendCount', { 'group:67890': { friendCount: ready(0) } })?.text,
   ).toBe('群内好友：0 / 328 人');

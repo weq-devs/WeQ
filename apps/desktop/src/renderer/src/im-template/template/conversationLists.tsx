@@ -85,6 +85,7 @@ import {
 import { useContactDirectoryOrder, useFrozenDirectory } from '../../hooks/useContactDirectoryOrder';
 import { isNonPersonalContact } from '../../../../shared/contact_metric_policy';
 import { ContactDirectoryOrder } from '../../components/ContactDirectoryOrder';
+import { QQLevel } from '../../components/QQLevel';
 import { SegmentedControl } from '../../components/SegmentedControl';
 import { useContactOnlineStatuses } from '../../hooks/useContactOnlineStatuses';
 import { createConversationListMatcher } from '../../lib/conversationListSearchText';
@@ -2061,7 +2062,11 @@ const ContactDirectoryRow = memo(function ContactDirectoryRow({
                 className="contact-card-signature weq-directory-sort-detail"
                 title={detail.title ? `${detail.text}\n${detail.title}` : detail.text}
               >
-                {detail.text}
+                {detail.qqLevel === undefined ? (
+                  detail.text
+                ) : (
+                  <QQLevel level={detail.qqLevel} showLabel tooltipDetail={detail.title} />
+                )}
               </span>
             ) : (
               <>

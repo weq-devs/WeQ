@@ -1,4 +1,5 @@
 import { NumericText } from '../NumericText';
+import { QQLevel } from '../QQLevel';
 import { EmptyState } from '../EmptyState';
 import { useState } from 'react';
 import { curveStepAfter, line, scaleLinear, scaleTime } from 'd3';
@@ -46,10 +47,9 @@ export function FieldHistoryContent({
       <ol className="weq-field-records">
         {rows.map((row, index) => {
           const previous = rows[index + 1];
-          const delta =
-            previous && historyNumber(row.value) !== null && historyNumber(previous.value) !== null
-              ? Number(row.value) - Number(previous.value)
-              : null;
+          const value = historyNumber(row.value);
+          const previousValue = historyNumber(previous?.value);
+          const delta = value !== null && previousValue !== null ? value - previousValue : null;
           return (
             <li key={row.id}>
               <div className="weq-field-record-time">
@@ -78,9 +78,15 @@ export function FieldHistoryContent({
                 <CollectionRecord field={field} row={row} previous={previous} />
               ) : (
                 <div className="weq-field-record-value">
-                  <span className={mode === 'trend' ? 'weq-number weq-number-inherit' : undefined}>
-                    {fieldHistoryText(field, row.value)}
-                  </span>
+                  {field === 'level' && value !== null ? (
+                    <QQLevel level={value} />
+                  ) : (
+                    <span
+                      className={mode === 'trend' ? 'weq-number weq-number-inherit' : undefined}
+                    >
+                      {fieldHistoryText(field, row.value)}
+                    </span>
+                  )}
                   {mode === 'trend' && delta !== null ? (
                     <span className="weq-field-delta">
                       {delta > 0 ? (

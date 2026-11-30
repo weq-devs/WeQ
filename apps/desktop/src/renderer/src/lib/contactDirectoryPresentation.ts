@@ -16,7 +16,7 @@ import {
   type DirectoryRows,
 } from './contactListOrder';
 
-type SortDetail = { text: string; title?: string };
+type SortDetail = { text: string; title?: string; qqLevel?: number };
 type MetricCell = NonNullable<ContactMetricRows[string][ContactMetric]> & { partial?: boolean };
 const numbers = new Intl.NumberFormat('zh-CN');
 
@@ -161,13 +161,15 @@ export function friendSortDetail(
     energy: 'QQ 能量值',
     affinity: 'AI 好感度',
   }[sort];
-  return metricDetail(label, cell, (value) =>
+  const detail = metricDetail(label, cell, (value) =>
     countDetail(
       label,
       sort === 'commonGroups' && Array.isArray(value) ? value.length : value,
       sort === 'commonFriends' ? ' 人' : sort === 'commonGroups' ? ' 个' : '',
     ),
   );
+  const qqLevel = sort === 'level' ? numericValue(cell?.value) : null;
+  return qqLevel === null ? detail : { ...detail, qqLevel };
 }
 
 export function groupSortDetail(

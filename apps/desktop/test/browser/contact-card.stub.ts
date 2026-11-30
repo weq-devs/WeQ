@@ -294,6 +294,8 @@ function value(path: string, input: Record<string, unknown>) {
       ? { widgetUrl: 'https://fixture.invalid/contact-pendant.png' }
       : {};
   if (path === 'account.dressup.peerStats') return { level: 32, likeCount: 128 };
+  if (path === 'account.qqActions.onlinePerson')
+    return { uin, nickname: '合成资料', level: 64, sex: 'unknown', age: 0 };
   if (path === 'account.profileExtras.energy') return { targetUin: uin, score: 831, level: 987 };
   if (path === 'account.profileExtras.details')
     return {

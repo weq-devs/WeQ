@@ -1,0 +1,59 @@
+.weq-online-person-fields {
+  margin: 0;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 8px;
+  background: var(--weq-bg-surface);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.weq-online-person-fields > div {
+  display: grid;
+  grid-template-columns: 5.25em minmax(0, 1fr);
+  align-items: start;
+  gap: 0 12px;
+  padding: 9px 12px;
+}
+
+.weq-online-person-fields > div + div {
+  border-top: 1px solid var(--weq-border-subtle);
+}
+
+.weq-online-person-fields dt {
+  color: var(--weq-fg-secondary);
+}
+
+.weq-online-person-fields dd {
+  margin: 0;
+  color: var(--weq-fg-primary);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.weq-online-person-signature {
+  white-space: pre-wrap;
+}
+
+.weq-online-person-status {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 8px;
+  background: var(--weq-bg-surface);
+  color: var(--weq-fg-secondary);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.weq-online-person-status[role='alert'] {
+  color: var(--destructive);
+  overflow-wrap: anywhere;
+}
+
+.weq-online-person-status > svg {
+  flex: 0 0 16px;
+  margin-top: 2px;
+}

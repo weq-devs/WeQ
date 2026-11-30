@@ -87,9 +87,9 @@ describe('群成员列表排序', () => {
       descending: true,
       prioritizeAdmins: true,
     });
-    expect(first.members.map(({ member, sortDetail }) => [member.uid, sortDetail?.text])).toEqual([
-      ['u_1', '未读取'],
-      ['u_4', 'Lv8'],
+    expect(first.members.map(({ member, sortDetail }) => [member.uid, sortDetail])).toEqual([
+      ['u_1', { text: '未读取' }],
+      ['u_4', { text: 'Lv8' }],
     ]);
 
     const second = await listOrderedGroupMembers(services, {
@@ -123,6 +123,29 @@ describe('群成员列表排序', () => {
     });
     expect(matches.total).toBe(5);
     expect(matches.members[0]?.member.uid).toBe('u_1');
+  });
+
+  it('按 QQ 等级排序时传递账号等级，包括零级', async () => {
+    const source = {
+      ...services,
+      contactDirectory: {
+        cache: {
+          rowsFor: async () => ({
+            'friend:20001': { level: { state: 'ready', value: 0 } },
+            'friend:u_4': { level: { state: 'ready', value: 64 } },
+          }),
+        },
+      },
+    } as unknown as AccountServices;
+    const page = await listOrderedGroupMembers(source, {
+      ...input,
+      sort: 'level',
+      descending: true,
+    });
+    expect(page.members.map(({ sortDetail }) => sortDetail)).toEqual([
+      { text: '64', qqLevel: 64 },
+      { text: '0', qqLevel: 0 },
+    ]);
   });
 });
 

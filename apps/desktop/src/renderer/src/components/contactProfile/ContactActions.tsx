@@ -1,7 +1,7 @@
 import { NumericText } from '../NumericText';
 import { useContext, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { BarChart3, Eye, MessageSquareText } from 'lucide-react';
+import { AlertCircle, BarChart3, Eye, MessageSquareText } from 'lucide-react';
 import { FEATURE_ICONS } from '../../lib/featureIcons.shared';
 import {
   ChatNavigationContext,
@@ -17,6 +17,9 @@ import { MemberAnalyticsDialog } from '../MemberAnalyticsDialog';
 import type { AnalysisTarget } from '../../views/analysis/model';
 
 import { EditorDialog } from '../EditorDialog';
+import { LoadingIndicator } from '../LoadingIndicator';
+import { QQLevel } from '../QQLevel';
+import '../../styles/online-person-card.css';
 
 function OnlinePersonCard({ uin, onClose }: { uin: string; onClose: () => void }) {
   const session = useQQWriteSession(`online-profile:${uin}`);
@@ -26,58 +29,69 @@ function OnlinePersonCard({ uin, onClose }: { uin: string; onClose: () => void }
   );
   const profile = query.data;
   return (
-    <EditorDialog title="在线 QQ 资料" onClose={onClose}>
-      {query.isFetching ? <p role="status">正在读取资料…</p> : null}
-      {query.error ? <p role="alert">{query.error.message}</p> : null}
+    <EditorDialog title="在线 QQ 资料" width={440} onClose={onClose}>
+      {query.isFetching ? (
+        <p className="weq-online-person-status" role="status">
+          <LoadingIndicator>正在读取资料…</LoadingIndicator>
+        </p>
+      ) : null}
+      {query.error ? (
+        <p className="weq-online-person-status" role="alert">
+          <AlertCircle size={16} aria-hidden />
+          <span>{query.error.message}</span>
+        </p>
+      ) : null}
       {profile ? (
-        <dl>
-          <dt>QQ 号</dt>
-          <dd className="weq-number weq-number-inherit">{profile.uin}</dd>
+        <dl className="weq-online-person-fields">
+          <div>
+            <dt>QQ 号</dt>
+            <dd className="weq-number weq-number-inherit">{profile.uin}</dd>
+          </div>
           {profile.nickname ? (
-            <>
+            <div>
               <dt>昵称</dt>
               <dd>{profile.nickname}</dd>
-            </>
+            </div>
           ) : null}
           {profile.qid ? (
-            <>
+            <div>
               <dt>QID</dt>
               <dd>{profile.qid}</dd>
-            </>
+            </div>
           ) : null}
           {profile.sign ? (
-            <>
+            <div>
               <dt>签名</dt>
-              <dd>{profile.sign}</dd>
-            </>
+              <dd className="weq-online-person-signature">{profile.sign}</dd>
+            </div>
           ) : null}
           {profile.age > 0 ? (
-            <>
+            <div>
               <dt>年龄</dt>
               <dd>
                 <NumericText>{profile.age}</NumericText>
               </dd>
-            </>
+            </div>
           ) : null}
           {profile.sex !== 'unknown' ? (
-            <>
+            <div>
               <dt>性别</dt>
               <dd>{profile.sex === 'male' ? '男' : '女'}</dd>
-            </>
+            </div>
           ) : null}
           {profile.level > 0 ? (
-            <>
+            <div>
               <dt>QQ 等级</dt>
               <dd>
-                <NumericText>{profile.level}</NumericText>
+                <QQLevel level={profile.level} />
               </dd>
-            </>
+            </div>
           ) : null}
           {profile.robotCandidate ? (
-            <>
+            <div>
               <dt>账号线索</dt>
               <dd>命中机器人号段</dd>
-            </>
+            </div>
           ) : null}
         </dl>
       ) : null}

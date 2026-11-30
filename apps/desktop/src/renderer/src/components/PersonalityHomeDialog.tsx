@@ -25,44 +25,14 @@ import { FEATURE_ICONS } from '../lib/featureIcons.shared';
 import { AvatarOrb, CardBackdrop, ScreenRain, TagRing } from './dressPieces';
 import { openMediaPreview } from './mediaPreviewStore.shared';
 import { ShimmerImage } from './ShimmerImage';
-import {
-  albumMediaUrl,
-  collectionImageUrl,
-  dressUrl,
-  qqShowUrl,
-  resourceUrl,
-} from '../lib/resourceUrl';
+import { albumMediaUrl, collectionImageUrl, dressUrl, qqShowUrl } from '../lib/resourceUrl';
 import { QzoneNavigationContext } from '../lib/qzoneNavigation';
 import { useContactDress, useContactQqShow, useContactStats } from '../hooks/useContactCard';
 import { ProfileLikesRow } from './qq-actions/ProfileLikesRow';
 import { ProfileExtras } from './ProfileExtras';
+import { QQLevel } from './QQLevel';
 import { useTabActive } from './RetainedTabs.shared';
 import botCardUrl from '@resources/img/bot.png';
-
-/**
- * QQ 等级按 4 进制拆成图标序列：1 星 / 4 月 / 16 日 / 64 冠 / 256 企鹅，
- * 从大到小排（企鹅 → 皇冠 → 太阳 → 月亮 → 星星），每档最多 3 个。
- * 等级 0（新号 / 查询未命中）只画一枚半星。顶位企鹅超过 3 只时补一枚「…」。
- */
-function qqLevelIconNames(level: number): string[] {
-  if (level <= 0) return ['half'];
-  const units: Array<{ name: string; value: number }> = [
-    { name: 'penguin', value: 256 },
-    { name: 'crown', value: 64 },
-    { name: 'sun', value: 16 },
-    { name: 'moon', value: 4 },
-    { name: 'star', value: 1 },
-  ];
-  const icons: string[] = [];
-  let rest = level;
-  for (const { name, value } of units) {
-    const count = Math.min(Math.floor(rest / value), 3);
-    rest %= value;
-    for (let i = 0; i < count; i++) icons.push(name);
-    if (name === 'penguin' && count === 3 && level >= 4 * value) icons.push('more');
-  }
-  return icons;
-}
 
 /** 与资料灯箱同一份形状（profilePanes 的 ProfileExtInfo），只取渲染要用的字段。 */
 export interface PersonalityHomeProfile {
@@ -255,20 +225,8 @@ export function PersonalityHomeDialog({
 
         {level != null ? (
           <div className="weq-perhome-stats">
-            <span className="weq-perhome-stat" title={`QQ 等级 ${level} 级`}>
-              <span className="weq-perhome-level-icons">
-                {qqLevelIconNames(level).map((name, index) => (
-                  <img
-                    // biome-ignore lint/suspicious/noArrayIndexKey: 同名图标可重复,位置才是稳定键
-                    key={`${name}:${index}`}
-                    src={resourceUrl('qqlevel', `${name}.png`)}
-                    alt=""
-                  />
-                ))}
-              </span>
-              <strong>
-                Lv.<span className="weq-number weq-number-inherit">{level}</span>
-              </strong>
+            <span className="weq-perhome-stat">
+              <QQLevel level={level} />
             </span>
           </div>
         ) : null}

@@ -34,21 +34,24 @@ const server = await createServer({
           });
       },
       configureServer(server) {
-        server.middlewares.use('/resources/qqlevel', async (req, res) => {
-          const name = (req.url ?? '').split('?')[0];
-          if (!/^\/[a-z]+\.png$/.test(name)) {
-            res.statusCode = 404;
-            res.end();
-            return;
-          }
-          try {
-            res.setHeader('content-type', 'image/png');
-            res.end(await readFile(resolve(root, '../../resources/qqlevel', name.slice(1))));
-          } catch {
-            res.statusCode = 404;
-            res.end();
-          }
-        });
+        for (const prefix of ['/resources/qqlevel', '/_asset/qqlevel']) {
+          server.middlewares.use(prefix, async (req, res) => {
+            const name = (req.url ?? '').split('?')[0];
+            if (!/^\/[a-z]+\.png$/.test(name)) {
+              res.statusCode = 404;
+              res.end();
+              return;
+            }
+            try {
+              const image = await readFile(resolve(root, '../../resources/qqlevel', name.slice(1)));
+              res.setHeader('content-type', 'image/png');
+              res.end(image);
+            } catch {
+              res.statusCode = 404;
+              res.end();
+            }
+          });
+        }
       },
     },
   ],
@@ -404,6 +407,13 @@ try {
       .locator('.weq-profile-section-block')
       .filter({ has: page.getByText('QQ 等级', { exact: true }) });
     assert.equal(await levelSection.locator('h3').innerText(), 'QQ 账号');
+    const level = levelSection.locator('.weq-qq-level');
+    assert.equal(await level.innerText(), '');
+    assert.equal(await level.getAttribute('title'), 'QQ 等级 32 级');
+    await page.waitForFunction(() => {
+      const images = Array.from(document.querySelectorAll('.weq-contact-card .weq-qq-level img'));
+      return images.length === 2 && images.every((image) => image.naturalWidth > 0);
+    });
     for (const [field, section] of [
       ['company', '个人资料'],
       ['labels', '个性展示'],
@@ -486,8 +496,8 @@ try {
       await page.evaluate(() => navigator.clipboard.readText()),
       'sample@example.invalid',
     );
-    await card.locator('.weq-copy-feedback').waitFor();
-    await card.locator('.weq-copy-feedback').waitFor({ state: 'detached' });
+    await email.locator('.weq-copy-feedback').waitFor();
+    await email.locator('.weq-copy-feedback').waitFor({ state: 'detached' });
     const previousSettings = await page.evaluate(() => {
       const qa = window.contactCardQa;
       const previous = qa.settings;
@@ -550,6 +560,7 @@ try {
           '预览消息',
           '本群发言',
           '查看空间',
+          '在线资料',
           '聊天分析',
         ]);
         await checkPrivileges(card);
@@ -581,7 +592,7 @@ try {
           }),
         );
         assert.ok(
-          layout.length === 5 &&
+          layout.length === 6 &&
             layout.every((item) => item.direction === 'row' && item.centered && item.fits),
         );
         // 主操作（打开会话）填充、其余描边：主次各自内部样式一致。
@@ -720,7 +731,15 @@ try {
     assert.equal(await page.locator('.weq-extras-dialog').count(), 0);
     await page.getByRole('button', { name: '关闭标签相册', exact: true }).click();
     await card.getByRole('button', { name: '打开完整资料页', exact: true }).press('Enter');
-    await page.locator('.weq-contact-workspace-v2').waitFor();
+    const workspace = page.locator('.weq-contact-workspace-v2');
+    assert.equal(await workspace.locator('.weq-qq-level').innerText(), '');
+    assert.equal(await workspace.locator('.weq-qq-level').getAttribute('title'), 'QQ 等级 32 级');
+    await page.getByRole('button', { name: '在线资料', exact: true }).click();
+    const online = page.getByRole('dialog', { name: '在线 QQ 资料', exact: true });
+    assert.equal(await online.locator('.weq-qq-level').innerText(), '');
+    assert.equal(await online.locator('.weq-qq-level').getAttribute('title'), 'QQ 等级 64 级');
+    assert.match(await online.locator('.weq-qq-level img').getAttribute('src'), /crown\.png$/);
+    await online.getByRole('button', { name: '关闭在线 QQ 资料' }).click();
     const expanded = await page.evaluate(() => window.contactCardQa.calls);
     assert.equal(expanded.filter((call) => call.path === 'account.getProfile').length, 1);
     assert.equal(expanded.filter((call) => call.path === 'account.getCardDisplayNames').length, 1);
