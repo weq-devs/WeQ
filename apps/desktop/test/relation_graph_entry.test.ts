@@ -75,7 +75,7 @@ afterEach(() => {
   renderedGraphs.length = 0;
 });
 
-it('节点滑动条使用平方根刻度，覆盖实际群友和群聊数量，筛选后更新上限', () => {
+it('节点滑动条使用平方根刻度，群友和群聊模式的计数和上限都包含自己', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.useFakeTimers();
   query.isLoading = false;
@@ -105,7 +105,12 @@ it('节点滑动条使用平方根刻度，覆盖实际群友和群聊数量，�
   document.body.append(host);
   const root = createRoot(host);
   const slider = () => host.querySelector<HTMLInputElement>('input[aria-label="节点数量"]')!;
-  const displayedCount = () => renderedGraphs.at(-1)!.nodes.length - 1;
+  const expectCount = (count: number, max: number) => {
+    expect(renderedGraphs.at(-1)!.nodes).toHaveLength(count);
+    expect(host.querySelector('.weq-graph-overlay-stat')?.textContent).toContain(`${count} 节点`);
+    expect(slider().closest('label')?.textContent).toContain(`${count} / ${max}`);
+    expect(slider().getAttribute('aria-valuetext')).toBe(`${count} 个节点，最多 ${max} 个`);
+  };
   const commit = () => act(() => vi.advanceTimersByTime(140));
   const moveThumb = (fraction: number) => {
     const input = slider();
@@ -121,33 +126,38 @@ it('节点滑动条使用平方根刻度，覆盖实际群友和群聊数量，�
   try {
     act(() => root.render(h(RelationGraphView)));
     act(() => host.querySelector<HTMLButtonElement>('.weq-relhome-cta')!.click());
-    expect(displayedCount()).toBe(100);
+    expectCount(101, 1601);
     expect(slider().valueAsNumber).toBeCloseTo(0.25);
-    moveThumb(0.25);
-    expect(displayedCount()).toBe(101);
+    moveThumb(0.125);
+    expectCount(26, 1601);
     moveThumb(0.5);
-    expect(displayedCount()).toBe(401);
+    expectCount(401, 1601);
     moveThumb(1);
-    expect(displayedCount()).toBe(1600);
+    expectCount(1601, 1601);
     moveThumb(0);
-    expect(displayedCount()).toBe(1);
+    expectCount(1, 1601);
+    expect(renderedGraphs.at(-1)!.nodes[0].kind).toBe('self');
     act(() =>
       slider().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })),
     );
     commit();
-    expect(displayedCount()).toBe(2);
+    expectCount(2, 1601);
 
     const friendsOnly = [...host.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find(
       (button) => button.textContent === '仅显示好友',
     )!;
     act(() => friendsOnly.click());
+    expectCount(2, 401);
     moveThumb(1);
-    expect(displayedCount()).toBe(400);
+    expectCount(401, 401);
     expect(renderedGraphs.at(-1)!.nodes.every((node) => node.isFriend)).toBe(true);
 
     act(() => host.querySelector<HTMLButtonElement>('[title="群聊网络"]')!.click());
     moveThumb(1);
-    expect(displayedCount()).toBe(1601);
+    expectCount(1602, 1602);
+    moveThumb(0);
+    expectCount(1, 1602);
+    expect(renderedGraphs.at(-1)!.nodes[0].kind).toBe('self');
   } finally {
     act(() => root.unmount());
     host.remove();
@@ -234,9 +244,10 @@ it.each([false, true])('首页和图谱共用群成员刷新，更新时保留�
     act(() => root.render(h(RelationGraphView)));
     if (entered) {
       act(() => host.querySelector<HTMLButtonElement>('.weq-relhome-cta')!.click());
-      expect(host.querySelector<HTMLInputElement>('input[aria-label="节点数量"]')?.disabled).toBe(
-        true,
-      );
+      const slider = host.querySelector<HTMLInputElement>('input[aria-label="节点数量"]')!;
+      expect(slider.disabled).toBe(true);
+      expect(slider.closest('label')?.textContent).toContain('1 / 1');
+      expect(host.querySelector('.weq-graph-overlay-stat')?.textContent).toContain('1 节点');
     }
     const button = host.querySelector<HTMLButtonElement>('[title="更新全部群成员并重新计算"]')!;
     act(() => button.click());

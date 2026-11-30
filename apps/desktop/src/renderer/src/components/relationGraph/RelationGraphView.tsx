@@ -315,8 +315,9 @@ export function RelationGraphView({
   const overlapMode = isOverlapMode(settings.mode);
   const mode = settings.mode;
   const commonRange = overlapMode ? null : COMMON_THRESHOLD_RANGES[mode];
-  const hasNodes = graph ? graph.nodes.some((node) => node.kind !== 'self') : false;
-  const maxNodes = graph?.availableNodeCount ?? 0;
+  const availableNodeCount = graph?.availableNodeCount ?? 0;
+  // 页面快照保存群友或群聊的上限，滑块显示含「我」的节点总数。
+  const maxNodes = graph ? availableNodeCount + 1 : 0;
   const filterActive = settings.groupFilterMode !== 'all';
 
   return (
@@ -388,10 +389,10 @@ export function RelationGraphView({
               onOpenPair={setPair}
             />
           )
-        ) : !hasNodes ? (
+        ) : availableNodeCount === 0 ? (
           <div className="weq-graph-state">
             <Crosshair size={26} />
-            <span>当前条件下没有可显示的节点，试试降低阈值或调整过滤。</span>
+            <span>当前条件下没有可显示的{mode === 'groups' ? '群聊' : '群友'}，试试调整过滤。</span>
           </div>
         ) : graph ? (
           <GraphCanvas
@@ -560,11 +561,11 @@ export function RelationGraphView({
               <span className="weq-graph-col-label">范围</span>
               <RangeControl
                 key={mode}
-                value={settings.nodeLimit}
-                min={maxNodes > 0 ? 1 : 0}
+                value={settings.nodeLimit + 1}
+                min={graph ? 1 : 0}
                 max={maxNodes}
                 squareRoot
-                onCommit={(value) => patch({ nodeLimit: value })}
+                onCommit={(value) => patch({ nodeLimit: value - 1 })}
                 label="节点数量"
               />
               {commonRange ? (
