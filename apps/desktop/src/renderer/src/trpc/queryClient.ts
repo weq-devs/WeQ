@@ -10,8 +10,9 @@ export function createQueryClient(isWeb: boolean): QueryClient {
         networkMode: isWeb && !isRemoteClient() ? 'online' : 'always',
         staleTime: 5 * 60_000,
         cacheTime: 30 * 60_000,
+        // 页面卸载时，变更只会标记缓存失效。重新打开页面时补读这类查询。
+        refetchOnMount: (query) => query.state.isInvalidated,
         // Native 探测可能短暂阻塞主进程，窗口重新聚焦时不重复执行。
-        refetchOnMount: false,
         refetchOnReconnect: false,
         refetchOnWindowFocus: false,
       },

@@ -1,4 +1,4 @@
-import { onlineManager } from '@tanstack/react-query';
+import { onlineManager, QueryObserver } from '@tanstack/react-query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createQueryClient } from '../src/renderer/src/trpc/queryClient';
 
@@ -17,6 +17,36 @@ afterEach(() => {
     cache.clear();
   }
   onlineManager.setOnline(undefined);
+});
+
+it.each([false, true])('页面重开时只补读明确失效的缓存（Web: %s）', async (isWeb) => {
+  onlineManager.setOnline(true);
+  const cache = client(isWeb);
+  let enabled = false;
+  const read = vi.fn(async () => enabled);
+  const queryKey = [['account', 'intentSense', 'getStatus'], { type: 'query' }] as const;
+  const options = { queryKey, queryFn: read, staleTime: 0 };
+  await cache.fetchQuery(options);
+
+  const firstView = new QueryObserver(cache, options);
+  const closeFirst = firstView.subscribe(() => {});
+  expect(firstView.getCurrentResult().data).toBe(false);
+  expect(firstView.getCurrentResult().isFetching).toBe(false);
+  closeFirst();
+
+  enabled = true;
+  await cache.invalidateQueries({ queryKey });
+  expect(read).toHaveBeenCalledOnce();
+
+  const reopened = new QueryObserver(cache, options);
+  const closeReopened = reopened.subscribe(() => {});
+  try {
+    expect(reopened.getCurrentResult().data).toBe(false);
+    await vi.waitFor(() => expect(reopened.getCurrentResult().data).toBe(true));
+    expect(read).toHaveBeenCalledTimes(2);
+  } finally {
+    closeReopened();
+  }
 });
 
 it('断网启动仍读取本机环境、账号与会话', async () => {
