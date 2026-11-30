@@ -1097,10 +1097,6 @@ export function AgentLabSection(): ReactElement {
           </button>
         }
       >
-        <DefaultApiModelRow />
-        <DefaultVisionModelRow />
-        <DefaultApiModelRow capability="embedding" />
-        <ModelTokenDefaults />
         <div className="weq-set-card-title">已保存的服务商</div>
         {providers.error ? (
           <QueryError
@@ -1148,6 +1144,10 @@ export function AgentLabSection(): ReactElement {
             ))}
           </div>
         )}
+        <DefaultApiModelRow />
+        <DefaultVisionModelRow />
+        <DefaultApiModelRow capability="embedding" />
+        <ModelTokenDefaults />
       </Card>
 
       {open ? (
