@@ -68,6 +68,18 @@ describe('密集图双精度连线内核', () => {
     });
     compare(graph.nodes, graph.edges.toReversed().slice(5), 120);
   });
+  it('跨块重排遇到零位移时，恢复原边序和随机扰动', () => {
+    const graph = physicsFixture(365, 'complete');
+    const nodes = graph.nodes;
+    nodes.forEach((node, i) => {
+      node.x = i + 0.1;
+      node.y = i * i + 0.2;
+    });
+    const anchor = { ...nodes[0]!, id: 'anchor', x: 0, y: 0, vx: 0, vy: 0 };
+    nodes.push(anchor, { ...anchor, id: 'overlap' });
+    graph.edges.push({ source: anchor.id, target: 'overlap', weight: 1, dist: 30 });
+    compare(nodes, graph.edges, 3);
+  });
   it('阈值以上完整布局仍与四种原 D3 力的结果一致', () => {
     const graph = physicsFixture(160, 'complete');
     expect(graph.edges.length).toBeGreaterThan(PACKED_LINK_EDGE_THRESHOLD);

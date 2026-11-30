@@ -44,14 +44,61 @@ export function packLinkEdges(nodes: GNode[], edges: readonly GEdge[]): PackedLi
   return { source, target, distances, strengths, biases };
 }
 
-/** 密集图按原 D3 连线顺序求解，以连续双精度状态减少逐边对象访问。 */
+const LINK_BLOCK_SIZE = 0x10000;
+
+/**
+ * 同一节点参与的连线按原顺序更新速度。分块把端点互不依赖的边排在一起，
+ * 让处理器能同时推进多条弹簧的开方和除法，同时限制间接读取的工作集。
+ */
+function independentLinkOrder(edges: PackedLinkEdges, nodeCount: number): Uint16Array | undefined {
+  const count = edges.source.length;
+  if (count < PACKED_LINK_EDGE_THRESHOLD) return undefined;
+  const blockSize = Math.min(LINK_BLOCK_SIZE, count);
+  const order = new Uint16Array(count);
+  const nextLevel = new Uint32Array(nodeCount);
+  const levels = new Uint16Array(blockSize);
+  const offsets = new Uint32Array(blockSize);
+  for (let start = 0; start < count; start += blockSize) {
+    const size = Math.min(blockSize, count - start);
+    // 用块起点作为层号基数，上一块的层号自然过期。
+    let maxLevel = 0;
+    for (let j = 0; j < size; j++) {
+      const s = edges.source[start + j]! / 4;
+      const t = edges.target[start + j]! / 4;
+      const level = Math.max(start, nextLevel[s]!, nextLevel[t]!) - start;
+      nextLevel[s] = start + level + 1;
+      nextLevel[t] = start + level + 1;
+      levels[j] = level;
+      offsets[level]!++;
+      maxLevel = Math.max(maxLevel, level);
+    }
+    let pos = start;
+    for (let level = 0; level <= maxLevel; level++) {
+      const length = offsets[level]!;
+      offsets[level] = pos;
+      pos += length;
+    }
+    for (let j = 0; j < size; j++) {
+      const level = levels[j]!;
+      const slot = offsets[level]!;
+      order[slot] = j;
+      offsets[level] = slot + 1;
+    }
+    offsets.fill(0, 0, maxLevel + 1);
+  }
+  return order;
+}
+
+/** 密集图保留每个节点的 D3 受力顺序，用连续双精度状态求解。 */
 export function packedLinkForce(edges: GEdge[] | PackedLinkEdges): Force<GNode, undefined> {
   let nodes: GNode[] = [];
   let random = Math.random;
   let state = new Float64Array(0);
   let packed: PackedLinkEdges;
 
-  function force(alpha: number) {
+  let order: Uint16Array | undefined;
+
+  function readNodes() {
     for (let i = 0; i < nodes.length; i++) {
       const node = nodes[i]!;
       const offset = i * 4;
@@ -60,13 +107,22 @@ export function packedLinkForce(edges: GEdge[] | PackedLinkEdges): Force<GNode, 
       state[offset + 2] = node.vx;
       state[offset + 3] = node.vy;
     }
+  }
+
+  function applyLinks(alpha: number, traversal?: Uint16Array): boolean {
     const { source, target, distances, strengths, biases } = packed;
-    for (let i = 0; i < source.length; i++) {
+    for (let j = 0; j < source.length; j++) {
+      const i = traversal ? j - (j % LINK_BLOCK_SIZE) + traversal[j]! : j;
       const s = source[i]!;
       const t = target[i]!;
-      let x = state[t]! + state[t + 2]! - state[s]! - state[s + 2]! || (random() - 0.5) * 1e-6;
-      let y =
-        state[t + 1]! + state[t + 3]! - state[s + 1]! - state[s + 3]! || (random() - 0.5) * 1e-6;
+      let x = state[t]! + state[t + 2]! - state[s]! - state[s + 2]!;
+      let y = state[t + 1]! + state[t + 3]! - state[s + 1]! - state[s + 3]!;
+      // D3 的随机扰动依赖全局边序，需要时由调用方按原顺序重算这一步。
+      if (!x || !y) {
+        if (traversal) return false;
+        x ||= (random() - 0.5) * 1e-6;
+        y ||= (random() - 0.5) * 1e-6;
+      }
       const length = Math.sqrt(x * x + y * y);
       const pull = ((length - distances[i]!) / length) * alpha * strengths[i]!;
       x *= pull;
@@ -77,6 +133,15 @@ export function packedLinkForce(edges: GEdge[] | PackedLinkEdges): Force<GNode, 
       const opposite = 1 - bias;
       state[s + 2] = state[s + 2]! + x * opposite;
       state[s + 3] = state[s + 3]! + y * opposite;
+    }
+    return true;
+  }
+
+  function force(alpha: number) {
+    readNodes();
+    if (!applyLinks(alpha, order)) {
+      readNodes();
+      applyLinks(alpha);
     }
     for (let i = 0; i < nodes.length; i++) {
       const node = nodes[i]!;
@@ -89,6 +154,7 @@ export function packedLinkForce(edges: GEdge[] | PackedLinkEdges): Force<GNode, 
     random = randomSource;
     state = new Float64Array(nodes.length * 4);
     packed = Array.isArray(edges) ? packLinkEdges(nodes, edges) : edges;
+    order = independentLinkOrder(packed, nodes.length);
   };
   return force;
 }
