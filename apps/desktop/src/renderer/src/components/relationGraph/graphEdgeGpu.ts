@@ -14,6 +14,7 @@ precision highp int;
 layout(location=0) in uvec2 endpoints;
 layout(location=1) in float weight;
 uniform sampler2D positions;
+uniform int positionWidth;
 uniform vec2 viewport;
 uniform vec2 pan;
 uniform float scale;
@@ -24,6 +25,10 @@ uniform bool thinLayer;
 out float distanceToLine;
 flat out float halfWidth;
 flat out vec4 color;
+vec2 nodePosition(int index) {
+  ivec2 texel = index < positionWidth ? ivec2(index, 0) : ivec2(index % positionWidth, index / positionWidth);
+  return texelFetch(positions, texel, 0).xy;
+}
 void main() {
   bool focused = int(endpoints.x) == focusIndex || int(endpoints.y) == focusIndex;
   if (!highlightedLayer && focusIndex >= 0 && focused) { gl_Position = vec4(2.,2.,0.,1.); return; }
@@ -33,13 +38,13 @@ void main() {
   color = highlightedLayer ? vec4(0.,153./255.,1.,.55) : vec4(120./255.,140./255.,165./255.,selfEdge ? .07 : .18);
   if (thinLayer) {
     int endpoint = gl_VertexID == 0 ? int(endpoints.x) : int(endpoints.y);
-    vec2 point = texelFetch(positions,ivec2(endpoint,0),0).xy * scale + pan;
+    vec2 point = nodePosition(endpoint) * scale + pan;
     distanceToLine = 0.;
     gl_Position = vec4(point.x / viewport.x * 2. - 1., 1. - point.y / viewport.y * 2.,0.,1.);
     return;
   }
-  vec2 source = texelFetch(positions, ivec2(int(endpoints.x),0), 0).xy * scale + pan;
-  vec2 target = texelFetch(positions, ivec2(int(endpoints.y),0), 0).xy * scale + pan;
+  vec2 source = nodePosition(int(endpoints.x)) * scale + pan;
+  vec2 target = nodePosition(int(endpoints.y)) * scale + pan;
   vec2 delta = target - source;
   vec2 normal = vec2(-delta.y,delta.x) / max(length(delta),0.00001);
   const vec2 corners[6] = vec2[6](vec2(0.,-1.),vec2(1.,-1.),vec2(0.,1.),vec2(0.,1.),vec2(1.,-1.),vec2(1.,1.));
@@ -93,6 +98,11 @@ export function createGraphEdgeGpu(graph: BuiltGraph, incident: Map<string, Rend
   }
   try {
     if (!program || !texture) throw new Error('GPU 初始化失败');
+    const maxTextureSize = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
+    const textureWidth = Math.min(maxTextureSize, graph.nodes.length);
+    const textureHeight = Math.ceil(graph.nodes.length / textureWidth);
+    if (!textureWidth || textureHeight > maxTextureSize)
+      throw new Error('节点坐标超过 GPU 纹理容量');
     for (const [type, source] of [
       [gl.VERTEX_SHADER, vertex],
       [gl.FRAGMENT_SHADER, fragment],
@@ -121,19 +131,31 @@ export function createGraphEdgeGpu(graph: BuiltGraph, incident: Map<string, Rend
     const active = uniform('highlightedLayer');
     const thinLayer = uniform('thinLayer');
     const indices = new Map(graph.nodes.map((node, i) => [node.id, i]));
-    const nodeState = new Float32Array(graph.nodes.length * 2);
+    const nodeState = new Float32Array(textureWidth * textureHeight * 2);
     gl.uniform1i(
       uniform('selfIndex'),
       graph.nodes.findIndex((node) => node.kind === 'self'),
     );
     gl.uniform1i(uniform('positions'), 0);
+    gl.uniform1i(uniform('positionWidth'), textureWidth);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, texture);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG32F, graph.nodes.length, 1, 0, gl.RG, gl.FLOAT, nodeState);
+    gl.texImage2D(
+      gl.TEXTURE_2D,
+      0,
+      gl.RG32F,
+      textureWidth,
+      textureHeight,
+      0,
+      gl.RG,
+      gl.FLOAT,
+      nodeState,
+    );
+    if (gl.getError() !== gl.NO_ERROR) throw new Error('GPU 坐标纹理分配失败');
 
     function geometry(edges: RenderEdge[] | BuiltGraph['edges']) {
       const array = gl!.createVertexArray();
@@ -200,7 +222,17 @@ export function createGraphEdgeGpu(graph: BuiltGraph, incident: Map<string, Rend
           nodeState[i * 2] = node.x;
           nodeState[i * 2 + 1] = node.y;
         });
-        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, graph.nodes.length, 1, gl.RG, gl.FLOAT, nodeState);
+        gl.texSubImage2D(
+          gl.TEXTURE_2D,
+          0,
+          0,
+          0,
+          textureWidth,
+          textureHeight,
+          gl.RG,
+          gl.FLOAT,
+          nodeState,
+        );
         gl.uniform2f(viewport, w, h);
         gl.uniform2f(pan, view.x * dpr, view.y * dpr);
         gl.uniform1f(scale, view.scale * dpr);

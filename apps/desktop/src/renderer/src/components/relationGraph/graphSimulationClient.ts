@@ -1,4 +1,5 @@
 import type { GraphPosition } from './graphLayout';
+import { PACKED_LINK_EDGE_THRESHOLD, packLinkEdges } from './graphLinkForce';
 import {
   GRAPH_POSITION_STRIDE,
   type GraphSimulationCommand,
@@ -89,7 +90,18 @@ export function createGraphSimulationClient(
       fail(event.message || '布局线程启动失败');
     };
     worker.onmessageerror = () => fail('布局线程消息读取失败');
-    send({ type: 'init', graph, previous });
+    if (graph.edges.length >= PACKED_LINK_EDGE_THRESHOLD) {
+      // 只转移模拟所需的数据；渲染仍持有原始图和完整边集。
+      const edges = packLinkEdges(graph.nodes, graph.edges);
+      send(
+        {
+          type: 'init',
+          graph: { nodes: graph.nodes, edges, communityCount: graph.communityCount },
+          previous,
+        },
+        Object.values(edges).map((array) => array.buffer),
+      );
+    } else send({ type: 'init', graph, previous });
   } catch (error) {
     fail(error instanceof Error ? error.message : String(error));
   }

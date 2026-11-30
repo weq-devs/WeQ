@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { PACKED_LINK_EDGE_THRESHOLD } from '../src/renderer/src/components/relationGraph/graphLinkForce';
 import { createGraphSimulation } from '../src/renderer/src/components/relationGraph/graphLayout';
 import {
   createGraphSimulationClient,
@@ -196,6 +197,34 @@ describe('群交集 Worker 物理核心', () => {
 });
 
 describe('群交集 Worker 渲染桥接', () => {
+  it('密集图转移双精度连线并保留原渲染边集、计算顺序和轨迹', () => {
+    const graph = fixture();
+    graph.edges = Array.from({ length: PACKED_LINK_EDGE_THRESHOLD }, (_, i) => ({
+      ...graph.edges[i % 2]!,
+      dist: 80 + i / 13,
+      strength: i % 3 === 0 ? 0 : graph.edges[i % 2]!.strength,
+    }));
+    const before = structuredClone(graph);
+    const worker = new WorkerStub();
+    const post = vi.spyOn(worker, 'postMessage');
+    const previous = [{ id: 'node-0', x: 350, y: -120, vx: 2, vy: -1 }];
+    const client = createGraphSimulationClient(graph, previous, vi.fn(), vi.fn(), () => worker);
+    const transfers = post.mock.calls[0]![1]!;
+    expect(transfers.length).toBeGreaterThan(0);
+    expect(transfers.every((buffer) => buffer.byteLength === 0)).toBe(true);
+    expect(graph.edges).toEqual(before.edges);
+    const runtime = createGraphSimulationRuntime(() => {});
+    try {
+      runtime.receive(worker.commands[0]!);
+      const transferred = simulation().tick(20);
+      createGraphSimulation(before, previous).tick(20);
+      expect(coordinates({ ...before, nodes: transferred.nodes() })).toEqual(coordinates(before));
+    } finally {
+      runtime.stop();
+      client.stop();
+    }
+  });
+
   it('主线程不创建模拟，仅接收坐标；缓冲真正转移回 Worker', () => {
     const worker = new WorkerStub();
     const graph = fixture();

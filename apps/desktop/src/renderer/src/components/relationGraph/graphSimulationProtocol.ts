@@ -1,8 +1,7 @@
-import type { GraphPosition } from './graphLayout';
-import type { BuiltGraph } from './types';
+import type { GraphPosition, GraphSimulationGraph } from './graphLayout';
 
 export type GraphSimulationCommand =
-  | { type: 'init'; graph: BuiltGraph; previous: GraphPosition[] }
+  | { type: 'init'; graph: GraphSimulationGraph; previous: GraphPosition[] }
   | { type: 'pin'; id: string; x: number; y: number; revision: number }
   | { type: 'release'; id: string; revision: number }
   | { type: 'recycle'; buffer: ArrayBuffer };

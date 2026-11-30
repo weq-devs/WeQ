@@ -405,6 +405,41 @@ try {
   await page.waitForFunction(
     () => window.workerQa.active === 1 && !document.querySelector('[role="alert"]'),
   );
+  let textureRows;
+  if (!canvasFallback) {
+    textureRows = await page.evaluate(() => {
+      const { createGraphEdgeGpu, gpuThreshold, graph } = window.relationLayoutQa;
+      const probe = document.createElement('canvas').getContext('webgl2');
+      const max = probe.getParameter(probe.MAX_TEXTURE_SIZE);
+      probe.getExtension('WEBGL_lose_context')?.loseContext();
+      const nodes = Array.from({ length: max + 1 }, (_, i) => ({
+        ...graph.nodes[0],
+        id: String(i),
+        x: i === 0 ? 32 : i === max ? 96 : 0,
+        y: i === 0 || i === max ? 50 : 0,
+      }));
+      const edge = { source: nodes[0].id, target: nodes[max].id, weight: 2, dist: 64 };
+      const edges = Array(gpuThreshold).fill(edge);
+      const gpu = createGraphEdgeGpu({ nodes, edges, communityCount: 1 }, new Map());
+      if (!gpu) throw new Error('多行纹理不可用');
+      try {
+        const gl = gpu.canvas.getContext('webgl2');
+        const painted = (x, y) => {
+          const sample = new Uint8Array(4 * 3);
+          gl.readPixels(x, 128 - y - 2, 1, 3, gl.RGBA, gl.UNSIGNED_BYTE, sample);
+          return sample.some((alpha, i) => i % 4 === 3 && alpha > 0);
+        };
+        const thin = gpu.draw({ scale: 0.25, x: 16, y: 52 }, 128, 128, 1, null) && painted(32, 64);
+        nodes[max].y = 114;
+        const thick = gpu.draw({ scale: 1, x: 0, y: 0 }, 128, 128, 1, null) && painted(64, 82);
+        return { max, thin, thick, glError: gl.getError() };
+      } finally {
+        gpu.dispose();
+      }
+    });
+    assert(textureRows.thin && textureRows.thick, '最后一行坐标的细线和粗线均应在预期位置命中像素');
+    assert.equal(textureRows.glError, 0);
+  }
   assert.deepEqual(errors, []);
   const summary = {
     production,
@@ -414,6 +449,7 @@ try {
     report,
     lifecycle: 'passed',
     retry: 'passed',
+    textureRows,
     errors,
   };
   if (process.env.WEQ_RELATION_WORKER_OUTPUT)
