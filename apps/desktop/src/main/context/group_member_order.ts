@@ -4,6 +4,10 @@ import { formatUnixTime } from '@weq/time';
 import { profileTimeSeconds } from '@weqbot/protocol/profile-values';
 import type { GroupMember } from '@weq/db';
 import type { ContactMetricRows } from '@weq/service';
+import {
+  isCommonRelationshipMetric,
+  isNonPersonalContact,
+} from '../../shared/contact_metric_policy';
 import { holdTaskOnPage } from '../task_page';
 import {
   GROUP_MEMBER_SORTS,
@@ -51,7 +55,9 @@ async function rosterProfiles(
   members: readonly GroupMember[],
   sort: GroupMemberSort,
 ) {
-  const full = ['age', 'birthday', 'intimacy', 'sigUpdateTime', 'likeCount'].includes(sort);
+  const full =
+    ['age', 'birthday', 'intimacy', 'sigUpdateTime', 'likeCount'].includes(sort) ||
+    isCommonRelationshipMetric(sort);
   const profiles = new Map<string, MemberProfile>();
   for (let offset = 0; offset < members.length; offset += 400) {
     const ids = members.slice(offset, offset + 400).map(({ uid }) => uid);
@@ -124,7 +130,7 @@ function orderValue(
     case 'affinity':
       return knownCount(affinity);
     case 'likeCount':
-      if (profile?.isBot || profile?.extInfo?.isEnterprise) return null;
+      if (isNonPersonalContact(profile)) return null;
       break;
   }
   const metric = memberMetric(metricRows, member, sort);
@@ -204,20 +210,23 @@ export async function listOrderedGroupMembers(
       return [];
     const birth =
       sort === 'age' || sort === 'birthday' ? contactBirth(profile ?? {}, reference) : undefined;
-    const value = orderValue(
-      member,
-      profile,
-      name,
-      sort,
-      metrics ?? {},
-      birth,
-      times?.rows[member.uid]?.time ?? times?.rows[String(member.uin)]?.time,
-      affinityByUid.get(member.uid),
-    );
+    const inapplicable = isCommonRelationshipMetric(sort) && isNonPersonalContact(profile);
+    const value = inapplicable
+      ? null
+      : orderValue(
+          member,
+          profile,
+          name,
+          sort,
+          metrics ?? {},
+          birth,
+          times?.rows[member.uid]?.time ?? times?.rows[String(member.uin)]?.time,
+          affinityByUid.get(member.uid),
+        );
     const role = prioritizeAdmins
       ? groupMemberRoleOrder(detail?.ownerUid === member.uid, member.adminFlag > 0)
       : 0;
-    return [{ member, name, birth, value, role }];
+    return [{ member, name, birth, value, role, inapplicable }];
   });
   ordered.sort(
     (a, b) =>
@@ -232,13 +241,13 @@ export async function listOrderedGroupMembers(
   return {
     members: ordered
       .slice(offset, limit === 'all' ? undefined : offset + limit)
-      .map(({ member, name, birth, value }) => ({
+      .map(({ member, name, birth, value, inapplicable }) => ({
         member: groupMemberToWire(member),
         displayName: name,
         remark: profiles.get(member.uid)?.remark,
         nick: member.nick.trim() || profiles.get(member.uid)?.nick,
         isBot: profiles.get(member.uid)?.isBot || undefined,
-        sortDetail: orderDetail(sort, value, birth),
+        sortDetail: inapplicable ? null : orderDetail(sort, value, birth),
       })),
     ownerUid: detail?.ownerUid,
     total: ordered.length,
@@ -348,12 +357,14 @@ export function startGroupMemberOrderTask(
         sort === 'addedAt'
           ? new Set((await services.profile.listBuddies()).map((row) => row.uid))
           : null;
-      const profiles = sort === 'likeCount' ? await rosterProfiles(services, roster, sort) : null;
+      const profiles =
+        sort === 'likeCount' || isCommonRelationshipMetric(sort)
+          ? await rosterProfiles(services, roster, sort)
+          : null;
       const members = roster.filter((row) => {
         if (String(row.uin) === scope.uin || !/^u_[\w-]+$/.test(row.uid)) return false;
         if (friendUids && !friendUids.has(row.uid)) return false;
-        const profile = profiles?.get(row.uid);
-        return !profile?.isBot && !profile?.extInfo?.isEnterprise;
+        return !isNonPersonalContact(profiles?.get(row.uid));
       });
       const rows = await directory.cache.rowsFor(
         members.flatMap(({ uid, uin }) => [`friend:${uid}`, `friend:${uin}`]),

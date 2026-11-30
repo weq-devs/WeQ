@@ -1,6 +1,10 @@
 import { formatDate, formatUnixTime, preciseTimeFormatter } from '@weq/time';
 import type { ContactMetric, ContactMetricRows } from '@weq/service';
 import { profileTimeText } from '@weqbot/protocol/profile-values';
+import {
+  isCommonRelationshipMetric,
+  isNonPersonalContact,
+} from '../../../shared/contact_metric_policy';
 import type { Contact, GroupConversation } from '../im-template/template/types';
 import { displayGroupName, displayUserName } from '../im-template/template/user';
 import { birthRangeText, contactBirthdayText, contactBirth } from './contactBirth';
@@ -112,7 +116,7 @@ export function friendSortDetail(
     return {
       text: `${{ energy: 'QQ 能量值', affinity: 'AI 好感度', lastMessageAt: '私聊联系时间' }[sort as 'energy' | 'affinity' | 'lastMessageAt']}不适用`,
     };
-  if (sort === 'likeCount' && (contact.kind === 'bot' || contact.extInfo?.isEnterprise))
+  if ((sort === 'likeCount' || isCommonRelationshipMetric(sort)) && isNonPersonalContact(contact))
     return null;
   if (sort === 'remark' || sort === 'nick') return null;
   if (sort === 'sigUpdateTime') {

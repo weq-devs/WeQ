@@ -20,6 +20,10 @@ import {
 import { databaseRequestSignal, withDatabasePriority, withDatabaseSignal } from '@weq/db';
 import type { AccountSession } from '@weq/account';
 import { classifyChatType } from '@weq/codec';
+import {
+  isCommonRelationshipMetric,
+  isNonPersonalContact,
+} from '../../shared/contact_metric_policy';
 import type { AccountServices } from './app_context';
 import { archiveCompletedTask, backgroundTasks } from '../background_tasks';
 import { GroupDirectoryTimeCache } from './group_directory_times';
@@ -142,6 +146,7 @@ export class ContactDirectoryRuntime {
   private nextGroupCheckAt = 0;
   private checking = false;
   private roster = new Map<string, string>();
+  private nonPersonalFriendUids = new Set<string>();
   private rosterReady = false;
   private memberships = new Map<string, Set<string>>();
   private groupCodes = new Set<string>();
@@ -648,7 +653,7 @@ export class ContactDirectoryRuntime {
     profiles: Awaited<ReturnType<AccountServices['profile']['profilesByUids']>>,
   ) {
     this.assertCurrent();
-    const excluded = profiles.filter((profile) => profile.isBot || profile.extInfo?.isEnterprise);
+    const excluded = profiles.filter(isNonPersonalContact);
     await this.cache.removeMetrics(
       excluded.flatMap((profile) => [`friend:${profile.uid}`, `friend:${profile.uin}`]),
       ['likeCount'],
@@ -686,7 +691,7 @@ export class ContactDirectoryRuntime {
         uin: profilesByUid.get(friend.uid)?.uin || friend.uin,
       }))
       .filter((friend) => String(friend.uin) !== this.scope.uin);
-    const excludedLikes = await this.excludeLikeMetrics(profiles);
+    const nonPersonalUids = await this.excludeLikeMetrics(profiles);
     this.assertCurrent();
     if (batch)
       for (const profile of profiles) {
@@ -711,6 +716,7 @@ export class ContactDirectoryRuntime {
       const uin = friend.uin > 0n ? String(friend.uin) : friend.uid,
         key = `friend:${uin}`;
       const row = snapshot?.rows[key];
+      const personal = !nonPersonalUids.has(friend.uid);
       const needs = (metric: ContactMetric) =>
         (!fields || fields.includes(metric)) && needsMetricRefresh(row?.[metric], force, maxAgeMs);
       if (friend.uin > 0n && needs('level'))
@@ -724,7 +730,19 @@ export class ContactDirectoryRuntime {
         });
       const missingIdentity = (
         ['level', 'commonFriends', 'commonGroups', 'energy', 'schools'] as const
-      ).filter((metric) => friend.uin <= 0n && needs(metric));
+      ).filter(
+        (metric) =>
+          friend.uin <= 0n && (personal || !isCommonRelationshipMetric(metric)) && needs(metric),
+      );
+      const planned = plan?.[key];
+      if (plan && planned && !personal && !this.completed.has(key)) {
+        const remaining = planned.filter(
+          (unit) =>
+            unit !== `${key}:common` && (unit !== `${key}:identity` || missingIdentity.length),
+        );
+        if (remaining.length) plan[key] = remaining;
+        else delete plan[key];
+      }
       if (missingIdentity.length)
         jobs.push({
           key: `${key}:identity`,
@@ -735,7 +753,7 @@ export class ContactDirectoryRuntime {
           },
         });
       if (
-        !excludedLikes.has(friend.uid) &&
+        personal &&
         (!fields || fields.includes('likeCount')) &&
         needsMetricRefresh(snapshot?.rows[`friend:${friend.uid}`]?.likeCount, force, maxAgeMs)
       )
@@ -765,7 +783,7 @@ export class ContactDirectoryRuntime {
               throw new Error('好友线索部分字段未知');
           },
         });
-      if (friend.uin > 0n && (needs('commonFriends') || needs('commonGroups')))
+      if (personal && friend.uin > 0n && (needs('commonFriends') || needs('commonGroups')))
         jobs.push({
           key: `${key}:common`,
           run: async () => {
@@ -1482,7 +1500,7 @@ export class ContactDirectoryRuntime {
           ...new Set([...next.keys(), ...cachedLikeUids]),
         ]);
         this.assertCurrent();
-        await this.excludeLikeMetrics(profiles);
+        this.nonPersonalFriendUids = await this.excludeLikeMetrics(profiles);
         this.assertCurrent();
         const signature = JSON.stringify(
           profiles.map((profile) => [
@@ -1553,6 +1571,7 @@ export class ContactDirectoryRuntime {
       }
       this.assertCurrent();
       this.cache.emit('baseChanged');
+      for (const uid of affected) if (this.nonPersonalFriendUids.has(uid)) affected.delete(uid);
       await this.cache.stale(
         [...affected].flatMap((uid) => (next.has(uid) ? [`friend:${next.get(uid)}`] : [])),
         ['commonGroups', 'commonFriends'],

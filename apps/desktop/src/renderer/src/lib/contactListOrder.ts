@@ -6,6 +6,10 @@ import { birthReference, contactBirth } from './contactBirth';
 import { constellationFromBirthday } from './contactConstellation';
 import { occupationText, profileTimeSeconds } from '@weqbot/protocol/profile-values';
 import { personRelationship, type RelationshipDirectory } from './contactRelationship';
+import {
+  isCommonRelationshipMetric,
+  isNonPersonalContact,
+} from '../../../shared/contact_metric_policy';
 
 export type DirectoryMetric =
   | ContactMetric
@@ -110,7 +114,10 @@ export function metricValue(rows: DirectoryRows, id: string, metric: DirectoryMe
   return rows[id]?.[metric]?.value ?? null;
 }
 export function friendMetric(rows: DirectoryRows, contact: Contact, metric: DirectoryMetric) {
-  if (metric === 'likeCount' && (contact.kind === 'bot' || contact.extInfo?.isEnterprise))
+  if (
+    (metric === 'likeCount' || isCommonRelationshipMetric(metric)) &&
+    isNonPersonalContact(contact)
+  )
     return null;
   return (
     metricValue(rows, `friend:${contact.identityValue}`, metric) ??

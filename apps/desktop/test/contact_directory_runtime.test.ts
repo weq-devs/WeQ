@@ -1,6 +1,7 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { createHash, randomUUID } from 'node:crypto';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ContactDirectoryRuntime } from '../src/main/context/contact_metrics';
 import { GroupDirectoryTimeCache } from '../src/main/context/group_directory_times';
@@ -15,8 +16,12 @@ const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => {
   for (const close of cleanup.splice(0)) await close();
 });
-async function setup(online = true, groupReconcileInterval = 5) {
+async function setup(online = true, groupReconcileInterval = 5, savedTask?: object) {
   const root = await mkdtemp(join(tmpdir(), 'weq-contact-runtime-'));
+  if (savedTask) {
+    const source = createHash('sha256').update('/synthetic/profile.db').digest('hex');
+    await writeFile(join(root, `refresh-task-${source}.json`), JSON.stringify({ task: savedTask }));
+  }
   const buddies = [{ uid: 'u_friend', uin: 12345n }];
   const profiles: Array<Partial<UserProfile> & Pick<UserProfile, 'uid' | 'uin' | 'isBot'>> = [];
   const summaries = new Map([['10001', { total: 2, friends: new Set(['u_friend']) }]]);
@@ -737,7 +742,7 @@ it.each([
   expect(services.peerStats.getQqLevel.mock.calls.map(([uin]) => uin)).toEqual(['23456']);
 });
 
-it('批量更新跳过机器人与企业账号获赞，删除旧值且不生成失败或零值', async () => {
+it('批量更新跳过机器人与企业账号的获赞和共同关系', async () => {
   const { runtime, services, buddies, profiles } = await setup();
   await waitFor(() => expect(services.groupInfo.contactMembershipSnapshot).toHaveBeenCalled());
   buddies.push({ uid: 'u_bot', uin: 3889001776n }, { uid: 'u_enterprise', uin: 3000123456n });
@@ -753,15 +758,74 @@ it('批量更新跳过机器人与企业账号获赞，删除旧值且不生成�
   );
   await runtime.cache.record('friend:u_bot', { likeCount: 0 });
   await runtime.cache.record('friend:3000123456', { likeCount: 3 });
-  await runtime.rebuild(false, ['likeCount']);
+  await runtime.rebuild(false, ['likeCount', 'commonFriends', 'commonGroups']);
   await waitFor(() => expect(services.peerStats.getLikeCount).toHaveBeenCalled());
   await waitFor(() => expect(runtime.cache.progress.status).toBe('completed'));
   expect(services.peerStats.getLikeCount).toHaveBeenCalledTimes(1);
   expect(services.peerStats.getLikeCount).toHaveBeenCalledWith('u_friend', 1);
+  expect(services.accountWrite.commonRelationships.mock.calls).toEqual([
+    ['12345', 1, 'attributes'],
+  ]);
   const { rows } = await runtime.snapshot();
   expect(rows['friend:u_bot']?.likeCount).toBeUndefined();
   expect(rows['friend:3000123456']?.likeCount).toBeUndefined();
   expect(runtime.cache.progress.total).toBe(1);
+});
+
+it('恢复旧任务时去掉不适用的共同关系查询，保留其余查询和普通联系人的零值', async () => {
+  const id = randomUUID();
+  const now = Date.now();
+  const { runtime, services, buddies, profiles } = await setup(true, 5, {
+    id,
+    options: {
+      missingOnly: false,
+      fields: ['level', 'commonFriends'],
+      range: 'all',
+      target: 'metrics',
+    },
+    startedAt: now,
+    updatedAt: now,
+    status: 'failed',
+    done: [],
+    graphDone: false,
+    failures: [],
+    plan: {
+      'friend:12345': ['friend:12345:common'],
+      'friend:22222': ['friend:22222:common', 'friend:22222:level'],
+      'friend:33333': ['friend:33333:common'],
+    },
+  });
+  buddies.push({ uid: 'u_bot', uin: 22222n }, { uid: 'u_enterprise', uin: 33333n });
+  profiles.push(
+    { uid: 'u_bot', uin: 22222n, isBot: true },
+    {
+      uid: 'u_enterprise',
+      uin: 33333n,
+      isBot: false,
+      extInfo: { isEnterprise: true, interactMarks: [], privileges: [], interests: [], album: [] },
+    },
+  );
+  services.accountWrite.commonRelationships.mockImplementationOnce(async () => {
+    await runtime.cache.record('friend:12345', { commonFriends: 0 });
+    return {
+      friendCount: null,
+      attributeFriendCount: 0,
+      groups: [],
+      friendError: null,
+      groupError: null,
+    };
+  });
+  await backgroundTasks.act(id, 'retry');
+  await waitFor(() => expect(runtime.cache.progress.status).toBe('completed'));
+  expect(runtime.cache.progress).toMatchObject({ done: 2, total: 2, failed: 0 });
+  expect(services.accountWrite.commonRelationships.mock.calls).toEqual([
+    ['12345', 1, 'attributes'],
+  ]);
+  expect(services.peerStats.getQqLevel.mock.calls).toEqual([['22222', 1]]);
+  expect((await runtime.cache.row('friend:12345')).commonFriends).toMatchObject({
+    value: 0,
+    state: 'ready',
+  });
 });
 
 it('资料校准也清理非好友企业用户的历史获赞，不等待手动刷新', async () => {

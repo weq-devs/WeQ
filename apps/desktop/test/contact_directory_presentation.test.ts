@@ -61,15 +61,17 @@ const rows: DirectoryRows = {
   },
 };
 
-it('机器人和企业用户不展示获赞排序详情，也不使用旧获赞缓存排序', () => {
+it('机器人和企业用户不展示获赞与共同关系的排序详情，也不使用对应旧缓存排序', () => {
   const bot: Contact = { ...friend, kind: 'bot' };
   const enterprise: Contact = {
     ...friend,
     extInfo: { isEnterprise: true, interactMarks: [], privileges: [], interests: [], album: [] },
   };
   for (const contact of [bot, enterprise]) {
-    expect(friendSortDetail(contact, 'likeCount', rows)).toBeNull();
-    expect(friendMetric(rows, contact, 'likeCount')).toBeNull();
+    for (const metric of ['likeCount', 'commonFriends', 'commonGroups'] as const) {
+      expect(friendSortDetail(contact, metric, rows)).toBeNull();
+      expect(friendMetric(rows, contact, metric)).toBeNull();
+    }
     expect(friendMetric(rows, contact, 'level')).toBe(64);
   }
   expect(friendMetric(rows, friend, 'likeCount')).toBe(12580);

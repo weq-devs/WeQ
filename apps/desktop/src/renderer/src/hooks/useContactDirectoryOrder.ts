@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { PREFERENCES_CHANGED, changePreference, preferenceValue } from '../lib/clientPreferences';
 import type { ContactMetric, ContactMetricRows } from '@weq/service';
 import { accountOrderDefaults, isDirectoryPreference } from '@weq/service/client-preferences';
+import { isCommonRelationshipMetric } from '../../../shared/contact_metric_policy';
 import { trpc } from '../trpc/client';
 import { useViewState } from '../state/view';
 import { useQQReadActivity } from './useQQAutoRefresh';
@@ -28,6 +29,7 @@ export function useContactDirectoryOrder(
   freeze: boolean,
   entities: readonly (readonly string[])[],
   seedTimes: () => DirectoryRows = emptySeeds,
+  commonRelationshipEntities = entities,
 ) {
   const uin = useViewState((state) => state.openedUin);
   const config = trpc.account.getAccountConfig.useQuery(undefined, { enabled: Boolean(uin) });
@@ -255,7 +257,11 @@ export function useContactDirectoryOrder(
     if (
       enabled &&
       !active &&
-      shouldOfferContactRefresh(snapshot.data?.rows ?? EMPTY_ROWS, fields, entities)
+      shouldOfferContactRefresh(
+        snapshot.data?.rows ?? EMPTY_ROWS,
+        fields,
+        fields.some(isCommonRelationshipMetric) ? commonRelationshipEntities : entities,
+      )
     )
       setRefreshRequest({ fields, scope: storageKey });
     const value = {

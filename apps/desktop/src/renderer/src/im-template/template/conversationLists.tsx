@@ -81,6 +81,7 @@ import {
   groupSortDetail,
 } from '../../lib/contactDirectoryPresentation';
 import { useContactDirectoryOrder, useFrozenDirectory } from '../../hooks/useContactDirectoryOrder';
+import { isNonPersonalContact } from '../../../../shared/contact_metric_policy';
 import { ContactDirectoryOrder } from '../../components/ContactDirectoryOrder';
 import { SegmentedControl } from '../../components/SegmentedControl';
 import { useContactOnlineStatuses } from '../../hooks/useContactOnlineStatuses';
@@ -2216,10 +2217,16 @@ const ContactListContent = memo(function ContactListContent({
     ],
     [contacts, specialSections, trailingSections],
   );
-  const metricEntities = useMemo(
-    () => allContacts.map((contact) => [`friend:${contact.identityValue}`, `friend:${contact.id}`]),
-    [allContacts],
-  );
+  const [metricEntities, commonRelationshipEntities] = useMemo(() => {
+    const all: string[][] = [],
+      personal: string[][] = [];
+    for (const contact of allContacts) {
+      const aliases = [`friend:${contact.identityValue}`, `friend:${contact.id}`];
+      all.push(aliases);
+      if (!isNonPersonalContact(contact)) personal.push(aliases);
+    }
+    return [all, personal] as const;
+  }, [allContacts]);
   const timeSeeds = useCallback(
     () => directoryTimeSeeds(conversationRows, relationships?.selfUid),
     [conversationRows, relationships?.selfUid],
@@ -2229,6 +2236,7 @@ const ContactListContent = memo(function ContactListContent({
     selection.selectionMode,
     metricEntities,
     timeSeeds,
+    commonRelationshipEntities,
   );
   const needle = directory?.query.trim().toLocaleLowerCase() ?? '';
   const pinyin = useMemo(() => createPinyinMatcher(needle), [needle]);
