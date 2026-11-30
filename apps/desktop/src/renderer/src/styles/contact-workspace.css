@@ -80,8 +80,8 @@
 }
 
 .weq-contact-profile-v2 .weq-profile-section-block--prominent {
-  margin-top: 22px;
-  padding-top: 18px;
+  margin-top: 16px;
+  padding-top: 12px;
   border-top: 1px solid var(--weq-border-subtle);
 }
 
@@ -272,8 +272,8 @@
   )
   ~ .weq-profile-section-block,
 .weq-contact-profile-v2 .weq-contact-sections:has(.weq-profile-data-row) + .weq-profile-disclosure {
-  margin-top: 24px;
-  padding-top: 18px;
+  margin-top: 16px;
+  padding-top: 12px;
   border-top: 1px solid var(--weq-border-subtle);
 }
 
@@ -288,7 +288,7 @@
 
 .weq-contact-profile-v2 .weq-contact-sections:has(.weq-profile-data-row) + .weq-profile-disclosure {
   /* 44px 按钮比普通的 24px 标题行高，居中后已自带 10px 上方间距。 */
-  padding-top: 8px;
+  padding-top: 2px;
 }
 
 .weq-profile-disclosure-label {

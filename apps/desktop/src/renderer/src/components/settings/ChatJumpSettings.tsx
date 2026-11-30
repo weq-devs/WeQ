@@ -40,6 +40,7 @@ function ChatJumpModeRow({
   return (
     <Row
       settingId={settingId}
+      indent
       control={
         compact ? (
           <FormSelect

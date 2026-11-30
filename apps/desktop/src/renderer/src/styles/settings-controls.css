@@ -85,6 +85,17 @@ html[data-density='compact']
   padding-block: 2px;
 }
 
+/* 续读和未读入口的附属选项紧跟所属设置。 */
+.weq-set-card:has(
+    > .weq-set-row:is(
+        [data-setting-id='read-first-unread'],
+        [data-setting-id='merge-chat-jump-buttons']
+      )
+  ) > .weq-set-row
+  + .weq-set-row.is-indent {
+  margin-block-start: -4px;
+}
+
 html[data-theme='light'] .weq-settings-dialog :is(.weq-set-card, .weq-settings-appearance-card),
 html[data-theme='dark'] .weq-settings-dialog :is(.weq-set-card, .weq-settings-appearance-card) {
   gap: 10px;

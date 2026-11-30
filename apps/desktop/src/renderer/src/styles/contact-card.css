@@ -331,9 +331,15 @@ html[data-theme='dark'] .weq-contact-card {
 
 .weq-contact-card
   .weq-contact-identity-body:not(:empty)
-  + .weq-contact-sections:has(.weq-profile-data-row) {
-  margin-top: 14px;
-  padding-top: 14px;
+  + .weq-contact-sections:has(.weq-profile-data-row),
+.weq-contact-card
+  .weq-contact-sections
+  > .weq-profile-section-block:not(
+    .weq-profile-section-block--fields:not(:has(.weq-profile-row-slot > *))
+  )
+  ~ .weq-profile-section-block {
+  margin-top: 10px;
+  padding-top: 8px;
   border-top: 1px solid var(--weq-border-subtle);
 }
 
@@ -346,17 +352,6 @@ html[data-theme='dark'] .weq-contact-card {
 .weq-contact-card .weq-profile-section-head > .weq-profile-subtitle {
   min-width: 0;
   overflow-wrap: anywhere;
-}
-
-.weq-contact-card
-  .weq-contact-sections
-  > .weq-profile-section-block:not(
-    .weq-profile-section-block--fields:not(:has(.weq-profile-row-slot > *))
-  )
-  ~ .weq-profile-section-block {
-  margin-top: 14px;
-  padding-top: 14px;
-  border-top: 1px solid var(--weq-border-subtle);
 }
 
 /* ---------- 正文内容 ---------- */
@@ -816,7 +811,7 @@ html[data-theme='dark'] .weq-profile-dialog.weq-contact-profile-v2 {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 44px;
+  min-height: 36px;
   padding: 0 4px;
   border: 1px solid transparent;
   border-radius: 8px;
@@ -881,7 +876,7 @@ html[data-theme='dark'] .weq-profile-dialog.weq-contact-profile-v2 {
   overflow-wrap: anywhere;
 }
 
-@media (pointer: coarse) {
+@media (any-pointer: coarse) {
   .weq-contact-sort-item {
     min-height: 44px;
   }

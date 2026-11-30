@@ -325,9 +325,12 @@ html[data-theme='dark'] .weq-contact-profile > .weq-contact-profile-content {
   border-left: 1px solid var(--weq-border-subtle);
 }
 
+.weq-contact-section h2 {
+  margin: 0 0 12px;
+}
+
 .weq-contact-section h2,
 .weq-contact-profile-content .weq-profile-section-head {
-  margin: 0 0 12px;
   color: var(--weq-fg-secondary);
   font-size: 13px;
   font-weight: 600;
