@@ -1,20 +1,19 @@
 /**
  * 防撤回配置与运行状态。三种保护方式共用会话名单，原有配置迁移为数据库触发器方式。
  * WeQ 原文副本按账号来源持久保存，数据库监听与代理推送汇入同一撤回记录。
- * 配置保存后串行应用触发器；状态返回实际读回的安装结果及应用中的标记。
+ * 保存配置不改数据库；只在用户明确安装或移除时应用触发器。
  */
 
 import {
   QqDb,
   AntiRecallDb,
   compareAntiRecallRules,
+  expectedAntiRecallTriggers,
   withDatabaseSignal,
   withDatabasePriority,
   withDatabaseReadBudget,
   assertDatabaseWritable,
-  assertQqDatabaseWriteAllowed,
   qqDatabaseReadOnly,
-  waitForDatabaseWritable,
   withQqDatabaseWrite,
   type AntiRecallTarget,
   type AntiRecallInstalledTrigger,
@@ -38,13 +37,17 @@ import { getLogger, logErrorContext } from '../common/logger';
 
 const logger = getLogger().child({ scope: 'anti-recall' });
 const SNAPSHOT_SCAN_INTERVAL_MS = 5_000;
+/** Multiple windows and the settings page share the same per-source schema read. */
+const TRIGGER_CHECK_INTERVAL_MS = 60_000;
+const TRIGGER_READ_COALESCE_MS = 2_000;
+let lastTriggerRevision = Date.now();
 
 /** Persisted anti-recall config for one account. */
 export type AntiRecallMethod = 'weq' | 'proxy' | 'database';
 
 export interface AntiRecallConfig {
   method?: AntiRecallMethod;
-  /** 总开关；关闭后停止收集和过滤，并卸下触发器。 */
+  /** 期望的保护开关；关闭时停止 WeQ 收集和代理过滤。 */
   enabled: boolean;
   /**
    * `'selected'` — only `targets` are protected.
@@ -72,6 +75,8 @@ export interface AntiRecallStatus extends AntiRecallConfig {
   /** Triggers from the last successful schema read. */
   installed: AntiRecallTriggerInfo[];
   databaseRules?: AntiRecallRuleStatus;
+  triggerRevision?: number;
+  triggerNotice?: ReturnType<typeof antiRecallTriggerNotice>;
   offlineSnapshot?: boolean;
   qqRunning: boolean;
   proxyConnected?: boolean;
@@ -79,6 +84,21 @@ export interface AntiRecallStatus extends AntiRecallConfig {
   applying?: boolean;
   restartSuggested?: boolean;
   databaseReadOnly?: boolean;
+}
+
+export type AntiRecallTriggerAction = 'install' | 'remove';
+
+function antiRecallTriggerNotice(rules?: AntiRecallRuleStatus) {
+  switch (rules?.state) {
+    case 'residual':
+      return { state: rules.state, action: 'remove' as const };
+    case 'missing':
+    case 'partial':
+    case 'mismatch':
+      return { state: rules.state, action: 'install' as const };
+    default:
+      return null;
+  }
 }
 
 /** One intercepted recall handed to the injected notifier. */
@@ -154,7 +174,7 @@ export class AntiRecallService {
   private monitorHandle: DbWatchHandle | null = null;
   private monitorReads: AbortController | null = null;
   private monitorGeneration = 0;
-  private reconcileAbort = new AbortController();
+  private lifetimeAbort = new AbortController();
   private recallBaseline: Promise<void> | null = null;
   /** 记录最后一秒已交付的撤回，下一次读取仍包含这一秒。 */
   private lastRecall: RecallBaseline | null = null;
@@ -165,9 +185,15 @@ export class AntiRecallService {
   private restartQqPid: number | null = null;
   private installed?: AntiRecallInstalledTrigger[];
   private triggerRead?: Promise<void>;
+  private lastTriggerRead = -Infinity;
   private applying = false;
-  private reconcileQueue: Promise<void> = Promise.resolve();
-  private reconcileRevision = 0;
+  private triggerWrite?: Promise<void>;
+  private triggerRevision = ++lastTriggerRevision;
+  private ruleSnapshot?: {
+    installed: AntiRecallInstalledTrigger[];
+    config: AntiRecallConfig;
+    rules: AntiRecallRuleStatus;
+  };
   private snapshotScanPending = false;
   private snapshotScanTimer?: ReturnType<typeof setTimeout>;
   private nextSnapshotScanAt = 0;
@@ -228,7 +254,6 @@ export class AntiRecallService {
           opts.onArchiveChanged?.(message);
         },
       );
-    if (opts.preferences) this.reconcileInBackground();
   }
 
   /** 当前配置（内存态）。 */
@@ -265,33 +290,20 @@ export class AntiRecallService {
     this.proxyConnected = connected;
     this.proxyError = error;
   }
-  private assertProtectionWritable(method = this.config.method ?? 'database'): void {
-    if (qqDatabaseReadOnly()) {
-      if (
-        method === 'database' ||
-        this.protection().method === 'database' ||
-        this.installed?.length
-      )
-        assertQqDatabaseWriteAllowed();
-      return;
-    }
-    if (!this.opts.readOnly) assertDatabaseWritable(this.session.msgDbPath);
+  private saveProtection(next: AntiRecallConfig): void {
+    if (this.applying) throw new Error('正在修改防撤回触发器，请稍后再保存设置。');
+    this.config = next;
+    this.triggerRevision = ++lastTriggerRevision;
+    this.error = '';
   }
 
   async setMethod(method: 'off' | AntiRecallMethod): Promise<AntiRecallStatus> {
-    const prior = this.config.enabled ? (this.config.method ?? 'database') : 'off';
-    if (
-      qqDatabaseReadOnly() &&
-      (prior === 'database' || method === 'database' || this.installed?.length)
-    )
-      assertQqDatabaseWriteAllowed();
-    this.config = {
+    this.saveProtection({
       ...this.config,
       enabled: method !== 'off',
       method: method === 'off' ? this.config.method : method,
-    };
+    });
     this.resetRecallBaseline();
-    this.reconcileInBackground();
     return this.statusSnapshot();
   }
   private publishRecall(event: RecallNotifyEvent) {
@@ -311,25 +323,36 @@ export class AntiRecallService {
 
   /** Current config + live trigger state + whether QQ is running. */
   async getStatus(refreshDatabase = true): Promise<AntiRecallStatus> {
-    if (!this.opts.readOnly && !this.applying && (refreshDatabase || !this.installed)) {
-      if (!this.triggerRead) {
-        const revision = this.reconcileRevision;
-        this.triggerRead = this.openDb()
-          .status()
-          .then((installed) => {
-            if (revision === this.reconcileRevision) this.installed = installed;
-          })
-          .catch((error) => {
-            if (revision === this.reconcileRevision) this.installed = undefined;
-            throw error;
-          })
-          .finally(() => {
-            this.triggerRead = undefined;
-          });
-      }
-      await this.triggerRead;
-    }
+    if (refreshDatabase || !this.installed)
+      await this.readTriggerStatus(
+        refreshDatabase ? TRIGGER_READ_COALESCE_MS : TRIGGER_CHECK_INTERVAL_MS,
+      );
     return this.statusSnapshot();
+  }
+
+  async getTriggerNotice() {
+    try {
+      await this.readTriggerStatus(TRIGGER_CHECK_INTERVAL_MS);
+    } catch (error) {
+      if (!this.installed) throw error;
+    }
+    return antiRecallTriggerNotice(this.triggerRules());
+  }
+
+  private async readTriggerStatus(maxAge: number): Promise<void> {
+    if (this.opts.readOnly || this.applying) return;
+    if (this.triggerRead) return this.triggerRead;
+    if (performance.now() - this.lastTriggerRead < maxAge) return;
+    this.lastTriggerRead = performance.now();
+    const signal = this.lifetimeAbort.signal;
+    this.triggerRead = withDatabasePriority('background', () => this.openDb().status(), signal)
+      .then((installed) => {
+        if (!this.applying && !signal.aborted) this.installed = installed;
+      })
+      .finally(() => {
+        this.triggerRead = undefined;
+      });
+    return this.triggerRead;
   }
 
   /**
@@ -385,29 +408,24 @@ export class AntiRecallService {
     return this.openDb().listRecallRefs(...args);
   }
 
-  /** Flip the master switch, then reconcile triggers to match. Persists. */
+  /** Flip the configured master switch without writing triggers. */
   async setEnabled(enabled: boolean): Promise<AntiRecallStatus> {
-    this.assertProtectionWritable();
-    this.config = { ...this.config, enabled };
+    this.saveProtection({ ...this.config, enabled });
     // (重新)开启保护时重建通知基线：历史记录不该在新一轮里弹出来。
     this.resetRecallBaseline();
-    this.reconcileInBackground();
     return this.statusSnapshot();
   }
 
   /**
    * 设置「启用范围」——关闭 / 仅按会话勾选 / 永久全选。
    *
-   * 取代旧版「总开关 + 保护范围」两段式：关闭即不装触发器，选择会话或全部时
-   * 自动启用。UI 只调用这一个入口，MCP 的 setEnabled/setMode 仍保留兼容。
+   * 只保存期望的保护范围；触发器由独立操作安装或移除。
    */
   async setScope(scope: 'off' | 'selected' | 'all'): Promise<AntiRecallStatus> {
-    this.assertProtectionWritable();
     const enabled = scope !== 'off';
     const wasEnabled = this.config.enabled;
-    this.config = { ...this.config, enabled, ...(scope === 'off' ? {} : { mode: scope }) };
+    this.saveProtection({ ...this.config, enabled, ...(scope === 'off' ? {} : { mode: scope }) });
     if (enabled && !wasEnabled) this.resetRecallBaseline();
-    this.reconcileInBackground();
     return this.statusSnapshot();
   }
 
@@ -416,15 +434,12 @@ export class AntiRecallService {
    * every conversation with no session filter (`'all'`, 永久全选). Persists.
    */
   async setMode(mode: 'selected' | 'all'): Promise<AntiRecallStatus> {
-    this.assertProtectionWritable();
-    this.config = { ...this.config, mode };
-    this.reconcileInBackground();
+    this.saveProtection({ ...this.config, mode });
     return this.statusSnapshot();
   }
 
-  /** Replace the protected-conversation set, then reconcile. Persists. */
+  /** Save the desired conversation set without writing triggers. */
   async setTargets(targets: AntiRecallTarget[]): Promise<AntiRecallStatus> {
-    this.assertProtectionWritable();
     // Normalize (u_ ids can't be group codes), drop empty ids, de-dup by (kind,id)
     // so the trigger's IN-list is clean and every id lands in the right column.
     const seen = new Set<string>();
@@ -437,8 +452,7 @@ export class AntiRecallService {
       seen.add(key);
       clean.push(t);
     }
-    this.config = { ...this.config, targets: clean };
-    this.reconcileInBackground();
+    this.saveProtection({ ...this.config, targets: clean });
     return this.statusSnapshot();
   }
 
@@ -476,7 +490,7 @@ export class AntiRecallService {
    * itself is the thing that gates on config.
    */
   startMonitor(): void {
-    if (this.reconcileAbort.signal.aborted) this.reconcileAbort = new AbortController();
+    if (this.lifetimeAbort.signal.aborted) this.lifetimeAbort = new AbortController();
     if (this.monitorHandle) return;
     const generation = ++this.monitorGeneration;
     this.monitor = this.opts.messageWatch ?? new DbWatchService();
@@ -516,7 +530,7 @@ export class AntiRecallService {
   }
 
   private requestSnapshotScan(): void {
-    const signal = this.reconcileAbort.signal;
+    const signal = this.lifetimeAbort.signal;
     const archive = this.archive;
     if (!archive || !this.monitorHandle || signal.aborted || !this.config.enabled) return;
     if (this.snapshotScan) {
@@ -624,13 +638,14 @@ export class AntiRecallService {
   async dispose() {
     this.stopMonitor();
     await this.snapshotScan;
-    await this.reconcileQueue;
+    await this.triggerRead?.catch(() => undefined);
+    await this.triggerWrite?.catch(() => undefined);
     await this.archive?.close();
   }
 
   /** Stop the recall monitor. Idempotent. */
   stopMonitor(): void {
-    this.reconcileAbort.abort();
+    this.lifetimeAbort.abort();
     this.monitorGeneration++;
     clearTimeout(this.snapshotScanTimer);
     this.snapshotScanTimer = undefined;
@@ -645,76 +660,84 @@ export class AntiRecallService {
     this.monitor = null;
   }
 
-  /**
-   * Make the live triggers match the current config: install for the selected
-   * conversations (or every conversation, in `'all'` mode) when enabled, drop
-   * everything when disabled.
-   *
-   * Works whether or not QQ is running — each statement is a short write that
-   * releases the lock immediately (see QqDb.write). QQ may keep firing (or not
-   * firing) the old triggers from its cached schema until its next restart, so
-   * callers surface `qqRunning` as a heads-up.
-   */
-  async applyTriggers(): Promise<void> {
-    if (this.opts.readOnly || qqDatabaseReadOnly()) return;
-    await waitForDatabaseWritable(this.session.msgDbPath, this.reconcileAbort.signal);
-    if (qqDatabaseReadOnly()) return;
-    await withQqDatabaseWrite(async () => {
-      const db = this.openDb();
-      try {
-        const enabled = this.config.enabled && (this.config.method ?? 'database') === 'database';
-        const allConversations = enabled && this.config.mode === 'all';
-        const active = enabled ? this.config.targets : [];
-        let qqPid: number | null = null;
-        const result = await db.reconcile(active, allConversations, () => {
-          qqPid = this.qqPid();
-        });
-        this.installed = result.installed;
-        if (result.changed && qqPid !== null && this.qqPid() === qqPid) this.restartQqPid = qqPid;
-      } catch (error) {
-        // 部分 DDL 可能已提交，不能继续用写入前的快照。
-        this.installed = await db.status().catch(() => undefined);
-        throw error;
-      } finally {
-        db.close();
-      }
-    });
+  private desiredTriggers() {
+    const config = this.config;
+    const enabled = config.enabled && (config.method ?? 'database') === 'database';
+    return { all: enabled && config.mode === 'all', targets: enabled ? config.targets : [] };
   }
 
-  /**
-   * Run {@link applyTriggers} without blocking the caller — the renderer's
-   * settings writes should feel instant even though the trigger DDL is a real
-   * (SQLCipher) write. Failures are logged; a later `getStatus` shows reality.
-   */
-  reconcileTriggersWhenWritable(): void {
-    this.reconcileInBackground();
+  private triggerRules(): AntiRecallRuleStatus | undefined {
+    const installed = this.installed;
+    if (!installed) return undefined;
+    if (this.ruleSnapshot?.installed === installed && this.ruleSnapshot.config === this.config)
+      return this.ruleSnapshot.rules;
+    const { targets, all } = this.desiredTriggers();
+    const rules = compareAntiRecallRules(installed, targets, all);
+    this.ruleSnapshot = { installed, config: this.config, rules };
+    return rules;
   }
 
-  private reconcileInBackground(): void {
-    if (this.opts.readOnly || qqDatabaseReadOnly()) return;
+  /** Applies a user-requested action against the source/settings shown on the warning card. */
+  async applyTriggers(
+    action: AntiRecallTriggerAction,
+    expectedRevision = this.triggerRevision,
+  ): Promise<AntiRecallStatus> {
+    if (this.opts.readOnly) throw new Error('离线快照不能修改防撤回触发器。');
+    if (this.applying) throw new Error('正在修改防撤回触发器。');
+    if (expectedRevision !== this.triggerRevision)
+      throw new Error('防撤回设置已变化，请重新核对后操作。');
+    const { targets, all } = this.desiredTriggers();
+    const wantsTriggers = expectedAntiRecallTriggers(all, targets).length > 0;
+    if ((action === 'install') !== wantsTriggers || (action === 'remove' && targets.length > 0))
+      throw new Error('当前保护范围与此操作不符，请检查防撤回设置。');
+    const signal = this.lifetimeAbort.signal;
+    signal.throwIfAborted();
+    assertDatabaseWritable(this.session.msgDbPath);
     this.applying = true;
-    const revision = ++this.reconcileRevision;
-    this.reconcileQueue = this.reconcileQueue
-      .catch(() => undefined)
-      .then(() =>
-        withDatabasePriority('background', () => this.applyTriggers(), this.reconcileAbort.signal),
-      )
-      .then(() => {
-        if (revision === this.reconcileRevision) this.error = '';
-      })
-      .catch((error) => {
-        if (revision === this.reconcileRevision && !this.reconcileAbort.signal.aborted)
-          this.error = (error as Error).message;
-      })
-      .finally(() => {
-        if (revision === this.reconcileRevision) this.applying = false;
-      });
+    this.error = '';
+    this.triggerWrite = withDatabasePriority(
+      'background',
+      () =>
+        withQqDatabaseWrite(async () => {
+          const db = this.openDb();
+          try {
+            await this.triggerRead?.catch(() => undefined);
+            signal.throwIfAborted();
+            assertDatabaseWritable(this.session.msgDbPath);
+            let qqPid: number | null = null;
+            const result = await db.reconcile(targets, all, () => {
+              qqPid = this.qqPid();
+            });
+            this.installed = result.installed;
+            if (result.changed && qqPid !== null && this.qqPid() === qqPid)
+              this.restartQqPid = qqPid;
+          } catch (error) {
+            // 部分 DDL 可能已提交，不能继续用写入前的快照。
+            this.installed = await db.status().catch(() => undefined);
+            throw error;
+          } finally {
+            this.lastTriggerRead = performance.now();
+            db.close();
+          }
+        }),
+      signal,
+    );
+    try {
+      await this.triggerWrite;
+    } catch (error) {
+      this.error = error instanceof Error ? error.message : String(error);
+      throw error;
+    } finally {
+      this.applying = false;
+      this.triggerWrite = undefined;
+    }
+    return this.statusSnapshot();
   }
 
   /** 当前配置与最近一次实际读回的触发器状态，无需重新查询数据库。 */
   statusSnapshot(): AntiRecallStatus {
     const config = this.config;
-    const databaseEnabled = config.enabled && (config.method ?? 'database') === 'database';
+    const databaseRules = this.triggerRules();
     const qqPid = this.qqPid();
     if (qqPid !== this.restartQqPid) this.restartQqPid = null;
     return {
@@ -723,13 +746,9 @@ export class AntiRecallService {
       settingsRevision: this.opts.preferences?.revision?.(),
       installed: this.installed?.map(({ name, table }) => ({ name, table })) ?? [],
       offlineSnapshot: this.opts.readOnly,
-      databaseRules:
-        this.installed &&
-        compareAntiRecallRules(
-          this.installed,
-          databaseEnabled ? config.targets : [],
-          databaseEnabled && config.mode === 'all',
-        ),
+      databaseRules,
+      triggerNotice: antiRecallTriggerNotice(databaseRules),
+      triggerRevision: this.triggerRevision,
       databaseReadOnly: qqDatabaseReadOnly(),
       proxyConnected: this.proxyConnected,
       error:

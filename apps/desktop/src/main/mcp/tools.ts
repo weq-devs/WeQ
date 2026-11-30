@@ -2658,10 +2658,10 @@ export const AI_TOOLS: AiTool[] = [
     name: 'set_anti_recall',
     assistantOnly: true, // 写数据库触发器 + 配置文件 → 只给内置助手，不进只读 MCP server
     description:
-      '开启/取消防撤回。method 为 weq（独立留存）、proxy（代理过滤）或 database（数据库触发器）；省略时沿用当前方式。' +
+      '保存防撤回设置。method 为 weq（独立留存）、proxy（代理过滤）或 database（数据库触发器）；省略时沿用当前方式。' +
       'mode: selected=只保护 targets 里的会话，all=保护所有会话（无需列 targets）。targets 是会话清单：' +
       'kind=c2c 传对方 uid、kind=group 传群号、kind=dataline 传设备 uid（一般不需要手动加）。' +
-      '返回最新状态与 QQ 是否在运行——QQ 开着时触发器可能要到重启 QQ 才真正生效。',
+      '此工具不会安装或移除触发器。数据库规则与设置不一致时，请在防撤回设置中处理。',
     input: z.object({
       method: z.enum(['weq', 'proxy', 'database']).optional(),
       enabled: z.boolean().describe('true=开启防撤回，false=关闭'),
@@ -2682,7 +2682,7 @@ export const AI_TOOLS: AiTool[] = [
         throw new Error('静态账号的数据库是离线快照，QQ 不会写入，防撤回无法生效。');
       }
       const svc = services().antiRecall;
-      // 顺序固定：先改清单/范围再翻总开关，确保 applyTriggers 一次对齐终态。
+      // 这里只保存设置，数据库触发器由设置页单独操作。
       if (targets) await svc.setTargets(targets);
       if (mode) await svc.setMode(mode);
       if (enabled && method) await svc.setMethod(method);

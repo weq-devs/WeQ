@@ -77,6 +77,7 @@ function invalidateSettingsChange(utils: SettingsUtils, change?: SettingsChange)
     void utils.settings.invalidate();
     void utils.account.intentSense.getStatus.invalidate();
     void utils.account.antiRecall.getStatus.invalidate();
+    void utils.account.antiRecall.getTriggerNotice.invalidate();
     void utils.account.getAssistantConfig.invalidate();
     void utils.account.getAccountConfig.invalidate();
     void utils.account.dressup.getState.invalidate();
@@ -116,6 +117,7 @@ function invalidateSettingsChange(utils: SettingsUtils, change?: SettingsChange)
     void utils.settings.antiRecall.getStatus.invalidate();
     void utils.account.antiRecall.getStatus.invalidate();
   }
+  if (groups.includes('antiRecall')) void utils.account.antiRecall.getTriggerNotice.invalidate();
   if (groups.includes('assistant')) {
     void utils.settings.assistant.getConfig.invalidate();
     void utils.account.getAssistantConfig.invalidate();

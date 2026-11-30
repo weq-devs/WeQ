@@ -11661,8 +11661,15 @@ function MainWorkspace(): ReactElement {
               setSettingsOpen(true);
             }}
             onOpenAntiRecall={() => {
-              setSettingsSection('anti-recall');
-              setSettingsOpen(true);
+              settingsNavigation.navigate(() => {
+                setSettingsSection('anti-recall');
+                setSettingsSearchTarget({
+                  section: 'anti-recall',
+                  settingId: 'anti-recall',
+                  revision: Date.now(),
+                });
+                setSettingsOpen(true);
+              });
             }}
             onOpenDbRepair={() => openMaintenance('db-repair')}
             onOpenQzoneAlbum={() => setQzoneAlbumOpen(true)}

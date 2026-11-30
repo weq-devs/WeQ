@@ -56,7 +56,12 @@ vi.mock('../src/renderer/src/trpc/client', () => {
                   : name === 'getSettings'
                     ? { notificationEvents: normalizeNotificationEvents(undefined) }
                     : name === 'getAccountConfig'
-                      ? { static: fixture.staticPc, mobile: false }
+                      ? {
+                          static: fixture.staticPc,
+                          mobile: false,
+                          uin: 'synthetic',
+                          configId: 'live',
+                        }
                       : name === 'listConversationsWithCount'
                         ? fixture.emptyConversations
                           ? []
@@ -214,6 +219,8 @@ describe('页内防撤回摘要与按需工具', () => {
       await act(async () => click('保存选择'));
       expect(fixture.saves).toHaveBeenCalledWith('setTargets', {
         targets: [{ kind: 'group', id: '20001' }],
+        expectedAccountUin: 'synthetic',
+        expectedAccountConfigId: 'live',
       });
     } finally {
       f.dispose();
@@ -246,6 +253,8 @@ describe('页内防撤回摘要与按需工具', () => {
       ...fixture.status,
       enabled: false,
       databaseReadOnly: true,
+      triggerNotice: { state: 'residual', action: 'remove' },
+      triggerRevision: 1,
       databaseRules: {
         state: 'residual',
         byKind: { group: 'residual', c2c: 'none', dataline: 'none' },
@@ -258,10 +267,43 @@ describe('页内防撤回摘要与按需工具', () => {
       );
       expect(f.host.textContent).toContain('切换到可写档位后可移除旧规则');
       expect(f.host.textContent).not.toContain('正在卸');
+      expect(
+        f.host.querySelector<HTMLButtonElement>('.weq-ar-trigger-warning button')?.disabled,
+      ).toBe(true);
     } finally {
       f.dispose();
     }
   });
+  it.each([
+    { state: 'missing', action: 'install', label: '安装触发器' },
+    { state: 'residual', action: 'remove', label: '移除触发器' },
+  ] as const)(
+    '警告卡位于模式上方，点击 $label 才发起绑定数据源的操作',
+    async ({ state, action, label }) => {
+      fixture.status = {
+        ...fixture.status,
+        triggerNotice: { state, action } as NonNullable<AntiRecallStatus['triggerNotice']>,
+        triggerRevision: 2,
+      };
+      const f = mount();
+      try {
+        const card = f.host.querySelector('.weq-ar-trigger-warning')!;
+        expect(card.nextElementSibling?.querySelector('[aria-label="防撤回方式"]')).not.toBeNull();
+        expect(fixture.saves).not.toHaveBeenCalled();
+        fixture.saves.mockResolvedValueOnce({ ...fixture.status, triggerNotice: null });
+        await act(async () => click(label));
+        expect(fixture.saves).toHaveBeenCalledWith('applyTriggers', {
+          action,
+          expectedRevision: 2,
+          expectedAccountUin: 'synthetic',
+          expectedAccountConfigId: 'live',
+        });
+        expect(f.host.querySelector('.weq-ar-trigger-warning')).toBeNull();
+      } finally {
+        f.dispose();
+      }
+    },
+  );
   it('目录和详情在同一模态切换，返回保留目录，Escape 关闭后归还焦点与设置草稿', () => {
     const f = mount();
     try {
@@ -313,7 +355,11 @@ describe('页内防撤回摘要与按需工具', () => {
       await act(async () => click('继续编辑'));
       expect(document.querySelector('.weq-tool-modal')).not.toBeNull();
       await act(async () => click('保存选择'));
-      expect(fixture.saves).toHaveBeenCalledWith('setTargets', { targets: [] });
+      expect(fixture.saves).toHaveBeenCalledWith('setTargets', {
+        targets: [],
+        expectedAccountUin: 'synthetic',
+        expectedAccountConfigId: 'live',
+      });
     } finally {
       f.dispose();
     }
@@ -326,7 +372,12 @@ describe('页内防撤回摘要与按需工具', () => {
       expect(f.close).not.toHaveBeenCalled();
       click('清空');
       await act(async () => click('保存选择'));
-      expect(fixture.saves.mock.calls).toEqual([['setNotify', { targets: [] }]]);
+      expect(fixture.saves.mock.calls).toEqual([
+        [
+          'setNotify',
+          { targets: [], expectedAccountUin: 'synthetic', expectedAccountConfigId: 'live' },
+        ],
+      ]);
       expect(fixture.status.notifyEnabled).toBe(true);
     } finally {
       f.dispose();
@@ -342,7 +393,11 @@ describe('页内防撤回摘要与按需工具', () => {
       expect(fixture.saves).not.toHaveBeenCalled();
       click('撤回提醒：选择提醒会话');
       await act(async () => click('保存选择'));
-      expect(fixture.saves).toHaveBeenCalledWith('setNotify', { targets: ['group:20001'] });
+      expect(fixture.saves).toHaveBeenCalledWith('setNotify', {
+        targets: ['group:20001'],
+        expectedAccountUin: 'synthetic',
+        expectedAccountConfigId: 'live',
+      });
       expect(fixture.saves).not.toHaveBeenCalledWith('setScope', expect.anything());
     } finally {
       f.dispose();

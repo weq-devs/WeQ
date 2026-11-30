@@ -19,6 +19,8 @@ import {
   ListFilter,
   MessagesSquare,
   SlidersHorizontal,
+  ShieldAlert,
+  Trash2,
   X,
 } from 'lucide-react';
 import { trpc } from '../trpc/client';
@@ -245,9 +247,15 @@ export function AntiRecallDialog({
   const setMethod = trpc.settings.antiRecall.setMethod.useMutation();
   const setScope = trpc.settings.antiRecall.setScope.useMutation();
   const setTargets = trpc.account.antiRecall.setTargets.useMutation();
+  const applyTriggers = trpc.account.antiRecall.applyTriggers.useMutation();
   const setNotify = trpc.settings.antiRecall.setNotify.useMutation();
   const busy =
-    setMethod.isLoading || setScope.isLoading || setTargets.isLoading || setNotify.isLoading;
+    setMethod.isLoading ||
+    setScope.isLoading ||
+    setTargets.isLoading ||
+    setNotify.isLoading ||
+    applyTriggers.isLoading ||
+    status.data?.applying;
 
   const scope: AntiRecallScope = status.data
     ? status.data.enabled
@@ -289,9 +297,7 @@ export function AntiRecallDialog({
     config.data,
     isCurrentSource,
   ]);
-  const installedCount = status.data?.installed.length ?? 0;
-  const triggersReadOnly =
-    status.data?.databaseReadOnly && (method === 'database' || installedCount > 0);
+  const triggerNotice = hasAccount && !isStaticPcOnly ? status.data?.triggerNotice : null;
 
   /** 写操作的返回值（期望状态）直接落进查询缓存：点击即生效。 */
   function applyStatus(next: Awaited<ReturnType<typeof setScope.mutateAsync>>): void {
@@ -301,6 +307,7 @@ export function AntiRecallDialog({
     }
     utils.settings.antiRecall.getStatus.setData(undefined, next);
     utils.account.antiRecall.getStatus.setData(undefined, next);
+    void utils.account.antiRecall.getTriggerNotice.invalidate();
   }
 
   // 会话行（复用导出页视觉）。id 即触发器过滤值（uid / 群号）。
@@ -388,6 +395,28 @@ export function AntiRecallDialog({
     }
   }
 
+  async function onApplyTriggers(): Promise<void> {
+    const current = mutationGuard();
+    const { uin, configId } = config.data ?? {};
+    const expectedRevision = status.data?.triggerRevision;
+    if (!current() || !triggerNotice || !uin || !configId || expectedRevision === undefined) return;
+    const { action } = triggerNotice;
+    try {
+      const result = await applyTriggers.mutateAsync({
+        action,
+        expectedRevision,
+        expectedAccountUin: uin,
+        expectedAccountConfigId: configId,
+      });
+      if (current()) applyStatus(result);
+    } catch (error) {
+      if (!current()) return;
+      void status.refetch();
+      void utils.account.antiRecall.getTriggerNotice.invalidate();
+      showError(action === 'install' ? '安装触发器失败' : '移除触发器失败', errMsg(error));
+    }
+  }
+
   function protectionStatusText(): string {
     if (!hasAccount) return '打开账号后生效。';
     if (isStaticPcOnly) return '当前来源为离线快照。';
@@ -396,12 +425,52 @@ export function AntiRecallDialog({
     const state = antiRecallRuntimeState(status.data);
     const text =
       state === 'error' ? `应用失败：${status.data.error}` : antiRecallStateLabels[state];
-    const residual = status.data.databaseRules?.state === 'residual' && state !== 'residual';
-    return residual ? `${text}。${antiRecallStateLabels.residual}。` : `${text}。`;
+    return state === triggerNotice?.state ? '' : `${text}。`;
   }
 
+  const protectionText = protectionStatusText();
   const protectionControls = (
     <>
+      {triggerNotice && (
+        <div className="weq-ar-trigger-warning">
+          <div className="weq-ar-trigger-warning-copy" role="status">
+            <ShieldAlert size={18} aria-hidden />
+            <div>
+              <strong>{antiRecallStateLabels[triggerNotice.state]}</strong>
+              <p>
+                {status.data?.databaseReadOnly
+                  ? triggerNotice.action === 'remove'
+                    ? '切换到可写档位后可移除旧规则。'
+                    : '切换到可写档位后可安装触发器。'
+                  : triggerNotice.action === 'remove'
+                    ? '旧规则仍可能拦截本机 QQ 的撤回。'
+                    : '按当前保护范围安装数据库规则。'}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="weq-set-btn"
+            disabled={
+              busy ||
+              locked ||
+              !active ||
+              !config.data?.configId ||
+              status.data?.databaseReadOnly ||
+              status.isError
+            }
+            aria-busy={applyTriggers.isLoading}
+            onClick={() => void onApplyTriggers()}
+          >
+            {triggerNotice.action === 'install' ? (
+              <Database size={14} aria-hidden />
+            ) : (
+              <Trash2 size={14} aria-hidden />
+            )}
+            {triggerNotice.action === 'install' ? '安装触发器' : '移除触发器'}
+          </button>
+        </div>
+      )}
       <div className="weq-ar-protection-methods">
         <div className="weq-set-card-title">防撤回方式</div>
         <div className="weq-applock-methods" role="radiogroup" aria-label="防撤回方式">
@@ -414,13 +483,7 @@ export function AntiRecallDialog({
               aria-label={option.title}
               aria-checked={method === option.value}
               className={cn('weq-applock-method', method === option.value && 'is-active')}
-              disabled={
-                busy ||
-                !status.data ||
-                locked ||
-                !active ||
-                (status.data.databaseReadOnly && (triggersReadOnly || option.value === 'database'))
-              }
+              disabled={busy || !status.data || locked || !active}
               onClick={() => void onSetMethod(option.value)}
             >
               <span className="weq-applock-method-icon">
@@ -449,20 +512,18 @@ export function AntiRecallDialog({
               label="防撤回保护范围"
               value={mode}
               options={SCOPE_OPTIONS}
-              disabled={busy || !status.data || triggersReadOnly}
+              disabled={busy || !status.data}
               onChange={(scope) => void onSetScope(scope)}
             />
           }
         />
       )}
-      <p className="weq-set-desc" role="status">
-        {protectionStatusText()}
-        {triggersReadOnly &&
-          (method === 'database'
-            ? ' 切换到可写档位后可修改数据库规则。'
-            : ' 切换到可写档位后可移除旧规则。')}
-        {status.data?.restartSuggested && ` ${antiRecallRestartLabel}。`}
-      </p>
+      {(protectionText || status.data?.restartSuggested) && (
+        <p className="weq-set-desc" role="status">
+          {protectionText}
+          {status.data?.restartSuggested && ` ${antiRecallRestartLabel}。`}
+        </p>
+      )}
     </>
   );
 
@@ -481,7 +542,7 @@ export function AntiRecallDialog({
       });
       if (!current()) return;
       applyStatus(result);
-      pushToast({ tone: 'success', title: '已保存受保护会话' });
+      pushToast({ tone: 'success', title: '已保存保护名单' });
     } catch (e) {
       if (!current()) return;
       void status.refetch();
@@ -708,7 +769,7 @@ export function AntiRecallDialog({
                       <button
                         type="button"
                         className="weq-set-btn"
-                        disabled={unavailable || !hasAccount || isStaticPcOnly || triggersReadOnly}
+                        disabled={unavailable || !hasAccount || isStaticPcOnly}
                         aria-label="编辑启用防撤回的会话"
                         onClick={() => openEditor('protect')}
                       >

@@ -80,7 +80,7 @@ export function assistantCapabilityGuidance(
   );
   add(
     ['get_anti_recall_status', 'set_anti_recall'],
-    '修改防撤回前先 get_anti_recall_status 核现状，只按明确要求调用 set_anti_recall，不为保护一个会话擅自切到全部或覆盖原名单；配置保存与实际拦截生效分开，QQ 运行中可能需要重启，不能补回启用前未保存的撤回内容。',
+    '修改防撤回前先 get_anti_recall_status 核现状，只按明确要求调用 set_anti_recall，不为保护一个会话擅自切到全部或覆盖原名单；此工具只保存配置，触发器由用户在防撤回设置中安装或移除。',
   );
   add(
     ['get_qzone_profile'],

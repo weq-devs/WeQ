@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -44,7 +44,12 @@ function deferred<T>() {
   });
   return { promise, resolve };
 }
-function fixture(notificationsEnabled?: () => boolean, withArchive = false, enabled = true) {
+function fixture(
+  notificationsEnabled?: () => boolean,
+  withArchive = false,
+  enabled = true,
+  withPreferences = false,
+) {
   const root = mkdtempSync(join(tmpdir(), 'weq-recall-monitor-'));
   roots.push(root);
   const path = join(root, 'msg.db');
@@ -82,6 +87,12 @@ function fixture(notificationsEnabled?: () => boolean, withArchive = false, enab
       onRecall: notify,
       onObservedRecall: observed,
       notificationsEnabled,
+      preferences: withPreferences
+        ? {
+            read: () => JSON.parse(readFileSync(config, 'utf8')),
+            write: (value) => writeFileSync(config, JSON.stringify(value)),
+          }
+        : undefined,
       archivePath: withArchive ? join(root, 'retained.db') : undefined,
     },
   );
@@ -265,7 +276,6 @@ it('重启后旧基线迟到返回不能覆盖新游标', async () => {
 
 it('重新启用时换代基线，旧分页不能发通知或覆盖新水位', async () => {
   const f = fixture();
-  vi.spyOn(f.service, 'applyTriggers').mockResolvedValue();
   vi.spyOn(AntiRecallDb.prototype, 'latestRecallBaseline')
     .mockResolvedValueOnce(baselineAt(0))
     .mockResolvedValue(baselineAt(2000));
@@ -335,7 +345,6 @@ it('当前监听正常补齐整页后续记录，游标推进后不重复通知'
 
 it('监听未启动时更新配置不额外读取通知基线，启动后才建立', async () => {
   const f = fixture();
-  vi.spyOn(f.service, 'applyTriggers').mockResolvedValue();
   const baseline = vi
     .spyOn(AntiRecallDb.prototype, 'latestRecallBaseline')
     .mockResolvedValue(baselineAt(0));
@@ -377,12 +386,12 @@ it('触发器写入路径仍关闭连接释放锁，不受只读连接复用影�
   const reconcile = vi
     .spyOn(AntiRecallDb.prototype, 'reconcile')
     .mockResolvedValue({ changed: false, installed: [] });
-  await f.service.applyTriggers();
+  await f.service.applyTriggers('install');
   expect(reconcile).toHaveBeenCalledOnce();
   expect(f.close).toHaveBeenCalledOnce();
 });
 
-it('只读模式保留已有防撤回触发器及配置，拒绝更换触发器方式', async () => {
+it('只读档可保存防撤回设置，但明确操作也不能写入 QQ 数据库', async () => {
   const { service, nt, path } = fixture();
   fixtureDb(path).exec(`
     CREATE TABLE group_msg_table (id INTEGER);
@@ -390,47 +399,63 @@ it('只读模式保留已有防撤回触发器及配置，拒绝更换触发器�
   `);
   const writes = vi.spyOn(nt, 'executeSqlWrite');
   configureQqDatabaseReadOnly(() => true);
-  await service.applyTriggers();
-  await expect(service.setMethod('off')).rejects.toThrow('只读模式');
+  await expect(service.applyTriggers('install')).rejects.toThrow('只读模式');
+  await service.setMethod('off');
+  await expect(service.applyTriggers('remove')).rejects.toThrow('只读模式');
   const db = new QqDb(nt, { dbPath: path });
   await expect(db.write('INSERT INTO group_msg_table VALUES (1)')).rejects.toThrow('只读模式');
   expect(writes).not.toHaveBeenCalled();
   expect(await service.getStatus()).toMatchObject({
-    enabled: true,
+    enabled: false,
     method: 'database',
     databaseReadOnly: true,
-    databaseRules: { state: 'mismatch', byKind: { group: 'mismatch' } },
+    triggerNotice: { state: 'residual', action: 'remove' },
   });
   expect(
     fixtureDb(path).prepare("SELECT name FROM sqlite_master WHERE type='trigger'").all(),
   ).toContainEqual({ name: 'weq_anti_recall_group' });
 });
 
-it('只读档在防撤回关闭时仍查出旧规则，运行状态查询复用已核对的结果', async () => {
-  const { service, nt, path } = fixture(undefined, false, false);
+it('打开可写账号保留旧触发器，多个窗口低频共用核对结果，只有明确移除才写库', async () => {
+  const { service, nt, path } = fixture(undefined, false, false, true);
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
   fixtureDb(path).exec(`CREATE TABLE group_msg_table (id INTEGER);
     CREATE TRIGGER weq_anti_recall_group AFTER UPDATE ON group_msg_table BEGIN SELECT 1; END;`);
-  configureQqDatabaseReadOnly(() => true);
   const query = vi.spyOn(nt, 'executeSql');
   const writes = vi.spyOn(nt, 'executeSqlWrite');
   expect(await service.getStatus(false)).toMatchObject({
     enabled: false,
     databaseRules: { state: 'residual' },
   });
-  expect(await service.getStatus(false)).toMatchObject({ databaseRules: { state: 'residual' } });
+  expect(
+    await Promise.all([
+      service.getTriggerNotice(),
+      service.getTriggerNotice(),
+      service.getTriggerNotice(),
+    ]),
+  ).toEqual(Array.from({ length: 3 }, () => ({ state: 'residual', action: 'remove' })));
   expect(query).toHaveBeenCalledOnce();
   expect(writes).not.toHaveBeenCalled();
-  fixtureDb(path).exec('DROP TRIGGER weq_anti_recall_group');
-  expect(await service.getStatus()).toMatchObject({ databaseRules: { state: 'none' } });
+  clock.mockReturnValue(59_000);
+  await service.getTriggerNotice();
+  expect(query).toHaveBeenCalledOnce();
+  clock.mockReturnValue(60_000);
+  await service.getTriggerNotice();
+  expect(query).toHaveBeenCalledTimes(2);
+  expect((await service.applyTriggers('remove')).triggerNotice).toBeNull();
+  expect(writes).toHaveBeenCalledOnce();
 });
 
 it('QQ 运行时确实改动触发器才提示重启，QQ 换进程后自然消除提示', async () => {
-  const { service, path, resolveQqPid } = fixture();
+  const { service, nt, path, resolveQqPid } = fixture(undefined, false, true, true);
   fixtureDb(path).exec(`CREATE TABLE group_msg_table (id INTEGER);
     CREATE TABLE c2c_msg_table (id INTEGER);
     CREATE TABLE dataline_msg_table (id INTEGER);`);
   resolveQqPid.mockReturnValue(123);
-  await service.applyTriggers();
+  const writes = vi.spyOn(nt, 'executeSqlWrite');
+  expect(await service.getTriggerNotice()).toEqual({ state: 'missing', action: 'install' });
+  expect(writes).not.toHaveBeenCalled();
+  await service.applyTriggers('install');
   expect(await service.getStatus()).toMatchObject({
     restartSuggested: true,
     databaseRules: { state: 'installed' },
@@ -440,15 +465,17 @@ it('QQ 运行时确实改动触发器才提示重启，QQ 换进程后自然消�
     restartSuggested: false,
     qqRunning: true,
   });
-  await service.applyTriggers();
+  await service.applyTriggers('install');
   expect(await service.getStatus(false)).toMatchObject({ restartSuggested: false });
 
-  await service.setMethod('off');
-  await vi.waitFor(() =>
-    expect(service.statusSnapshot()).toMatchObject({
-      applying: false,
-      restartSuggested: true,
-      databaseRules: { state: 'none' },
-    }),
-  );
+  const before = service.statusSnapshot().triggerRevision;
+  writes.mockClear();
+  expect(await service.setMethod('off')).toMatchObject({ triggerNotice: { action: 'remove' } });
+  expect(writes).not.toHaveBeenCalled();
+  await expect(service.applyTriggers('install', before)).rejects.toThrow('设置已变化');
+  expect(await service.applyTriggers('remove')).toMatchObject({
+    applying: false,
+    restartSuggested: true,
+    databaseRules: { state: 'none' },
+  });
 });

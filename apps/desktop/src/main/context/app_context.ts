@@ -4391,8 +4391,6 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           cancelAnnualReportWarmup();
           ctx.services?.unreadInfo.suspendReadChanges();
         }
-        if (capabilityMode === 'read-only' && mode !== capabilityMode)
-          ctx.services?.antiRecall.reconcileTriggersWhenWritable();
         capabilityMode = mode;
       }
       if (change && !change.fields.includes('autoAttachQq')) return;

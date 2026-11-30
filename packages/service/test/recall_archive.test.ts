@@ -171,7 +171,9 @@ it('旧设置沿用触发器，四档切换共用名单，只有数据库档安�
     config,
     JSON.stringify({ enabled: true, mode: 'selected', targets: [{ kind: 'c2c', id: 'u_peer' }] }),
   );
-  const reconcile = vi.spyOn(AntiRecallDb.prototype, 'reconcile').mockResolvedValue(undefined);
+  const reconcile = vi
+    .spyOn(AntiRecallDb.prototype, 'reconcile')
+    .mockResolvedValue({ changed: false, installed: [] });
   vi.spyOn(AntiRecallDb.prototype, 'status').mockResolvedValue([]);
   const service = new AntiRecallService(
     {
@@ -184,13 +186,17 @@ it('旧设置沿用触发器，四档切换共用名单，只有数据库档安�
   expect(service.protection().method).toBe('database');
   for (const method of ['weq', 'proxy', 'off'] as const) {
     await service.setMethod(method);
-    await service.applyTriggers();
-    expect(reconcile).toHaveBeenLastCalledWith([], false);
+    expect(reconcile).not.toHaveBeenCalled();
     expect(service.protection().targets).toEqual([{ kind: 'c2c', id: 'u_peer' }]);
   }
   await service.setMethod('database');
-  await service.applyTriggers();
-  expect(reconcile).toHaveBeenLastCalledWith([{ kind: 'c2c', id: 'u_peer' }], false);
+  expect(reconcile).not.toHaveBeenCalled();
+  await service.applyTriggers('install');
+  expect(reconcile).toHaveBeenLastCalledWith(
+    [{ kind: 'c2c', id: 'u_peer' }],
+    false,
+    expect.any(Function),
+  );
   await service.dispose();
 });
 function setup() {

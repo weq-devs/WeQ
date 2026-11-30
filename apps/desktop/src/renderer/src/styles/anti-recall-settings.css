@@ -84,3 +84,48 @@ html[data-theme='dark'] .weq-ar-tool {
     padding: 12px;
   }
 }
+.weq-ar-trigger-warning {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--weq-warn-border);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--weq-warn-fg) 6%, var(--weq-bg-surface));
+}
+
+.weq-ar-trigger-warning-copy {
+  display: flex;
+  align-items: flex-start;
+  flex: 1 1 220px;
+  min-width: 0;
+  gap: 8px;
+  color: var(--weq-warn-fg);
+}
+
+.weq-ar-trigger-warning-copy > svg,
+.weq-ar-trigger-indicator {
+  flex-shrink: 0;
+}
+
+.weq-ar-trigger-warning-copy p {
+  margin: 3px 0 0;
+  color: var(--weq-fg-secondary);
+}
+
+.weq-ar-trigger-warning > button {
+  margin-inline-start: auto;
+}
+
+.app-title-bar .weq-ar-trigger-indicator {
+  -webkit-app-region: no-drag;
+  margin-inline-start: 8px;
+  white-space: nowrap;
+}
+
+@media (max-width: 720px) {
+  .weq-ar-trigger-indicator span {
+    display: none;
+  }
+}

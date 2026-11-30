@@ -1,4 +1,4 @@
-import { assertQqDatabaseWriteAllowed, qqDatabaseReadOnly } from '@weq/db';
+import { qqDatabaseReadOnly } from '@weq/db';
 /** 防撤回设置与记录的共用路由，供桌面、Web 和 Remote 使用。 */
 import { DEFAULT_ANTI_RECALL_CONFIG, OperationError } from '@weq/service';
 
@@ -73,9 +73,6 @@ export const antiRecallSettingsProcedures = {
         ctx.services.qqClientSync?.refresh();
         return status;
       }
-      const status = await sharedAntiRecallStatus();
-      if (input.method === 'database' || (status.enabled && status.method === 'database'))
-        assertQqDatabaseWriteAllowed();
       requireBootstrap().userConfig.patchSharedPreference('antiRecall', {
         enabled: input.method !== 'off',
         ...(input.method === 'off' ? {} : { method: input.method }),
@@ -87,10 +84,8 @@ export const antiRecallSettingsProcedures = {
     .input(z.object({ runtimeOnly: z.boolean() }).optional())
     .query(({ input }) => sharedAntiRecallStatus(!input?.runtimeOnly)),
 
-  /** Turn the feature on/off. Installs or drops triggers to match. */
+  /** Save the configured master switch without modifying triggers. */
   setEnabled: procedure.input(z.object({ enabled: z.boolean() })).mutation(({ input }) => {
-    // Disabling stays allowed: a snapshot imported from a machine that had
-    // triggers installed must still be able to drop them.
     if (getAppContext().services) return requireServices().antiRecall.setEnabled(input.enabled);
     requireBootstrap().userConfig.patchSharedPreference('antiRecall', { enabled: input.enabled });
     return sharedAntiRecallStatus();
@@ -98,7 +93,7 @@ export const antiRecallSettingsProcedures = {
 
   /**
    * 设置「启用范围」：关闭 / 按会话勾选 / 永久全选。
-   * 关闭时只卸触发器，不拒绝静态账号（导入的旧快照也要能清掉）。
+   * 只保存期望的保护范围。
    */
   setScope: procedure
     .input(z.object({ scope: z.enum(['off', 'selected', 'all']) }))
@@ -164,6 +159,27 @@ export const antiRecallSettingsProcedures = {
 
 export const antiRecallRouter = router({
   ...antiRecallSettingsProcedures,
+  getTriggerNotice: procedure.query(async () => {
+    const service = requireServices().antiRecall;
+    const notice = await service.getTriggerNotice();
+    if (getAppContext().services?.antiRecall !== service)
+      throw new Error('账号已切换，请重新读取。');
+    return notice;
+  }),
+  applyTriggers: procedure
+    .input(
+      z.object({
+        action: z.enum(['install', 'remove']),
+        expectedAccountUin: z.string().min(1),
+        expectedAccountConfigId: z.string().min(1),
+        expectedRevision: z.number().int().nonnegative(),
+      }),
+    )
+    .mutation(async ({ input }) => {
+      assertAccountBinding(input);
+      refuseWhenStatic();
+      return requireServices().antiRecall.applyTriggers(input.action, input.expectedRevision);
+    }),
 
   /** 仅增删当前会话的提醒规则，不修改全局渠道或保护范围。 */
   setConversationNotify: procedure

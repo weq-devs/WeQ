@@ -156,9 +156,6 @@ export function ConversationSettingsDialog({
   const protectedHere =
     enabled && (allProtected || targets.some((t) => t.id === conv && t.kind === kind));
   const notifyHere = status.data?.notifyTargets.includes(`${kind}:${conv}`) ?? false;
-  const readOnlyRules =
-    status.data?.databaseReadOnly &&
-    ((status.data.method ?? 'database') === 'database' || status.data.installed.length > 0);
 
   const groupKeywords = kind === 'group';
   const displayKey = kind === 'dataline' ? undefined : conversationDisplayKey(kind, conv);
@@ -177,9 +174,11 @@ export function ConversationSettingsDialog({
     }
   }
 
-  /** 写操作的返回值（期望状态）直接落进缓存：点击即生效，不转圈。 */
+  /** 立即更新已保存的设置，不把它当作触发器已安装。 */
   function applyStatus(next: Awaited<ReturnType<typeof setTargets.mutateAsync>>): void {
-    if (mounted.current) utils.account.antiRecall.getStatus.setData(undefined, next);
+    if (!mounted.current) return;
+    utils.account.antiRecall.getStatus.setData(undefined, next);
+    void utils.account.antiRecall.getTriggerNotice.invalidate();
   }
   async function verifyProtection(): Promise<void> {
     if (!mounted.current) return;
@@ -400,17 +399,11 @@ export function ConversationSettingsDialog({
         <div className="weq-cvs-body-scroll">
           <Card title="保护此会话" icon={<ShieldCheck size={15} strokeWidth={1.9} />}>
             {!enabled ? (
-              <p className="weq-set-note">
-                防撤回当前为「关闭」。打开下面的开关会自动切到「按会话勾选」并保护此会话。
-              </p>
+              <p className="weq-set-note">打开后会切到「指定会话」，并把此会话加入保护名单。</p>
             ) : null}
             <Row
               label="保护此会话"
-              desc={
-                allProtected
-                  ? '当前保护范围为「全部会话」。'
-                  : '对方撤回时，消息会原样保留在你的本地记录里。'
-              }
+              desc={allProtected ? '当前保护范围为「全部会话」。' : '将此会话加入防撤回保护名单。'}
               control={
                 <Toggle
                   checked={protectedHere}
@@ -419,7 +412,7 @@ export function ConversationSettingsDialog({
                     status.isLoading ||
                     Boolean(status.error) ||
                     allProtected ||
-                    readOnlyRules ||
+                    status.data?.applying ||
                     status.data?.offlineSnapshot
                   }
                   onChange={(next) => void onToggleProtect(next)}

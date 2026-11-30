@@ -1,5 +1,6 @@
 ﻿// @ts-nocheck
 import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react';
+import { ShieldAlert } from 'lucide-react';
 import { useMobileWebLayout, useMobileWebViewport } from '../../hooks/useMobileWebViewport';
 import type { ShellNavigation } from './shellController';
 import { TitleBarSearch } from '../../components/TitleBarSearch';
@@ -21,6 +22,10 @@ import { MobileRootPreviews } from '../../components/MobileRootPreviews';
 import { RemoteShellMenuButton } from '../../components/RemoteShellMenus';
 import type { ContactNoticeView, ContactTab, MainView, SettingsTab, User } from './types';
 import type { ProfileGroup } from '../../lib/profileNavigation';
+import { useAntiRecallTriggerNotice } from '../../lib/antiRecallStatus';
+import { antiRecallStateLabels } from '../../../../shared/anti_recall_status';
+import '../../styles/settings-controls.css';
+import '../../styles/anti-recall-settings.css';
 
 export function ChatShell({
   user,
@@ -148,6 +153,20 @@ export function ChatShell({
   const mobileWorkspace =
     Boolean(mobilePage) ||
     (view !== 'messages' && view !== 'contacts' && view !== 'tools' && view !== 'more');
+  const triggerNotice = useAntiRecallTriggerNotice();
+  const antiRecallIndicator = triggerNotice && (
+    <button
+      type="button"
+      className="weq-set-status-badge weq-ar-trigger-indicator"
+      data-tone="warning"
+      title={`防撤回：${antiRecallStateLabels[triggerNotice.state]}`}
+      aria-label={`防撤回：${antiRecallStateLabels[triggerNotice.state]}，打开设置`}
+      onClick={onOpenAntiRecall}
+    >
+      <ShieldAlert size={15} aria-hidden />
+      <span>防撤回待处理</span>
+    </button>
+  );
   const renderSidebarHeader = (page: MainView, preview = false) => (
     <SidebarHeader
       user={user}
@@ -192,6 +211,7 @@ export function ChatShell({
         windowOnly={!IS_WEB && singleColumn}
         homeActive={view === 'home'}
         onGoHome={onGoHome}
+        antiRecallIndicator={!singleColumn ? antiRecallIndicator : undefined}
         search={
           <TitleBarSearch
             persistent
@@ -216,6 +236,7 @@ export function ChatShell({
           onSearchFocus={onSearchFocus}
           onSearchDismiss={onSearchDismiss}
           searchPanel={searchPanel}
+          antiRecallIndicator={singleColumn ? antiRecallIndicator : undefined}
           messageBadgeCount={messageBadgeCount}
           onMessageBadgeClick={onMessageBadgeClick}
           contactBadgeCount={contactBadgeCount}

@@ -69,6 +69,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
       account: {
         intentSense: { getStatus: { setData: vi.fn() } },
         antiRecall: {
+          getTriggerNotice: { invalidate: vi.fn() },
           getStatus: {
             invalidate: anti.invalidateAccount,
             setData: (_input: undefined, data: typeof anti.data) => {

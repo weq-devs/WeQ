@@ -23,6 +23,7 @@ export function TitleBar({
   homeActive = false,
   onGoHome,
   search,
+  antiRecallIndicator,
   trailing,
   windowOnly = false,
 }: {
@@ -31,6 +32,7 @@ export function TitleBar({
   homeActive?: boolean;
   onGoHome?: () => void;
   search?: ReactNode;
+  antiRecallIndicator?: ReactNode;
   trailing?: ReactNode;
   windowOnly?: boolean;
 }) {
@@ -82,6 +84,7 @@ export function TitleBar({
       <div className="app-title-bar-drag" />
       {!windowOnly && search}
       {!windowOnly && <DataSaverMenu />}
+      {antiRecallIndicator}
       <div className="weq-titlebar-restriction">
         <div>
           <RestrictedModeIndicator persistent />
