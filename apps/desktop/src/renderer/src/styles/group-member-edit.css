@@ -45,9 +45,6 @@ html[data-theme='dark'] .weq-qq-member-edit-title {
   color: var(--weq-fg-secondary);
 }
 
-.weq-qq-member-profile {
-  display: contents;
-}
 .weq-member-inline-field {
   display: flex;
   align-items: center;

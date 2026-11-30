@@ -1,5 +1,5 @@
 import { RefreshCw } from 'lucide-react';
-import { useContext, useState } from 'react';
+import { Fragment, useContext, useState } from 'react';
 import { trpc } from '../trpc/client';
 import { useQQWriteSession } from '../hooks/useQQWriteSession';
 import { QQWriteResult, QQWriteTextRow } from './QQWriteControls';
@@ -36,7 +36,7 @@ export function QQGroupMemberControls({
   if (!/^u_[A-Za-z0-9_-]+$/.test(uid) || !/^[1-9]\d*$/.test(groupCode)) return null;
   if (!editing && profile)
     return (
-      <div className="weq-qq-member-profile">
+      <>
         {(
           [
             ['card', '群昵称', profile.card],
@@ -68,7 +68,7 @@ export function QQGroupMemberControls({
               </ContactRow>
             );
           })}
-      </div>
+      </>
     );
   return (
     <QQGroupMemberEditor
@@ -125,8 +125,7 @@ export function QQGroupMemberEditor({
   if (!valid) return null;
   if (profile)
     return (
-      <div
-        className="weq-qq-member-profile"
+      <Fragment
         key={`${session.binding?.expectedAccountUin}:${session.binding?.expectedAccountConfigId}:${groupCode}:${uid}`}
       >
         {field !== 'title' ? (
@@ -196,7 +195,7 @@ export function QQGroupMemberEditor({
             </button>
           </p>
         ) : null}
-      </div>
+      </Fragment>
     );
   if (
     !matched ||
