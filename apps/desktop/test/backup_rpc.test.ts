@@ -360,3 +360,35 @@ it('备份路由仍执行现有授权中间件，拒绝时不导出任何数据'
   await expect(caller.backupInventory()).rejects.toThrow('synthetic-unauthorized');
   await expect(caller.backupExport({ parts: ['api'] })).rejects.toThrow('synthetic-unauthorized');
 });
+
+it('已授权的 Remote 账号可使用现有备份流程，但不能恢复 Remote 连接选项', async () => {
+  const f = fixture();
+  const { bootstrap: remote } = router({ bootstrap: f.routes }).createCaller({
+    host: { ...f.host, accountScoped: true, remoteClient: true },
+    authorize: () => {},
+  });
+  expect(await remote.backupInventory()).toMatchObject({
+    canPickFile: false,
+    canActivateServices: false,
+  });
+  await expect(remote.backupPick()).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  expect(await remote.backupExport({ parts: ['settings'], includeClient: false })).toMatchObject({
+    downloadUrl: '/synthetic-download',
+  });
+  const bytes = readFileSync(join(f.root, 'synthetic.zip'));
+  const id = await remote.backupBeginUpload({ name: 'synthetic.zip', bytes: bytes.length });
+  await remote.backupUploadChunk({ id, offset: 0, data: bytes.toString('base64') });
+  const source = await remote.backupFinishUpload({ id });
+  const preview = await remote.backupPrepare({
+    sourceId: source.id,
+    parts: ['settings'],
+    conflict: 'skip',
+  });
+  expect(await remote.backupStage({ previewId: preview.id })).toMatchObject({ status: 'applied' });
+
+  for (const id of ['remoteEnabled', 'remoteMode', 'tailscaleEnabled'] as const)
+    await expect(remote.backupDefaults({ resetConnections: [id] })).rejects.toThrow(
+      '请在桌面端恢复本机连接与自启设置',
+    );
+  expect(await remote.backupDefaults()).toMatchObject({ status: 'applied' });
+});
