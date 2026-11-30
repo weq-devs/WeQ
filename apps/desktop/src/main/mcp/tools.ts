@@ -66,12 +66,18 @@ import {
   type OcrBlock,
 } from '@weqbot/protocol';
 import type {
+  AntiRecallStatus,
   DressMallItem,
   OcrResultCache,
   RenderElement,
   SendDress,
   SendElement,
 } from '@weq/service';
+import {
+  antiRecallRestartLabel,
+  antiRecallRuntimeState,
+  antiRecallStateLabels,
+} from '../../shared/anti_recall_status';
 import {
   computeBkn,
   DressAppId,
@@ -777,6 +783,19 @@ function dressFromArgs(args: {
   if (args.dressFontId !== undefined) dress.fontId = args.dressFontId;
   if (args.dressWidgetId !== undefined) dress.widgetId = args.dressWidgetId;
   return Object.keys(dress).length > 0 ? dress : undefined;
+}
+
+function antiRecallHint(status: AntiRecallStatus): string {
+  const state = antiRecallRuntimeState(status);
+  return [
+    state === 'error' ? status.error : antiRecallStateLabels[state],
+    status.databaseRules?.state === 'residual' &&
+      state !== 'residual' &&
+      antiRecallStateLabels.residual,
+    status.restartSuggested && antiRecallRestartLabel,
+  ]
+    .filter(Boolean)
+    .join('；');
 }
 
 export const AI_TOOLS: AiTool[] = [
@@ -2628,24 +2647,9 @@ export const AI_TOOLS: AiTool[] = [
         modeLabel: status.mode === 'all' ? '全部会话' : '仅指定会话',
         protectedTargets: targets,
         installedTriggers: triggerNames,
+        databaseRules: status.databaseRules,
         qqRunning: status.qqRunning,
-        hint:
-          status.error ||
-          (status.enabled
-            ? status.applying
-              ? '正在应用防撤回设置。'
-              : (status.method ?? 'database') === 'database'
-                ? status.qqRunning
-                  ? '数据库触发器改动可能需要重启 QQ 后生效。'
-                  : '数据库触发器保护，关闭 WeQ 后继续生效。'
-                : status.method === 'proxy'
-                  ? status.proxyConnected
-                    ? 'QQ 已连接代理。'
-                    : '等待 QQ 连接代理。'
-                  : status.proxyConnected
-                    ? '通过代理实时留存原文。'
-                    : '通过数据库监听留存及时读到的原文。'
-            : '防撤回已关闭，已有留存记录仍可查看。'),
+        hint: antiRecallHint(status),
       };
     },
   }),
@@ -2691,13 +2695,9 @@ export const AI_TOOLS: AiTool[] = [
         method: status.enabled ? (status.method ?? 'database') : 'off',
         protectedTargets: status.targets,
         installedTriggers: status.installed.map((i) => i.name),
+        databaseRules: status.databaseRules,
         qqRunning: status.qqRunning,
-        hint:
-          (status.method ?? 'database') === 'database' && status.qqRunning
-            ? 'QQ 正在运行，触发器的变化可能要到 QQ 重启后才真正生效。'
-            : status.enabled
-              ? '防撤回已开启，之后撤回的消息会被拦截并记录到本地日志。'
-              : '防撤回已关闭，QQ 的撤回将正常执行。',
+        hint: antiRecallHint(status),
       };
     },
   }),

@@ -44,7 +44,7 @@ function deferred<T>() {
   });
   return { promise, resolve };
 }
-function fixture(notificationsEnabled?: () => boolean, withArchive = false) {
+function fixture(notificationsEnabled?: () => boolean, withArchive = false, enabled = true) {
   const root = mkdtempSync(join(tmpdir(), 'weq-recall-monitor-'));
   roots.push(root);
   const path = join(root, 'msg.db');
@@ -55,7 +55,7 @@ function fixture(notificationsEnabled?: () => boolean, withArchive = false) {
   writeFileSync(
     config,
     JSON.stringify({
-      enabled: true,
+      enabled,
       mode: 'all',
       targets: [],
       notifyEnabled: !notificationsEnabled,
@@ -66,6 +66,7 @@ function fixture(notificationsEnabled?: () => boolean, withArchive = false) {
   const close = vi.spyOn(nt, 'closeDb');
   const notify = vi.fn();
   const observed = vi.fn();
+  const resolveQqPid = vi.fn<() => number | null>(() => null);
   const service = new AntiRecallService(
     {
       msgDbPath: path,
@@ -74,7 +75,7 @@ function fixture(notificationsEnabled?: () => boolean, withArchive = false) {
     } as unknown as AccountSession,
     {
       native: { ntHelper: nt },
-      isQqLoggedIn: () => false,
+      resolveQqPid,
     } as unknown as Platform,
     config,
     {
@@ -85,7 +86,7 @@ function fixture(notificationsEnabled?: () => boolean, withArchive = false) {
     },
   );
   services.push(service);
-  return { service, nt, path, close, notify, observed };
+  return { service, nt, path, close, notify, observed, resolveQqPid };
 }
 function rows(count: number, start = 1): RecallLogRow[] {
   return Array.from({ length: count }, (_, index) => ({
@@ -373,7 +374,9 @@ it('撤回状态、列表和目录只借用账号连接，仍保留数据线合�
 
 it('触发器写入路径仍关闭连接释放锁，不受只读连接复用影响', async () => {
   const f = fixture();
-  const reconcile = vi.spyOn(AntiRecallDb.prototype, 'reconcile').mockResolvedValue();
+  const reconcile = vi
+    .spyOn(AntiRecallDb.prototype, 'reconcile')
+    .mockResolvedValue({ changed: false, installed: [] });
   await f.service.applyTriggers();
   expect(reconcile).toHaveBeenCalledOnce();
   expect(f.close).toHaveBeenCalledOnce();
@@ -396,8 +399,56 @@ it('只读模式保留已有防撤回触发器及配置，拒绝更换触发器�
     enabled: true,
     method: 'database',
     databaseReadOnly: true,
+    databaseRules: { state: 'mismatch', byKind: { group: 'mismatch' } },
   });
   expect(
     fixtureDb(path).prepare("SELECT name FROM sqlite_master WHERE type='trigger'").all(),
   ).toContainEqual({ name: 'weq_anti_recall_group' });
+});
+
+it('只读档在防撤回关闭时仍查出旧规则，运行状态查询复用已核对的结果', async () => {
+  const { service, nt, path } = fixture(undefined, false, false);
+  fixtureDb(path).exec(`CREATE TABLE group_msg_table (id INTEGER);
+    CREATE TRIGGER weq_anti_recall_group AFTER UPDATE ON group_msg_table BEGIN SELECT 1; END;`);
+  configureQqDatabaseReadOnly(() => true);
+  const query = vi.spyOn(nt, 'executeSql');
+  const writes = vi.spyOn(nt, 'executeSqlWrite');
+  expect(await service.getStatus(false)).toMatchObject({
+    enabled: false,
+    databaseRules: { state: 'residual' },
+  });
+  expect(await service.getStatus(false)).toMatchObject({ databaseRules: { state: 'residual' } });
+  expect(query).toHaveBeenCalledOnce();
+  expect(writes).not.toHaveBeenCalled();
+  fixtureDb(path).exec('DROP TRIGGER weq_anti_recall_group');
+  expect(await service.getStatus()).toMatchObject({ databaseRules: { state: 'none' } });
+});
+
+it('QQ 运行时确实改动触发器才提示重启，QQ 换进程后自然消除提示', async () => {
+  const { service, path, resolveQqPid } = fixture();
+  fixtureDb(path).exec(`CREATE TABLE group_msg_table (id INTEGER);
+    CREATE TABLE c2c_msg_table (id INTEGER);
+    CREATE TABLE dataline_msg_table (id INTEGER);`);
+  resolveQqPid.mockReturnValue(123);
+  await service.applyTriggers();
+  expect(await service.getStatus()).toMatchObject({
+    restartSuggested: true,
+    databaseRules: { state: 'installed' },
+  });
+  resolveQqPid.mockReturnValue(456);
+  expect(await service.getStatus(false)).toMatchObject({
+    restartSuggested: false,
+    qqRunning: true,
+  });
+  await service.applyTriggers();
+  expect(await service.getStatus(false)).toMatchObject({ restartSuggested: false });
+
+  await service.setMethod('off');
+  await vi.waitFor(() =>
+    expect(service.statusSnapshot()).toMatchObject({
+      applying: false,
+      restartSuggested: true,
+      databaseRules: { state: 'none' },
+    }),
+  );
 });

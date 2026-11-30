@@ -44,6 +44,12 @@ import { acceptSettingsReply } from '../lib/clientPreferences';
 import { NotificationSettingsLink } from './settings/NotificationSettingsLink';
 import { NotificationMethodSelect } from './settings/NotificationMethodSelect';
 import type { NotificationConversation } from '../lib/notificationSettingsNavigation';
+import {
+  antiRecallRuntimeState,
+  antiRecallStateLabels,
+  antiRecallRestartLabel,
+} from '../../../shared/anti_recall_status';
+import { useAntiRecallRuntime } from '../lib/antiRecallStatus';
 import '../styles/anti-recall-settings.css';
 
 /** 触发器过滤所用的会话类型（与后端 AntiRecallKind 对齐）。 */
@@ -72,7 +78,7 @@ const METHODS: {
   description: string;
   icon: typeof ShieldCheck;
 }[] = [
-  { value: 'off', title: '关闭', description: '消息按 QQ 的正常流程撤回。', icon: Power },
+  { value: 'off', title: '关闭', description: '停止 WeQ 的防撤回。', icon: Power },
   {
     value: 'weq',
     icon: Archive,
@@ -222,10 +228,9 @@ export function AntiRecallDialog({
   const status = trpc.settings.antiRecall.getStatus.useQuery(undefined, {
     enabled: active && !locked,
     refetchOnWindowFocus: false,
-    staleTime: 0,
     refetchOnMount: 'always',
-    refetchInterval: 3000,
   });
+  useAntiRecallRuntime('settings', status.data, active && !locked && section !== 'notifications');
   const conversations = trpc.account.listConversationsWithCount.useQuery(undefined, {
     enabled: hasAccount && active && !locked && (!embedded || editor !== null),
     refetchOnWindowFocus: false,
@@ -284,7 +289,6 @@ export function AntiRecallDialog({
     config.data,
     isCurrentSource,
   ]);
-  const qqRunning = status.data?.qqRunning ?? false;
   const installedCount = status.data?.installed.length ?? 0;
   const triggersReadOnly =
     status.data?.databaseReadOnly && (method === 'database' || installedCount > 0);
@@ -387,16 +391,13 @@ export function AntiRecallDialog({
   function protectionStatusText(): string {
     if (!hasAccount) return '打开账号后生效。';
     if (isStaticPcOnly) return '当前来源为离线快照。';
-    if (status.data?.error) return `应用失败：${status.data.error}`;
-    if (status.data?.applying) return '正在应用保护规则…';
-    if (method === 'off') return installedCount ? '正在卸下数据库触发器。' : '防撤回已关闭。';
-    if (method === 'database') {
-      if (!installedCount) return '尚未安装触发器。';
-      return `已安装 ${installedCount} 张触发器。${qqRunning ? '改动可能需要重启 QQ 后生效。' : ''}`;
-    }
-    if (method === 'proxy')
-      return status.data?.proxyConnected ? 'QQ 已连接代理。' : '等待 QQ 连接代理。';
-    return status.data?.proxyConnected ? '正在通过代理留存原文。' : '正在通过数据库监听留存原文。';
+    if (status.error) return '暂时无法读取防撤回状态。';
+    if (!status.data) return `${antiRecallStateLabels.checking}…`;
+    const state = antiRecallRuntimeState(status.data);
+    const text =
+      state === 'error' ? `应用失败：${status.data.error}` : antiRecallStateLabels[state];
+    const residual = status.data.databaseRules?.state === 'residual' && state !== 'residual';
+    return residual ? `${text}。${antiRecallStateLabels.residual}。` : `${text}。`;
   }
 
   const protectionControls = (
@@ -456,11 +457,12 @@ export function AntiRecallDialog({
       )}
       <p className="weq-set-desc" role="status">
         {protectionStatusText()}
-        {triggersReadOnly && ' 切换到可写档位后可修改数据库触发器。'}
+        {triggersReadOnly &&
+          (method === 'database'
+            ? ' 切换到可写档位后可修改数据库规则。'
+            : ' 切换到可写档位后可移除旧规则。')}
+        {status.data?.restartSuggested && ` ${antiRecallRestartLabel}。`}
       </p>
-      {status.data?.restartSuggested && method !== 'database' && (
-        <p className="weq-set-desc">已更新数据库触发器，QQ 可能需要重启后应用变化。</p>
-      )}
     </>
   );
 

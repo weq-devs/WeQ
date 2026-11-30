@@ -16,6 +16,10 @@ import { QueryError, SectionHeader } from './controls';
 import { SettingsNavigateContext } from './controls.shared';
 import { SettingsPageIcon } from './pageIcons';
 import type { SettingsPageId } from './navigation';
+import {
+  antiRecallStateLabels,
+  antiRecallRestartLabel,
+} from '../../../../shared/anti_recall_status';
 import '../../styles/settings-overview.css';
 
 type Bootstrap = inferRouterOutputs<AppRouter>['bootstrap'];
@@ -181,20 +185,27 @@ function cardStatuses(
     filled: method === protection.method,
   }));
   const scope = protection.scope === 'all' ? '全部会话' : `指定 ${protection.selectedCount} 个会话`;
-  recall.detail = {
-    off: '消息按 QQ 正常流程撤回',
-    'account-required': '打开 QQ 账号后生效',
-    static: '当前数据源为离线快照',
-    'waiting-proxy': '等待 QQ 连接代理',
-    'no-conversations': '尚未选择会话',
-    'not-installed': '尚未安装触发器',
-    applying: '正在应用保护规则',
-    restart: '重启 QQ 后核对保护状态',
-    active: scope,
-    error: '保护规则应用失败',
-  }[protection.state];
+  const recallDetail =
+    protection.state === 'account-required'
+      ? '打开 QQ 账号后生效'
+      : protection.state === 'installed' || protection.state === 'weq'
+        ? scope
+        : antiRecallStateLabels[protection.state];
+  recall.detail = [
+    recallDetail,
+    protection.residual && protection.state !== 'residual' && antiRecallStateLabels.residual,
+    protection.restartSuggested && antiRecallRestartLabel,
+  ]
+    .filter(Boolean)
+    .join(' · ');
   if (protection.state === 'error') recall.tone = 'error';
-  if (['waiting-proxy', 'no-conversations', 'not-installed', 'restart'].includes(protection.state))
+  else if (
+    protection.restartSuggested ||
+    protection.residual ||
+    ['waiting-proxy', 'no-conversations', 'missing', 'partial', 'mismatch'].includes(
+      protection.state,
+    )
+  )
     recall.tone = 'attention';
 
   ai.dots = [
@@ -315,6 +326,12 @@ export function OverviewSettingsSection({
   const statistics = trpc.bootstrap.getOverviewStatistics.useQuery(undefined, options);
   const usage = trpc.bootstrap.getApiUsageSummary.useQuery(undefined, options);
   const status = trpc.bootstrap.getOverviewStatus.useQuery(undefined, options);
+  trpc.settings.antiRecall.getStatus.useQuery(undefined, {
+    enabled: active,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: false,
+    onSuccess: () => void utils.bootstrap.getOverviewStatus.invalidate(),
+  });
   const capability = trpc.bootstrap.getSettings.useQuery(undefined, {
     enabled: active,
     refetchOnMount: 'always',

@@ -98,6 +98,15 @@ export interface AntiRecallTriggerInfo {
   table: string;
 }
 
+export interface AntiRecallInstalledTrigger extends AntiRecallTriggerInfo {
+  sql: string;
+}
+
+export interface AntiRecallRuleStatus {
+  state: 'none' | 'installed' | 'missing' | 'partial' | 'mismatch' | 'residual';
+  byKind: Record<AntiRecallKind, 'none' | 'installed' | 'missing' | 'mismatch' | 'residual'>;
+}
+
 /**
  * One recorded recall, read back from the `weq_recall_log` table the trigger
  * writes to. This is the read side of the anti-recall feature: the trigger
@@ -212,27 +221,14 @@ function sqlStr(v: string): string {
   return `'${v.replace(/'/g, "''")}'`;
 }
 
-/**
- * The triggers that *would* be installed for a given desired state, without
- * touching the DB. Lets the service answer a settings write immediately (乐观
- * 返回) while the real reconcile finishes in the background. Names/tables come
- * from {@link TABLE_SPECS}, so it always matches what {@link AntiRecallDb.reconcile}
- * actually creates.
- */
+/** Returns the trigger names from the same plan the installer uses, without reading the database. */
 export function expectedAntiRecallTriggers(
   allConversations: boolean,
   targets: readonly AntiRecallTarget[],
 ): AntiRecallTriggerInfo[] {
-  const kinds = new Set<AntiRecallKind>();
-  if (allConversations) {
-    for (const spec of TABLE_SPECS) kinds.add(spec.kind);
-  } else {
-    for (const t of targets) if (t.id) kinds.add(t.kind);
-  }
-  return TABLE_SPECS.filter((spec) => kinds.has(spec.kind)).map((spec) => ({
-    name: spec.trigger,
-    table: spec.table,
-  }));
+  return plannedTriggers(targets, allConversations).flatMap(({ spec, sql }) =>
+    sql === null ? [] : [{ name: spec.trigger, table: spec.table }],
+  );
 }
 
 /** Map one positional `weq_recall_log` row to a {@link RecallLogRow}. */
@@ -394,7 +390,7 @@ function createTriggerSql(spec: TableSpec, ids: readonly string[] | null): strin
     filterClause = `\n  AND OLD."${spec.filterCol}" IN (${inList})`;
   }
 
-  return `CREATE TRIGGER IF NOT EXISTS ${spec.trigger}
+  return `CREATE TRIGGER ${spec.trigger}
 BEFORE UPDATE ON ${spec.table}
 WHEN OLD."40002" IS NEW."40002"${filterClause}
   AND NOT ${firstElemIsGrayTip('OLD')}
@@ -422,6 +418,54 @@ BEGIN
 END`;
 }
 
+function plannedTriggers(targets: readonly AntiRecallTarget[], allConversations: boolean) {
+  return TABLE_SPECS.map((spec) => {
+    const ids = allConversations
+      ? null
+      : targets
+          .filter((target) => target.kind === spec.kind && target.id)
+          .map((target) => target.id);
+    return {
+      spec,
+      sql: createTriggerSql(spec, ids),
+      invalidScope: ids?.some((id) => sqlLiteral(id, spec.filterNumeric) === null) ?? false,
+    };
+  });
+}
+
+function installedTrigger(installed: readonly AntiRecallInstalledTrigger[], spec: TableSpec) {
+  return installed.find(({ name }) => name.toLowerCase() === spec.trigger);
+}
+
+function triggerMatches(actual: AntiRecallInstalledTrigger, spec: TableSpec, sql: string | null) {
+  return actual.table === spec.table && actual.sql === sql;
+}
+
+export function compareAntiRecallRules(
+  installed: readonly AntiRecallInstalledTrigger[],
+  targets: readonly AntiRecallTarget[],
+  allConversations: boolean,
+): AntiRecallRuleStatus {
+  const byKind: AntiRecallRuleStatus['byKind'] = { c2c: 'none', group: 'none', dataline: 'none' };
+  for (const { spec, sql, invalidScope } of plannedTriggers(targets, allConversations)) {
+    const actual = installedTrigger(installed, spec);
+    if (invalidScope) byKind[spec.kind] = 'mismatch';
+    else if (sql === null) byKind[spec.kind] = actual ? 'residual' : 'none';
+    else if (!actual) byKind[spec.kind] = 'missing';
+    else byKind[spec.kind] = triggerMatches(actual, spec, sql) ? 'installed' : 'mismatch';
+  }
+  const states = Object.values(byKind);
+  const missing = states.includes('missing');
+  const matched = states.includes('installed');
+  const residual = states.includes('residual');
+  let state: AntiRecallRuleStatus['state'] = 'none';
+  if (states.includes('mismatch') || (residual && (matched || missing))) state = 'mismatch';
+  else if (residual) state = 'residual';
+  else if (missing) state = matched ? 'partial' : 'missing';
+  else if (matched) state = 'installed';
+  return { state, byKind };
+}
+
 /**
  * Low-level installer for the anti-recall triggers on one account's nt_msg.db.
  *
@@ -439,13 +483,19 @@ export class AntiRecallDb {
   }
 
   /** List the anti-recall triggers currently installed. */
-  async status(): Promise<AntiRecallTriggerInfo[]> {
+  async status(): Promise<AntiRecallInstalledTrigger[]> {
+    const names = TABLE_SPECS.map((spec) => spec.trigger);
     const rows = await this.qq.query(
-      `SELECT name, tbl_name FROM sqlite_master
-        WHERE type = 'trigger' AND name LIKE 'weq_anti_recall_%'
+      `SELECT name, tbl_name, sql FROM sqlite_master
+        WHERE type = 'trigger' AND name COLLATE NOCASE IN (${names.map(() => '?').join(', ')})
         ORDER BY tbl_name`,
+      names,
     );
-    return rows.map((r) => ({ name: String(r[0]), table: String(r[1]) }));
+    return rows.map(([name, table, sql]) => ({
+      name: String(name),
+      table: String(table),
+      sql: String(sql),
+    }));
   }
 
   /**
@@ -608,10 +658,10 @@ export class AntiRecallDb {
 
   /**
    * Reconcile the installed triggers to exactly protect `targets`:
-   *   • `allConversations = true` → every table's trigger is (re)created with
+   *   • `allConversations = true` → every table's trigger is ensured with
    *     no session filter (永久全选：不做会话筛选), regardless of `targets`.
-   *   • a table with ≥1 selected conversation → its trigger is (re)created with
-   *     the current id list (dropped first so the WHEN filter always refreshes);
+   *   • a table with ≥1 selected conversation → its trigger matches the current
+   *     list; only a differing rule is replaced;
    *   • a table with no selection → its trigger is dropped.
    * Passing `[]` with `allConversations = false` therefore uninstalls
    * everything (same as {@link uninstall}).
@@ -619,32 +669,25 @@ export class AntiRecallDb {
    * Each statement runs on its own write (QqDb.write drops the lock after each),
    * so a mid-way failure leaves a consistent, inspectable state.
    */
-  async reconcile(targets: readonly AntiRecallTarget[], allConversations = false): Promise<void> {
-    const byKind = new Map<AntiRecallKind, string[]>();
-    for (const t of targets) {
-      const list = byKind.get(t.kind) ?? [];
-      if (t.id) list.push(t.id);
-      byKind.set(t.kind, list);
-    }
+  async reconcile(
+    targets: readonly AntiRecallTarget[],
+    allConversations = false,
+    beforeChange?: () => void,
+  ): Promise<{ changed: boolean; installed: AntiRecallInstalledTrigger[] }> {
+    const planned = plannedTriggers(targets, allConversations);
+    const installed = await this.status();
+    if (planned.some(({ sql }) => sql !== null)) await this.ensureRecallLogSchema();
 
-    // 记录表必须先于任何 trigger 存在——trigger body 会 INSERT 进它。幂等。
-    const anySelected = allConversations || [...byKind.values()].some((l) => l.length > 0);
-    if (anySelected) {
-      await this.ensureRecallLogSchema();
+    let changed = false;
+    for (const { spec, sql } of planned) {
+      const actual = installedTrigger(installed, spec);
+      if (actual ? triggerMatches(actual, spec, sql) : sql === null) continue;
+      if (!changed) beforeChange?.();
+      if (actual) await this.qq.write(`DROP TRIGGER IF EXISTS ${spec.trigger}`);
+      if (sql) await this.qq.write(sql);
+      changed = true;
     }
-
-    for (const spec of TABLE_SPECS) {
-      const ids: readonly string[] | null = allConversations ? null : (byKind.get(spec.kind) ?? []);
-      // Always drop first: refreshing the WHEN id-list means replacing the
-      // stored trigger, and DROP-then-CREATE is the only portable way.
-      await this.qq.write(`DROP TRIGGER IF EXISTS ${spec.trigger}`);
-      if (ids === null || ids.length > 0) {
-        const sql = createTriggerSql(spec, ids);
-        // null → no storage-class-valid id survived for this table; leave it
-        // dropped rather than emit an `IN ()` syntax error.
-        if (sql) await this.qq.write(sql);
-      }
-    }
+    return { changed, installed: changed ? await this.status() : installed };
   }
 
   /**

@@ -17,7 +17,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ProtoMsg } from '@weq/codec';
 import { MsgBody } from '@weq/codec/proto/msg/40800';
-import { AntiRecallDb } from '@weq/db';
+import { AntiRecallDb, compareAntiRecallRules } from '@weq/db';
 import { closeAllFixtureDbs, createSqliteStub, fixtureDb } from '@weq/testkit';
 
 const LOG_DDL = `CREATE TABLE IF NOT EXISTS weq_recall_log (
@@ -75,6 +75,37 @@ function insertRow(
 }
 
 describe('AntiRecallDb recall log (offline fixture)', () => {
+  it('按实际触发器定义核对覆盖，识别部分安装、旧范围与残留规则', async () => {
+    createFixture(false);
+    fixtureDb(dbPath).exec(`
+      CREATE TABLE c2c_msg_table (id INTEGER);
+      CREATE TABLE group_msg_table (id INTEGER);
+      CREATE TRIGGER weqXantiYrecallZunrelated AFTER INSERT ON group_msg_table BEGIN SELECT 1; END;
+      CREATE TRIGGER weq_anti_recall_extra AFTER INSERT ON group_msg_table BEGIN SELECT 1; END;
+    `);
+    const targets = [{ kind: 'group', id: '777' }] as const;
+    expect(await db.status()).toEqual([]);
+    expect((await db.reconcile(targets)).changed).toBe(true);
+    const readBack = await db.status();
+    expect(compareAntiRecallRules(readBack, targets, false).state).toBe('installed');
+    expect(compareAntiRecallRules(readBack, [], true).state).toBe('mismatch');
+    expect(compareAntiRecallRules(readBack, [{ kind: 'group', id: '778' }], false).state).toBe(
+      'mismatch',
+    );
+    expect(compareAntiRecallRules(readBack, [], false).state).toBe('residual');
+    expect(
+      compareAntiRecallRules(readBack, [...targets, { kind: 'c2c', id: 'u_peer' }], false),
+    ).toEqual({
+      state: 'partial',
+      byKind: { c2c: 'missing', group: 'installed', dataline: 'none' },
+    });
+    expect((await db.reconcile(targets)).changed).toBe(false);
+    fixtureDb(dbPath).exec(`DROP TRIGGER weq_anti_recall_group;
+      CREATE TRIGGER weq_anti_recall_group AFTER INSERT ON c2c_msg_table BEGIN SELECT 1; END;`);
+    expect(compareAntiRecallRules(await db.status(), targets, false).state).toBe('mismatch');
+    expect((await db.reconcile([])).installed).toEqual([]);
+  });
+
   it('确认撤回时先记录未知撤回者，随后补齐身份，普通灰条与未确认的写入不留记录', async () => {
     createFixture(false);
     const setup = fixtureDb(dbPath);

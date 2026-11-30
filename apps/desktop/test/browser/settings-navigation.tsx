@@ -40,7 +40,7 @@ seedMobileSurfaceData({
       proxyConnected: true,
       pending: null,
     },
-    antiRecall: { method: 'database', scope: 'selected', selectedCount: 8, state: 'active' },
+    antiRecall: { method: 'database', scope: 'selected', selectedCount: 8, state: 'installed' },
     ai: {
       enabled: { replySuggestions: true, intentSense: false, interactionProfile: true },
       missing: null,

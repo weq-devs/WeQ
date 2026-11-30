@@ -14,6 +14,10 @@ import { qqSyncStatus } from '../../qq_sync/runtime';
 import { remoteRuntime } from '../../remote/runtime';
 import { getUpdateActions, getUpdateState } from '../../update/state';
 import { sharedAntiRecallStatus } from './anti_recall';
+import {
+  antiRecallRuntimeState,
+  type AntiRecallRuntimeState,
+} from '../../../shared/anti_recall_status';
 
 type Context = ReturnType<typeof getAppContext>;
 type Bootstrap = ReturnType<typeof requireBootstrap>;
@@ -55,39 +59,29 @@ async function qqCapabilityStatus(
   return { mode, source, onlineReady, proxyConnected, pending };
 }
 
-function antiRecallState(status: AntiRecallStatus, source: Source, androidBackup: boolean) {
-  if (status.applying && (status.enabled || status.installed.length > 0)) return 'applying';
-  if (!status.enabled) return 'off';
-  if (source === 'none') return 'account-required';
+function antiRecallState(
+  status: AntiRecallStatus,
+  source: Source,
+  androidBackup: boolean,
+): AntiRecallRuntimeState | 'account-required' {
+  if (source === 'none') return status.enabled ? 'account-required' : 'off';
   if (source === 'static' && !androidBackup) return 'static';
-  if (status.error) return 'error';
-  if (status.mode === 'selected' && !status.targets.length) return 'no-conversations';
-  if (status.method === 'proxy' && !status.proxyConnected) return 'waiting-proxy';
-  if ((status.method ?? 'database') === 'database') {
-    if (!status.installed.length) return 'not-installed';
-    if (status.restartSuggested && status.qqRunning) return 'restart';
-  }
-  return 'active';
+  return antiRecallRuntimeState(status);
 }
 
 async function antiRecallStatus(ctx: Context, source: Source) {
   const service = ctx.services?.antiRecall;
-  const status = service?.statusSnapshot() ?? (await sharedAntiRecallStatus());
-  // 只读档不部署触发器。已有触发器仍可能正常工作，需要从实际数据库读取。
-  const needsRead =
-    service &&
-    source === 'live' &&
-    status.databaseReadOnly &&
-    status.enabled &&
-    (status.method ?? 'database') === 'database';
-  const actual = needsRead
-    ? await service.getStatus().catch(() => ({ ...status, error: '读取防撤回状态失败' }))
-    : status;
+  const actual = await sharedAntiRecallStatus(false).catch((error) => {
+    if (!service) throw error;
+    return { ...service.statusSnapshot(), error: '读取防撤回状态失败' };
+  });
   return {
     method: actual.enabled ? (actual.method ?? 'database') : ('off' as const),
     scope: actual.enabled ? actual.mode : ('off' as const),
     selectedCount: actual.targets.length,
     state: antiRecallState(actual, source, ctx.accountIsAndroidBackup),
+    residual: actual.databaseRules?.state === 'residual',
+    restartSuggested: actual.restartSuggested === true,
   };
 }
 

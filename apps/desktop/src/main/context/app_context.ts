@@ -3365,6 +3365,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         join(userConfig.cacheDir(join('anti_recall', exportConfigId)), 'config.json'),
         {
           readOnly: !this.accountIsAndroidBackup,
+          offline: true,
           onRecall: (event) => notifyRecall(session, event),
           onObservedRecall: (event) => observeInteractionRecall(session, event),
           notificationsEnabled: () => recallNotificationsEnabled(userConfig),

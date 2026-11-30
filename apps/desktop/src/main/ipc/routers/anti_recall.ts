@@ -38,9 +38,14 @@ const target = z.object({
   id: z.string().min(1),
 });
 
-export async function sharedAntiRecallStatus(): Promise<AntiRecallStatus> {
+export async function sharedAntiRecallStatus(refreshDatabase = true): Promise<AntiRecallStatus> {
   const service = getAppContext().services?.antiRecall;
-  if (service) return service.getStatus();
+  if (service) {
+    const status = await service.getStatus(refreshDatabase);
+    if (getAppContext().services?.antiRecall !== service)
+      throw new Error('账号已切换，请重新读取。');
+    return status;
+  }
   const config = requireBootstrap().userConfig;
   const value = config.getSharedPreference('antiRecall');
   const { banner, system } = config.getSettings().notificationEvents.recall;
@@ -78,9 +83,9 @@ export const antiRecallSettingsProcedures = {
       return sharedAntiRecallStatus();
     }),
   /** Current config + live trigger state + whether QQ is running. */
-  getStatus: procedure.query(() => {
-    return sharedAntiRecallStatus();
-  }),
+  getStatus: procedure
+    .input(z.object({ runtimeOnly: z.boolean() }).optional())
+    .query(({ input }) => sharedAntiRecallStatus(!input?.runtimeOnly)),
 
   /** Turn the feature on/off. Installs or drops triggers to match. */
   setEnabled: procedure.input(z.object({ enabled: z.boolean() })).mutation(({ input }) => {

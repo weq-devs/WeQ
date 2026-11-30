@@ -9,6 +9,7 @@ import {
 import { useNotificationPolicy } from '../src/renderer/src/lib/notificationPolicy';
 import { acceptAccountState, bindAccountState } from '../src/renderer/src/lib/clientPreferences';
 import { OPEN_NOTIFICATION_SETTINGS } from '../src/renderer/src/lib/notificationSettingsNavigation';
+import type { AntiRecallStatus } from '@weq/service';
 
 const intent = vi.hoisted(() => ({
   data: {
@@ -23,12 +24,12 @@ const anti = vi.hoisted(() => ({
   data: {
     enabled: false,
     mode: 'selected',
-    targets: [] as Array<{ kind: string; id: string }>,
-    installed: [] as Array<{ name: string; table: string }>,
-    notifyTargets: [] as string[],
+    targets: [],
+    installed: [],
+    notifyTargets: [],
     notifyEnabled: false,
     qqRunning: false,
-  },
+  } as AntiRecallStatus,
   refetch: vi.fn(),
   write: vi.fn(),
   writeNotify: vi.fn(),
@@ -56,6 +57,7 @@ vi.mock('../src/renderer/src/components/QQConversationControls', () => ({
 vi.mock('../src/renderer/src/trpc/client', () => ({
   client: { clientState: { accountPatch: { mutate: accountPatch } } },
   trpc: {
+    settings: { antiRecall: { getStatus: { useQuery: () => ({}) } } },
     bootstrap: {
       getSettings: {
         useQuery: () => ({ data: { notificationEvents: normalizeNotificationEvents(undefined) } }),
@@ -125,15 +127,18 @@ it('防撤回写入的期望触发器不冒充安装状态，独立回读后显�
   const expected = {
     ...anti.data,
     enabled: true,
-    targets: [{ kind: 'group', id: '12345' }],
+    targets: [{ kind: 'group' as const, id: '12345' }],
     installed: [{ name: 'weq_anti_recall_group', table: 'group_msg_table' }],
   };
   anti.write.mockResolvedValue(expected);
   let resolve: (value: { data: typeof anti.data }) => void = () => {};
   anti.refetch.mockImplementation(
     () =>
-      new Promise((done) => {
-        resolve = done;
+      new Promise<{ data: typeof anti.data }>((done) => {
+        resolve = (result) => {
+          anti.data = result.data;
+          done(result);
+        };
       }),
   );
   const host = document.createElement('div');
@@ -161,12 +166,59 @@ it('防撤回写入的期望触发器不冒充安装状态，独立回读后显�
   await act(async () =>
     host.querySelector<HTMLButtonElement>('[aria-label="保护此会话"]')!.click(),
   );
-  expect(host.textContent).toContain('正在核实安装状态');
-  expect(host.textContent).not.toContain('触发器已安装');
-  await act(async () => resolve({ data: { ...expected, installed: [] } }));
-  expect(host.textContent).toContain('触发器尚未安装');
+  expect(host.textContent).toContain('正在核对保护状态');
+  expect(host.textContent).not.toContain('数据库规则已安装');
+  await act(async () =>
+    resolve({
+      data: {
+        ...expected,
+        installed: [],
+        databaseRules: {
+          state: 'missing',
+          byKind: { c2c: 'none', group: 'missing', dataline: 'none' },
+        },
+      },
+    }),
+  );
+  expect(host.textContent).toContain('数据库规则尚未安装');
   expect(anti.refetch).toHaveBeenCalledTimes(1);
 });
+
+it('单会话按当前留存方式显示状态，代理不以数据库规则为前提', () => {
+  const { host, render } = mountRecallSettings();
+  anti.data = { ...anti.data, enabled: true, mode: 'all', method: 'proxy' };
+  render();
+  expect(host.querySelector('[role="status"]')?.textContent).toBe('等待 QQ 连接代理');
+  anti.data = { ...anti.data, proxyConnected: true };
+  render();
+  expect(host.querySelector('[role="status"]')?.textContent).toBe('QQ 已连接代理');
+  anti.data = { ...anti.data, method: 'weq' };
+  render();
+  expect(host.querySelector('[role="status"]')?.textContent).toBe('在 WeQ 中留存');
+});
+
+function mountRecallSettings() {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  cleanups.push(() => {
+    act(() => root.unmount());
+    host.remove();
+  });
+  const render = () =>
+    act(() =>
+      root.render(
+        h(ConversationSettingsDialog, {
+          kind: 'group',
+          conv: '12345',
+          title: '群',
+          initialSection: 'antirecall',
+          onClose: vi.fn(),
+        }),
+      ),
+    );
+  return { host, render };
+}
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup();
   bindAccountState(null);

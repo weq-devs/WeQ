@@ -7,6 +7,7 @@ import { DialogHost } from '../src/renderer/src/components/Dialog';
 import { useDialog } from '../src/renderer/src/components/Dialog.shared';
 import { useAppLock } from '../src/renderer/src/state/lock';
 import { useViewState } from '../src/renderer/src/state/view';
+import type { AntiRecallStatus } from '@weq/service';
 
 const fixture = vi.hoisted(() => ({
   status: {
@@ -14,10 +15,10 @@ const fixture = vi.hoisted(() => ({
     mode: 'selected',
     notifyEnabled: true,
     qqRunning: true,
-    installed: ['fixture'],
+    installed: [{ name: 'weq_anti_recall_group', table: 'group_msg_table' }],
     targets: [{ kind: 'group', id: '20001' }],
     notifyTargets: ['group:20001'],
-  },
+  } as AntiRecallStatus,
   staticPc: false,
   listeners: new Set<() => void>(),
   saves: vi.fn(),
@@ -127,7 +128,11 @@ beforeEach(() => {
     mode: 'selected',
     notifyEnabled: true,
     qqRunning: true,
-    installed: ['fixture'],
+    installed: [{ name: 'weq_anti_recall_group', table: 'group_msg_table' }],
+    databaseRules: {
+      state: 'installed',
+      byKind: { group: 'installed', c2c: 'none', dataline: 'none' },
+    },
     targets: [{ kind: 'group', id: '20001' }],
     notifyTargets: ['group:20001'],
   };
@@ -230,7 +235,29 @@ describe('页内防撤回摘要与按需工具', () => {
       expect(f.host.querySelector('.weq-set-picker')).toBeNull();
       expect(fixture.queryOptions.get('listConversationsWithCount')?.enabled).toBe(false);
       expect(fixture.queryOptions.get('listRecallConversations')?.enabled).toBe(false);
-      expect(f.host.textContent).toContain('重启 QQ');
+      expect(f.host.textContent).toContain('数据库规则已安装');
+      expect(f.host.textContent).not.toContain('重启 QQ');
+    } finally {
+      f.dispose();
+    }
+  });
+  it('只读档关闭时仍显示遗留规则，不显示正在卸载', () => {
+    fixture.status = {
+      ...fixture.status,
+      enabled: false,
+      databaseReadOnly: true,
+      databaseRules: {
+        state: 'residual',
+        byKind: { group: 'residual', c2c: 'none', dataline: 'none' },
+      },
+    };
+    const f = mount();
+    try {
+      expect(f.host.querySelector('[role="status"]')?.textContent).toContain(
+        '数据库仍有防撤回规则',
+      );
+      expect(f.host.textContent).toContain('切换到可写档位后可移除旧规则');
+      expect(f.host.textContent).not.toContain('正在卸');
     } finally {
       f.dispose();
     }

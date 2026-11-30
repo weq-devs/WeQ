@@ -7,6 +7,7 @@
 import {
   QqDb,
   AntiRecallDb,
+  compareAntiRecallRules,
   withDatabaseSignal,
   withDatabasePriority,
   withDatabaseReadBudget,
@@ -16,6 +17,8 @@ import {
   waitForDatabaseWritable,
   withQqDatabaseWrite,
   type AntiRecallTarget,
+  type AntiRecallInstalledTrigger,
+  type AntiRecallRuleStatus,
   type AntiRecallTriggerInfo,
   type RecallBaseline,
   type RecallConvSummary,
@@ -66,9 +69,10 @@ export interface AntiRecallConfig {
 /** What the renderer needs to render the settings panel. */
 export interface AntiRecallStatus extends AntiRecallConfig {
   settingsRevision?: number;
-  /** Triggers actually present in the DB right now (source of truth for state). */
+  /** Triggers from the last successful schema read. */
   installed: AntiRecallTriggerInfo[];
-  /** True while QQ is running — installs are deferred / the UI warns to restart. */
+  databaseRules?: AntiRecallRuleStatus;
+  offlineSnapshot?: boolean;
   qqRunning: boolean;
   proxyConnected?: boolean;
   error?: string;
@@ -92,6 +96,8 @@ export interface RecallNotifyEvent {
 
 export interface AntiRecallOptions {
   readOnly?: boolean;
+  /** 离线备份即使同号，本机 QQ 也不会打开该数据库。 */
+  offline?: boolean;
   archivePath?: string;
   messageWatch?: Pick<DbWatchService, 'mount'>;
   onArchiveChanged?: (message: GapFetchedMessage) => void;
@@ -156,8 +162,9 @@ export class AntiRecallService {
   private proxyConnected = false;
   private error = '';
   private proxyError = '';
-  private restartSuggested = false;
-  private installed: AntiRecallTriggerInfo[] = [];
+  private restartQqPid: number | null = null;
+  private installed?: AntiRecallInstalledTrigger[];
+  private triggerRead?: Promise<void>;
   private applying = false;
   private reconcileQueue: Promise<void> = Promise.resolve();
   private reconcileRevision = 0;
@@ -260,7 +267,11 @@ export class AntiRecallService {
   }
   private assertProtectionWritable(method = this.config.method ?? 'database'): void {
     if (qqDatabaseReadOnly()) {
-      if (method === 'database' || this.protection().method === 'database' || this.installed.length)
+      if (
+        method === 'database' ||
+        this.protection().method === 'database' ||
+        this.installed?.length
+      )
         assertQqDatabaseWriteAllowed();
       return;
     }
@@ -271,11 +282,9 @@ export class AntiRecallService {
     const prior = this.config.enabled ? (this.config.method ?? 'database') : 'off';
     if (
       qqDatabaseReadOnly() &&
-      (prior === 'database' || method === 'database' || this.installed.length)
+      (prior === 'database' || method === 'database' || this.installed?.length)
     )
       assertQqDatabaseWriteAllowed();
-    if (prior !== method && (prior === 'database' || method === 'database') && this.isQqRunning())
-      this.restartSuggested = true;
     this.config = {
       ...this.config,
       enabled: method !== 'off',
@@ -301,8 +310,25 @@ export class AntiRecallService {
   }
 
   /** Current config + live trigger state + whether QQ is running. */
-  async getStatus(): Promise<AntiRecallStatus> {
-    this.installed = this.opts.readOnly ? [] : await this.openDb().status();
+  async getStatus(refreshDatabase = true): Promise<AntiRecallStatus> {
+    if (!this.opts.readOnly && !this.applying && (refreshDatabase || !this.installed)) {
+      if (!this.triggerRead) {
+        const revision = this.reconcileRevision;
+        this.triggerRead = this.openDb()
+          .status()
+          .then((installed) => {
+            if (revision === this.reconcileRevision) this.installed = installed;
+          })
+          .catch((error) => {
+            if (revision === this.reconcileRevision) this.installed = undefined;
+            throw error;
+          })
+          .finally(() => {
+            this.triggerRead = undefined;
+          });
+      }
+      await this.triggerRead;
+    }
     return this.statusSnapshot();
   }
 
@@ -639,8 +665,16 @@ export class AntiRecallService {
         const enabled = this.config.enabled && (this.config.method ?? 'database') === 'database';
         const allConversations = enabled && this.config.mode === 'all';
         const active = enabled ? this.config.targets : [];
-        await db.reconcile(active, allConversations);
-        this.installed = await db.status();
+        let qqPid: number | null = null;
+        const result = await db.reconcile(active, allConversations, () => {
+          qqPid = this.qqPid();
+        });
+        this.installed = result.installed;
+        if (result.changed && qqPid !== null && this.qqPid() === qqPid) this.restartQqPid = qqPid;
+      } catch (error) {
+        // 部分 DDL 可能已提交，不能继续用写入前的快照。
+        this.installed = await db.status().catch(() => undefined);
+        throw error;
       } finally {
         db.close();
       }
@@ -679,17 +713,31 @@ export class AntiRecallService {
 
   /** 当前配置与最近一次实际读回的触发器状态，无需重新查询数据库。 */
   statusSnapshot(): AntiRecallStatus {
+    const config = this.config;
+    const databaseEnabled = config.enabled && (config.method ?? 'database') === 'database';
+    const qqPid = this.qqPid();
+    if (qqPid !== this.restartQqPid) this.restartQqPid = null;
     return {
-      ...this.config,
-      notifyEnabled: this.notificationsEnabled(this.config),
+      ...config,
+      notifyEnabled: this.notificationsEnabled(config),
       settingsRevision: this.opts.preferences?.revision?.(),
-      installed: this.installed,
+      installed: this.installed?.map(({ name, table }) => ({ name, table })) ?? [],
+      offlineSnapshot: this.opts.readOnly,
+      databaseRules:
+        this.installed &&
+        compareAntiRecallRules(
+          this.installed,
+          databaseEnabled ? config.targets : [],
+          databaseEnabled && config.mode === 'all',
+        ),
       databaseReadOnly: qqDatabaseReadOnly(),
       proxyConnected: this.proxyConnected,
-      error: this.error || (this.protection().method === 'database' ? '' : this.proxyError),
+      error:
+        this.error ||
+        (config.enabled && config.method === 'proxy' && this.proxyConnected ? this.proxyError : ''),
       applying: this.applying,
-      restartSuggested: this.restartSuggested,
-      qqRunning: this.isQqRunning(),
+      restartSuggested: this.restartQqPid !== null,
+      qqRunning: qqPid !== null,
     };
   }
 
@@ -818,13 +866,12 @@ export class AntiRecallService {
    * True when this account's QQ is currently online — its `nt_msg.db` is held
    * by a QQ process (the only login probe left).
    */
-  private isQqRunning(): boolean {
+  private qqPid(): number | null {
+    if (this.opts.readOnly || this.opts.offline) return null;
     try {
-      return this.platform.isQqLoggedIn(this.session.context.uin);
+      return this.platform.resolveQqPid(this.session.context.uin);
     } catch {
-      // If we can't tell, assume running — safer to defer a schema write than
-      // to fight QQ for the lock.
-      return true;
+      return null;
     }
   }
 

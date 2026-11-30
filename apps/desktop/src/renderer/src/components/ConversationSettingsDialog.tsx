@@ -47,6 +47,12 @@ import {
   restoreNotificationSource,
 } from '../lib/notificationNavigation.shared';
 import '../styles/conversation-settings.css';
+import {
+  antiRecallRuntimeState,
+  antiRecallStateLabels,
+  antiRecallRestartLabel,
+} from '../../../shared/anti_recall_status';
+import { useAntiRecallRuntime } from '../lib/antiRecallStatus';
 
 function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -107,11 +113,9 @@ export function ConversationSettingsDialog({
 
   const status = trpc.account.antiRecall.getStatus.useQuery(undefined, {
     refetchOnWindowFocus: false,
-    staleTime: 0,
     refetchOnMount: 'always',
   });
-  const [observed, setObserved] = useState<typeof status.data>();
-  const actualStatus = observed ?? status.data;
+  useAntiRecallRuntime('account', status.data, section === 'antirecall');
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -149,8 +153,12 @@ export function ConversationSettingsDialog({
   const enabled = scope !== 'off';
   const allProtected = scope === 'all';
   const targets = useMemo(() => status.data?.targets ?? [], [status.data?.targets]);
-  const protectedHere = allProtected || targets.some((t) => t.id === conv && t.kind === kind);
+  const protectedHere =
+    enabled && (allProtected || targets.some((t) => t.id === conv && t.kind === kind));
   const notifyHere = status.data?.notifyTargets.includes(`${kind}:${conv}`) ?? false;
+  const readOnlyRules =
+    status.data?.databaseReadOnly &&
+    ((status.data.method ?? 'database') === 'database' || status.data.installed.length > 0);
 
   const groupKeywords = kind === 'group';
   const displayKey = kind === 'dataline' ? undefined : conversationDisplayKey(kind, conv);
@@ -178,12 +186,25 @@ export function ConversationSettingsDialog({
     const request = ++verification.current;
     setCheckingProtection(true);
     try {
-      // 写接口返回期望触发器；仅独立查询结果可以作为安装状态。
-      const actual = await status.refetch();
-      if (request === verification.current) setObserved(actual.error ? undefined : actual.data);
+      await status.refetch();
     } finally {
       if (request === verification.current) setCheckingProtection(false);
     }
+  }
+
+  function protectionStatusText(): string {
+    if (checkingProtection || (status.isFetching && !status.data)) return '正在核对保护状态…';
+    if (status.error || !status.data) return '暂时无法读取防撤回状态';
+    const state = antiRecallRuntimeState(status.data, { kind, selected: protectedHere });
+    const text = state === 'off' ? '此会话未启用保护' : antiRecallStateLabels[state];
+    const residual = state !== 'residual' && status.data.databaseRules?.byKind[kind] === 'residual';
+    return [
+      text,
+      residual && antiRecallStateLabels.residual,
+      status.data.restartSuggested && antiRecallRestartLabel,
+    ]
+      .filter(Boolean)
+      .join('；');
   }
 
   async function onToggleRecallNotify(next: boolean): Promise<void> {
@@ -387,13 +408,20 @@ export function ConversationSettingsDialog({
               label="保护此会话"
               desc={
                 allProtected
-                  ? '当前是「永久全选」——所有会话都已受保护。'
+                  ? '当前保护范围为「全部会话」。'
                   : '对方撤回时，消息会原样保留在你的本地记录里。'
               }
               control={
                 <Toggle
                   checked={protectedHere}
-                  disabled={busy || status.isLoading || Boolean(status.error) || allProtected}
+                  disabled={
+                    busy ||
+                    status.isLoading ||
+                    Boolean(status.error) ||
+                    allProtected ||
+                    readOnlyRules ||
+                    status.data?.offlineSnapshot
+                  }
                   onChange={(next) => void onToggleProtect(next)}
                   label="保护此会话"
                 />
@@ -403,19 +431,7 @@ export function ConversationSettingsDialog({
               label="实际保护状态"
               control={
                 <span className="weq-set-row-status" role="status">
-                  {checkingProtection || status.isFetching
-                    ? '正在核实安装状态…'
-                    : status.error || !actualStatus
-                      ? '尚未核实保护状态'
-                      : !enabled || !protectedHere
-                        ? '此会话未启用保护'
-                        : !actualStatus.installed?.some(
-                              (trigger) => trigger.name === `weq_anti_recall_${kind}`,
-                            )
-                          ? '触发器尚未安装'
-                          : actualStatus.qqRunning
-                            ? '触发器已安装；QQ 运行中，可能需要重启 QQ 后生效'
-                            : '触发器已安装'}
+                  {protectionStatusText()}
                 </span>
               }
             />

@@ -46,12 +46,14 @@ export type {
   HighlightKind,
 } from './unread_info';
 
-export { AntiRecallDb, expectedAntiRecallTriggers } from './anti_recall';
+export { AntiRecallDb, compareAntiRecallRules, expectedAntiRecallTriggers } from './anti_recall';
 export { AnnualReportIndexDb } from './annual_report_index';
 export { MessageReadIndexDb } from './message_read_index';
 export type { AnnualReportIndexInfo } from './annual_report_index';
 export type {
   AntiRecallKind,
+  AntiRecallInstalledTrigger,
+  AntiRecallRuleStatus,
   AntiRecallTarget,
   AntiRecallTriggerInfo,
   RecallLogRow,
