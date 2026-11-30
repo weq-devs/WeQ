@@ -255,6 +255,35 @@ it('只查好友线索时无需读取非好友历史会话', async () => {
   expect(services.peerStats.getQqLevel).not.toHaveBeenCalled();
 });
 
+it('全量更新成功处理缺省好友线索、无群活跃度记录和可恢复的在线超时', async () => {
+  const { runtime, services } = await setup();
+  services.accountWrite.friendClue.mockResolvedValue({ addedAt: null, direction: null });
+  services.profileExtras.energy.mockRejectedValueOnce(
+    new Error('sso_request_outcome_unknown_timeout: qqvalue.GetQQValue (seq=123)'),
+  );
+  await runtime.rebuild(false, undefined, 'all');
+  await waitFor(() => expect(runtime.cache.progress.status).toBe('completed'));
+  expect(runtime.cache.progress).toMatchObject({ done: 3, total: 3, failed: 0 });
+  expect(services.accountWrite.friendClue).toHaveBeenCalledOnce();
+  expect(services.profileExtras.energy).toHaveBeenCalledTimes(2);
+  const { activityScore, joinedAt } = await runtime.cache.row('group:10001');
+  expect(activityScore).toMatchObject({ state: 'ready', updatedAt: expect.any(Number) });
+  expect(activityScore?.value).toBeUndefined();
+  expect(joinedAt?.value).toBe(123);
+});
+
+it.each([
+  ['sso_request_outcome_unknown_timeout: qqvalue.GetQQValue (seq=123)', 2],
+  ['QQ 能量值返回目标不匹配', 1],
+])('持续的读取错误仍可追查且不会无限重试：%s', async (message, attempts) => {
+  const { runtime, services } = await setup();
+  services.profileExtras.energy.mockRejectedValue(new Error(message));
+  await runtime.rebuild(false, ['energy']);
+  await waitFor(() => expect(runtime.cache.progress.status).toBe('failed'));
+  expect(services.profileExtras.energy).toHaveBeenCalledTimes(attempts);
+  expect(runtime.cache.failedItems()[0]?.error).toContain(message);
+});
+
 it('本地缺少本人入群时间时只补群扩展资料', async () => {
   const { runtime, services, session } = await setup();
   session.groupMembers.selfJoinTimes.mockResolvedValue({});
@@ -742,7 +771,7 @@ it.each([
   expect(services.peerStats.getQqLevel.mock.calls.map(([uin]) => uin)).toEqual(['23456']);
 });
 
-it('批量更新跳过机器人与企业账号的获赞和共同关系', async () => {
+it('批量更新跳过机器人与企业账号的获赞、共同关系和能量值', async () => {
   const { runtime, services, buddies, profiles } = await setup();
   await waitFor(() => expect(services.groupInfo.contactMembershipSnapshot).toHaveBeenCalled());
   buddies.push({ uid: 'u_bot', uin: 3889001776n }, { uid: 'u_enterprise', uin: 3000123456n });
@@ -758,7 +787,7 @@ it('批量更新跳过机器人与企业账号的获赞和共同关系', async (
   );
   await runtime.cache.record('friend:u_bot', { likeCount: 0 });
   await runtime.cache.record('friend:3000123456', { likeCount: 3 });
-  await runtime.rebuild(false, ['likeCount', 'commonFriends', 'commonGroups']);
+  await runtime.rebuild(false, ['likeCount', 'commonFriends', 'commonGroups', 'energy']);
   await waitFor(() => expect(services.peerStats.getLikeCount).toHaveBeenCalled());
   await waitFor(() => expect(runtime.cache.progress.status).toBe('completed'));
   expect(services.peerStats.getLikeCount).toHaveBeenCalledTimes(1);
@@ -766,6 +795,7 @@ it('批量更新跳过机器人与企业账号的获赞和共同关系', async (
   expect(services.accountWrite.commonRelationships.mock.calls).toEqual([
     ['12345', 1, 'attributes'],
   ]);
+  expect(services.profileExtras.energy.mock.calls).toEqual([['12345', 1]]);
   const { rows } = await runtime.snapshot();
   expect(rows['friend:u_bot']?.likeCount).toBeUndefined();
   expect(rows['friend:3000123456']?.likeCount).toBeUndefined();
@@ -779,7 +809,7 @@ it('恢复旧任务时去掉不适用的共同关系查询，保留其余查询�
     id,
     options: {
       missingOnly: false,
-      fields: ['level', 'commonFriends'],
+      fields: ['level', 'commonFriends', 'energy'],
       range: 'all',
       target: 'metrics',
     },
@@ -791,8 +821,8 @@ it('恢复旧任务时去掉不适用的共同关系查询，保留其余查询�
     failures: [],
     plan: {
       'friend:12345': ['friend:12345:common'],
-      'friend:22222': ['friend:22222:common', 'friend:22222:level'],
-      'friend:33333': ['friend:33333:common'],
+      'friend:22222': ['friend:22222:common', 'friend:22222:energy', 'friend:22222:level'],
+      'friend:33333': ['friend:33333:energy'],
     },
   });
   buddies.push({ uid: 'u_bot', uin: 22222n }, { uid: 'u_enterprise', uin: 33333n });
@@ -822,6 +852,7 @@ it('恢复旧任务时去掉不适用的共同关系查询，保留其余查询�
     ['12345', 1, 'attributes'],
   ]);
   expect(services.peerStats.getQqLevel.mock.calls).toEqual([['22222', 1]]);
+  expect(services.profileExtras.energy).not.toHaveBeenCalled();
   expect((await runtime.cache.row('friend:12345')).commonFriends).toMatchObject({
     value: 0,
     state: 'ready',

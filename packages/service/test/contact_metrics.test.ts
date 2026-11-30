@@ -213,6 +213,26 @@ it('在线共同群只记录返回列表，不接受本地计数替代', async (
   ]);
 });
 
+it('仅显式允许的缺省字段在成功查询后记作已读取；失败继续保留旧值', async () => {
+  const { service } = await setup();
+  const key = 'friend:123';
+  await service.record(key, { addedAt: 123, direction: 'incoming', level: 20 });
+  await service.query(
+    key,
+    ['addedAt', 'direction', 'level'],
+    async () => ({ addedAt: null, direction: null, level: null }),
+    (values) => values,
+    1,
+    ['addedAt', 'direction'],
+  );
+  const row = await service.row(key);
+  for (const field of ['addedAt', 'direction'] as const) {
+    expect(row[field]).toMatchObject({ state: 'ready', updatedAt: expect.any(Number) });
+    expect(row[field]?.value).toBeUndefined();
+  }
+  expect(row.level).toMatchObject({ state: 'failed', value: 20 });
+});
+
 it('无关数据库变化重新读到同值，不重置其他群的缓存时间', async () => {
   const { service } = await setup();
   const now = Date.now();

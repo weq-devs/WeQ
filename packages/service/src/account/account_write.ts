@@ -222,6 +222,7 @@ export class AccountWriteService {
             sourceGroup: value.sourceGroupCode ?? '',
           }),
           priority,
+          ['addedAt', 'direction'],
         )
       : await getFriendClue(this.nt, pid, String(buddy.uin));
     this.assertCurrentPid(pid);

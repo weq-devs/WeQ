@@ -1,5 +1,10 @@
-export function isCommonRelationshipMetric(metric: string) {
-  return metric === 'commonFriends' || metric === 'commonGroups';
+export function isPersonalContactMetric(metric: string) {
+  return (
+    metric === 'commonFriends' ||
+    metric === 'commonGroups' ||
+    metric === 'energy' ||
+    metric === 'likeCount'
+  );
 }
 
 export function isNonPersonalContact(contact?: {

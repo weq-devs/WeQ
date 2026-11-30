@@ -4,10 +4,7 @@ import { formatUnixTime } from '@weq/time';
 import { profileTimeSeconds } from '@weqbot/protocol/profile-values';
 import type { GroupMember } from '@weq/db';
 import type { ContactMetricRows } from '@weq/service';
-import {
-  isCommonRelationshipMetric,
-  isNonPersonalContact,
-} from '../../shared/contact_metric_policy';
+import { isNonPersonalContact, isPersonalContactMetric } from '../../shared/contact_metric_policy';
 import { holdTaskOnPage } from '../task_page';
 import {
   GROUP_MEMBER_SORTS,
@@ -56,8 +53,8 @@ async function rosterProfiles(
   sort: GroupMemberSort,
 ) {
   const full =
-    ['age', 'birthday', 'intimacy', 'sigUpdateTime', 'likeCount'].includes(sort) ||
-    isCommonRelationshipMetric(sort);
+    ['age', 'birthday', 'intimacy', 'sigUpdateTime'].includes(sort) ||
+    isPersonalContactMetric(sort);
   const profiles = new Map<string, MemberProfile>();
   for (let offset = 0; offset < members.length; offset += 400) {
     const ids = members.slice(offset, offset + 400).map(({ uid }) => uid);
@@ -129,9 +126,6 @@ function orderValue(
       return positive(messageTime);
     case 'affinity':
       return knownCount(affinity);
-    case 'likeCount':
-      if (isNonPersonalContact(profile)) return null;
-      break;
   }
   const metric = memberMetric(metricRows, member, sort);
   if (sort === 'commonGroups' && Array.isArray(metric)) return metric.length;
@@ -210,7 +204,7 @@ export async function listOrderedGroupMembers(
       return [];
     const birth =
       sort === 'age' || sort === 'birthday' ? contactBirth(profile ?? {}, reference) : undefined;
-    const inapplicable = isCommonRelationshipMetric(sort) && isNonPersonalContact(profile);
+    const inapplicable = isPersonalContactMetric(sort) && isNonPersonalContact(profile);
     const value = inapplicable
       ? null
       : orderValue(
@@ -357,10 +351,9 @@ export function startGroupMemberOrderTask(
         sort === 'addedAt'
           ? new Set((await services.profile.listBuddies()).map((row) => row.uid))
           : null;
-      const profiles =
-        sort === 'likeCount' || isCommonRelationshipMetric(sort)
-          ? await rosterProfiles(services, roster, sort)
-          : null;
+      const profiles = isPersonalContactMetric(sort)
+        ? await rosterProfiles(services, roster, sort)
+        : null;
       const members = roster.filter((row) => {
         if (String(row.uin) === scope.uin || !/^u_[\w-]+$/.test(row.uid)) return false;
         if (friendUids && !friendUids.has(row.uid)) return false;

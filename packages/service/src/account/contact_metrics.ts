@@ -413,6 +413,7 @@ export class ContactMetricsService extends EventEmitter {
     work: () => Promise<T>,
     values: (value: T) => Partial<Record<ContactMetric, MetricValue | null>>,
     priority = 0,
+    emptyFields: readonly ContactMetric[] = [],
   ): Promise<T> {
     return this.schedule(
       `${key}:${metrics.join(',')}`,
@@ -437,12 +438,20 @@ export class ContactMetricsService extends EventEmitter {
             if (this.sequences.get(`${key}:${metric}`) !== tokens.get(metric)) continue;
             const value = data[metric],
               now = Date.now();
-            row[metric] =
-              value != null && validMetricValue(metric, value)
-                ? readyMetricCell(metric, value, now)
-                : { ...row[metric], state: 'failed', attemptedAt: now, error: '未返回有效数据' };
-            if (value != null && validMetricValue(metric, value))
+            if (
+              (value === null && emptyFields.includes(metric)) ||
+              validMetricValue(metric, value)
+            ) {
+              row[metric] = readyMetricCell(metric, value ?? undefined, now);
               await this.remember(key, metric, value, now);
+            } else {
+              row[metric] = {
+                ...row[metric],
+                state: 'failed',
+                attemptedAt: now,
+                error: '未返回有效数据',
+              };
+            }
           }
           this.changed();
           return result;
@@ -501,6 +510,9 @@ export class ContactMetricsService extends EventEmitter {
   }
   get pausing() {
     return this.pauseRequested;
+  }
+  get stopping() {
+    return this.pauseRequested || this.cancelled;
   }
   pause() {
     if (!this.jobRunning || this.cancelled || this.pauseRequested) return;

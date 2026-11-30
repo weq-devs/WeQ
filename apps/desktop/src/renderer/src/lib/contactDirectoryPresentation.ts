@@ -2,8 +2,8 @@ import { formatDate, formatUnixTime, preciseTimeFormatter } from '@weq/time';
 import type { ContactMetric, ContactMetricRows } from '@weq/service';
 import { profileTimeText } from '@weqbot/protocol/profile-values';
 import {
-  isCommonRelationshipMetric,
   isNonPersonalContact,
+  isPersonalContactMetric,
 } from '../../../shared/contact_metric_policy';
 import type { Contact, GroupConversation } from '../im-template/template/types';
 import { displayGroupName, displayUserName } from '../im-template/template/user';
@@ -37,7 +37,7 @@ function metricDetail(
   const text = format(cell?.value);
   if (text === null)
     return {
-      text: `${label}${cell?.partial ? '补齐中' : cell?.state === 'failed' ? '读取失败' : '未读取'}`,
+      text: `${label}${cell?.partial ? '补齐中' : cell?.state === 'failed' ? '读取失败' : cell?.state === 'ready' ? '未提供' : '未读取'}`,
       title: cell?.error,
     };
   const updatedAt = cell?.updatedAt;
@@ -116,8 +116,7 @@ export function friendSortDetail(
     return {
       text: `${{ energy: 'QQ 能量值', affinity: 'AI 好感度', lastMessageAt: '私聊联系时间' }[sort as 'energy' | 'affinity' | 'lastMessageAt']}不适用`,
     };
-  if ((sort === 'likeCount' || isCommonRelationshipMetric(sort)) && isNonPersonalContact(contact))
-    return null;
+  if (isPersonalContactMetric(sort) && isNonPersonalContact(contact)) return null;
   if (sort === 'remark' || sort === 'nick') return null;
   if (sort === 'sigUpdateTime') {
     const time = profileTimeText(contact.sigUpdateTime);

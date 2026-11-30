@@ -2217,7 +2217,7 @@ const ContactListContent = memo(function ContactListContent({
     ],
     [contacts, specialSections, trailingSections],
   );
-  const [metricEntities, commonRelationshipEntities] = useMemo(() => {
+  const [metricEntities, personalMetricEntities] = useMemo(() => {
     const all: string[][] = [],
       personal: string[][] = [];
     for (const contact of allContacts) {
@@ -2236,7 +2236,7 @@ const ContactListContent = memo(function ContactListContent({
     selection.selectionMode,
     metricEntities,
     timeSeeds,
-    commonRelationshipEntities,
+    personalMetricEntities,
   );
   const needle = directory?.query.trim().toLocaleLowerCase() ?? '';
   const pinyin = useMemo(() => createPinyinMatcher(needle), [needle]);

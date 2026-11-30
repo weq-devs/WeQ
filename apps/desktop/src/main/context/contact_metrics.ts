@@ -20,10 +20,7 @@ import {
 import { databaseRequestSignal, withDatabasePriority, withDatabaseSignal } from '@weq/db';
 import type { AccountSession } from '@weq/account';
 import { classifyChatType } from '@weq/codec';
-import {
-  isCommonRelationshipMetric,
-  isNonPersonalContact,
-} from '../../shared/contact_metric_policy';
+import { isNonPersonalContact, isPersonalContactMetric } from '../../shared/contact_metric_policy';
 import type { AccountServices } from './app_context';
 import { archiveCompletedTask, backgroundTasks } from '../background_tasks';
 import { GroupDirectoryTimeCache } from './group_directory_times';
@@ -721,7 +718,7 @@ export class ContactDirectoryRuntime {
         (!fields || fields.includes(metric)) && needsMetricRefresh(row?.[metric], force, maxAgeMs);
       if (friend.uin > 0n && needs('level'))
         jobs.push({ key: `${key}:level`, run: () => this.services.peerStats.getQqLevel(uin, 1) });
-      if (friend.uin > 0n && needs('energy'))
+      if (personal && friend.uin > 0n && needs('energy'))
         jobs.push({ key: `${key}:energy`, run: () => this.services.profileExtras.energy(uin, 1) });
       if (friend.uin > 0n && needs('schools'))
         jobs.push({
@@ -732,14 +729,15 @@ export class ContactDirectoryRuntime {
         ['level', 'commonFriends', 'commonGroups', 'energy', 'schools'] as const
       ).filter(
         (metric) =>
-          friend.uin <= 0n && (personal || !isCommonRelationshipMetric(metric)) && needs(metric),
+          friend.uin <= 0n && (personal || !isPersonalContactMetric(metric)) && needs(metric),
       );
       const planned = plan?.[key];
       if (plan && planned && !personal && !this.completed.has(key)) {
-        const remaining = planned.filter(
-          (unit) =>
-            unit !== `${key}:common` && (unit !== `${key}:identity` || missingIdentity.length),
-        );
+        const remaining = planned.filter((unit) => {
+          const field = unit.slice(key.length + 1);
+          if (field === 'common' || field === 'energy' || field === 'likes') return false;
+          return field !== 'identity' || missingIdentity.length > 0;
+        });
         if (remaining.length) plan[key] = remaining;
         else delete plan[key];
       }
@@ -767,21 +765,7 @@ export class ContactDirectoryRuntime {
       )
         jobs.push({
           key: `${key}:clue`,
-          run: async () => {
-            const result = await this.services.accountWrite.friendClue(friend.uid, 1);
-            const missing = [
-              needs('addedAt') && result.addedAt === null ? '添加时间' : '',
-              needs('direction') && result.direction === null ? '添加方向' : '',
-            ].filter(Boolean);
-            if (missing.length)
-              this.appendLog(`${key} 部分字段未取得：${missing.join('、')}`, 'friends');
-            if (
-              (needs('addedAt') || needs('direction')) &&
-              (!needs('addedAt') || result.addedAt === null) &&
-              (!needs('direction') || result.direction === null)
-            )
-              throw new Error('好友线索部分字段未知');
-          },
+          run: () => this.services.accountWrite.friendClue(friend.uid, 1),
         });
       if (personal && friend.uin > 0n && (needs('commonFriends') || needs('commonGroups')))
         jobs.push({
@@ -847,7 +831,23 @@ export class ContactDirectoryRuntime {
               if (!this.online()) throw new ContactMetricsOfflineError('QQ 暂不可在线查询');
               attempted = true;
               try {
-                await job.run();
+                try {
+                  await job.run();
+                } catch (error) {
+                  this.assertCurrent();
+                  if (
+                    !batch ||
+                    this.cache.stopping ||
+                    !this.online() ||
+                    !(
+                      error instanceof Error &&
+                      error.message.startsWith('sso_request_outcome_unknown_timeout:')
+                    )
+                  )
+                    throw error;
+                  // 本批次全为只读操作；原生层已回收超时连接，重读一次使用新连接。
+                  await job.run();
+                }
                 this.assertCurrent();
                 completed.add(job.key);
                 if (batch) this.saveRefreshSoon();
@@ -1035,11 +1035,12 @@ export class ContactDirectoryRuntime {
       const codes = activityCodes.slice(offset, offset + 500);
       const ext = await this.services.groupInfo.listAllGroupsExt(codes.length, 0, codes);
       this.assertCurrent();
-      for (const row of ext) {
-        const code = String(row.groupCode);
-        await this.cache.record(`group:${code}`, { activityScore: row.activityScore });
+      const byCode = new Map(ext.map((row) => [String(row.groupCode), row.activityScore]));
+      for (const code of codes) {
+        const score = byCode.get(code);
+        await this.cache.project(`group:${code}`, { activityScore: score ?? null });
         this.assertCurrent();
-        scores.set(code, row.activityScore);
+        if (score !== undefined) scores.set(code, score);
       }
     }
 

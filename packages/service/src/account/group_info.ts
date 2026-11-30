@@ -485,6 +485,12 @@ export class GroupInfoService {
         if (typeof previous !== 'number' || previous <= 1)
           await this.contactMetrics?.record(`group:${groupId}`, { joinedAt });
       } else if (typeof previous === 'number' && previous > 1) joinedAt = previous;
+      else if (result.source === 'online' && result.updatedAt)
+        await this.contactMetrics?.project(
+          `group:${groupId}`,
+          { joinedAt: null },
+          result.updatedAt,
+        );
     }
     if (result.error)
       for (const field of ['grade', 'freezeState'] as const)

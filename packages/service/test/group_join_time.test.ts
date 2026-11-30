@@ -73,9 +73,7 @@ it('无 UID 时仅按本人号码查找；退出成员及 0／1 占位不投影�
     f.byUin.mockResolvedValueOnce([member]);
     f.project.mockClear();
     expect((await f.service.getExtendedProfile(123)).joinedAt).toBeNull();
-    expect(f.project.mock.calls.some(([, values]) => Object.hasOwn(values, 'joinedAt'))).toBe(
-      false,
-    );
+    expect(f.project).toHaveBeenCalledWith('group:123', { joinedAt: null }, 1000);
   }
 });
 it('直接字段和本地均缺失时保留先前已知指标，不清空或伪造新日期', async () => {
