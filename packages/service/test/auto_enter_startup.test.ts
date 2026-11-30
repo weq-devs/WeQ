@@ -70,12 +70,12 @@ it.each([undefined, false, true])('退出标记为 %s 时，重新启动始终�
   }
 });
 
-it('未设置启动页面时首次启动及再次启动均默认进入主页', () => {
+it('未设置启动页面时首次启动及再次启动均默认进入消息', () => {
   const restart = setup();
   const config = restart();
-  expect(config.getSettings().startupPage).toBe('home');
-  expect(config.getStartupPage()).toBe('home');
-  expect(restart().getStartupPage()).toBe('home');
+  expect(config.getSettings().startupPage).toBe('messages');
+  expect(config.getStartupPage()).toBe('messages');
+  expect(restart().getStartupPage()).toBe('messages');
 });
 
 it('同次启动保持最初选择，修改偏好在下次启动生效', () => {

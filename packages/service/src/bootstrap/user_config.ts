@@ -1343,7 +1343,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   qqStatusIndicatorEnabled: true,
   webServiceAutoStart: false,
   showWindowOnAutostart: false,
-  startupPage: 'home',
+  startupPage: 'messages',
   qqClientSyncEnabled: false,
   qqLiveMessagesEnabled: false,
   autoLockMinutes: 0,

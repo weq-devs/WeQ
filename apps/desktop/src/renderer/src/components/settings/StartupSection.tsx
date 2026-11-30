@@ -176,7 +176,7 @@ export function StartupSection() {
           control={
             <SegmentedControl
               label="启动时进入"
-              value={settings.data?.startupPage ?? 'home'}
+              value={settings.data?.startupPage ?? 'messages'}
               disabled={settings.isLoading || !!settings.error || pageUpdate.isLoading}
               options={
                 [
