@@ -50,9 +50,11 @@ import { conversationDisplayKey } from '@weq/service/client-preferences';
 import { ConversationDirectoryContext } from '../src/renderer/src/lib/conversationDirectory';
 import { useToast } from '../src/renderer/src/components/Toast.shared';
 import { elementToToken } from '../src/renderer/src/im-template/template/draftElements';
+import { saveHiddenMessageIds } from '../src/renderer/src/im-template/template/hiddenMessages';
 import { pageSnapshots } from '../src/renderer/src/lib/pageSnapshots';
 import { releaseObjectUrl } from '../src/renderer/src/lib/objectUrl';
 import { WEB_NOTICE_OPEN } from '../src/renderer/src/lib/browserNotifications';
+import { WorkspacePage } from '../src/renderer/src/components/WorkspacePages';
 import { useNotificationPolicy } from '../src/renderer/src/lib/notificationPolicy';
 import {
   notificationSource,
@@ -461,12 +463,17 @@ vi.mock('../src/renderer/src/im-template/template/chatShell', () => ({
     messageBadgeCount: number;
     onViewChange: (view: 'messages' | 'contacts') => void;
     onMessageBadgeClick: () => void;
-  }) =>
-    h(
+  }) => {
+    const [covered, setCovered] = useState(false);
+    return h(
       'div',
       { 'data-message-badge-count': messageBadgeCount },
       h('button', { 'data-messages': true, onClick: () => onViewChange('messages') }, '消息'),
       h('button', { 'data-contacts': true, onClick: () => onViewChange('contacts') }, '联系人'),
+      h('button', { 'data-cover-chat': true, onClick: () => setCovered(true) }, '打开工具'),
+      covered
+        ? h(WorkspacePage, { title: '覆盖聊天的工具', onClose: () => setCovered(false) })
+        : null,
       h('button', { 'data-locate-unread': true, onClick: () => onMessageBadgeClick() }, '定位未读'),
       f.searchGroups.length
         ? h(
@@ -485,7 +492,8 @@ vi.mock('../src/renderer/src/im-template/template/chatShell', () => ({
       sidebarContent,
       mainContent,
       children,
-    ),
+    );
+  },
 }));
 vi.mock('../src/renderer/src/im-template/template/chatSidebarContent', () => ({
   ChatSidebarContent: (props: ComponentProps<typeof ChatSidebarContent>) => {
@@ -3969,6 +3977,92 @@ it.each([false, true])('代理通知按精确落库信号重读并高亮消息�
     host.remove();
   }
 });
+
+it.each(['可显示', '不支持', '已隐藏'])(
+  '通知先露出已选中的聊天，再处理消息定位（目标%s）',
+  async (visibility) => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('localStorage', new Storage());
+    useViewState.getState().setOpenedUin('90001');
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const click = (selector: string) =>
+      act(async () => host.querySelector<HTMLButtonElement>(selector)!.click());
+    const neighbor: TestMessage = {
+      msgId: '10',
+      msgSeq: '70',
+      sendTime: '1794200000',
+      senderUid: 'u_peer',
+      senderUin: '20001',
+      elements: [{ type: 'text', data: { textContent: '附近消息' } }],
+    };
+    const target: TestMessage = {
+      ...neighbor,
+      msgId: '11',
+      msgSeq: '71',
+      elements:
+        visibility === '不支持' ? [] : [{ type: 'text', data: { textContent: '通知原消息' } }],
+    };
+    const before = vi.fn(() => [target, neighbor]);
+    f.beforeReply = before;
+    const toastState = useToast.getState();
+    useToast.setState({ toasts: [], leaving: [] });
+    try {
+      await act(async () =>
+        root.render(
+          h(QueryClientProvider, { client }, h(ContentSelectionProvider, null, h(MainView))),
+        ),
+      );
+      await click('[data-messages]');
+      await act(async () =>
+        [...host.querySelectorAll<HTMLButtonElement>('nav button')]
+          .find((button) => button.textContent === 'u_peer')!
+          .click(),
+      );
+      await act(async () =>
+        f.reads.at(-1)!.show({
+          complete: true,
+          rows: visibility === '不支持' ? [neighbor] : [target, neighbor],
+        }),
+      );
+      await click('[data-cover-chat]');
+      expect(host.querySelector('.message-scroll')).toBeNull();
+      if (visibility === '已隐藏') saveHiddenMessageIds('u_peer', new Set([target.msgId]));
+      await act(async () => {
+        window.dispatchEvent(
+          new CustomEvent(WEB_NOTICE_OPEN, {
+            detail: {
+              uin: '90001',
+              configId: 'switch-test',
+              kind: 'message',
+              target: { kind: 'c2c', conv: 'u_peer', seq: target.msgSeq, msgId: target.msgId },
+            },
+          }),
+        );
+      });
+      expect(host.querySelector('.message-scroll')).not.toBeNull();
+      expect(before).toHaveBeenCalledTimes(visibility === '不支持' ? 1 : 0);
+      if (visibility !== '可显示') {
+        expect(host.querySelector('[data-message-id="10"]')).not.toBeNull();
+        expect(host.querySelector('[data-message-id="11"]')).toBeNull();
+        expect(
+          useToast.getState().toasts.some((toast) => toast.title === '这条消息在聊天中不可显示'),
+        ).toBe(true);
+      } else {
+        expect(host.querySelector('.weq-reply-target-flash')?.getAttribute('data-message-id')).toBe(
+          target.msgId,
+        );
+      }
+    } finally {
+      act(() => root.unmount());
+      useToast.setState({ toasts: toastState.toasts, leaving: toastState.leaving });
+      client.clear();
+      host.remove();
+    }
+  },
+);
 
 it('切换会话立即更新目标并启动对应消息读取，返回时立即恢复窗口', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);

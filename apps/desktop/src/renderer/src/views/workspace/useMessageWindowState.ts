@@ -387,6 +387,7 @@ export function useMessageWindowState({
     seq?: string;
     record?: ChatMsgWire;
     messageId?: string;
+    notification?: true;
   } | null>(null);
 
   return {

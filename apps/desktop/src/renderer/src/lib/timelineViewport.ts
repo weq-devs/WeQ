@@ -13,15 +13,24 @@ export interface ReadingRestoreOptions {
   ease?: boolean;
 }
 
+export type TimelineLocationResult = 'positioned' | 'unavailable' | 'cancelled';
+export type TimelineLocationSettled = (result: TimelineLocationResult) => void;
+
 export interface TimelineViewport {
   scrollRevision?(): number;
   isUserScrolling?(): boolean;
   measureRows?(rows: Iterable<HTMLDivElement>, anchor?: HTMLDivElement | null): void;
   cancelScroll?(): void;
   capture?(): ConversationReadingPosition | undefined;
+  hasMessage?(id: string): boolean;
   scrollTo(
     id: string,
-    options?: { align?: 'start' | 'center' | 'end'; flash?: boolean; focus?: boolean },
+    options?: {
+      align?: 'start' | 'center' | 'end';
+      flash?: boolean;
+      focus?: boolean;
+      onSettled?: TimelineLocationSettled;
+    },
   ): boolean;
   restore(position: ConversationReadingPosition, options?: ReadingRestoreOptions): boolean;
   geometry(): TimelineGeometry[];
@@ -45,10 +54,16 @@ export function messageElement(scroll: HTMLElement, id: string): HTMLElement | u
 }
 
 /** 虚拟化只改变 DOM，不把已加载但未挂载的消息当成不存在。 */
-export function revealTimelineMessage(scroll: HTMLElement, id: string, flash = false): boolean {
+export function revealTimelineMessage(
+  scroll: HTMLElement,
+  id: string,
+  flash = false,
+  onSettled?: TimelineLocationSettled,
+): boolean {
   const viewport = timelineViewport(scroll);
   if (viewport) {
-    if (!viewport.scrollTo(id, { align: 'center', flash })) return false;
+    if (!viewport.scrollTo(id, { align: 'center', flash, ...(onSettled && { onSettled }) }))
+      return false;
   } else {
     const line = messageElement(scroll, id);
     if (!line) return false;
@@ -57,6 +72,7 @@ export function revealTimelineMessage(scroll: HTMLElement, id: string, flash = f
       line.classList.add('weq-reply-target-flash');
       setTimeout(() => line.classList.remove('weq-reply-target-flash'), 1600);
     }
+    onSettled?.('positioned');
   }
   scroll.dispatchEvent(new Event(TIMELINE_MESSAGE_LOCATED, { bubbles: true }));
   return true;

@@ -442,6 +442,8 @@ export function useConversationWindowEntry(
     };
     const jump = pendingSearchJumpRef.current;
     if (jump && jump.conv === conv && jump.kind === kind && selection) {
+      // 通知在目标聊天真正露出后读取定点窗口，首屏无需并行查询。
+      if (jump.notification) return;
       pendingSearchJumpRef.current = null;
       selection.explicitWindow = true;
       entryLoadingRef.current = true;

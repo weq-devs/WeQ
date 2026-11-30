@@ -22,6 +22,8 @@ import {
   registerTimelineViewport,
   timelineViewport,
   type TimelineGeometry,
+  type TimelineLocationResult,
+  type TimelineLocationSettled,
 } from '../lib/timelineViewport';
 import {
   captureReadingPosition,
@@ -383,6 +385,12 @@ export function useVirtualTimeline({
   const command = useRef(0);
   const scrollRevision = useRef(0);
   const frame = useRef<number | undefined>(undefined);
+  const pendingLocation = useRef<TimelineLocationSettled | undefined>(undefined);
+  const settleLocation = useCallback((result: TimelineLocationResult) => {
+    const settled = pendingLocation.current;
+    pendingLocation.current = undefined;
+    settled?.(result);
+  }, []);
 
   useLayoutEffect(() => {
     const scroll = scrollRef.current;
@@ -398,6 +406,7 @@ export function useVirtualTimeline({
       context.current.virtualizer.cancelScroll();
       if (frame.current !== undefined) cancelAnimationFrame(frame.current);
       frame.current = undefined;
+      settleLocation('cancelled');
     };
     const stopScroll = () => {
       scrollRevision.current++;
@@ -441,7 +450,14 @@ export function useVirtualTimeline({
         flash,
         focus,
         ease,
-      }: { saved?: ConversationReadingPosition; flash?: boolean; focus?: boolean; ease?: boolean },
+        onSettled,
+      }: {
+        saved?: ConversationReadingPosition;
+        flash?: boolean;
+        focus?: boolean;
+        ease?: boolean;
+        onSettled?: TimelineLocationSettled;
+      },
     ) => {
       const current = context.current;
       if (!current.active) return false;
@@ -502,15 +518,21 @@ export function useVirtualTimeline({
           line.classList.add('weq-reply-target-flash');
           setTimeout(() => line.classList.remove('weq-reply-target-flash'), 1600);
         }
+        onSettled?.('positioned');
         return true;
       }
       const token = command.current,
         owner = current.scope;
+      pendingLocation.current = onSettled;
       current.virtualizer.scrollToIndex(target, { align, behavior: 'auto' });
       let attempts = 0;
       const settle = () => {
-        if (command.current !== token || context.current.scope !== owner || !scroll.isConnected)
+        if (command.current !== token) return;
+        frame.current = undefined;
+        if (context.current.scope !== owner || !scroll.isConnected) {
+          settleLocation('cancelled');
           return;
+        }
         const line = messageElement(scroll, id);
         if (line) {
           const rect = line.getBoundingClientRect(),
@@ -534,9 +556,11 @@ export function useVirtualTimeline({
             line.classList.add('weq-reply-target-flash');
             setTimeout(() => line.classList.remove('weq-reply-target-flash'), 1600);
           }
+          settleLocation('positioned');
           return;
         }
         if (++attempts < 12) frame.current = requestAnimationFrame(settle);
+        else settleLocation('unavailable');
       };
       frame.current = requestAnimationFrame(settle);
       return true;
@@ -563,11 +587,13 @@ export function useVirtualTimeline({
       },
       cancelScroll: interrupt,
       capture: () => (context.current.active ? undefined : suspendedAnchor.current),
+      hasMessage: (id) => context.current.index.has(id),
       scrollTo: (id, options) => {
         scrollRevision.current++;
         return position(id, options?.align ?? 'center', {
           flash: options?.flash,
           focus: options?.focus,
+          onSettled: options?.onSettled,
         });
       },
       restore: (saved, options) => {
@@ -638,7 +664,7 @@ export function useVirtualTimeline({
       scroll.removeEventListener('pointerdown', pointerDown);
       scroll.removeEventListener('keydown', keys);
     };
-  }, [scope, scrollRef]);
+  }, [scope, scrollRef, settleLocation]);
 
   useLayoutEffect(() => {
     if (!active) {
@@ -648,20 +674,27 @@ export function useVirtualTimeline({
       command.current++;
       virtualizer.cancelScroll();
       if (frame.current !== undefined) cancelAnimationFrame(frame.current);
+      settleLocation('cancelled');
     } else if (suspendedAnchor.current && scrollRef.current) {
       restoreReadingPosition(scrollRef.current, suspendedAnchor.current);
       suspendedAnchor.current = undefined;
     }
-  }, [active, scope, scrollRef, virtualizer]);
+  }, [active, scope, scrollRef, settleLocation, virtualizer]);
 
   useLayoutEffect(() => {
     const saved = thresholdAnchor.current;
     thresholdAnchor.current = undefined;
     const scroll = scrollRef.current;
     if (!active || !saved?.anchorId || !scroll) return;
+    const revision = scrollRevision.current;
     // 等本次布局的同步提交落地，仍在第一次绘制前按实际正文坐标恢复。
     queueMicrotask(() => {
-      if (scrollRef.current !== scroll || context.current.scope !== scope || !activeRef.current)
+      if (
+        scrollRef.current !== scroll ||
+        context.current.scope !== scope ||
+        !activeRef.current ||
+        scrollRevision.current !== revision
+      )
         return;
       if (enabled) timelineViewport(scroll)?.measureRows?.(virtualizer.elementsCache.values());
       restoreReadingPosition(scroll, saved);

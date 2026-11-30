@@ -155,8 +155,15 @@ import { WEB_NOTICE_OPEN } from '../lib/browserNotifications';
 import type { WebNotice } from '../../../main/web/notices';
 import type { ChatMsgWire as IncomingMessageWire } from '../../../main/ipc/serde';
 import { proxyNoticeIdentity } from '../../../shared/message_notifications';
+import { loadHiddenMessageIds } from '../im-template/template/hiddenMessages';
 import { createReplyPreviewIndex } from '../lib/replyPreview';
-import { messageElement, revealTimelineMessage, timelineViewport } from '../lib/timelineViewport';
+import {
+  messageElement,
+  revealTimelineMessage,
+  timelineViewport,
+  type TimelineLocationResult,
+  type TimelineLocationSettled,
+} from '../lib/timelineViewport';
 import {
   restoreReadingPosition,
   type ConversationReadingPosition,
@@ -6757,18 +6764,26 @@ function MainWorkspace(): ReactElement {
     cancel: cancelMessageLocate,
     locating: locatingMessage,
   } = useMessageLocateFeedback(`${messageScope}:${shell.view}:${selectedUid ?? ''}`);
-  const scrollToMsgId = useStableCallback((msgId: string, flash: boolean = true): boolean => {
-    const scroll = nativeMessageScrollRef.current;
-    if (!scroll) return false;
-    // 本地发送占位被正式记录替换后，仍可使用发送时的 ID 定位。
-    const id = msgId.startsWith('optimistic-')
-      ? (templateMessages.find((message) => message.outgoingId === msgId)?.id ?? msgId)
-      : msgId;
-    if (!revealTimelineMessage(scroll, id, flash)) return false;
-    cachedScrollRef.current = null;
-    pendingScrollRestoreRef.current = null;
-    return true;
-  });
+  const scrollToMsgId = useStableCallback(
+    (msgId: string, flash: boolean = true, onSettled?: TimelineLocationSettled): boolean => {
+      const scroll = nativeMessageScrollRef.current;
+      if (!scroll) return false;
+      // 本地发送占位被正式记录替换后，仍可使用发送时的 ID 定位。
+      const id = msgId.startsWith('optimistic-')
+        ? (templateMessages.find((message) => message.outgoingId === msgId)?.id ?? msgId)
+        : msgId;
+      if (!revealTimelineMessage(scroll, id, flash, onSettled)) return false;
+      cachedScrollRef.current = null;
+      pendingScrollRestoreRef.current = null;
+      return true;
+    },
+  );
+  const confirmMessagePosition = useStableCallback(
+    (id: string, flash: boolean = true) =>
+      new Promise<TimelineLocationResult>((resolve) => {
+        if (!scrollToMsgId(id, flash, resolve)) resolve('unavailable');
+      }),
+  );
 
   // Rebuild the loaded window centred on `targetSeq` straight from the DB,
   // discarding whatever is loaded now. Keeps long jumps (reply to an ancient
@@ -6794,8 +6809,10 @@ function MainWorkspace(): ReactElement {
         importantMessage,
         onMissing,
         readingPosition,
+        notification,
       }: Pick<ReplyJumpTarget, 'mode' | 'importantMessage' | 'onMissing'> & {
         readingPosition?: ConversationReadingPosition;
+        notification?: true;
       } = {},
     ): Promise<boolean> =>
       runMessageLocate(async (isCurrent) => {
@@ -6817,15 +6834,58 @@ function MainWorkspace(): ReactElement {
         const current = () =>
           isCurrent() && scope === messageScopeRef.current && selectionRef.current === selection;
         const proxyTarget = messageId?.startsWith('proxy:') ? messageId : undefined;
-        const revealLoadedProxyTarget = () => {
-          if (!proxyTarget || entryLoadingRef.current) return false;
-          const exact = findTimelineMessageById(loadedRef.current, proxyTarget, targetSeq);
-          if (!exact || !scrollToMsgId(timelineRowKey(exact))) return false;
-          selection.explicitWindow = true;
-          setMissingJumpSeq(null);
-          return true;
+        const notifyPositionFailure = () =>
+          pushLocateToast({ tone: 'info', title: '暂时无法滚动到目标消息' });
+        const positionTarget = async (
+          id: string,
+          rows: MessageWire[],
+        ): Promise<TimelineLocationResult | 'filtered'> => {
+          if (!notification) return confirmMessagePosition(id);
+          const scroll = nativeMessageScrollRef.current;
+          const hasMessage = scroll && timelineViewport(scroll)?.hasMessage;
+          // 聊天重新挂载时，读取持久隐藏名单的 effect 可能还没刷新可见列表。
+          const hidden = loadHiddenMessageIds(conv);
+          const visible = (rowId: string) => !hidden.has(rowId) && hasMessage?.(rowId) !== false;
+          if (visible(id)) return confirmMessagePosition(id);
+          const nearby = targetSeq
+            ? nearestBySeq(
+                rows.filter((row) => visible(timelineRowKey(row))),
+                targetSeq,
+              )
+            : null;
+          if (nearby) {
+            const result = await confirmMessagePosition(timelineRowKey(nearby), false);
+            if (!current() || result === 'cancelled') return 'cancelled';
+          }
+          pushLocateToast({
+            tone: 'info',
+            title: '这条消息在聊天中不可显示',
+            detail: '已打开对应会话。',
+          });
+          return 'filtered';
         };
-        if (revealLoadedProxyTarget()) return true;
+        const revealLoadedTarget = async (id: string) => {
+          if (entryLoadingRef.current || messagesLoading) return;
+          const exact = findTimelineMessageById(loadedRef.current, id, targetSeq);
+          if (!exact) return;
+          const result = await positionTarget(timelineRowKey(exact), loadedRef.current);
+          if (!current()) return 'cancelled';
+          if (result === 'positioned') {
+            selection.explicitWindow = true;
+            setMissingJumpSeq(null);
+          }
+          return result;
+        };
+        const loadedTarget = proxyTarget ?? (notification ? messageId : undefined);
+        if (loadedTarget) {
+          const result = await revealLoadedTarget(loadedTarget);
+          if (!current() || result === 'cancelled' || result === 'filtered') return false;
+          if (result === 'positioned') return true;
+          if (notification && result === 'unavailable') {
+            notifyPositionFailure();
+            return false;
+          }
+        }
         const query = {
           ...binding,
           readWindow: selection.readWindow,
@@ -6863,14 +6923,19 @@ function MainWorkspace(): ReactElement {
             available &&
             !before.some((row) => proxyNoticeIdentity(row) === proxyTarget)
           ) {
-            if (revealLoadedProxyTarget()) return true;
+            const loaded = await revealLoadedTarget(proxyTarget);
+            if (!current() || loaded === 'cancelled' || loaded === 'filtered') return false;
+            if (loaded === 'positioned') return true;
             timeout = setTimeout(() => available.resolve(true), 30_000);
             if (!(await available.promise) || !current()) return false;
-            if (revealLoadedProxyTarget()) return true;
+            const settled = await revealLoadedTarget(proxyTarget);
+            if (!current() || settled === 'cancelled' || settled === 'filtered') return false;
+            if (settled === 'positioned') return true;
             [before, after] = await readWindow();
           }
         } catch (err) {
           if (!current()) return false;
+          if (notification && !loadedRef.current.length) setMessagesLoading(false);
           console.error('[centerWindowOnSeq] fetch failed', err);
           pushToast({
             system: false,
@@ -6897,6 +6962,7 @@ function MainWorkspace(): ReactElement {
                     importantMessage,
                     onMissing,
                     readingPosition,
+                    notification,
                   });
               },
             },
@@ -7001,9 +7067,12 @@ function MainWorkspace(): ReactElement {
         // message: the clickable gap divider sits right beside it.
         if (!current()) return false;
         if (!targetSeq && exactId) {
-          const positioned = scrollToMsgId(target ? timelineRowKey(target) : exactId);
-          if (!positioned) pushLocateToast({ tone: 'info', title: '目标消息未在当前时间线显示' });
-          return positioned;
+          const result = target
+            ? await positionTarget(timelineRowKey(target), merged)
+            : await confirmMessagePosition(exactId);
+          if (!current() || result === 'cancelled' || result === 'filtered') return false;
+          if (result === 'unavailable') notifyPositionFailure();
+          return result === 'positioned';
         }
         const anchor = target ?? (targetSeq ? nearestBySeq(merged, targetSeq) : undefined);
         if (!target && targetSeq) {
@@ -7027,9 +7096,16 @@ function MainWorkspace(): ReactElement {
             });
             return true;
           }
-          const positioned = scrollToMsgId(timelineRowKey(anchor), Boolean(target));
-          if (target && !positioned && (exactId || importantMessage || mode === 'firstUnread')) {
-            pushLocateToast({ tone: 'info', title: '目标消息未在当前时间线显示' });
+          const result = target
+            ? await positionTarget(timelineRowKey(anchor), merged)
+            : await confirmMessagePosition(timelineRowKey(anchor), false);
+          if (!current() || result === 'cancelled' || result === 'filtered') return false;
+          if (
+            target &&
+            result === 'unavailable' &&
+            (notification || exactId || importantMessage || mode === 'firstUnread')
+          ) {
+            notifyPositionFailure();
             return false;
           }
         }
@@ -7242,7 +7318,11 @@ function MainWorkspace(): ReactElement {
       toastOnMissingSeq = false,
       record?: ChatMsgWire,
       messageId?: string,
-      searchTarget?: { preferredView?: ConversationView; retainChatRecords?: boolean },
+      searchTarget?: {
+        preferredView?: ConversationView;
+        retainChatRecords?: boolean;
+        notification?: true;
+      },
     ): void => {
       setSearchDismissed(true);
       if (!conv) return;
@@ -7253,17 +7333,16 @@ function MainWorkspace(): ReactElement {
       if (!searchTarget?.retainChatRecords) setChatRecordsTarget(null);
       setGroupSidebarPopover(null);
       setMobileConversationList(false);
+      const { notification } = searchTarget ?? {};
+      if (notification) setSurfaceNavigation((value) => value + 1);
+      const fromSearch = Boolean(searchTarget && !notification);
       const feed = [
         ...(conversationViewsRef.current?.official ?? []),
         ...(conversationViewsRef.current?.service ?? []),
       ].find((row) => row.id === conv || (row.type === 'direct' && row.otherUser.id === conv));
       setSpecialChat(null);
       if (feed && (feed.directoryKind === 'official' || feed.directoryKind === 'service')) {
-        locateConversationInView(
-          feed.id,
-          searchTarget ? feed.directoryKind : undefined,
-          Boolean(searchTarget),
-        );
+        locateConversationInView(feed.id, fromSearch ? feed.directoryKind : undefined, fromSearch);
         setArkFeedState({
           kind: feed.directoryKind,
           conversationId: feed.id,
@@ -7273,8 +7352,13 @@ function MainWorkspace(): ReactElement {
         shell.switchView('messages', 'detail');
         return;
       }
-      locateConversationInView(conv, searchTarget?.preferredView, Boolean(searchTarget));
+      locateConversationInView(conv, searchTarget?.preferredView, fromSearch);
       setArkFeedState(null);
+      if (notification && (seq || messageId)) {
+        pendingSearchJumpRef.current = { conv, kind, seq, record, messageId, notification };
+        shell.selectConversation(conv);
+        return;
+      }
       const selection = selectionRef.current;
       const alreadyOpen =
         messagesTabActive &&
@@ -7317,6 +7401,16 @@ function MainWorkspace(): ReactElement {
       // 等目标会话的窗口挂载后再执行定位。
       pendingSearchJumpRef.current = { conv, kind, seq, record, messageId };
       shell.selectConversation(conv);
+    },
+  );
+
+  const jumpToNotificationMessage = useStableCallback(
+    (kind: 'group' | 'c2c', conv: string, seq?: string, msgId?: string) => {
+      const scope = messageScope;
+      settingsNavigation.navigate(() => {
+        if (scope === messageScopeRef.current)
+          jumpToConvSeq(kind, conv, seq, false, undefined, msgId, { notification: true });
+      });
     },
   );
 
@@ -7680,7 +7774,7 @@ function MainWorkspace(): ReactElement {
             return;
           }
           if (cancelled || !jump) return;
-          jumpToConvSeq('group', jump.groupCode, jump.msgSeq, false, undefined, jump.msgId);
+          jumpToNotificationMessage('group', jump.groupCode, jump.msgSeq, jump.msgId);
         }
       })();
     };
@@ -7698,7 +7792,7 @@ function MainWorkspace(): ReactElement {
       cancelled = true;
       sub.unsubscribe();
     };
-  }, [jumpToConvSeq]);
+  }, [jumpToNotificationMessage]);
 
   useEffect(() => {
     const open = (event: Event) => {
@@ -7717,18 +7811,16 @@ function MainWorkspace(): ReactElement {
           });
         openMailView();
       } else if (notice.target)
-        jumpToConvSeq(
+        jumpToNotificationMessage(
           notice.target.kind,
           notice.target.conv,
           notice.target.seq,
-          false,
-          undefined,
           notice.target.msgId,
         );
     };
     window.addEventListener(WEB_NOTICE_OPEN, open);
     return () => window.removeEventListener(WEB_NOTICE_OPEN, open);
-  }, [jumpToConvSeq, openMailView, user.identityValue, noticeConfig.data?.configId]);
+  }, [jumpToNotificationMessage, openMailView, user.identityValue, noticeConfig.data?.configId]);
 
   // 撤回通知被点击：主进程唤起窗口并记下「打开该会话、跳到该 seq」，这里领走。
   // 私聊 / 群聊共用同一条跳转（与群关键词通知同一套机制）。
@@ -7745,7 +7837,7 @@ function MainWorkspace(): ReactElement {
             return;
           }
           if (cancelled || !jump) return;
-          jumpToConvSeq(jump.kind, jump.conv, jump.seq || undefined, false, undefined, jump.msgId);
+          jumpToNotificationMessage(jump.kind, jump.conv, jump.seq || undefined, jump.msgId);
         }
       })();
     };
@@ -7762,7 +7854,7 @@ function MainWorkspace(): ReactElement {
       cancelled = true;
       sub.unsubscribe();
     };
-  }, [jumpToConvSeq]);
+  }, [jumpToNotificationMessage]);
 
   const { requestOlderMessages, requestNewerMessages, failedStage, readingPosition } =
     useConversationWindowEntry(messageWindow, {
@@ -7833,6 +7925,7 @@ function MainWorkspace(): ReactElement {
     if (
       !messagesTabActive ||
       !jump ||
+      jump.notification ||
       jump.conv !== selectedUid ||
       jump.kind !== (isGroup ? 'group' : 'c2c')
     )
@@ -7840,6 +7933,44 @@ function MainWorkspace(): ReactElement {
     pendingSearchJumpRef.current = null;
     void centerWindowOnSeq(jump.conv, jump.kind, jump.seq, jump.record, jump.messageId);
   }, [messagesTabActive, selectedUid, isGroup, pendingSearchJumpRef, centerWindowOnSeq]);
+
+  const runPendingNotificationJump = useStableCallback(() => {
+    const jump = pendingSearchJumpRef.current;
+    const scroll = nativeMessageScrollRef.current;
+    if (
+      !jump?.notification ||
+      !messagesTabActive ||
+      (mobileLayout && mobileConversationList) ||
+      selectionRef.current?.id !== jump.conv ||
+      selectionRef.current.kind !== (jump.kind === 'group' ? 'group' : 'direct') ||
+      !scroll?.isConnected ||
+      scroll.dataset.snapshotConversation !==
+        JSON.stringify([user.id, selectionRef.current.kind, jump.conv])
+    )
+      return;
+    pendingSearchJumpRef.current = null;
+    void centerWindowOnSeq(jump.conv, jump.kind, jump.seq, jump.record, jump.messageId, {
+      notification: true,
+    });
+  });
+  const captureNotificationTimeline = useStableCallback((element: HTMLDivElement | null) => {
+    captureNativeTimeline(element);
+    if (element && pendingSearchJumpRef.current?.notification)
+      queueMicrotask(runPendingNotificationJump);
+  });
+  useEffect(() => {
+    runPendingNotificationJump();
+  }, [
+    runPendingNotificationJump,
+    messageScope,
+    messagesTabActive,
+    mobileLayout,
+    mobileConversationList,
+    selectedUid,
+    isDirect,
+    isGroup,
+    surfaceNavigation,
+  ]);
 
   useLayoutEffect(
     () => cancelProxyJump,
@@ -11312,6 +11443,7 @@ function MainWorkspace(): ReactElement {
             false,
             undefined,
             target.msgId,
+            { notification: true },
           );
         } else if (target.kind === 'flash-share') {
           setTaskFlashShare({ ...target, scope: messageScope });
@@ -12106,7 +12238,7 @@ function MainWorkspace(): ReactElement {
                             onLoadOlder={requestOlderMessages}
                             onLoadNewer={requestNewerMessages}
                             hasOlder={hasOlder}
-                            onTimelineElement={captureNativeTimeline}
+                            onTimelineElement={captureNotificationTimeline}
                             user={user}
                             view={shell.view}
                             contactTab={shell.contactTab}
