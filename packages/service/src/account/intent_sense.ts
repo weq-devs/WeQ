@@ -22,6 +22,7 @@
 import { existsSync, readdirSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import type { AccountSession } from '@weq/account';
 import type { C2cMsg, C2cPartition, GroupMsg } from '@weq/db';
 import { SendStatus } from '@weq/codec/proto/msg/40900';
@@ -860,7 +861,6 @@ export class IntentSenseService {
     patch: Partial<Omit<IntentSenseConfig, 'conversationOverrides'>>,
     options: { preserveAnalysisResults?: boolean } = {},
   ): Promise<IntentSenseStatus> {
-    const previous = this.config;
     const next: IntentSenseConfig = { ...this.config };
     for (const key of ['analysisMode', 'profileMode', 'suggestionMode'] as const) {
       if (patch[key] === 'auto' || patch[key] === 'manual') next[key] = patch[key];
@@ -919,6 +919,19 @@ export class IntentSenseService {
     if (patch.suggestionFallbackTexts !== undefined)
       next.suggestionFallbackTexts = validateSuggestionFallbackTexts(patch.suggestionFallbackTexts);
     if (typeof patch.suggestAfterSelf === 'boolean') next.suggestAfterSelf = patch.suggestAfterSelf;
+    this.applyConfig(next, options.preserveAnalysisResults === true, true);
+    return this.getStatus();
+  }
+
+  refreshSharedConfig(): void {
+    const preferences = this.opts.preferences;
+    if (!preferences) return;
+    const next = normalizeIntentSenseConfig(preferences.read(), this.opts.legacyLocalModelId);
+    if (!isDeepStrictEqual(next, this.config)) this.applyConfig(next, true, false);
+  }
+
+  private applyConfig(next: IntentSenseConfig, preserveAnalysisResults: boolean, persist: boolean) {
+    const previous = this.config;
     const analysisChanged =
       next.analysisTemperature !== this.config.analysisTemperature ||
       next.engine !== this.config.engine ||
@@ -969,9 +982,10 @@ export class IntentSenseService {
       this.suggestionApiCooldownUntil = 0;
       this.lastSuggestionApiError = null;
     }
-    this.configStore.replace(next);
+    if (persist) this.configStore.replace(next);
+    else this.configStore.data = next;
     for (const store of this.analysisStores.values()) {
-      if (options.preserveAnalysisResults) continue;
+      if (preserveAnalysisResults) continue;
       if (store.data.results.length <= next.cacheEntries) continue;
       store.data = {
         ...store.data,
@@ -992,7 +1006,6 @@ export class IntentSenseService {
       this.profileRevision++;
       this.profileService.invalidate();
     }
-    return this.getStatus();
   }
 
   /** 清空当前账号下所有会话的意图分析缓存与回复建议缓存，重置 API 熔断状态。 */

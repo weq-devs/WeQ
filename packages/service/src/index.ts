@@ -71,6 +71,7 @@ export type {
   UserConfig,
   AutoEnterTarget,
   AppSettings,
+  AppSettingsPatch,
   ComposerFontChoice,
   ComposerFontSettings,
   TypingStatusSettings,

@@ -2458,6 +2458,14 @@ export class UserConfigService {
     return this.updateShared(() => this.applySettings(patch));
   }
 
+  /** 读取、确认及写入共用一把锁，避免覆盖确认后从另一窗口保存的设置。 */
+  updateSettings(plan: (current: AppSettings) => AppSettingsPatch | undefined): void {
+    this.updateShared(() => {
+      const patch = plan(this.getSettings());
+      if (patch) this.applySettings(patch);
+    });
+  }
+
   private applySettings(patch: AppSettingsPatch): AppSettings {
     const current = this.getSettings();
     const resources: LocalModelResources = {

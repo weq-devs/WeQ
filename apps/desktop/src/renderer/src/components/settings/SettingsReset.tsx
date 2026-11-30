@@ -19,7 +19,12 @@ import {
   type SettingsResetResult,
   type SettingsResetCardId,
 } from '../../../../shared/settings_reset';
-import { SettingsResetContext, type ResetSave } from './resetContext';
+import { SETTINGS_PRESETS } from '../../../../shared/settings_presets';
+import {
+  SettingsResetContext,
+  type ResetSave,
+  type SettingsConfirmationTarget,
+} from './resetContext';
 import { SETTINGS_PAGE_LABELS, settingsSectionFor } from './navigation';
 import '../../styles/settings-reset.css';
 import { acceptPreferences, settlePreferenceWrites } from '../../lib/clientPreferences';
@@ -33,6 +38,15 @@ import { useRemoteClient } from '../../lib/remoteClient';
 
 const differs = (item: SettingsResetItem) =>
   JSON.stringify(item.current) !== JSON.stringify(item.defaultValue);
+type Preview = Awaited<ReturnType<typeof client.settingsReset.preview.query>>;
+
+async function readPreview(target: SettingsConfirmationTarget): Promise<Preview> {
+  if ('preset' in target) {
+    const preview = await client.settingsReset.previewPreset.query(target.preset);
+    return { ...preview, source: null, logPrune: null };
+  }
+  return client.settingsReset.preview.query(target);
+}
 export function SettingsResetButton({ card }: { card?: SettingsResetCardId }) {
   const context = useContext(SettingsResetContext);
   if (!context) return null;
@@ -65,12 +79,9 @@ export function SettingsResetProvider({ page, children }: { page: string; childr
       alive.current = false;
     };
   }, []);
-  const [dialog, setDialog] = useState<
-    | (Awaited<ReturnType<typeof client.settingsReset.preview.query>> & {
-        target: SettingsResetTarget;
-      })
-    | null
-  >(null);
+  const [dialog, setDialog] = useState<(Preview & { target: SettingsConfirmationTarget }) | null>(
+    null,
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -96,13 +107,15 @@ export function SettingsResetProvider({ page, children }: { page: string; childr
     )
       (logPrune ? cancelButton.current : button)?.focus();
   }, [busy, logPrune]);
-  const supported = SETTINGS_RESET_CARDS.some(
-    ([id, card]) =>
-      id === page &&
-      (!IS_WEB ||
-        remote ||
-        SETTINGS_FIELDS.some((field) => field.card === card && !field.desktopOnly)),
-  );
+  const supported =
+    page === 'overview' ||
+    SETTINGS_RESET_CARDS.some(
+      ([id, card]) =>
+        id === page &&
+        (!IS_WEB ||
+          remote ||
+          SETTINGS_FIELDS.some((field) => field.card === card && !field.desktopOnly)),
+    );
   if (!supported) return <>{children}</>;
   const saves = (card: SettingsResetCardId) => {
     let set = queues.current.get(card);
@@ -112,7 +125,7 @@ export function SettingsResetProvider({ page, children }: { page: string; childr
     }
     return set;
   };
-  const open = async (target: SettingsResetTarget) => {
+  const open = async (target: SettingsConfirmationTarget) => {
     setDialog({ target, source: null, items: [], revision: '', logPrune: null });
     setBusy(true);
     setError('');
@@ -122,7 +135,7 @@ export function SettingsResetProvider({ page, children }: { page: string; childr
     setRemoveRecall(false);
     try {
       await settlePreferenceWrites();
-      const preview = await client.settingsReset.preview.query(target);
+      const preview = await readPreview(target);
       if (!alive.current) return;
       setDialog({ target, ...preview });
     } catch (reason) {
@@ -132,7 +145,7 @@ export function SettingsResetProvider({ page, children }: { page: string; childr
     }
   };
   const refreshPreview = async (active: NonNullable<typeof dialog>) => {
-    const preview = await client.settingsReset.preview.query(active.target);
+    const preview = await readPreview(active.target);
     if (!alive.current) return;
     setDialog({ target: active.target, ...preview });
     setRemoveRecall(false);
@@ -149,13 +162,28 @@ export function SettingsResetProvider({ page, children }: { page: string; childr
     if (!dialog || busy) return;
     const active = dialog;
     const retry = failed.length ? failed : undefined;
-    const relevant = resetCards(active.target).flatMap(([, card]) => [...saves(card)]);
+    const resetScope = 'preset' in active.target ? [] : resetCards(active.target);
+    const relevant = resetScope.flatMap(([, card]) => [...saves(card)]);
     setBusy(true);
     setError('');
     setNotice('');
     try {
       await Promise.all(relevant.map((save) => save.suspend()));
       await settlePreferenceWrites();
+      if ('preset' in active.target) {
+        await client.settingsReset.applyPreset.mutate({
+          preset: active.target.preset,
+          revision: active.revision,
+        });
+        if (!alive.current) return;
+        await Promise.allSettled([
+          client.clientState.snapshot.query().then(acceptPreferences),
+          utils.bootstrap.getSettings.invalidate(),
+          utils.settingsReset.presetMatch.invalidate(),
+        ]);
+        if (alive.current) setDialog(null);
+        return;
+      }
       const completed = await client.settingsReset.restore.mutate({
         ...active.target,
         source: active.source,
@@ -170,7 +198,7 @@ export function SettingsResetProvider({ page, children }: { page: string; childr
         ...before.filter((item) => !completed.some((next) => next.id === item.id)),
         ...completed,
       ]);
-      const cards = new Set(resetCards(active.target).map(([, card]) => card));
+      const cards = new Set(resetScope.map(([, card]) => card));
       const refresh: Promise<unknown>[] = [
         client.clientState.snapshot.query().then(acceptPreferences),
       ];
@@ -228,7 +256,7 @@ export function SettingsResetProvider({ page, children }: { page: string; childr
       await Promise.all(refresh);
       // 查询回读与 React 提交完成后再同步草稿，防止用恢复前的缓存重置输入。
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-      for (const [, card] of resetCards(active.target)) {
+      for (const [, card] of resetScope) {
         saves(card).forEach((save) => {
           const failures = completed.some(
             (item) =>
@@ -267,10 +295,13 @@ export function SettingsResetProvider({ page, children }: { page: string; childr
         differs(item) &&
         (!item.directory || directories.includes(item.id)),
     ) ?? [];
-  const label = dialog?.target.card
-    ? SETTINGS_RESET_CARDS.find(([, card]) => card === dialog.target.card)?.[2]
-    : dialog
-      ? SETTINGS_PAGE_LABELS[settingsSectionFor(dialog.target.page)]
+  const target = dialog?.target;
+  const preset = target && 'preset' in target ? SETTINGS_PRESETS[target.preset] : undefined;
+  const resetTarget = target && 'page' in target ? target : undefined;
+  const label = resetTarget?.card
+    ? SETTINGS_RESET_CARDS.find(([, card]) => card === resetTarget.card)?.[2]
+    : resetTarget
+      ? SETTINGS_PAGE_LABELS[settingsSectionFor(resetTarget.page)]
       : '本页';
   return (
     <SettingsResetContext.Provider
@@ -293,7 +324,7 @@ export function SettingsResetProvider({ page, children }: { page: string; childr
           <div className="weq-dialog">
             <div className="weq-dialog-head">
               <h3 id="weq-settings-reset-title" className="weq-dialog-title">
-                恢复{label}默认设置？
+                {preset ? `应用「${preset.label}」设置预设？` : `恢复${label}默认设置？`}
               </h3>
             </div>
             <div className="weq-dialog-body">
@@ -315,7 +346,7 @@ export function SettingsResetProvider({ page, children }: { page: string; childr
                         )}
                       </strong>
                       <dl className="weq-settings-reset-preview">
-                        {describeSettingsReset(item).map((line) => (
+                        {describeSettingsReset(item, preset ? '应用后' : undefined).map((line) => (
                           <div key={line.label}>
                             <dt>{line.label}</dt>
                             <dd>{line.text}</dd>
@@ -375,10 +406,12 @@ export function SettingsResetProvider({ page, children }: { page: string; childr
                 <p>停用 QQ 代理前，请先在 QQ 的「网络设置」中恢复直连。</p>
               ) : null}
               {directories.length ? <p>仅更改目录设置，不迁移或删除已有文件。</p> : null}
-              {dialog.target.page === 'logs' ? <p>性能记录的保存时长和容量上限会保留。</p> : null}
-              {dialog.target.page === 'mail' ? <p>新邮件提醒可在「通知与提醒」恢复默认。</p> : null}
+              {resetTarget?.page === 'logs' ? <p>性能记录的保存时长和容量上限会保留。</p> : null}
+              {resetTarget?.page === 'mail' ? <p>新邮件提醒可在「通知与提醒」恢复默认。</p> : null}
               {logPrune ? <p>{describeLogPruneImpact(logPrune)}</p> : null}
-              {!busy && !changed.length && !error ? <p>当前已是默认设置。</p> : null}
+              {!busy && !changed.length && !error ? (
+                <p>{preset ? `当前设置已匹配「${preset.label}」。` : '当前已是默认设置。'}</p>
+              ) : null}
               {results.length ? (
                 <div role="status">
                   <p>
@@ -417,9 +450,13 @@ export function SettingsResetProvider({ page, children }: { page: string; childr
               {error ? (
                 <div role="alert" className="weq-settings-reset-error">
                   <p>
-                    {dialog.items.length
-                      ? '恢复默认设置没有完成，请重试。'
-                      : '没能读取要恢复的设置项，请重试。'}
+                    {preset
+                      ? dialog.revision
+                        ? '应用设置预设失败，请重试。'
+                        : '没能读取预设差异，请重试。'
+                      : dialog.items.length
+                        ? '恢复默认设置没有完成，请重试。'
+                        : '没能读取要恢复的设置项，请重试。'}
                   </p>
                   <AnimatedDetails className="weq-settings-reset-detail">
                     <summary>技术详情</summary>
@@ -450,8 +487,8 @@ export function SettingsResetProvider({ page, children }: { page: string; childr
               ) : null}
               <button
                 type="button"
-                className="weq-set-btn"
-                data-danger="outline"
+                className={preset ? 'weq-set-btn weq-set-btn-primary' : 'weq-set-btn'}
+                data-danger={preset ? undefined : 'outline'}
                 data-weq-dialog-confirm={logPrune ? undefined : true}
                 ref={confirmButton}
                 disabled={
@@ -463,15 +500,17 @@ export function SettingsResetProvider({ page, children }: { page: string; childr
                 }
                 onClick={() => void apply()}
               >
-                {recallConfirmation
-                  ? '重置并移除触发器'
-                  : logPrune
-                    ? '恢复并删除'
-                    : results.some((item) => !item.ok)
-                      ? '重试失败项'
-                      : recallOffers.length
-                        ? '只重置设置'
-                        : '确认恢复默认'}
+                {preset
+                  ? '应用预设'
+                  : recallConfirmation
+                    ? '重置并移除触发器'
+                    : logPrune
+                      ? '恢复并删除'
+                      : results.some((item) => !item.ok)
+                        ? '重试失败项'
+                        : recallOffers.length
+                          ? '只重置设置'
+                          : '确认恢复默认'}
               </button>
             </div>
           </div>

@@ -34,6 +34,7 @@ import { isIntentModelDownloading, sharedIntentStatus } from './intent_sense';
 import { sharedAntiRecallStatus } from './anti_recall';
 import { inspectRecallReset } from '../recall_reset';
 import { clientStateRouter } from './client_state';
+import { settingsPresetProcedures } from './settings_presets';
 import { dataSaverBehaviorDefaults } from '@weq/service/data-saver';
 import { dataSaverSession } from '@weq/service/transfer-policy';
 import {
@@ -652,6 +653,7 @@ async function preview(ctx: RpcContext, input: SettingsResetTarget) {
   return { source, items, entries: all, revision, logPolicy, recallRemoval };
 }
 export const settingsResetRouter = router({
+  ...settingsPresetProcedures,
   preview: procedure.input(target).query(async ({ ctx, input }) => {
     const result = await preview(ctx, input);
     return {

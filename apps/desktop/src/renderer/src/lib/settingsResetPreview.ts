@@ -87,6 +87,11 @@ export function describeLogPruneImpact({ expiredFiles, capacityFiles }: LogPrune
 
 /** 只显示产品用语，不把未知配置序列化后交给用户阅读。 */
 export function formatResetValue(value: unknown, id = ''): string {
+  if (id === 'message-send-font:defaultMessageFont')
+    return value === 'account' ? '账号使用的字体' : '普通字体';
+  if (id === 'ocr-online:priority' && value === 'qq') return 'QQ 在线';
+  if (id === 'theme-font:specialNumberFont' && typeof value === 'boolean')
+    return value ? '特殊数字字体' : '跟随界面字体';
   if (id === 'attach:qqCapabilityMode' && isQqCapabilityMode(value))
     return QQ_CAPABILITY_MODE_LABELS[value];
   if (id === 'startup-system:autostart' && value === 'requiresApproval') return '等待系统批准';
@@ -191,7 +196,10 @@ export interface ResetPreviewLine {
   label: string;
   text: string;
 }
-export function describeSettingsReset(item: SettingsResetItem): ResetPreviewLine[] {
+export function describeSettingsReset(
+  item: SettingsResetItem,
+  afterLabel = '恢复后',
+): ResetPreviewLine[] {
   if (item.id === 'notification-events:notificationEvents') {
     const current = item.current as NotificationEvents;
     const defaults = item.defaultValue as NotificationEvents;
@@ -325,6 +333,6 @@ export function describeSettingsReset(item: SettingsResetItem): ResetPreviewLine
     ? [{ label: '已是默认', text: after }]
     : [
         { label: '当前', text: formatResetValue(item.current, item.id) },
-        { label: '恢复后', text: after },
+        { label: afterLabel, text: after },
       ];
 }

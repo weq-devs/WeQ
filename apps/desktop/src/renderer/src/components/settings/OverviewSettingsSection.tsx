@@ -5,7 +5,7 @@ import {
   QQ_CAPABILITY_MODE_LABELS,
   type QqCapabilityMode,
 } from '@weq/service/qq-capability-mode';
-import { ArrowDownLeft, ArrowUpRight, ChevronRight, Clock3 } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, Check, ChevronRight, Clock3 } from 'lucide-react';
 import type { inferRouterOutputs } from '@trpc/server';
 import type { AppRouter } from '../../../../shared/router';
 import { trpc } from '../../trpc/client';
@@ -15,6 +15,8 @@ import { useTabActive } from '../RetainedTabs.shared';
 import { NumericText } from '../NumericText';
 import { QueryError, SectionHeader } from './controls';
 import { SettingsNavigateContext } from './controls.shared';
+import { SettingsResetContext } from './resetContext';
+import { SETTINGS_PRESETS, type SettingsPresetId } from '../../../../shared/settings_presets';
 import { SettingsPageIcon } from './pageIcons';
 import { SETTINGS_PAGE_LABELS, type SettingsPageId } from './navigation';
 import {
@@ -53,6 +55,57 @@ const recallLabels = {
   proxy: 'QQ 代理拦截',
   database: '数据库拦截',
 };
+const presets = Object.keys(SETTINGS_PRESETS) as SettingsPresetId[];
+
+function SettingsPresetCard({ active }: { active: boolean }) {
+  const confirmation = useContext(SettingsResetContext);
+  const match = trpc.settingsReset.presetMatch.useQuery(undefined, {
+    enabled: active,
+    refetchOnMount: 'always',
+  });
+  return (
+    <section
+      className="weq-overview-presets"
+      aria-label="设置预设"
+      aria-busy={match.isLoading}
+      data-setting-id="overview-presets"
+    >
+      <h3>设置预设</h3>
+      <div className="weq-overview-preset-options">
+        {presets.map((id) => {
+          const { label, description } = SETTINGS_PRESETS[id];
+          const selected = id === match.data;
+          return (
+            <button
+              key={id}
+              type="button"
+              className="weq-overview-tile weq-overview-preset"
+              aria-pressed={selected}
+              aria-disabled={selected || match.isLoading || !confirmation}
+              onClick={() => {
+                if (!selected && !match.isLoading) confirmation?.open({ preset: id });
+              }}
+            >
+              <span className="weq-overview-preset-name">
+                {label}
+                {selected ? <Check size={15} aria-hidden /> : null}
+              </span>
+              <span className="weq-overview-detail">{description}</span>
+            </button>
+          );
+        })}
+      </div>
+      {match.isError ? (
+        <QueryError
+          message="暂时无法确认当前预设"
+          retryLabel="重新读取预设"
+          retrying={match.isFetching}
+          onRetry={() => void match.refetch()}
+        />
+      ) : null}
+    </section>
+  );
+}
 
 function duration(total: number) {
   const days = Math.floor(total / 86400);
@@ -424,6 +477,7 @@ export function OverviewSettingsSection({
           }
         />
       </section>
+      <SettingsPresetCard active={active} />
       <section className="weq-overview-cards" aria-label="功能状态">
         {cards.map(({ page, label, value, detail, dots, dotsLabel, tone, target, settingId }) => (
           <button

@@ -1,8 +1,12 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   DEFAULT_APP_SETTINGS,
   DEFAULT_INTENT_SENSE_CONFIG,
   mergeAssistantConfig,
+  UserConfigService,
 } from '@weq/service';
 import type { AppSettings, HostBridge } from '@weq/service';
 import { SETTINGS_RESET_CARDS, resetCards } from '../src/shared/settings_reset';
@@ -14,6 +18,7 @@ import { DEFAULT_MONITOR_SETTINGS, type MonitorSettings } from '@weq/service/per
 
 const state = vi.hoisted(() => ({
   settings: {} as AppSettings,
+  presetConfig: undefined as UserConfigService | undefined,
   calls: [] as Array<[string, unknown]>,
   fail: '',
   account: false,
@@ -75,7 +80,7 @@ vi.mock('@weq/service/performance', async (importOriginal) => {
 vi.mock('../src/main/context/app_context', () => ({
   getActiveIntentSenseLocalEngine: () => null,
   requireBootstrap: () => ({
-    userConfig: {
+    userConfig: state.presetConfig ?? {
       getSettings: () => state.settings,
       sharedPreferenceRevision: () => 0,
       getSharedPreference: (key: keyof AppSettings['sharedPreferences']) =>
@@ -254,6 +259,97 @@ beforeEach(() => {
   state.removeRecall.mockClear();
 });
 const rawCaller = () => settingsResetRouter.createCaller({});
+
+describe('设置预设', () => {
+  let root: string;
+  let config: UserConfigService;
+  let otherWindow: UserConfigService;
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'weq-preset-'));
+    const platform = { appDataRoot: () => root };
+    config = new UserConfigService(platform, true);
+    otherWindow = new UserConfigService(platform, true);
+    state.presetConfig = config;
+  });
+  afterEach(() => {
+    state.presetConfig = undefined;
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('应用指定字段，忽略档位、资源、通知的其他通道和名片顺序', async () => {
+    const api = rawCaller();
+    expect(await api.presetMatch()).toBe('friendly');
+    const order = [...config.getSetting('contactCard').order].reverse();
+    const source = config.setSettings({
+      qqCapabilityMode: 'complete',
+      contactCard: { visible: { signature: false }, order },
+      modelResources: { ocr: 'ppocr-v5-mobile' },
+      notificationEvents: { specialCare: { system: false }, directMessage: { banner: true } },
+      sharedPreferences: { client: { density: 'compact' }, intent: { suggestionCount: 5 } },
+    });
+    expect(await api.presetMatch()).toBe('friendly');
+    const { items, revision } = await api.previewPreset('geek');
+    expect(items).toHaveLength(71);
+    expect(items.every((item) => item.current !== item.defaultValue)).toBe(true);
+    expect(config.getSetting('startupPage')).toBe('messages');
+    await api.applyPreset({ preset: 'geek', revision });
+    expect(await api.presetMatch()).toBe('geek');
+    const result = config.getSettings();
+    expect(result.qqCapabilityMode).toBe('complete');
+    expect(result.contactCard.visible).toMatchObject({
+      signature: false,
+      qid: true,
+      groupTitle: true,
+    });
+    expect(result.contactCard.order).toEqual(source.contactCard.order);
+    expect(result.modelResources).toEqual(source.modelResources);
+    expect(result.notificationEvents).toMatchObject({
+      specialCare: { banner: true, system: false },
+      directMessage: { banner: true },
+      redPacket: { banner: true, system: true },
+    });
+    expect(result.sharedPreferences.client).toMatchObject({
+      density: 'compact',
+      mergeChatJumpButtons: false,
+    });
+    expect(result.sharedPreferences.intent).toMatchObject({
+      suggestionCount: 5,
+      analysisMode: 'manual',
+    });
+    config.patchSharedPreference('client', { accent: '#8B5CF6', componentStyle: 'minimal' });
+    expect(await api.presetMatch()).toBe('geek');
+
+    const friendly = await api.previewPreset('friendly');
+    await api.applyPreset({ preset: 'friendly', revision: friendly.revision });
+    expect(await api.presetMatch()).toBe('friendly');
+  });
+
+  it('纳入条件隐藏的设置，其他窗口改动后重新确认并保留无关修改', async () => {
+    const api = rawCaller();
+    const preview = await api.previewPreset('geek');
+    otherWindow.patchSharedPreference('client', { firstUnreadJumpMode: 'off', preference: 'dark' });
+    await expect(
+      api.applyPreset({ preset: 'geek', revision: preview.revision }),
+    ).rejects.toMatchObject({
+      code: 'CONFLICT',
+    });
+    expect(await api.presetMatch()).toBeNull();
+    expect(config.getSetting('startupPage')).toBe('messages');
+    expect((await api.previewPreset('friendly')).items.map((item) => item.id)).toEqual([
+      'unread-jumps:firstUnreadJumpMode',
+    ]);
+    const updated = await api.previewPreset('geek');
+    otherWindow.patchSharedPreference('client', { privacyMode: true });
+    await api.applyPreset({ preset: 'geek', revision: updated.revision });
+    expect(await api.presetMatch()).toBe('geek');
+    expect(config.getSharedPreference('client')).toMatchObject({
+      firstUnreadJumpMode: 'keep',
+      preference: 'dark',
+      privacyMode: true,
+    });
+  });
+});
+
 const caller = () => {
   const api = rawCaller();
   return {

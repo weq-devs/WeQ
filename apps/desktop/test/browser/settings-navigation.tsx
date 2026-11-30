@@ -14,6 +14,19 @@ import '../../src/renderer/src/styles/mobile-web.css';
 
 ensureThemeInitialized();
 seedMobileSurfaceData({
+  'settingsReset.presetMatch': 'friendly',
+  'settingsReset.previewPreset': {
+    revision: 'preset-fixture',
+    items: [
+      {
+        id: 'startup-page:startupPage',
+        label: '启动时进入',
+        scope: '全局',
+        current: 'messages',
+        defaultValue: 'home',
+      },
+    ],
+  },
   'bootstrap.getOverviewStatistics': {
     runtime: { totalSeconds: 1_052_307, counting: true, startedAt: Date.UTC(2026, 10, 29) },
     messages: {

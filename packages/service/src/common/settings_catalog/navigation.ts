@@ -266,6 +266,13 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
     aliases: ['累计运行', '消息收发统计'],
     from: ['overview'],
   },
+  {
+    id: 'overview-presets',
+    section: 'overview',
+    label: '设置预设',
+    aliases: ['亲切', '极客'],
+    from: ['overview'],
+  },
   { id: 'notification-events', section: 'global', label: '事件通知', from: ['global'] },
   ...NOTIFICATION_EVENTS.filter(
     (event) => !['directMessage', 'mail', 'recall', 'runtime', 'databaseDamage'].includes(event),

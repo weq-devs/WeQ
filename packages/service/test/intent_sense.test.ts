@@ -188,6 +188,34 @@ describe('IntentSenseService', () => {
     vi.unstubAllGlobals();
   });
 
+  it('已打开的会话接收宿主保存的 AI 设置，无需再写入或移除会话规则', () => {
+    const raw = {
+      featureSettingsVersion: 2,
+      suggestionProviderRef: { useDefault: true },
+      enabled: false,
+      suggestionsEnabled: false,
+      conversationOverrides: { 'c2c:u_peer': false },
+    };
+    const write = vi.fn();
+    const svc = new IntentSenseService(makeSession([]), dir, {
+      preferences: { read: () => raw, write },
+    });
+    const before = svc.getStatus();
+    raw.enabled = true;
+    raw.suggestionsEnabled = true;
+    svc.refreshSharedConfig();
+    const status = svc.getStatus();
+    expect(status).toMatchObject({
+      enabled: true,
+      suggestionsEnabled: true,
+      conversationOverrides: raw.conversationOverrides,
+    });
+    expect(status.suggestionRevision).toBeGreaterThan(before.suggestionRevision);
+    svc.refreshSharedConfig();
+    expect(svc.getStatus().suggestionRevision).toBe(status.suggestionRevision);
+    expect(write).not.toHaveBeenCalled();
+  });
+
   it('局部恢复可降低缓存偏好而不立即删除分析结果，普通配置仍沿用原裁剪行为', async () => {
     const count = INTENT_TUNING.cacheEntries.min + 1;
     const session = makeSession(

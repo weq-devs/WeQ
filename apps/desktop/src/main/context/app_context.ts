@@ -4374,6 +4374,28 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
   let capabilityMode = userConfig.getSetting('qqCapabilityMode');
   state.stopFullModeSettings = onSettingsChanged(
     currentAccountRuntime().bind((change) => {
+      if (ctx.services && (!change || change.groups.includes('intent'))) {
+        const services = ctx.services;
+        // 单项编辑也会广播。等待该写入发布内存值后，再接收其他窗口或预设的变更。
+        queueMicrotask(() => {
+          if (ctx.services !== services) return;
+          try {
+            services.intentSense.refreshSharedConfig();
+          } catch (error) {
+            logger.warn('读取共享 AI 设置失败', { error: String(error) });
+          }
+        });
+      }
+      if (ctx.services && (!change || change.fields.includes('notificationEvents'))) {
+        const services = ctx.services;
+        queueMicrotask(() => {
+          if (ctx.services !== services) return;
+          const { banner, system } = userConfig.getSetting('notificationEvents').mail;
+          const enabled = banner || system;
+          if (services.mail.status().notifications !== enabled)
+            void services.mail.setNotifications(enabled).catch(() => {});
+        });
+      }
       if (!change || change.fields.includes('qqCapabilityMode')) {
         ctx.services?.qqClientSync?.refreshLive();
         const mode = userConfig.getSetting('qqCapabilityMode');

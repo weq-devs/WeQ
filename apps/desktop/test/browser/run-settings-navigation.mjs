@@ -79,18 +79,35 @@ try {
   const overview = page.locator('[data-settings-page="overview"]');
   const apiMetric = overview.getByRole('button', { name: /API 用量.*86,200 token/ });
   await apiMetric.waitFor({ timeout: 45000 });
-  assert.equal(await overview.getByRole('button').count(), 10);
+  const presets = overview.getByRole('region', { name: '设置预设' });
+  const friendly = presets.getByRole('button', { name: /亲切/ });
+  const geek = presets.getByRole('button', { name: /极客/ });
+  assert.equal(await friendly.getAttribute('aria-pressed'), 'true');
+  assert.equal(await geek.getAttribute('aria-pressed'), 'false');
+  await geek.click();
+  const preset = page.getByRole('dialog', { name: '应用「极客」设置预设？' });
+  await preset.getByText('启动时进入', { exact: true }).waitFor();
+  assert.match(await preset.innerText(), /当前\s*消息\s*应用后\s*主页/);
+  await preset.getByRole('button', { name: '取消', exact: true }).click();
+  await preset.waitFor({ state: 'hidden' });
   const overviewLayout = await overview.evaluate((body) => {
     const stats = body.querySelector('.weq-overview-metrics');
     const cards = [...body.querySelectorAll('.weq-overview-card')];
+    const presets = body.querySelector('.weq-overview-presets');
+    const [friendly, geek] = presets.querySelectorAll('button');
     return {
       columns: cards.filter((card) => card.offsetTop === cards[0].offsetTop).length,
       metrics: getComputedStyle(stats).gridTemplateColumns.split(' ').length,
+      presetsFit:
+        stats.getBoundingClientRect().bottom <= presets.getBoundingClientRect().top &&
+        presets.getBoundingClientRect().bottom <= cards[0].getBoundingClientRect().top &&
+        friendly.getBoundingClientRect().right <= geek.getBoundingClientRect().left,
       remaining: body.getBoundingClientRect().bottom - cards.at(-1).getBoundingClientRect().bottom,
     };
   });
   assert.equal(overviewLayout.columns, 3);
   assert.equal(overviewLayout.metrics, 4);
+  assert.equal(overviewLayout.presetsFit, true);
   assert(
     overviewLayout.remaining >= 8 && overviewLayout.remaining <= 110,
     `默认窗口第三排下方余量为 ${overviewLayout.remaining}px`,
