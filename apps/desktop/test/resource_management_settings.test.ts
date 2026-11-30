@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { Storage } from 'happy-dom';
 import { PageSnapshots } from '../src/renderer/src/components/PageSnapshots';
 import { usePageState } from '../src/renderer/src/components/PageSnapshots.shared';
-import { pageValue } from '../src/renderer/src/lib/pageSnapshots';
+import { pageSnapshots, pageValue } from '../src/renderer/src/lib/pageSnapshots';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { CleanupInstruction, CleanupTargetStat, ResourceTreeKey } from '@weq/service';
 import { ResourceManagementSection } from '../src/renderer/src/components/settings/ResourceManagementSection';
@@ -108,6 +108,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   for (const close of cleanups.splice(0)) close();
+  pageSnapshots.flush();
   useViewState.setState({ openedUin: null });
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
