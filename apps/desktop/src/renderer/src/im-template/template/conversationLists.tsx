@@ -1,4 +1,6 @@
 // @ts-nocheck
+import { z } from 'zod/v3';
+import { usePageState } from '../../components/PageSnapshots.shared';
 import { ProfileChatShortcutContext } from '../../lib/chatNavigation';
 import { activateProfile } from '../../lib/profileClick';
 import { runForceClick } from '../../lib/forceClick';
@@ -1436,7 +1438,11 @@ export function GroupList({
     x: number;
     y: number;
   } | null>(null);
-  const [membership, setMembership] = useState<'all' | 'member' | 'nonmember'>('all');
+  const [membership, setMembership] = usePageState(
+    'groups:membership',
+    'all',
+    z.enum(['all', 'member', 'nonmember']),
+  );
   const hasFilter = membership !== 'all';
   const needle = directory?.query.trim().toLocaleLowerCase() ?? '';
   const searchable = useMemo(() => {
@@ -1793,11 +1799,17 @@ function GroupNotificationSection({
     (conversation) => conversation.id === activeConversationId,
   );
   const expansion = filtered ? 'filtered' : 'all';
-  const [openByMode, setOpenByMode] = useState({ all: containsActive, filtered: true });
+  const [openByMode, setOpenByMode] = usePageState(
+    `groups:expanded:${category.mode}`,
+    () => ({ all: containsActive, filtered: true }),
+    z.object({ all: z.boolean(), filtered: z.boolean() }),
+  );
   const open = openByMode[expansion];
+  const previousActive = useRef(containsActive);
   useEffect(() => {
-    if (containsActive) setOpenByMode({ all: true, filtered: true });
-  }, [containsActive]);
+    if (containsActive && !previousActive.current) setOpenByMode({ all: true, filtered: true });
+    previousActive.current = containsActive;
+  }, [containsActive, setOpenByMode]);
   const expanded =
     category.mode === 'none' || open || Boolean(directory?.query) || selection.selectionMode;
   const chatShortcut = useContext(ProfileChatShortcutContext);
@@ -2139,8 +2151,16 @@ const ContactListContent = memo(function ContactListContent({
   loading?: boolean;
 }) {
   const directory = useContext(ContactDirectoryContext);
-  const [relationshipFilter, setRelationshipFilter] = useState<ContactRelationshipFilter>('all');
-  const [presenceFilter, setPresenceFilter] = useState<ContactPresenceFilter>('all');
+  const [relationshipFilter, setRelationshipFilter] = usePageState<ContactRelationshipFilter>(
+    'friends:relationship',
+    'all',
+    z.enum(['all', 'friend', 'nonfriend']),
+  );
+  const [presenceFilter, setPresenceFilter] = usePageState<ContactPresenceFilter>(
+    'friends:presence',
+    'all',
+    z.enum(['all', 'online', 'offline']),
+  );
   const hasPresenceFilter = presenceFilter !== 'all';
   const hasFilters = relationshipFilter !== 'all' || hasPresenceFilter;
   const contactIds = useMemo(() => new Set(contacts.map((contact) => contact.id)), [contacts]);
@@ -2423,7 +2443,7 @@ const ContactListContent = memo(function ContactListContent({
   );
   useFilteredDirectoryIds('friends', active, filteredIds);
 
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [expanded, setExpanded] = usePageState('friends:expanded', {}, z.record(z.boolean()));
   const multi = useMultiSelection({
     ids: selectionIds,
     getSelectionId,

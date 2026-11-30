@@ -5053,9 +5053,20 @@ export const accountRouter = router({
    * payload is already IPC-safe (uin / group codes are strings).
    */
   getRelationGraph: procedure
-    .input(z.object({ force: z.boolean().optional() }).optional())
+    .input(
+      z
+        .object({
+          expectedAccountUin: z.string().min(1).optional(),
+          expectedAccountConfigId: z.string().min(1).optional(),
+          force: z.boolean().optional(),
+        })
+        .optional(),
+    )
     .query(async ({ input }) => {
-      return requireServices().groupInfo.getRelationGraph({ force: input?.force });
+      return requireExpectedAccount(
+        input?.expectedAccountUin,
+        input?.expectedAccountConfigId,
+      ).groupInfo.getRelationGraph({ force: input?.force });
     }),
 
   /** List all groups from group_info.db. */

@@ -409,9 +409,37 @@ it('竖屏群交集独立进入，资料返回图谱，再返回原目录且不�
   expect(p.state().query).toBe('保留筛选');
   expect(mobileBack()).toBe(false);
   act(() => p.state().openContactOverview());
+  act(() => p.state().openContactDetails(person));
   act(() => p.state().switchView('messages'));
+  expect(mobileBack()).toBe(false);
   act(() => p.state().switchView('contacts'));
+  expect(p.state().selectedContactId).toBe(person.id);
+  act(() => expect(mobileBack()).toBe(true));
+  expect(p.state().selectedContactId).toBeNull();
+  expect(p.state().contactOverviewOpen).toBe(true);
+  act(() => expect(mobileBack()).toBe(true));
   expect(p.state().mainOpen).toBe(false);
+  expect(mobileBack()).toBe(false);
+});
+
+it('手机在消息和联系人之间切换，各自恢复详情且返回各自目录', () => {
+  vi.stubGlobal('matchMedia', (media: string) =>
+    Object.assign(new EventTarget(), { matches: media.includes('max-width'), media }),
+  );
+  const p = mount();
+  act(() => p.state().selectConversation('fixture-conversation'));
+  act(() => p.state().switchView('contacts'));
+  act(() => p.state().openContactNotice('group'));
+  act(() => p.state().switchView('messages'));
+  expect(p.state().activeConversationId).toBe('fixture-conversation');
+  act(() => expect(mobileBack()).toBe(true));
+  expect(p.state().activeConversationId).toBeNull();
+  expect(p.state().view).toBe('messages');
+  act(() => p.state().switchView('contacts'));
+  expect(p.state().contactNotice).toBe('group');
+  act(() => expect(mobileBack()).toBe(true));
+  expect(p.state().contactNotice).toBeNull();
+  expect(p.state().view).toBe('contacts');
   expect(mobileBack()).toBe(false);
 });
 

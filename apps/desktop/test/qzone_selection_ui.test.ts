@@ -420,6 +420,35 @@ it('空友爱看标签在页面卸载重建后仍能从快照恢复', async () =
   }
 });
 
+it('切离 QQ 空间再回来时恢复空间内打开的日志页', async () => {
+  vi.stubGlobal('localStorage', new Storage());
+  const page = (visible: boolean) =>
+    createElement(
+      PageSnapshots,
+      { scope: 'qzone-space-pane' },
+      visible
+        ? createElement(QzoneView, {
+            selfUin: '10001',
+            nickname: '合成自己',
+            active: true,
+            spaceRequest: { accountUin: '10001', uin: '10001', revision: 'own-space' },
+          })
+        : null,
+    );
+  const fixture = mount(page(true));
+  const blogs = () => fixture.host.querySelector<HTMLButtonElement>('button[data-pane="blogs"]')!;
+  try {
+    act(() => blogs().click());
+    expect(blogs().getAttribute('aria-current')).toBe('page');
+    fixture.render(page(false));
+    fixture.render(page(true));
+    expect(blogs().getAttribute('aria-current')).toBe('page');
+    await act(async () => {});
+  } finally {
+    fixture.close();
+  }
+});
+
 it('说说卸载后返回复用已读缓存，不重读头页', async () => {
   vi.stubGlobal('localStorage', new Storage());
   const page = (show: boolean) =>
@@ -446,7 +475,10 @@ it('说说卸载后返回复用已读缓存，不重读头页', async () => {
     expect(host.textContent).toContain('fixture-a');
     render(page(false));
     render(page(true));
-    await openPosts(host);
+    await act(async () => {});
+    expect(host.querySelector('button[data-pane="posts"]')?.getAttribute('aria-current')).toBe(
+      'page',
+    );
     expect(host.textContent).toContain('fixture-a');
     expect(fixture.posts).toHaveBeenCalledTimes(1);
   } finally {

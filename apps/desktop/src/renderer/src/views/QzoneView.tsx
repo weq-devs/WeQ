@@ -1132,6 +1132,18 @@ export function QzoneView({
   );
 }
 
+const spacePaneSchema = z.enum([
+  'home',
+  'posts',
+  'blogs',
+  'albums',
+  'shares',
+  'visitors',
+  'guestbook',
+  'videos',
+]);
+type SpacePane = z.infer<typeof spacePaneSchema>;
+
 /** Each owner uses the same panes; retain data and scroll independently. */
 function SpaceContent({
   active,
@@ -1179,35 +1191,43 @@ function SpaceContent({
   const openAlbum = useContext(QzoneAlbumNavigationContext);
   const handledAlbum = useRef<string | null>(null);
   const handledMediaList = useRef<string | null>(null);
-  type Pane = 'home' | 'posts' | 'blogs' | 'albums' | QzoneMorePane;
-  const [pane, setPane] = useState<Pane>(publication ? 'posts' : 'home');
-  const [albumOrigin, setAlbumOrigin] = useState<Pane>('posts');
-  const [shownPublication, setShownPublication] = useState(publication);
-  const [refreshes, setRefreshes] = useState<Partial<Record<Pane, number>>>(() =>
+  const [pane, setPane] = usePageState<SpacePane>(
+    `space-pane:${hostUin}`,
+    publication ? 'posts' : 'home',
+    spacePaneSchema,
+  );
+  const [albumOrigin, setAlbumOrigin] = usePageState<SpacePane>(
+    `space-album-origin:${hostUin}`,
+    'posts',
+    spacePaneSchema,
+  );
+  const shownPublication = useRef(publication);
+  const [refreshes, setRefreshes] = useState<Partial<Record<SpacePane, number>>>(() =>
     publication ? { posts: 1 } : {},
   );
-  if (publication !== shownPublication) {
-    setShownPublication(publication);
+  useLayoutEffect(() => {
+    if (publication === shownPublication.current) return;
+    shownPublication.current = publication;
     if (publication) {
       setPane('posts');
       setRefreshes((current) => ({ ...current, posts: (current.posts ?? 0) + 1 }));
     }
-  }
+  }, [publication, setPane]);
   const closeAlbums = () => setPane(isSingleColumnLayout() ? albumOrigin : 'posts');
   useMobileBack(active && pane === 'albums', closeAlbums, 40, () =>
     document.querySelector<HTMLElement>('.weq-qzn-owner-space:not([hidden])'),
   );
-  const [visitedAlbums, setVisitedAlbums] = useState(false);
+  const [visitedAlbums, setVisitedAlbums] = useState(pane === 'albums');
   const navigationRef = useRef<HTMLElement>(null);
   const openPane = useCallback(
-    (next: Pane) => {
+    (next: SpacePane) => {
       if (next === 'albums') {
         if (pane !== 'albums') setAlbumOrigin(pane);
         setVisitedAlbums(true);
       }
       setPane(next);
     },
-    [pane],
+    [pane, setAlbumOrigin, setPane],
   );
   const openHomeDestination = (next: QzoneHomeDestination) => {
     openPane(next);
@@ -1232,7 +1252,7 @@ function SpaceContent({
   });
   const [mediaLink, setMediaLink] = useState<{
     target: QzoneMediaDestination;
-    source: Pane;
+    source: SpacePane;
     configId: string;
     closePreview?: () => void;
   } | null>(null);

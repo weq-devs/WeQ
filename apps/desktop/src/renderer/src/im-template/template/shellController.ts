@@ -202,9 +202,10 @@ export function useChatShellController({
     };
   };
   const history = useMemo(() => {
-    const push = (restore = restoreRef.current()) => {
+    const push = (restore = restoreRef.current(), captureWorkspace = true) => {
       if (!isMobileNavigation()) return;
-      const restoreWorkspace = isSingleColumnLayout() ? captureMobileReturn?.() : undefined;
+      const restoreWorkspace =
+        captureWorkspace && isSingleColumnLayout() ? captureMobileReturn?.() : undefined;
       const back = () => {
         const index = mobileDetailReturns.current.indexOf(back);
         if (index < 0) return;
@@ -226,6 +227,23 @@ export function useChatShellController({
     return {
       ...historyAdapter,
       replaceShell,
+      restoreRootDetails: (nextView: MainView) => {
+        if (!isMobileNavigation()) return;
+        const current = backStateRef.current;
+        if (nextView === 'messages' && current.activeConversationId) {
+          push(() => setActiveConversationId(null), false);
+        }
+        if (nextView === 'contacts') {
+          if (current.contactOverviewOpen) push(() => setContactOverviewOpen(false), false);
+          if (current.contactNotice) push(() => setContactNotice(null), false);
+          if (current.selectedContactId || current.selectedGroupConversationId) {
+            push(() => {
+              setSelectedContactId(null);
+              setSelectedGroupConversationId(null);
+            }, false);
+          }
+        }
+      },
       pushShellDetail: () => (isMobileNavigation() ? push() : historyAdapter.pushShellDetail()),
       pushContactDirectoryDetail: () => {
         if (!isMobileNavigation()) return historyAdapter.pushShellDetail();
@@ -251,7 +269,15 @@ export function useChatShellController({
       pushConversationDetail: (id: string) =>
         isMobileNavigation() ? push() : historyAdapter.pushConversationDetail(id),
     };
-  }, [historyAdapter, captureMobileReturn]);
+  }, [
+    historyAdapter,
+    captureMobileReturn,
+    setActiveConversationId,
+    setContactNotice,
+    setContactOverviewOpen,
+    setSelectedContactId,
+    setSelectedGroupConversationId,
+  ]);
 
   useEffect(() => {
     onReadConversationRef.current = onReadConversation;
@@ -276,10 +302,10 @@ export function useChatShellController({
   ]);
 
   useEffect(() => {
-    if (activeConversationId) {
+    if (view === 'messages' && activeConversationId) {
       onReadConversationRef.current?.(activeConversationId);
     }
-  }, [activeConversationId]);
+  }, [activeConversationId, view]);
 
   useEffect(() => {
     if (isMobileNavigation()) return;
@@ -393,13 +419,10 @@ export function useChatShellController({
         history.replaceShell();
       }
       profileReturn.current = null;
+      if (navigation !== 'detail') history.restoreRootDetails(nextView);
       setView(nextView);
-      if (isMobileNavigation()) {
+      if (isMobileNavigation() && navigation === 'detail' && nextView === 'messages') {
         setActiveConversationId(null);
-        setSelectedContactId(null);
-        setSelectedGroupConversationId(null);
-        setContactNotice(null);
-        setContactOverviewOpen(false);
       }
       if (nextView === 'messages' && !history.isMobileShell())
         setActiveConversationId(
@@ -410,17 +433,7 @@ export function useChatShellController({
               : null),
         );
     },
-    [
-      view,
-      conversations,
-      history,
-      setActiveConversationId,
-      setView,
-      setContactNotice,
-      setSelectedContactId,
-      setSelectedGroupConversationId,
-      setContactOverviewOpen,
-    ],
+    [view, conversations, history, setActiveConversationId, setView],
   );
 
   const changeContactTab = useCallback(

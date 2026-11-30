@@ -18,6 +18,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import type { ReportManifest } from '@weq/service';
+import { z } from 'zod/v3';
 import { ALL_TIME_YEAR, reportEraLabel, reportPeriodLabel } from '@weq/service/report-time';
 import { client, trpc } from '../../trpc/client';
 import { EmptyState } from '../../components/EmptyState';
@@ -33,6 +34,8 @@ import {
 } from './reportContext';
 import '../../styles/annual-report.css';
 import { useTabActive } from '../../components/RetainedTabs.shared';
+import { usePageState } from '../../components/PageSnapshots.shared';
+import { pageValue } from '../../lib/pageSnapshots';
 import { useMobileBack } from '../../hooks/useMobileNavigation';
 import { scheduleBackgroundLoad } from '../../lib/backgroundLoad';
 import type { ExportSlide } from './exportHtml';
@@ -41,6 +44,7 @@ import type { AnalysisScope } from '../analysis/model';
 type PageState = { status: 'idle' | 'loading' | 'ok' | 'error'; data?: unknown; error?: string };
 
 const ENTRY_SLIDE = 'entry';
+const reportSlideSchema = z.object({ year: pageValue.number, pageId: z.string() }).nullable();
 const SLIDE_EXIT_MS = 360;
 const EMPTY_PAGES: ReportManifest['pages'] = [];
 const IDLE_PAGE: PageState = { status: 'idle' };
@@ -171,7 +175,13 @@ export function AnnualReportView({
    * 不再默认 `new Date().getFullYear()` —— 今年可能一条都没发过，那样开屏
    * 就落在一个空报告上。选定之后才带上 `year` 查询。
    */
-  const [selectedYear, setYear] = useState<number | null>(null);
+  const [selectedYear, setYear] = usePageState(
+    'report:year',
+    null,
+    pageValue.number.nullable(),
+    false,
+    configuredYear === undefined,
+  );
   const year = configuredYear ?? selectedYear;
   const manifestQuery = trpc.account.annualReport.getManifest.useQuery(
     {
@@ -244,16 +254,41 @@ function ReportDeckView({
    * 这样年份选择不用等整份报告的资格扫描，翻页也不会遇到“今年没有这页”的哑页。
    */
   const candidatePages = manifestCurrent ? (manifest?.pages ?? EMPTY_PAGES) : EMPTY_PAGES;
-  const [{ pages, index }, setDeck] = useState({ pages: candidatePages, index: 0 });
+  const [savedSlide, setSavedSlide] = usePageState(
+    'report:slide',
+    null,
+    reportSlideSchema,
+    false,
+    entry,
+  );
+  const savedSlideRef = useRef(savedSlide);
+  savedSlideRef.current = savedSlide;
+  const restoredIndex = useCallback(() => {
+    const saved = savedSlideRef.current;
+    if (saved?.year !== year) return 0;
+    const index = candidatePages.findIndex((page) => page.id === saved.pageId);
+    return index < 0 ? 0 : index + pageOffset;
+  }, [year, candidatePages, pageOffset]);
+  const [{ pages, index }, setDeck] = useState(() => ({
+    pages: candidatePages,
+    index: restoredIndex(),
+  }));
   /** 该口径下所有候选页都因没有「自己发出的消息」被摘掉（可能有收到的消息）。 */
   const noOwnData = candidatePages.length > 0 && pages.length === 0;
   /**
    * 旧入口保留年份页；工具确认的报告不再重复选年，从第一张实际报告开始。
    * pageOffset 同时决定页码、边界和删除不可用页后的定位。
    */
-  const setIndex = useCallback((index: number) => {
-    setDeck((deck) => (deck.index === index ? deck : { ...deck, index }));
-  }, []);
+  const setIndex = useCallback(
+    (index: number) => {
+      if (entry) {
+        const pageId = pages[index - pageOffset]?.id;
+        setSavedSlide(pageId ? { year, pageId } : null);
+      }
+      setDeck((deck) => (deck.index === index ? deck : { ...deck, index }));
+    },
+    [entry, pages, pageOffset, year, setSavedSlide],
+  );
   const [states, setStates] = useState<Record<string, PageState>>({});
   const generationRef = useRef(0);
   const fontRequest = useRef(0);
@@ -324,7 +359,7 @@ function ReportDeckView({
   }, []);
 
   useLayoutEffect(() => {
-    setDeck({ pages: candidatePages, index: 0 });
+    setDeck({ pages: candidatePages, index: restoredIndex() });
     setStates({});
     inFlight.current.clear();
     pageScroll.current.clear();
@@ -333,7 +368,7 @@ function ReportDeckView({
     setReportFontIdState(0);
     fontRequest.current++;
     clearReportFont([rootRef.current, overlayHostRef.current]);
-  }, [year, candidatePages]);
+  }, [candidatePages, restoredIndex]);
 
   /**
    * 全屏播放：把整个报告根节点交给 Fullscreen API。
@@ -392,6 +427,9 @@ function ReportDeckView({
   /** 本页今年没有数据：把它从 deck 摘掉，并保持“当前正在看的内容”不跳变。 */
   const dropUnavailablePage = useCallback(
     (pageId: string): void => {
+      if (entry) {
+        setSavedSlide((saved) => (saved?.year === year && saved.pageId === pageId ? null : saved));
+      }
       setDeck((deck) => {
         const original = deck.pages.findIndex((page) => page.id === pageId);
         if (original < 0) return deck;
@@ -407,7 +445,7 @@ function ReportDeckView({
         return rest;
       });
     },
-    [pageOffset],
+    [entry, pageOffset, setSavedSlide, year],
   );
 
   /** 加载一页；成功/失败都 resolve，让顺序队列继续往下走。 */
@@ -669,7 +707,10 @@ function ReportDeckView({
                 error={manifestError}
                 noOwnData={noOwnData}
                 selectedYear={year}
-                onSelectYear={onSelectYear}
+                onSelectYear={(nextYear) => {
+                  if (nextYear !== year) setSavedSlide(null);
+                  onSelectYear(nextYear);
+                }}
                 onGenerate={() => moveTo(1)}
               />
             </div>

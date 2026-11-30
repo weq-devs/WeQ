@@ -2,7 +2,10 @@ import { act, createElement as h } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { Simulation } from 'd3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { GraphCanvas } from '../src/renderer/src/components/relationGraph/GraphCanvas';
+import {
+  GraphCanvas,
+  type GraphCanvasLayout,
+} from '../src/renderer/src/components/relationGraph/GraphCanvas';
 import {
   createGraphSimulation,
   fitGraphView,
@@ -60,7 +63,8 @@ const onSelect = vi.fn();
 const fit = vi.mocked(fitGraphView);
 const simulation = () =>
   vi.mocked(createGraphSimulation).mock.results.at(-1)!.value as Simulation<GNode, undefined>;
-const render = () => act(() => root.render(h(GraphCanvas, { graph, selectedId: null, onSelect })));
+const render = (layout?: GraphCanvasLayout) =>
+  act(() => root.render(h(GraphCanvas, { graph, selectedId: null, onSelect, layout })));
 const tick = (alpha: number) =>
   act(() => {
     const sim = simulation().alpha(alpha);
@@ -235,6 +239,27 @@ describe('群交集触屏手势', () => {
       expect(onSelect).not.toHaveBeenCalled();
     },
   );
+});
+
+it.each([false, true])('卸载后沿用上次的节点和视口，布局已稳定=%s', (settled) => {
+  const layout: GraphCanvasLayout = { positioned: false, settled: false };
+  render(layout);
+  const sim = simulation();
+  act(() => sim.on(settled ? 'end' : 'tick')!.call(sim));
+  touch('pointerdown', 1, 100);
+  touch('pointermove', 1, 130, 220);
+  touch('pointerup', 1, 130, 220);
+  const previous = graph.nodes.map(({ id, x, y, vx, vy }) => ({ id, x, y, vx, vy }));
+  act(() => root.render(null));
+  expect(layout.positioned).toBe(true);
+  expect(layout.settled).toBe(settled);
+  expect(layout.view).toBeDefined();
+  const calls = vi.mocked(createGraphSimulation).mock.calls.length;
+  fit.mockClear();
+  render(layout);
+  expect(fit).not.toHaveBeenCalled();
+  expect(vi.mocked(createGraphSimulation)).toHaveBeenCalledTimes(calls + (settled ? 0 : 1));
+  if (!settled) expect(vi.mocked(createGraphSimulation).mock.lastCall?.[1]).toEqual(previous);
 });
 
 afterEach(() => {

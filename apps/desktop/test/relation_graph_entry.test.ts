@@ -1,6 +1,8 @@
 import { act, createElement as h } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
+import { Storage } from 'happy-dom';
+import { PageSnapshots } from '../src/renderer/src/components/PageSnapshots';
 import { RelationGraphView } from '../src/renderer/src/components/relationGraph/RelationGraphView';
 import type {
   BuiltGraph,
@@ -155,6 +157,7 @@ it('节点滑动条使用平方根刻度，覆盖实际群友和群聊数量，�
 
 it('显示备注名即时切换且不重建布局，选项按范围、显示与权重、筛选分组', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('localStorage', new Storage());
   query.isLoading = false;
   query.data = {
     selfUin: '',
@@ -178,8 +181,14 @@ it('显示备注名即时切换且不重建布局，选项按范围、显示与�
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
+  const render = (visible = true) =>
+    act(() =>
+      root.render(
+        h(PageSnapshots, { scope: 'graph-account-source' }, visible ? h(RelationGraphView) : null),
+      ),
+    );
   try {
-    act(() => root.render(h(RelationGraphView)));
+    render();
     act(() => host.querySelector<HTMLButtonElement>('.weq-relhome-cta')!.click());
     const graph = renderedGraphs.at(-1);
     expect(host.querySelector('[data-kind="person"]')?.textContent).toBe('原昵称');
@@ -195,9 +204,19 @@ it('显示备注名即时切换且不重建布局，选项按范围、显示与�
         (node) => node.textContent,
       ),
     ).toEqual(['范围', '显示与权重', '筛选']);
-    act(() => toggle.click());
+    render(false);
+    render();
+    expect(host.querySelector('[data-kind="person"]')?.textContent).toBe('我的备注');
+    expect(renderedGraphs.at(-1)).toBe(graph);
+    const restoredToggle = [...host.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find(
+      (button) => button.textContent === '显示备注名',
+    )!;
+    act(() => restoredToggle.click());
     expect(host.querySelector('[data-kind="person"]')?.textContent).toBe('原昵称');
     expect(renderedGraphs.at(-1)).toBe(graph);
+    query.data = { ...query.data, builtAt: 1 };
+    render();
+    expect(renderedGraphs.at(-1)).not.toBe(graph);
   } finally {
     act(() => root.unmount());
     host.remove();

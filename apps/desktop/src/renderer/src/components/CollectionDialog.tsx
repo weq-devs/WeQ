@@ -657,18 +657,37 @@ export function CollectionDialog({
   const previousFilter = useRef({ query, kind });
   const [reload, setReload] = useState(0);
   const handledReload = useRef(reload);
-  const [selected, setSelected] = useState<CollectionItemWire | null>(null);
+  const [detailId, setDetailId] = usePageState('collection:detail', null, pageValue.optionalString);
+  const [handledSearch, setHandledSearch] = usePageState(
+    'collection:search-revision',
+    null,
+    pageValue.number.nullable(),
+  );
+  const [selectedItem, setSelected] = useState<CollectionItemWire | null>(
+    () => cached?.items.find((item) => item.cid === detailId) ?? null,
+  );
+  const selected = selectedItem?.cid === detailId ? selectedItem : null;
+  const selectedCid = selected?.cid;
+  const openDetail = (item: CollectionItemWire | null) => {
+    setSelected(item);
+    setDetailId(item?.cid ?? null);
+  };
   const [searchError, setSearchError] = useState<string | null>(null);
   const [searchRetry, setSearchRetry] = useState(0);
   const [searchLoading, setSearchLoading] = useState(false);
   useEffect(() => {
-    if (!activity.enabled || !searchTarget) return;
-    let active = true;
+    if (!open || !searchTarget || searchTarget.revision === handledSearch) return;
+    setHandledSearch(searchTarget.revision);
+    setDetailId(searchTarget.cid);
+  }, [open, searchTarget, handledSearch, setHandledSearch, setDetailId]);
+  useEffect(() => {
     setSearchError(null);
-    setSelected(null);
+    setSearchLoading(false);
+    if (!activity.enabled || !detailId || selectedCid) return;
+    let active = true;
     setSearchLoading(true);
     void client.account.localCollectionItem
-      .query({ cid: searchTarget.cid })
+      .query({ cid: detailId })
       .then(
         (item) => {
           if (!active) return;
@@ -688,11 +707,11 @@ export function CollectionDialog({
     return () => {
       active = false;
     };
-  }, [activity.enabled, searchTarget, searchRetry]);
+  }, [activity.enabled, detailId, selectedCid, searchRetry]);
   const [exportSelection, setExportSelection] = useState<{ cids?: string[] } | null>(null);
   const collectionSurface = useRef<HTMLDivElement>(null);
   const singleColumn = useMobileWebLayout();
-  const closeDetail = () => setSelected(null);
+  const closeDetail = () => openDetail(null);
   useMobileBack(
     singleColumn && open && embedded && Boolean(selected),
     closeDetail,
@@ -735,6 +754,7 @@ export function CollectionDialog({
         void client.account.cancelCollectionDetailSync.mutate({ requestId: run.requestId });
       }
       setSelected(null);
+      setDetailId(null);
       setExportSelection(null);
       return;
     }
@@ -801,9 +821,16 @@ export function CollectionDialog({
       cancelled = true;
       controller.abort();
     };
-  }, [open, reload, activity.enabled, activity.revision, networkActivity.enabled, dataCache]);
+  }, [
+    open,
+    reload,
+    activity.enabled,
+    activity.revision,
+    networkActivity.enabled,
+    dataCache,
+    setDetailId,
+  ]);
 
-  const selectedCid = selected?.cid;
   useEffect(() => {
     setMediaResults(null);
     setMediaError(null);
@@ -1531,7 +1558,7 @@ export function CollectionDialog({
                 <CollectionCard
                   key={it.cid}
                   it={it}
-                  onOpen={setSelected}
+                  onOpen={openDetail}
                   selected={multiSelect.selectedIds.has(it.cid)}
                   selecting={multiSelect.selectionMode}
                   selectionProps={selection.itemProps(it.cid)}

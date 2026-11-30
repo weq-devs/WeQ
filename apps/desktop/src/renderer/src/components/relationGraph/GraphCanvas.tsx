@@ -14,13 +14,22 @@ import { graphLabelVisible, indexGraphHit, indexGraphRender, type RenderEdge } f
 import { createGraphEdgeGpu, graphEdgePixelRatio } from './graphEdgeGpu';
 import type { ProfilePoint } from '../../lib/profileCardMotion';
 
+export interface GraphCanvasLayout {
+  positioned: boolean;
+  settled: boolean;
+  /** 手动视口相对画布中心的偏移。 */
+  view?: GraphView;
+}
+
 export function GraphCanvas({
   graph,
+  layout,
   selectedId,
   onSelect,
   showRemarks = false,
 }: {
   graph: BuiltGraph;
+  layout?: GraphCanvasLayout;
   selectedId: string | null;
   onSelect: (
     node: GNode | null,
@@ -35,6 +44,10 @@ export function GraphCanvas({
   const tooltipRef = useRef<HTMLDivElement | null>(null);
 
   const simulationRef = useRef<ReturnType<typeof createGraphSimulationClient> | null>(null);
+  const startSimulationRef = useRef<() => void>(() => {});
+  const positionedRef = useRef(false);
+  const settledRef = useRef(false);
+  const previousGraphRef = useRef<BuiltGraph | null>(null);
 
   const viewRef = useRef<GraphView>({ scale: 1, x: 0, y: 0 });
   const sizeRef = useRef({ w: 0, h: 0, dpr: 1 });
@@ -107,7 +120,7 @@ export function GraphCanvas({
       overlay && wrap
         ? overlay.getBoundingClientRect().bottom - wrap.getBoundingClientRect().top + 12
         : 96;
-    viewRef.current = fitGraphView(simulationRef.current?.nodes() ?? [], w, h, top);
+    viewRef.current = fitGraphView(currentNodes(), w, h, top);
     drawRef.current();
   }
   fitViewRef.current = fitView;
@@ -117,11 +130,15 @@ export function GraphCanvas({
     return { x: (sx - v.x) / v.scale, y: (sy - v.y) / v.scale };
   }
 
+  function currentNodes() {
+    const nodes = simulationRef.current?.nodes();
+    return nodes?.length ? nodes : positionedRef.current ? graph.nodes : [];
+  }
+
   function nodeAt(sx: number, sy: number): GNode | null {
-    const simulation = simulationRef.current;
-    if (!simulation) return null;
     const { x, y } = screenToWorld(sx, sy);
-    const nodes = simulation.nodes();
+    const nodes = currentNodes();
+    if (!nodes.length) return null;
     const positions = displayedPositionsRef.current;
     if (positions && positions.length !== nodes.length * 2) return null;
     hitIndexRef.current ??= indexGraphHit(nodes, positions ?? undefined);
@@ -130,8 +147,19 @@ export function GraphCanvas({
 
   useEffect(() => {
     const prevSim = simulationRef.current;
-    const previous = prevSim?.nodes().map(({ id, x, y, vx, vy }) => ({ id, x, y, vx, vy })) ?? [];
+    const previousGraph = previousGraphRef.current;
+    const priorNodes = positionedRef.current ? previousGraph?.nodes : prevSim?.nodes();
     prevSim?.stop();
+    simulationRef.current = null;
+    previousGraphRef.current = graph;
+    positionedRef.current = layout?.positioned ?? false;
+    settledRef.current = layout?.settled ?? false;
+    if (!previousGraph && layout?.view) {
+      const { w, h } = sizeRef.current;
+      const { scale, x, y } = layout.view;
+      viewRef.current = { scale, x: x + w / 2, y: y + h / 2 };
+      autoFitRef.current = false;
+    }
     dragNodeRef.current = null;
     panRef.current = null;
     pointersRef.current.clear();
@@ -149,19 +177,35 @@ export function GraphCanvas({
     }
     hitIndexRef.current = null;
     displayedPositionsRef.current = null;
-    const sim = createGraphSimulationClient(
-      graph,
-      previous,
-      () => {
-        hitIndexRef.current = null;
-        scheduleDraw();
-      },
-      setSimulationError,
-    );
-    simulationRef.current = sim;
+    startSimulationRef.current = () => {
+      if (simulationRef.current) return;
+      const previous = positionedRef.current ? graph.nodes : priorNodes;
+      settledRef.current = false;
+      simulationRef.current = createGraphSimulationClient(
+        graph,
+        previous?.map(({ id, x, y, vx, vy }) => ({ id, x, y, vx, vy })) ?? [],
+        (ended) => {
+          positionedRef.current = true;
+          settledRef.current = ended;
+          hitIndexRef.current = null;
+          scheduleDraw();
+        },
+        setSimulationError,
+      );
+    };
+    if (!settledRef.current) startSimulationRef.current();
+    if (positionedRef.current) scheduleDraw();
 
     return () => {
-      sim.stop();
+      if (layout && positionedRef.current) {
+        const { w, h } = sizeRef.current;
+        const { scale, x, y } = viewRef.current;
+        layout.positioned = true;
+        layout.settled = settledRef.current;
+        layout.view = autoFitRef.current ? undefined : { scale, x: x - w / 2, y: y - h / 2 };
+      }
+      simulationRef.current?.stop();
+      startSimulationRef.current = () => {};
       edgeGpuRef.current?.dispose();
       edgeGpuRef.current = null;
       if (drawRafRef.current) {
@@ -170,7 +214,7 @@ export function GraphCanvas({
       }
       fitRequestedRef.current = false;
     };
-  }, [graph, attempt, scheduleDraw]);
+  }, [graph, layout, attempt, scheduleDraw]);
 
   useEffect(() => {
     const wrap = wrapRef.current;
@@ -205,8 +249,7 @@ export function GraphCanvas({
 
   function draw() {
     const canvas = canvasRef.current;
-    const simulation = simulationRef.current;
-    if (!canvas || !simulation) return;
+    if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
@@ -223,9 +266,9 @@ export function GraphCanvas({
     ctx.translate(v.x, v.y);
     ctx.scale(v.scale, v.scale);
 
-    const nodes = simulation.nodes();
+    const nodes = currentNodes();
     const topology = renderIndexRef.current;
-    if (!topology) return;
+    if (!nodes.length || !topology) return;
     const focus = hoverRef.current?.id ?? selectedRef.current ?? null;
     const focusNeighbours = topology.adjacent.get(focus) ?? new Set<string>();
     const left = -v.x / v.scale;
@@ -405,7 +448,10 @@ export function GraphCanvas({
     if (hit) {
       dragNodeRef.current = hit;
       const world = screenToWorld(sx, sy);
-      simulationRef.current?.pin(hit.id, world.x, world.y);
+      if (simulationRef.current) {
+        settledRef.current = false;
+        simulationRef.current.pin(hit.id, world.x, world.y);
+      }
       hitIndexRef.current = null;
     } else {
       panRef.current = { x: sx, y: sy };
@@ -445,6 +491,7 @@ export function GraphCanvas({
       if (movedRef.current < 4) return;
       autoFitRef.current = false;
       const w = screenToWorld(sx, sy);
+      startSimulationRef.current();
       simulationRef.current?.pin(dragNodeRef.current.id, w.x, w.y);
       hitIndexRef.current = null;
       scheduleDraw();

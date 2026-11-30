@@ -3,6 +3,7 @@ import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CollectionDialog } from '../src/renderer/src/components/CollectionDialog';
+import { PageSnapshots } from '../src/renderer/src/components/PageSnapshots';
 import { SearchDropdown } from '../src/renderer/src/components/search/SearchDropdown';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -274,6 +275,38 @@ describe('收藏全局搜索定位', () => {
       );
       expect(f.host.textContent).toContain('这条收藏已不在当前账号的本地缓存中');
       expect(f.host.textContent).not.toContain('正在定位收藏');
+    } finally {
+      f.close();
+    }
+  });
+
+  it('切页恢复收藏详情，明确返回列表后旧搜索目标不会重新打开详情', async () => {
+    rpc.item.mockResolvedValue(item);
+    rpc.detail.mockResolvedValue(null);
+    const f = mount();
+    const dialog = createElement(CollectionDialog, {
+      open: true,
+      embedded: true,
+      onClose: vi.fn(),
+      searchTarget: { cid: item.cid, revision: 3 },
+    });
+    const render = (visible: boolean) =>
+      act(async () =>
+        f.root.render(
+          createElement(PageSnapshots, { scope: 'collection-retention' }, visible ? dialog : null),
+        ),
+      );
+    try {
+      await render(true);
+      expect(f.host.textContent).toContain(item.fullContent);
+      await render(false);
+      await render(true);
+      expect(f.host.textContent).toContain(item.fullContent);
+      act(() => f.host.querySelector<HTMLButtonElement>('[title="返回收藏"]')!.click());
+      await render(false);
+      await render(true);
+      expect(f.host.textContent).not.toContain('收藏详情');
+      expect(rpc.item).toHaveBeenCalledTimes(2);
     } finally {
       f.close();
     }

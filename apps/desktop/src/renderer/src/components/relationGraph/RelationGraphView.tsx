@@ -17,7 +17,19 @@ import { profileTargetUser } from '../../lib/profileNavigation';
 import { NumericText } from '../NumericText';
 import { EmptyState } from '../EmptyState';
 import { createPortal } from 'react-dom';
-import { type KeyboardEvent, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type KeyboardEvent,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { z } from 'zod/v3';
+import { SnapshotContext, usePageState } from '../PageSnapshots.shared';
+import { pageValue } from '../../lib/pageSnapshots';
+import type { PageDataCache } from '../../lib/pageDataCache';
 import {
   Check,
   CheckCheck,
@@ -36,7 +48,7 @@ import {
 } from 'lucide-react';
 import { trpc } from '../../trpc/client';
 import { useGroupMemberRefresh } from '../../hooks/useGroupMemberRefresh';
-import { GraphCanvas } from './GraphCanvas';
+import { GraphCanvas, type GraphCanvasLayout } from './GraphCanvas';
 import { OverlayLayer } from '../OverlayLayer';
 import { WindowedList } from '../WindowedList';
 import { useMultiSelection } from '../../hooks/useMultiSelection';
@@ -135,14 +147,48 @@ const DEFAULT_SETTINGS: GraphSettings = {
   showAvatars: true,
   showValues: true,
 };
+const settingsSchema = z.object({
+  mode: z.enum(['people', 'groups', 'chord', 'matrix']),
+  nodeLimit: pageValue.number,
+  minCommon: pageValue.number,
+  friendsOnly: pageValue.boolean,
+  intimacySize: pageValue.boolean,
+  intimacyPull: pageValue.boolean,
+  groupLevelSize: pageValue.boolean,
+  groupLevelPull: pageValue.boolean,
+  groupFilterMode: z.enum(['all', 'whitelist', 'blacklist']),
+  groupFilter: pageValue.strings,
+  overlapGroupLimit: pageValue.number,
+  overlapThreshold: pageValue.number,
+  overlapDirection: z.enum(['large', 'small']),
+  overlapSort: z.enum(['overlap', 'size', 'name']),
+  showAvatars: pageValue.boolean,
+  showValues: pageValue.boolean,
+});
+const pairSchema = z
+  .object({
+    a: z.string(),
+    b: z.string(),
+    weight: pageValue.number,
+    ratio: pageValue.number,
+  })
+  .nullable();
+
+// 账号与数据源的工作区各保留最近一次计算，随工作区释放。
+const recentModel = new WeakMap<
+  PageDataCache,
+  {
+    key: string;
+    graph: ReturnType<typeof buildGraph> | null;
+    overlap: ReturnType<typeof buildOverlapModel> | null;
+    layout: GraphCanvasLayout;
+  }
+>();
 
 const isOverlapMode = (mode: GraphMode): mode is 'chord' | 'matrix' =>
   mode === 'chord' || mode === 'matrix';
 
-/**
- * 联系人主区域的关系图谱。首屏是门面，进入后才渲染图；离开再回来仍保留上次的
- * 视图与设置（组件不卸载，只在内部切 `entered`）。
- */
+/** 联系人主区域的关系图谱，首次进入后才计算图。 */
 export function RelationGraphView({
   onOpenMember,
 }: {
@@ -153,10 +199,14 @@ export function RelationGraphView({
     group?: { code: string; name: string },
   ) => void;
 } = {}) {
-  const [entered, setEntered] = useState(false);
-  const [settings, setSettings] = useState<GraphSettings>(DEFAULT_SETTINGS);
-  const [showRemarks, setShowRemarks] = useState(false);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [entered, setEntered] = usePageState('entered', false, pageValue.boolean);
+  const [settings, setSettings] = usePageState<GraphSettings>(
+    'settings',
+    DEFAULT_SETTINGS,
+    settingsSchema,
+  );
+  const [showRemarks, setShowRemarks] = usePageState('show-remarks', false, pageValue.boolean);
+  const [selectedId, setSelectedId] = usePageState('selected-node', null, pageValue.optionalString);
   const [groupCard, setGroupCard] = useState<{
     code: string;
     trigger: ProfilePoint['trigger'];
@@ -167,47 +217,50 @@ export function RelationGraphView({
   const chatShortcut = useContext(ProfileChatShortcutContext);
   const document = useRenderDocument();
   const memberRefresh = useGroupMemberRefresh();
-  const { refresh, refreshing, ready } = memberRefresh;
+  const { refresh, refreshing, ready, binding } = memberRefresh;
   const refreshDetails = <MemberRefreshProgress {...memberRefresh} />;
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [pair, setPair] = useState<OverlapPairSelection | null>(null);
-  const previousModeRef = useRef<GraphMode>(DEFAULT_SETTINGS.mode);
+  const [pair, setPair] = usePageState<OverlapPairSelection | null>(
+    'selected-pair',
+    null,
+    pairSchema,
+  );
+  const cacheScope = useContext(SnapshotContext)?.data;
 
-  const query = trpc.account.getRelationGraph.useQuery(undefined, {
+  const query = trpc.account.getRelationGraph.useQuery(binding, {
+    enabled: ready,
     staleTime: 0,
     refetchOnWindowFocus: false,
   });
   const data = query.data;
   const loading = query.isLoading;
 
-  useEffect(() => {
-    setSelectedId(null);
-    setGroupCard(null);
-    setPair(null);
-    setSettings((current) => {
-      const previousMode = previousModeRef.current;
-      if (previousMode === current.mode) return current;
-      previousModeRef.current = current.mode;
-      if (isOverlapMode(previousMode) || isOverlapMode(current.mode)) return current;
-      return {
-        ...current,
-        minCommon: scaleCommonThreshold(
-          current.minCommon,
-          COMMON_THRESHOLD_RANGES[previousMode],
-          COMMON_THRESHOLD_RANGES[current.mode],
-        ),
-      };
-    });
-  }, [settings.mode]);
-
-  const graph = useMemo(
-    () => (!entered || isOverlapMode(settings.mode) ? null : buildGraph(data, settings)),
-    [data, settings, entered],
-  );
-  const overlap = useMemo(
-    () => (entered && isOverlapMode(settings.mode) ? buildOverlapModel(data, settings) : null),
-    [data, settings, entered],
-  );
+  const model = useMemo(() => {
+    if (!entered || !data) return null;
+    const key = JSON.stringify([
+      data.selfUin,
+      data.builtAt,
+      {
+        ...settings,
+        showAvatars: undefined,
+        showValues: undefined,
+      },
+    ]);
+    const cached = cacheScope && recentModel.get(cacheScope);
+    if (cached?.key === key) return cached;
+    const overlapMode = isOverlapMode(settings.mode);
+    return {
+      key,
+      graph: overlapMode ? null : buildGraph(data, settings),
+      overlap: overlapMode ? buildOverlapModel(data, settings) : null,
+      layout: { positioned: false, settled: false } satisfies GraphCanvasLayout,
+    };
+  }, [cacheScope, data, settings, entered]);
+  useLayoutEffect(() => {
+    if (cacheScope && model) recentModel.set(cacheScope, model);
+  }, [cacheScope, model]);
+  const graph = model?.graph;
+  const overlap = model?.overlap;
   const selectedGroup = data?.groups.find((group) => group.code === groupCardId);
   const knownGroup = directory?.real?.find(
     (conversation) => conversation.type === 'group' && conversation.id === groupCardId,
@@ -225,6 +278,21 @@ export function RelationGraphView({
   const groupOptions = data?.groups ?? [];
 
   function patch(next: Partial<GraphSettings>) {
+    if (next.mode && next.mode !== settings.mode) {
+      setSelectedId(null);
+      setGroupCard(null);
+      setPair(null);
+      if (!isOverlapMode(settings.mode) && !isOverlapMode(next.mode)) {
+        next = {
+          ...next,
+          minCommon: scaleCommonThreshold(
+            settings.minCommon,
+            COMMON_THRESHOLD_RANGES[settings.mode],
+            COMMON_THRESHOLD_RANGES[next.mode],
+          ),
+        };
+      }
+    }
     setSettings((current) => ({ ...current, ...next }));
   }
 
@@ -328,6 +396,7 @@ export function RelationGraphView({
         ) : graph ? (
           <GraphCanvas
             graph={graph}
+            layout={model?.layout}
             showRemarks={showRemarks}
             selectedId={selectedId}
             onSelect={(node, anchor, event) => {

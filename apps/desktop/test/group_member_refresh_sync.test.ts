@@ -97,7 +97,9 @@ function render() {
   });
   function Fixture() {
     const refresh = useGroupMemberRefresh();
-    const graph = trpc.account.getRelationGraph.useQuery(undefined);
+    const graph = trpc.account.getRelationGraph.useQuery(refresh.binding, {
+      enabled: refresh.ready,
+    });
     return h('button', { disabled: refresh.refreshing }, String(graph.data?.builtAt ?? ''));
   }
   const host = document.createElement('div');

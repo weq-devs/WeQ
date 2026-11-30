@@ -19,7 +19,7 @@ export function useGroupMemberRefresh() {
     const key = JSON.stringify([binding, graphRevision]);
     if (appliedGraph.current === key) return;
     appliedGraph.current = key;
-    void utils.account.getRelationGraph.invalidate();
+    void utils.account.getRelationGraph.invalidate(binding);
   }, [ready, binding, graphRevision, utils]);
   const rebuild = trpc.account.contactMetrics.rebuild.useMutation();
   const showError = useDialog((state) => state.showError);
@@ -79,5 +79,5 @@ export function useGroupMemberRefresh() {
       setBusy(false);
     }
   }
-  return { refresh, refreshing, ready, task, busy, control };
+  return { refresh, refreshing, ready, binding, task, busy, control };
 }
