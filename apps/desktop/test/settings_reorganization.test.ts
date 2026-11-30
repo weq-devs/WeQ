@@ -222,7 +222,7 @@ describe('设置归位后的实际页面', () => {
     const titles = () =>
       [...f.body().querySelectorAll('.weq-set-card-title')].map((node) => node.textContent);
     try {
-      expect(titles()).toEqual(['QQ 能力档位', '状态提醒']);
+      expect(titles()).toEqual(['QQ 能力档位', 'QQ 协议签名', '状态提醒']);
       expect(f.body().querySelectorAll('[role="radio"]')).toHaveLength(4);
       conditional.mode = 'complete';
       f.render('account');

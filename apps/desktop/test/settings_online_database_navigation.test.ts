@@ -35,9 +35,10 @@ it.each(['realtime', 'database-read'] as const)('旧账号页单组恢复 %s 仍
   ]);
 });
 
-it('档位页恢复涵盖档位和提醒，旧代理入口复用档位恢复', () => {
+it('档位页恢复涵盖档位、协议签名和提醒，旧代理入口复用档位恢复', () => {
   expect(resetCards({ page: 'account' }).map(([, card]) => card)).toEqual([
     'attach',
+    'qq-signing',
     'qq-status-reminders',
   ]);
   const proxyCards = resetCards({ page: 'qq-proxy' });
