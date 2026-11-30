@@ -119,8 +119,16 @@ describe('feature_search', () => {
         dressKind: 'callbg',
       });
     });
-    it('Web 端不列出只有电脑客户端才有的 Remote 控件', async () => {
+    it.each([
+      { host: '独立 Web', pathname: '/', allowsRemotePage: false },
+      {
+        host: '桌面托管 Web',
+        pathname: '/_weq/account/test/00000000-0000-0000-0000-000000000001/',
+        allowsRemotePage: true,
+      },
+    ])('$host 不列出桌面专属控件，按宿主显示手机连接页', async ({ pathname, allowsRemotePage }) => {
       vi.stubEnv('VITE_WEQ_TARGET', 'web');
+      vi.stubGlobal('location', new URL(pathname, 'http://localhost'));
       vi.resetModules();
       try {
         const web = await import('../src/renderer/src/components/search/appSearchCatalog');
@@ -133,11 +141,11 @@ describe('feature_search', () => {
         ]) {
           expect(web.searchAppEntries(keyword), keyword).toEqual([]);
         }
-        expect(web.searchAppEntries('Web 与 Remote')[0]?.target).toEqual({
-          kind: 'setting',
-          section: 'remote',
-        });
+        expect(web.searchAppEntries('Web 与 Remote')[0]?.target).toEqual(
+          allowsRemotePage ? { kind: 'setting', section: 'remote' } : undefined,
+        );
       } finally {
+        vi.unstubAllGlobals();
         vi.unstubAllEnvs();
         vi.resetModules();
       }

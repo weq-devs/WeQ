@@ -9,6 +9,9 @@ import {
 } from '../src/renderer/src/components/WorkspacePages';
 
 vi.mock('../src/renderer/src/components/TitleBarSearch', () => ({ TitleBarSearch: () => null }));
+vi.mock('../src/renderer/src/lib/antiRecallStatus', () => ({
+  useAntiRecallTriggerNotice: () => null,
+}));
 vi.mock('../src/renderer/src/im-template/template/TitleBar', () => ({ TitleBar: () => null }));
 vi.mock('../src/renderer/src/im-template/template/rail', () => ({ AppRail: () => null }));
 vi.mock('../src/renderer/src/im-template/template/sidebar', () => ({

@@ -13,6 +13,7 @@
 
 import { build } from 'esbuild';
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildRevision } from '../../../scripts/build-revision.mjs';
@@ -29,6 +30,7 @@ const appRoot = resolve(here, '..');
 const repoRoot = resolve(appRoot, '../..');
 const dist = resolve(process.env.WEQ_WEB_DIST ?? join(appRoot, 'dist'));
 const desktopMain = join(repoRoot, 'apps/desktop/src/main');
+const desktopRequire = createRequire(join(repoRoot, 'apps/desktop/package.json'));
 
 const NATIVE_SRC = join(repoRoot, 'native');
 const RESOURCES_SRC = join(repoRoot, 'resources');
@@ -78,6 +80,8 @@ const shared = {
   target: `node${compatMajor}`,
   format: 'esm',
   external: [...Object.keys(NATIVE_DEPS), 'sherpa-onnx-node', '@receptron/laya', '*.node'],
+  // The UMD entry hides relative requires behind its factory argument; bundle its ESM entry.
+  alias: { 'jsonc-parser': desktopRequire.resolve('jsonc-parser/lib/esm/main.js') },
   banner: {
     // Bundled CJS deps reach for CJS globals that don't exist in an ESM bundle.
     //   - `require`: esbuild's dynamic-require stub checks `typeof require` and
