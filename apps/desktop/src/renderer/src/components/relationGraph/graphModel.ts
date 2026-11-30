@@ -22,6 +22,8 @@ export function graphNodeLabel(
 /** The synthetic "me" node id (present in both modes, pinned to centre). */
 export const SELF_ID = '__self__';
 const SELF_RADIUS = 26;
+const GROUP_HUB_MAX_DISTANCE = 165;
+const GROUP_HUB_BASE_STRENGTH = 0.12;
 
 // Avatars are routed through the `weq-avatar://` protocol (disk-cached in the
 // main process) instead of hitting the QQ CDN directly on every render. The
@@ -235,21 +237,17 @@ function buildGroups(data: RelationGraphData, settings: GraphSettings): GraphMod
 
   const communityCount = detectCommunities(nodes, edges);
 
-  // "Me" abstracted as a hub group. Two pull models, mirroring people mode:
-  //  - default: the more common friends a group shares with me, the closer.
-  //  - groupLevelPull: my member level decides the pull, so the groups I'm
-  //    most active in are reeled in near the centre.
+  // 交集稀少的群主要靠「我」的连线收拢，限制弹簧长度并保留基础拉力，避免拖远整张图。
   const self = makeSelfNode(data, '我');
   for (const g of top) {
     let dist: number;
-    let strength: number;
+    let strength = GROUP_HUB_BASE_STRENGTH;
     if (settings.groupLevelPull) {
       const t = 1 - Math.exp(-Math.max(g.myLevel, 0) / 60);
-      dist = 340 - t * 260; // ~340 (far) down to ~80 (very close)
-      strength = 0.02 + t * 0.16;
+      dist = GROUP_HUB_MAX_DISTANCE - t * (GROUP_HUB_MAX_DISTANCE - 80);
+      strength += t * 0.1;
     } else {
-      dist = clamp(380 / Math.sqrt(g.sharedCount), 64, 380);
-      strength = 0.006;
+      dist = clamp(380 / Math.sqrt(g.sharedCount), 64, GROUP_HUB_MAX_DISTANCE);
     }
     edges.push({ source: SELF_ID, target: g.code, weight: g.sharedCount, dist, strength });
   }

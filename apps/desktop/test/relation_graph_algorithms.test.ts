@@ -1,7 +1,10 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { forEachIntersection } from '../src/renderer/src/components/relationGraph/intersections';
-import { createGraphSimulation } from '../src/renderer/src/components/relationGraph/graphLayout';
+import {
+  createGraphSimulation,
+  fitGraphView,
+} from '../src/renderer/src/components/relationGraph/graphLayout';
 import {
   indexGraphHit,
   indexGraphRender,
@@ -126,6 +129,22 @@ describe('精确自适应交集', () => {
 });
 
 describe('群交集模型与渲染索引', () => {
+  it.each([false, true])('外围群聊参与自动取景时仍可辨认，等级决定拉力=%s', (groupLevelPull) => {
+    const data = fixture(35, 16, 12);
+    const sharedGroupCodes = data.groups.slice(0, 12).map((group) => group.code);
+    for (const person of data.nodes) person.groupCodes = sharedGroupCodes;
+    for (const [index, group] of data.groups.entries()) {
+      group.sharedCount = index < 12 ? 35 : 0;
+      group.myLevel = index < 12 ? 50 : 0;
+    }
+    const graph = buildGraph(data, { ...settings, mode: 'groups', groupLevelPull });
+    createGraphSimulation(graph).stop().tick(300);
+    const { scale } = fitGraphView(graph.nodes, 390, 520, 80);
+    expect(graph.nodes).toHaveLength(17);
+    expect(graph.edges).toHaveLength(82); // 66 条群间交集，16 条本人连线
+    expect(Math.min(...graph.nodes.map((node) => 2 * node.radius * scale))).toBeGreaterThan(24);
+  });
+
   it('备注与昵称分别保留，名称开关不影响群名且兼容无备注的旧数据', () => {
     const data = fixture(2, 4, 2);
     data.nodes[0].remark = ' 我的备注 ';
