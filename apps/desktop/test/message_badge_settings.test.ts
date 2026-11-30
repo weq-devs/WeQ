@@ -143,7 +143,7 @@ function mount() {
               '显示群成员头衔与身份',
             ].includes(label)
           ? '消息显示'
-          : ['在消息图标上显示红点', '软件更新'].includes(label)
+          : ['在消息图标上显示红点', '增强包更新', '软件更新'].includes(label)
             ? '主导航'
             : label === '在联系人界面显示未读消息数'
               ? '联系人'
@@ -195,6 +195,7 @@ function mount() {
 const sharedToggles = [
   ['在消息图标上显示红点', 'showMessageUnreadBadge', true],
   ['在联系人界面显示未读消息数', 'showContactUnreadCount', false],
+  ['增强包更新', 'showUpdateBadge', true],
   ['软件更新', 'showSoftwareUpdateBadge', true],
   ['群助手显示总消息数', 'showGroupAssistantMessageCount', false],
   ['会话互动红点', 'showInteractionBadge', false],
@@ -228,6 +229,11 @@ it('主导航直接配置消息角标，常规视图角标由消息页配置', (
     expect(navigation.querySelector('[aria-label="邮箱导航未读角标"]')).not.toBeNull();
     expect(navigation.querySelector('[aria-label="会话互动红点"]')).toBeNull();
     expect(navigation.textContent).not.toContain('前往设置');
+    const enhancementUpdate = f.toggle('增强包更新');
+    const softwareUpdate = f.toggle('软件更新');
+    expect(enhancementUpdate.compareDocumentPosition(softwareUpdate)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
     const interaction = f.toggle('会话互动红点');
     expect(interaction.closest('[data-settings-page]')?.getAttribute('data-settings-page')).toBe(
       'chat-messages',

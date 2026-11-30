@@ -8,6 +8,7 @@ import {
   CONTACT_UNREAD_COUNT_LABEL,
   MENU_BADGE_SETTINGS,
   type PreferenceKey,
+  SETTINGS_BADGE_SETTINGS,
 } from '../client_preferences';
 import type { SettingsResetCardId } from './reset';
 import { NOTIFICATION_LABELS, SCOPED_NOTIFICATION_EVENTS } from '../notification_settings';
@@ -178,6 +179,9 @@ export const CLIENT_SETTING_FIELDS = (
     ['navigation-badges', ...CONTACT_NAVIGATION_BADGE_SETTING],
     ['contact-badges', ...CONTACT_REQUEST_BADGE_SETTING],
     ...MENU_BADGE_SETTINGS.map(([key, id, label]) => ['menu-badges', key, id, label] as const),
+    ...SETTINGS_BADGE_SETTINGS.map(
+      ([key, id, label]) => ['settings-badges', key, id, label] as const,
+    ),
     [
       'conversation-markers',
       'showInteractionBadge',

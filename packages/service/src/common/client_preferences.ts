@@ -140,9 +140,11 @@ export const CONTACT_REQUEST_BADGE_SETTING = [
 export const MENU_BADGE_SETTINGS = [
   ['showTaskRunningBadge', 'task-running-badge', '进行中任务'],
   ['showTaskResultBadge', 'task-result-badge', '已完成任务'],
-  ['showSoftwareUpdateBadge', 'software-update-badge', '软件更新'],
-  ['showUpdateBadge', 'update-badge', '增强包更新'],
   ['showOfficialAnnouncementBadge', 'official-announcement-badge', '官方公告'],
+] as const satisfies readonly (readonly [PreferenceKey, string, string])[];
+export const SETTINGS_BADGE_SETTINGS = [
+  ['showUpdateBadge', 'update-badge', '增强包更新'],
+  ['showSoftwareUpdateBadge', 'software-update-badge', '软件更新'],
 ] as const satisfies readonly (readonly [PreferenceKey, string, string])[];
 const retiredUnreadPreferences = new Set([
   'showConversationUnreadBadge',

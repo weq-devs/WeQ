@@ -1,7 +1,11 @@
 import { SETTINGS_ITEM_TARGETS, settingsPagePath, SETTINGS_PAGE_LABELS } from './navigation';
 import { SETTINGS_KEYWORDS } from './keywords';
 import { SETTINGS_FIELDS } from './fields';
-import { CONTACT_REQUEST_BADGE_SETTING, MENU_BADGE_SETTINGS } from '../client_preferences';
+import {
+  CONTACT_REQUEST_BADGE_SETTING,
+  MENU_BADGE_SETTINGS,
+  SETTINGS_BADGE_SETTINGS,
+} from '../client_preferences';
 
 export * from './navigation';
 export { SETTINGS_PAGE_ALIASES } from './keywords';
@@ -34,7 +38,7 @@ const previousPageItems: Readonly<Record<string, readonly string[]>> = {
     'mail-unread-badge',
     CONTACT_REQUEST_BADGE_SETTING[1],
     'contact-unread-count',
-    ...MENU_BADGE_SETTINGS.map(([, id]) => id),
+    ...[...MENU_BADGE_SETTINGS, ...SETTINGS_BADGE_SETTINGS].map(([, id]) => id),
   ],
   'qq-proxy': ['qq-proxy-connection'],
   'qq-status-reminders': ['qq-status-indicator', 'qq-online-notification'],

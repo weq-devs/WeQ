@@ -18,6 +18,7 @@ export const SETTINGS_RESET_CARDS = [
   ['global', 'application-badge', '系统应用图标'],
   ['main-navigation', 'navigation-badges', '导航角标'],
   ['main-navigation', 'menu-badges', '菜单角标'],
+  ['main-navigation', 'settings-badges', '设置角标'],
   ['contacts', 'contact-badges', '未读显示'],
   ['global', 'recall-notifications', '撤回提醒'],
   ['privacy', 'privacy-mode', '隐私模式'],

@@ -8,6 +8,7 @@ import {
   CONTACT_REQUEST_BADGE_SETTING,
   CONTACT_UNREAD_COUNT_LABEL,
   MENU_BADGE_SETTINGS,
+  SETTINGS_BADGE_SETTINGS,
 } from '../client_preferences';
 export const SETTINGS_PAGE_LABELS = {
   overview: '总览',
@@ -290,7 +291,7 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
       'version',
     ],
   },
-  ...MENU_BADGE_SETTINGS.map(
+  ...[...MENU_BADGE_SETTINGS, ...SETTINGS_BADGE_SETTINGS].map(
     ([, id, label]): ItemRedirect => ({
       id,
       section: 'main-navigation',

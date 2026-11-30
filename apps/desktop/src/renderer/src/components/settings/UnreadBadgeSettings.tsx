@@ -1,10 +1,11 @@
-import { BellDot, Menu, PanelLeft } from 'lucide-react';
+import { BellDot, Menu, PanelLeft, Settings } from 'lucide-react';
 import {
   AGGREGATE_BADGE_SETTINGS,
   CONTACT_NAVIGATION_BADGE_SETTING,
   CONTACT_REQUEST_BADGE_SETTING,
   CONTACT_UNREAD_COUNT_LABEL,
   MENU_BADGE_SETTINGS,
+  SETTINGS_BADGE_SETTINGS,
 } from '@weq/service/client-preferences';
 import { Card, Row, SectionHeader } from './controls';
 import { SharedDisplayToggle } from './SharedDisplayToggle';
@@ -95,6 +96,11 @@ export function MainNavigationSettings() {
       </Card>
       <Card icon={<Menu size={15} strokeWidth={1.8} />} resetId="menu-badges">
         {MENU_BADGE_SETTINGS.map(([name, settingId, label]) => (
+          <BadgeSettingRow key={name} name={name} settingId={settingId} label={label} fallback />
+        ))}
+      </Card>
+      <Card icon={<Settings size={15} strokeWidth={1.8} />} resetId="settings-badges">
+        {SETTINGS_BADGE_SETTINGS.map(([name, settingId, label]) => (
           <BadgeSettingRow key={name} name={name} settingId={settingId} label={label} fallback />
         ))}
       </Card>
