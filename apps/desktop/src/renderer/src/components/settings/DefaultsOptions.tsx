@@ -4,7 +4,6 @@ import { DEFAULTS_DESCRIPTION } from './DefaultsOptions.shared';
 import type { LogPrunePreview } from '../../../../shared/settings_reset';
 
 export interface DefaultsInfo {
-  hasModelApi: boolean;
   access: 'desktop' | 'remote' | 'none';
   logPrune: LogPrunePreview | null;
 }
@@ -54,12 +53,7 @@ export function DefaultsOptions({
             '恢复账号与会话偏好',
             '恢复 QQ 能力档位、重点消息提醒范围和防撤回设置。不改变 QQ 会话免打扰或群消息接收方式。',
           )}
-          {row(
-            'api',
-            '清除 API 配置',
-            '清除模型与语音服务商、接口地址和 API Key。',
-            !info.hasModelApi,
-          )}
+          {row('api', '清除 API 配置', '清除模型与语音服务商、接口地址和 API Key。')}
           {row(
             'services',
             '恢复服务设置',

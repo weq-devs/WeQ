@@ -749,7 +749,6 @@ export function BackupSection({ api = backupApi }: { api?: BackupApi }) {
                     onChange={setDefaultsChoice}
                     disabled={Boolean(busy)}
                   />
-                  <p>性能记录的保存时长和容量上限会保留。</p>
                   {defaultsInfo.logPrune ? (
                     <p>{describeLogPruneImpact(defaultsInfo.logPrune)}</p>
                   ) : null}

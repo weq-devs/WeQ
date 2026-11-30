@@ -378,17 +378,9 @@ it('全局恢复读取及提交期间禁用取消和重复提交，提交失败�
   expect(f.api.defaults).toHaveBeenCalledTimes(2);
   expect(f.api.defaults).toHaveBeenLastCalledWith(expect.any(String), { groups: ['api'] });
 });
-it('全局恢复的账号列表、API、服务与目录仅在显式选择后清除或重置', async () => {
+it('全局恢复的可选项默认关闭，没有 API 配置时也能主动选择清除', async () => {
   const f = fixture();
-  const info: Awaited<ReturnType<typeof backupApi.defaultsInfo>> = {
-    hasApi: true,
-    hasModelApi: true,
-    access: 'desktop',
-    paths: [],
-    connections: [],
-    logPrune: null,
-  };
-  const ui = await mount({ ...f.api, defaultsInfo: vi.fn(async () => info) });
+  const ui = await mount(f.api);
   await ui.click('恢复全局默认设置');
   const modal = document.querySelector('[role="dialog"]')!;
   const accounts = modal.querySelector<HTMLButtonElement>('[aria-label="清空 WeQ 账号列表"]')!;
