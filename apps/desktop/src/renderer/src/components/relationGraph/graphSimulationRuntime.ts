@@ -3,6 +3,7 @@ import {
   type GraphPosition,
   type GraphSimulationGraph,
 } from './graphLayout';
+import { prepareLinkTraversal } from './graphLinkForce';
 import { buildCompactPeopleGraph, packCompactPeopleLinks } from './graphTopology';
 import type { GNode } from './types';
 import {
@@ -85,6 +86,7 @@ export function createGraphSimulationRuntime(
     revision = 0;
     ended = false;
     stepMs = 0;
+    if (!Array.isArray(graph.edges)) prepareLinkTraversal(graph.edges, graph.nodes.length);
     simulation = createGraphSimulation(graph, previous).stop();
     nodes = new Map(simulation.nodes().map((node) => [node.id, node]));
     buffer = new ArrayBuffer(simulation.nodes().length * GRAPH_POSITION_STRIDE * 8);

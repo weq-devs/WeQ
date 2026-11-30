@@ -4,6 +4,7 @@ import type { GEdge, GNode } from './types';
 export const PACKED_LINK_EDGE_THRESHOLD = 10000;
 
 export interface PackedLinkEdges {
+  originalSlots?: Uint16Array<ArrayBuffer>;
   source: Uint32Array<ArrayBuffer>;
   target: Uint32Array<ArrayBuffer>;
   distances: Float64Array<ArrayBuffer>;
@@ -48,13 +49,16 @@ const LINK_BLOCK_SIZE = 0x10000;
 
 /**
  * 同一节点参与的连线按原顺序更新速度。分块把端点互不依赖的边排在一起，
- * 让处理器能同时推进多条弹簧的开方和除法，同时限制间接读取的工作集。
+ * 在独占的物理边数组中按执行顺序排好五列，逐帧顺序读取。逆索引用于随机扰动回退。
  */
-function independentLinkOrder(edges: PackedLinkEdges, nodeCount: number): Uint16Array | undefined {
+export function prepareLinkTraversal(edges: PackedLinkEdges, nodeCount: number): void {
   const count = edges.source.length;
-  if (count < PACKED_LINK_EDGE_THRESHOLD) return undefined;
+  if (edges.originalSlots || count < PACKED_LINK_EDGE_THRESHOLD) return;
   const blockSize = Math.min(LINK_BLOCK_SIZE, count);
-  const order = new Uint16Array(count);
+  const originalSlots = new Uint16Array(count);
+  const order = new Uint16Array(blockSize);
+  const scratch = new Float64Array(blockSize);
+  const columns = [edges.source, edges.target, edges.distances, edges.strengths, edges.biases];
   const nextLevel = new Uint32Array(nodeCount);
   const levels = new Uint16Array(blockSize);
   const offsets = new Uint32Array(blockSize);
@@ -81,12 +85,17 @@ function independentLinkOrder(edges: PackedLinkEdges, nodeCount: number): Uint16
     for (let j = 0; j < size; j++) {
       const level = levels[j]!;
       const slot = offsets[level]!;
-      order[slot] = j;
+      order[slot - start] = j;
+      originalSlots[start + j] = slot - start;
       offsets[level] = slot + 1;
+    }
+    for (const column of columns) {
+      for (let j = 0; j < size; j++) scratch[j] = column[start + order[j]!]!;
+      column.set(scratch.subarray(0, size), start);
     }
     offsets.fill(0, 0, maxLevel + 1);
   }
-  return order;
+  edges.originalSlots = originalSlots;
 }
 
 /** 密集图保留每个节点的 D3 受力顺序，用连续双精度状态求解。 */
@@ -95,8 +104,6 @@ export function packedLinkForce(edges: GEdge[] | PackedLinkEdges): Force<GNode, 
   let random = Math.random;
   let state = new Float64Array(0);
   let packed: PackedLinkEdges;
-
-  let order: Uint16Array | undefined;
 
   function readNodes() {
     for (let i = 0; i < nodes.length; i++) {
@@ -119,7 +126,7 @@ export function packedLinkForce(edges: GEdge[] | PackedLinkEdges): Force<GNode, 
       let y = state[t + 1]! + state[t + 3]! - state[s + 1]! - state[s + 3]!;
       // D3 的随机扰动依赖全局边序，需要时由调用方按原顺序重算这一步。
       if (!x || !y) {
-        if (traversal) return false;
+        if (packed.originalSlots && !traversal) return false;
         x ||= (random() - 0.5) * 1e-6;
         y ||= (random() - 0.5) * 1e-6;
       }
@@ -139,9 +146,9 @@ export function packedLinkForce(edges: GEdge[] | PackedLinkEdges): Force<GNode, 
 
   function force(alpha: number) {
     readNodes();
-    if (!applyLinks(alpha, order)) {
+    if (!applyLinks(alpha)) {
       readNodes();
-      applyLinks(alpha);
+      applyLinks(alpha, packed.originalSlots);
     }
     for (let i = 0; i < nodes.length; i++) {
       const node = nodes[i]!;
@@ -154,7 +161,7 @@ export function packedLinkForce(edges: GEdge[] | PackedLinkEdges): Force<GNode, 
     random = randomSource;
     state = new Float64Array(nodes.length * 4);
     packed = Array.isArray(edges) ? packLinkEdges(nodes, edges) : edges;
-    order = independentLinkOrder(packed, nodes.length);
+    if (Array.isArray(edges)) prepareLinkTraversal(packed, nodes.length);
   };
   return force;
 }
