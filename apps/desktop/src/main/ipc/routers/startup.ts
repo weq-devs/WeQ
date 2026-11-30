@@ -6,6 +6,7 @@ import { runtimeMaintenance } from '../../runtime_maintenance';
 
 /** 复用原有读取，恢复交接未完成时不触碰账号；非必要读取失败仍交给原查询处理。 */
 export const startupRouter = router({
+  connectionProbe: procedure.query(() => true),
   snapshot: procedure
     .input(z.object({ clientId: z.string().uuid().optional() }).optional())
     .query(async ({ ctx, input }) => {

@@ -100,7 +100,7 @@ export function useRecentContactQueries(binding: QQWriteBinding | null, active: 
       // 从首批起按新游标续读。旧目录在校准完成前继续显示。
       return !(await refetch({ cancelRefetch: false })).isError;
     });
-    const unsubscribe = subscribeWorkspaceRecovery(refresh.request);
+    const unsubscribe = subscribeWorkspaceRecovery(() => refresh.request());
     return () => {
       disposed = true;
       unsubscribe();

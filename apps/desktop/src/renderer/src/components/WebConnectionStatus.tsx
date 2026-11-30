@@ -11,14 +11,9 @@ import {
   createWorkspaceQueryRecovery,
   subscribeWorkspaceRecovery,
 } from '../lib/connectionRecovery';
+import type { RemoteConnectionState } from '../lib/remoteForegroundRecovery';
 import '../styles/web-connection.css';
 
-type RemoteConnectionState = 'connected' | 'network' | 'connection';
-declare global {
-  interface Window {
-    weqRemoteConnection?: { state: RemoteConnectionState; recovery?: number };
-  }
-}
 const NOTICE_KEY = 'remote-connection';
 
 function nativeConnectionState(): RemoteConnectionState | undefined {
@@ -108,9 +103,9 @@ export function WebConnectionStatus() {
 
   useEffect(() => {
     const recovery = createWorkspaceQueryRecovery(queryClient);
-    const unsubscribe = subscribeWorkspaceRecovery(() => {
-      recovery.request();
-      webAvatarCache.retryFailedVisible();
+    const unsubscribe = subscribeWorkspaceRecovery((scope) => {
+      recovery.request(scope);
+      if (scope === 'workspace') webAvatarCache.retryFailedVisible();
     });
     return () => {
       unsubscribe();

@@ -1,5 +1,6 @@
 import type { Query, QueryClient } from '@tanstack/react-query';
 import { useWebConnection } from '../state/webConnection';
+import { isRemoteClient } from './remoteClient';
 import { remoteWorkspaceCheckPending, subscribeRemoteWorkspaceCheck } from './remoteWorkspaceCheck';
 
 function canRecover() {
@@ -17,9 +18,23 @@ function watchAvailability(listener: () => void) {
   };
 }
 
-/** 同轮工作区验证和 WebSocket 重开共同交付，后台或验证中留到可读时。 */
-export function subscribeWorkspaceRecovery(recover: (revision: number) => void) {
-  let delivered = useWebConnection.getState().recovery;
+type RecoveryScope = 'workspace' | 'foreground';
+type RecoveryRevision = Pick<
+  ReturnType<typeof useWebConnection.getState>,
+  'recovery' | 'foregroundRevision'
+>;
+
+function recoveryScope(
+  current: RecoveryRevision,
+  previous: RecoveryRevision,
+): RecoveryScope | undefined {
+  if (current.recovery !== previous.recovery) return 'workspace';
+  if (current.foregroundRevision !== previous.foregroundRevision) return 'foreground';
+}
+
+/** 同轮恢复共同交付，后台或验证中留到可读时。 */
+export function subscribeWorkspaceRecovery(recover: (scope: RecoveryScope) => void) {
+  let delivered = useWebConnection.getState();
   let queued = false;
   let stopped = false;
   const schedule = () => {
@@ -27,14 +42,15 @@ export function subscribeWorkspaceRecovery(recover: (revision: number) => void) 
     queued = true;
     queueMicrotask(() => {
       queued = false;
-      const { recovery } = useWebConnection.getState();
-      if (stopped || delivered === recovery || !canRecover()) return;
-      delivered = recovery;
-      recover(recovery);
+      const current = useWebConnection.getState();
+      const scope = recoveryScope(current, delivered);
+      if (stopped || !scope || !canRecover()) return;
+      delivered = current;
+      recover(scope);
     });
   };
   const unsubscribe = useWebConnection.subscribe((state, previous) => {
-    if (state.recovery !== previous.recovery) schedule();
+    if (recoveryScope(state, previous)) schedule();
   });
   const stopAvailability = watchAvailability(schedule);
   return () => {
@@ -50,6 +66,20 @@ const priorityReads = new Set([
   'account.getAccountConfig',
   'clientState.snapshot',
   'clientState.accountSnapshot',
+]);
+
+const foregroundTaskReads = new Set([
+  'account.getAccountConfig',
+  'account.listExportTasks',
+  'account.roamingBackfill.list',
+  'account.flashListDownloadTasks',
+  'account.flashViewDownloads',
+  'account.flashDownloadTaskLogs',
+  'account.calendarOverview.task',
+  'backgroundTasks.list',
+  'backgroundTasks.details',
+  'backgroundTasks.logs',
+  'backgroundTasks.contactFailures',
 ]);
 
 function procedureName(query: Query): string {
@@ -68,7 +98,7 @@ export function createWorkspaceQueryRecovery(client: QueryClient) {
   let stopped = false;
 
   const pump = () => {
-    if (stopped || !canRecover() || navigator.onLine === false) return;
+    if (stopped || !canRecover() || (navigator.onLine === false && !isRemoteClient())) return;
     drain(primary, true);
     drain(secondary, false);
   };
@@ -106,12 +136,18 @@ export function createWorkspaceQueryRecovery(client: QueryClient) {
 
   const stopAvailability = watchAvailability(pump);
   return {
-    request() {
+    request(scope: RecoveryScope = 'workspace') {
       if (stopped) return;
-      primary.clear();
-      secondary.clear();
-      void client.invalidateQueries({ refetchType: 'none' });
-      for (const query of cache.findAll({ type: 'active' })) {
+      const filter =
+        scope === 'foreground'
+          ? { predicate: (query: Query) => foregroundTaskReads.has(procedureName(query)) }
+          : {};
+      if (scope === 'workspace') {
+        primary.clear();
+        secondary.clear();
+      }
+      void client.invalidateQueries({ ...filter, refetchType: 'none' });
+      for (const query of cache.findAll({ ...filter, type: 'active' })) {
         const path = procedureName(query);
         if (path === 'account.listRecentContacts') continue;
         const queue = priorityReads.has(path) ? primary : secondary;

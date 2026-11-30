@@ -27,7 +27,9 @@ import {
   remoteWorkspaceCheckPending,
 } from '../lib/remoteWorkspaceCheck';
 import { isRemoteClient } from '../lib/remoteClient';
+import { watchRemoteForeground } from '../lib/remoteForegroundRecovery';
 import { remoteCacheLink } from './remoteCacheLink';
+import { createRemoteSubscriptionClient } from './remoteSubscriptionClient';
 import {
   accountGatewayPath,
   accountGatewayUnscopedPath,
@@ -62,11 +64,23 @@ function checkCachedWorkspace(input: RequestInfo | URL) {
 
 const wsProtocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
 
-const wsClient = createWSClient({
+const wsOptions = {
   url: `${wsProtocol}//${location.host}${accountGatewayPath('/trpc-ws')}`,
   onOpen: () => useWebConnection.getState().connected(),
   onClose: () => useWebConnection.getState().disconnected(),
-});
+};
+const remoteWs = isRemoteClient() ? createRemoteSubscriptionClient(wsOptions) : undefined;
+const wsClient = remoteWs ?? createWSClient(wsOptions);
+if (remoteWs) {
+  const canCheck = () => !remoteWorkspaceCheckPending() && document.visibilityState !== 'hidden';
+  watchRemoteForeground((verified) => {
+    if (!canCheck()) return;
+    if (verified) useWebConnection.getState().foregroundVerified();
+    void remoteWs.check(canCheck).then((replied) => {
+      if (!verified && replied && canCheck()) useWebConnection.getState().foregroundVerified();
+    });
+  });
+}
 
 const independentReads = new Set([
   'startup.snapshot',
