@@ -1563,12 +1563,9 @@ function MainWorkspace(): ReactElement {
         if (!IS_WEB && notice?.at) recordMessagePhase('observedToRenderer', Date.now() - notice.at);
         dbRevisionRef.current += 1;
         const selected = selectionRef.current;
+        const selectedKind = selected?.kind === 'group' ? 'group' : 'c2c';
         const activeKey = selected
-          ? conversationWindowKey(
-              messageScope,
-              selected.kind === 'group' ? 'group' : 'c2c',
-              selected.id,
-            )
+          ? conversationWindowKey(messageScope, selectedKind, selected.id)
           : undefined;
         if (notice?.targets) {
           let selectedChanged = false;
@@ -1588,12 +1585,15 @@ function MainWorkspace(): ReactElement {
           return;
         }
         pendingFileAt = notice?.at;
-        conversationWindows.noteUnknownChange(notice?.backgroundReconcile ? undefined : activeKey);
-        if (notice?.backgroundReconcile) {
-          backgroundRevision = conversationWindows.revision;
+        const activeNotified = notice?.notifiedTargets?.some(
+          ({ kind, conv }) => kind === selectedKind && conv === selected?.id,
+        );
+        conversationWindows.noteUnknownChange(activeNotified ? undefined : activeKey);
+        if (activeNotified) backgroundRevision = conversationWindows.revision;
+        else void refreshWindow();
+        if (notice?.notifiedTargets?.length) {
           backgroundRefresh.request();
         } else {
-          void refreshWindow();
           unknownRefresh.request();
         }
         draftMayHaveChanged = true;

@@ -273,14 +273,13 @@ import { collectionItemToWire, collectionDetailToWire } from '../ipc/serde';
 import { mountGroupInfoWatch } from '../group_info_watch';
 import { mountContactNoticeWatch } from '../contact_notice_watch';
 import { CONTACT_NOTICE_LIMIT } from '../../shared/contact_notices';
-import type { MessageDbNotice } from '../../shared/message_read';
 import type { QqLiveBusinessBatch, QqLivePeer } from '../../shared/qq_live_business';
 import { ContactDirectoryRuntime } from './contact_metrics';
 
 /**
  * Process-wide bus for message / group-info changes, fed by the shared `dbWatch` loop
  * below. Events:
- *   - `'changed'` ({@link MessageDbNotice}) — 文件变化校准当前会话，已确认的新消息按目标通知。
+ *   - `'changed'` — 文件变化校准当前会话，已确认的新消息按目标通知。
  *   - `'new'`     ({@link NewMessages}) — only when a rowid-delta found newly
  *     inserted rows; reserved for unread / popup notifications.
  *   - 'roaming' — newly committed WeQ cache rows; never treated as QQ unread writes.
@@ -670,13 +669,9 @@ function mountDbWatch(session: AccountSession): void {
     (change) => dbEventBus.emit('group-info-changed', change),
     () => getAppContext().services?.qqClientSync?.hasRecentGroupUpdates() === true,
   );
-  const knownChanges = new WeakSet<DbChange>();
-  const notification = createDbChangeNotification((file: DbChange) => {
+  const notification = createDbChangeNotification<DbChange>((notice) => {
     if (getAppContext().account !== session) return;
-    dbEventBus.emit('changed', {
-      at: file.at,
-      ...(knownChanges.has(file) ? { backgroundReconcile: true } : {}),
-    } satisfies MessageDbNotice);
+    dbEventBus.emit('changed', notice);
   });
   state.dbChangeNotification = notification;
   const hasRecentPush = () =>
@@ -698,7 +693,6 @@ function mountDbWatch(session: AccountSession): void {
     usesSharedRead,
   );
   const messageWatch = createNtMsgDbHook(session, {
-    onWatermarksAdvanced: (file) => knownChanges.add(file),
     onDbChanged: (file) => {
       if (usesSharedRead()) deferredChanges.add(file);
       return reconcile.onDbFileChangeHook(file);
@@ -791,14 +785,10 @@ function mountDbWatch(session: AccountSession): void {
         if (!confirmed?.sameText || row.setEmojiList?.length) groups.add(row.targetGroupCode);
       }
       dbEventBus.emit('new', change, confirmedNotices);
-      if (c2c.size || groups.size)
-        dbEventBus.emit('changed', {
-          at: change.file.at,
-          targets: [
-            ...[...c2c].map((conv) => ({ kind: 'c2c' as const, conv })),
-            ...[...groups].map((conv) => ({ kind: 'group' as const, conv })),
-          ],
-        } satisfies MessageDbNotice);
+      notification.publishTargets(change.file, [
+        ...[...c2c].map((conv) => ({ kind: 'c2c' as const, conv })),
+        ...[...groups].map((conv) => ({ kind: 'group' as const, conv })),
+      ]);
     },
   });
   state.dbWatchHandle = state.dbWatch.mount(

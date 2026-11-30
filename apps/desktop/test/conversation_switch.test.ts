@@ -1220,7 +1220,20 @@ it('其他会话的新消息和当前未读变化都不重读当前正文，当�
     await act(async () => {
       const observedAt = Date.now();
       f.dbChanged!({ at: observedAt, targets: [{ kind: 'group', conv: '10002' }] });
-      f.dbChanged!({ at: observedAt, backgroundReconcile: true });
+      f.dbChanged!({ at: observedAt, notifiedTargets: [{ kind: 'group', conv: '10002' }] });
+    });
+    expect(f.refreshReads).toEqual(['10001']);
+
+    await act(async () => vi.advanceTimersByTimeAsync(1100));
+    f.headRefreshes = 0;
+    await act(async () => {
+      f.dbChanged!({ at: Date.now(), targets: [{ kind: 'group', conv: '10001' }] });
+    });
+    expect(f.refreshReads).toEqual(['10001', '10001']);
+    f.refreshReads.length = 0;
+    await act(async () => {
+      const observedAt = Date.now();
+      f.dbChanged!({ at: observedAt, notifiedTargets: [{ kind: 'group', conv: '10001' }] });
       f.dbChanged!({ at: observedAt, draftChanged: true });
       await vi.advanceTimersByTimeAsync(1000);
     });
@@ -1228,6 +1241,77 @@ it('其他会话的新消息和当前未读变化都不重读当前正文，当�
     expect(f.headRefreshes).toBe(1);
     await act(async () => vi.advanceTimersByTimeAsync(4000));
     expect(f.refreshReads).toEqual(['10001']);
+  } finally {
+    act(() => root.unmount());
+    client.clear();
+    host.remove();
+  }
+});
+
+it.each([
+  ['10001', 'group'],
+  ['u_peer', 'c2c'],
+] as const)('会话 %s 的摘要先更新，首屏期间到达的正文随后立即补齐', async (id, kind) => {
+  vi.useFakeTimers();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('localStorage', new Storage());
+  useViewState.getState().setOpenedUin('90001');
+  f.headEnabled = true;
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const original: TestMessage = {
+    msgId: 'original',
+    msgSeq: '1',
+    sendTime: '1794200000',
+    senderUid: 'u_peer',
+    senderUin: '20001',
+    elements: [{ type: 'text', data: { textContent: '原消息' } }],
+  };
+  const latest = {
+    ...original,
+    msgId: 'latest',
+    msgSeq: '2',
+    sendTime: '1794200060',
+    elements: [{ type: 'text', data: { textContent: '最新消息' } }],
+  };
+  try {
+    await act(async () =>
+      root.render(
+        h(QueryClientProvider, { client }, h(ContentSelectionProvider, null, h(MainView))),
+      ),
+    );
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-messages]')!.click());
+    await act(async () =>
+      [...host.querySelectorAll<HTMLButtonElement>('nav button')]
+        .find((button) => button.textContent === id)!
+        .click(),
+    );
+    const entry = f.reads.at(-1)!;
+    await act(async () => entry.show({ complete: false, rows: [original] }));
+    f.refreshReads.length = 0;
+    f.freshPreview = true;
+    f.previewTarget = id;
+    const at = Date.now();
+    await act(async () => {
+      f.dbChanged!({ at });
+      await vi.advanceTimersByTimeAsync(1100);
+    });
+    expect(JSON.parse(host.querySelector('[data-previews]')!.textContent!)).toContainEqual(
+      expect.objectContaining({ id, lastMessage: expect.objectContaining({ body: '最新消息' }) }),
+    );
+    expect(f.messages.map((row) => row.msgId)).toEqual(['original']);
+
+    f.refreshRows = [latest, original];
+    await act(async () => {
+      f.dbChanged!({ at, targets: [{ kind, conv: id }] });
+      f.dbChanged!({ at, targets: [{ kind, conv: id }] });
+    });
+    expect(f.refreshReads).toEqual([]);
+    await act(async () => entry.show({ complete: true, rows: [original] }));
+    expect(f.refreshReads).toEqual([id]);
+    expect(f.messages.map((row) => row.msgId)).toEqual(['original', 'latest']);
   } finally {
     act(() => root.unmount());
     client.clear();
