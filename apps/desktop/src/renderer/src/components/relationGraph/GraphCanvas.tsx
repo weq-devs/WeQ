@@ -5,6 +5,7 @@ import { RefreshCw, Scan } from 'lucide-react';
 import { usePrivacyStore } from '../../state/privacy';
 import { drawPersonGlyph } from '../../lib/canvasAvatar';
 import { isForceClick } from '../../lib/forceClick';
+import { graphAvatarImage, observeGraphAvatarLoads } from './graphAvatarImages';
 import { communityColor, graphNodeLabel } from './graphModel';
 import type { BuiltGraph, GNode } from './types';
 import { fitGraphView, type GraphView } from './graphLayout';
@@ -40,6 +41,7 @@ export function GraphCanvas({
   const imgCache = useRef<Map<string, HTMLImageElement>>(new Map());
   const autoFitRef = useRef(true);
   const drawRafRef = useRef(0);
+  const fitRequestedRef = useRef(false);
   const renderIndexRef = useRef<ReturnType<typeof indexGraphRender> | null>(null);
   const hitIndexRef = useRef<ReturnType<typeof indexGraphHit> | null>(null);
   const displayedPositionsRef = useRef<Float64Array | null>(null);
@@ -69,31 +71,33 @@ export function GraphCanvas({
   const drawRef = useRef<() => void>(() => {});
   const fitViewRef = useRef<() => void>(() => {});
 
-  // Coalesce redraws into one per frame — when many avatars finish loading at
-  // once we don't want a draw() per image.
-  const scheduleDraw = useCallback((): void => {
+  // 同一帧合并布局、操作和头像更新。头像补齐时沿用当前视角。
+  const scheduleDraw = useCallback((fit = true): void => {
+    if (fit) fitRequestedRef.current = true;
     if (drawRafRef.current) return;
     drawRafRef.current = requestAnimationFrame(() => {
       drawRafRef.current = 0;
-      if (autoFitRef.current) fitViewRef.current();
+      const shouldFit = fitRequestedRef.current && autoFitRef.current;
+      fitRequestedRef.current = false;
+      if (shouldFit) fitViewRef.current();
       else drawRef.current();
     });
   }, []);
 
-  function getImage(url: string): HTMLImageElement | null {
-    if (!url) return null;
-    const cache = imgCache.current;
-    const cached = cache.get(url);
-    if (cached) return cached.complete && cached.naturalWidth > 0 ? cached : null;
-    const img = new Image();
-    img.referrerPolicy = 'no-referrer';
-    // The sim stops ticking once it settles; repaint when a late avatar lands
-    // so it actually shows up without needing a hover/drag to force a draw.
-    img.onload = scheduleDraw;
-    img.src = url;
-    cache.set(url, img);
-    return null;
-  }
+  useEffect(() => {
+    const doc = canvasRef.current?.ownerDocument;
+    if (!doc) return;
+    const fillAvatars = () => {
+      if (doc.visibilityState !== 'hidden' && !usePrivacyStore.getState().effective)
+        scheduleDraw(false);
+    };
+    const unsubscribe = observeGraphAvatarLoads(fillAvatars);
+    doc.addEventListener('visibilitychange', fillAvatars);
+    return () => {
+      unsubscribe();
+      doc.removeEventListener('visibilitychange', fillAvatars);
+    };
+  }, [scheduleDraw]);
 
   function fitView(): void {
     const { w, h } = sizeRef.current;
@@ -164,6 +168,7 @@ export function GraphCanvas({
         cancelAnimationFrame(drawRafRef.current);
         drawRafRef.current = 0;
       }
+      fitRequestedRef.current = false;
     };
   }, [graph, attempt, scheduleDraw]);
 
@@ -227,6 +232,7 @@ export function GraphCanvas({
     const right = (w - v.x) / v.scale;
     const top = -v.y / v.scale;
     const bottom = (h - v.y) / v.scale;
+    const loadAvatars = canvas.ownerDocument.visibilityState !== 'hidden';
 
     function strokeEdges(edges: RenderEdge[], excludeFocus = false) {
       ctx.beginPath();
@@ -312,7 +318,10 @@ export function GraphCanvas({
 
       const avatarVisible =
         n.x + r >= left && n.x - r <= right && n.y + r >= top && n.y - r <= bottom;
-      const img = !privacy && avatarVisible && n.avatarUrl ? getImage(n.avatarUrl) : null;
+      const img =
+        !privacy && avatarVisible && n.avatarUrl
+          ? graphAvatarImage(imgCache.current, n.avatarUrl, loadAvatars)
+          : null;
       if (img) {
         ctx.save();
         ctx.beginPath();
