@@ -193,10 +193,7 @@ it('重启后不自动发起下载，转入后台续作只请求未完成文件'
 
 it('一次下载建立一个持久化任务，整批取消并保留各文件详情', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'weq-flash-operation-'));
-  let release = (_url: string) => {};
-  const url = new Promise<string>((resolve) => {
-    release = resolve;
-  });
+  const url = Promise.withResolvers<string>();
   vi.spyOn(FlashTransferResolver.prototype, 'resolveDownloads').mockResolvedValue({
     files: ['a', 'b'].map((name) => ({
       name,
@@ -207,31 +204,35 @@ it('一次下载建立一个持久化任务，整批取消并保留各文件详�
     })),
     errors: [],
   });
-  vi.spyOn(FlashTransferClient.prototype, 'getDownloadUrl').mockReturnValue(url);
+  vi.spyOn(FlashTransferClient.prototype, 'getDownloadUrl').mockReturnValue(url.promise);
   try {
     const manager = new FlashTransferDownloadManager(dir);
-    await manager.load();
-    await manager.start('合成资料', 'set', [], dir);
-    expect(manager.list()).toHaveLength(1);
-    const task = manager.list()[0]!;
-    expect(task).toMatchObject({ name: '合成资料', fileSize: 200 });
-    expect(await manager.cancel(task.id)).toBe(true);
-    expect(manager.list()[0]).toMatchObject({
-      status: 'cancelled',
-      files: [
-        expect.objectContaining({ status: 'cancelled' }),
-        expect.objectContaining({ status: 'cancelled' }),
-      ],
-    });
-    const reloaded = new FlashTransferDownloadManager(dir);
-    await reloaded.load();
-    expect(reloaded.list()).toHaveLength(1);
-    expect(reloaded.list()[0]!.id).toBe(task.id);
-    expect(await reloaded.clearCompleted([task.id])).toBe(0);
+    const { taskId } = await manager.start('合成资料', 'set', [], dir);
+    let reloaded: FlashTransferDownloadManager;
+    try {
+      expect(manager.list()).toHaveLength(1);
+      expect(manager.list()[0]).toMatchObject({ id: taskId, name: '合成资料', fileSize: 200 });
+      expect(await manager.cancel(taskId!)).toBe(true);
+      expect(manager.list()[0]).toMatchObject({
+        status: 'cancelled',
+        files: [
+          expect.objectContaining({ status: 'cancelled' }),
+          expect.objectContaining({ status: 'cancelled' }),
+        ],
+      });
+      reloaded = new FlashTransferDownloadManager(dir);
+      await reloaded.load();
+      expect(reloaded.list()).toHaveLength(1);
+      expect(reloaded.list()[0]).toMatchObject({ id: taskId, status: 'cancelled' });
+      expect(await reloaded.clearCompleted([taskId!])).toBe(0);
+    } finally {
+      if (manager.activeDownloadBatches().some((batch) => batch.id === taskId))
+        await manager.cancel(taskId!);
+      url.resolve('unused');
+      if (taskId) await vi.waitFor(() => expect(manager.list()[0]?.canRetry).toBe(true));
+    }
     expect(await reloaded.clearFinished()).toBe(1);
   } finally {
-    release('unused');
-    await new Promise((resolve) => setTimeout(resolve, 30));
     await rm(dir, { recursive: true, force: true });
   }
 });
