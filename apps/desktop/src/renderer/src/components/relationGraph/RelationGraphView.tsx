@@ -123,7 +123,7 @@ const DEFAULT_SETTINGS: GraphSettings = {
   minCommon: 2,
   friendsOnly: false,
   intimacySize: true,
-  intimacyPull: false,
+  intimacyPull: true,
   groupLevelSize: false,
   groupLevelPull: false,
   groupFilterMode: 'all',
