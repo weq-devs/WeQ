@@ -12,6 +12,7 @@ import type { AnalysisScope } from '../../analysis/model';
 import { useExportSavePolicy } from '../../../hooks/useExportSavePolicy';
 import { ServerSavePrompt } from '../../../components/ServerSavePrompt';
 import { IS_WEB } from '../../../lib/target.shared';
+import { clientSurface } from '../../../lib/clientSurface';
 import { annualReportExportOutput } from '../../../../../shared/annual_report_export';
 import '../../../styles/annual-report-save.css';
 
@@ -51,6 +52,10 @@ const EXPORT_OPTIONS: Array<{
  */
 export function EndPage({ page, data, active }: ReportPageProps<EndPageData>): ReactElement {
   const { year, slides, readScope, overlayHostRef } = useReportView();
+  const standalone = clientSurface() === 'standalone-web';
+  const exportOptions = standalone
+    ? EXPORT_OPTIONS.filter(({ kind }) => kind === 'html')
+    : EXPORT_OPTIONS;
   const save = useExportSavePolicy();
   const identity = useMemo(
     () => JSON.stringify([year, readScope?.expectedAccountUin, readScope?.expectedAccountConfigId]),
@@ -96,7 +101,7 @@ export function EndPage({ page, data, active }: ReportPageProps<EndPageData>): R
    * 上线/下线要等下次回到这页再刷新。
    */
   useEffect(() => {
-    if (!active) return;
+    if (!active || standalone) return;
     let cancelled = false;
     setQqOnline(false);
     void client.account.getGroupAlbumAccessState
@@ -110,7 +115,7 @@ export function EndPage({ page, data, active }: ReportPageProps<EndPageData>): R
     return () => {
       cancelled = true;
     };
-  }, [active]);
+  }, [active, standalone]);
 
   // 仅在保存位置确认或提交分享后读取图片和拼文档。
   async function buildHtmlWithAssets(
@@ -190,7 +195,7 @@ export function EndPage({ page, data, active }: ReportPageProps<EndPageData>): R
         <div className="weq-end-take weq-report-line" style={{ '--i': 4 } as React.CSSProperties}>
           <span className="weq-end-take-label">把这份 {reportPeriodLabel(data.year)} 带走</span>
           <div className="weq-end-take-row">
-            {qqOnline ? (
+            {!standalone && qqOnline ? (
               <button
                 type="button"
                 className="weq-end-take-btn"
@@ -202,7 +207,7 @@ export function EndPage({ page, data, active }: ReportPageProps<EndPageData>): R
                 <span className="weq-end-take-hint">一页一图发说说</span>
               </button>
             ) : null}
-            {EXPORT_OPTIONS.map((option) => {
+            {exportOptions.map((option) => {
               const Icon = option.icon;
               const isBusy = busy === option.kind;
               return (

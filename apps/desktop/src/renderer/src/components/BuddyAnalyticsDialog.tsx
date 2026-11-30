@@ -23,6 +23,7 @@ import { AnalyticsSkeleton } from './AnalyticsSkeleton';
 import { ContributionHeatmap, DonutChart, HourlyBarChart, WordCloud } from './analyticsCharts';
 import { formatDate, formatNumber } from './analyticsCharts.shared';
 import { useAnalyticsExport } from './useAnalyticsExport';
+import { clientSurface } from '../lib/clientSurface';
 import type { AnalysisScope } from '../views/analysis/model';
 import { AnalyticsRetry } from './AnalyticsRetry';
 import { ProfileAvatar } from './ProfileAvatar';
@@ -553,15 +554,17 @@ export function BuddyAnalyticsDialog({
         </div>
         {exportMode ? null : (
           <div className="ga-head-actions">
-            <button
-              className="icon-button"
-              type="button"
-              title={imageAvailable ? '保存为图片' : '当前环境不支持保存长图'}
-              onClick={startExport}
-              disabled={!imageAvailable || exporting || loading || !!error || !data}
-            >
-              {exporting ? <Loader2 size={18} className="weq-spin" /> : <ImageDown size={18} />}
-            </button>
+            {clientSurface() !== 'standalone-web' && (
+              <button
+                className="icon-button"
+                type="button"
+                title={imageAvailable ? '保存为图片' : '当前环境不支持保存长图'}
+                onClick={startExport}
+                disabled={!imageAvailable || exporting || loading || !!error || !data}
+              >
+                {exporting ? <Loader2 size={18} className="weq-spin" /> : <ImageDown size={18} />}
+              </button>
+            )}
             <button className="icon-button" type="button" title="关闭" onClick={onClose}>
               <X size={18} />
             </button>

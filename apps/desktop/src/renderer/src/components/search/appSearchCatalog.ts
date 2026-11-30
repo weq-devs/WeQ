@@ -19,8 +19,9 @@ import {
   SETTINGS_PAGE_FEATURES,
   WORKSPACE_FEATURES,
 } from '@weq/service/feature-catalog';
-import { isRemoteClient } from '../../lib/remoteClient';
-import { settingFeatureAllowed } from '../../../../shared/feature_access';
+import { clientSurface } from '../../lib/clientSurface';
+import { IS_WEB } from '../../lib/target.shared';
+import { settingFeatureAllowed, type SettingsClient } from '../../../../shared/feature_access';
 import { canLinkToFeature } from '../../../../shared/feature_links';
 import { APP_NAVIGATION, navigationEntries, type NavigationTool } from '../../lib/appNavigation';
 import { CalendarDays, ContactRound, Folder, Gift, UsersRound } from 'lucide-react';
@@ -176,25 +177,27 @@ const appSearchEntries: readonly AppSearchEntry[] = [
   ...DRESS_FEATURES.map((entry) => feature(entry, { kind: 'dressup', dressKind: entry.dressKind })),
   ...SETTINGS_PAGE_FEATURES.map(settingEntry),
   ...SETTING_FEATURES.map(settingEntry),
-].filter((entry) => {
-  const target = entry.target;
+].filter(
+  (entry) =>
+    !IS_WEB || entry.target.kind !== 'setting' || settingFeatureAllowed(entry.target, 'web'),
+);
+
+function searchEntryAllowed(entry: AppSearchEntry, surface: SettingsClient): boolean {
   return (
-    import.meta.env.VITE_WEQ_TARGET !== 'web' ||
-    target.kind !== 'setting' ||
-    settingFeatureAllowed(target, 'web')
+    (surface !== 'standalone-web' && surface !== 'remote') ||
+    entry.target.kind !== 'setting' ||
+    settingFeatureAllowed(entry.target, surface)
   );
-});
+}
 
 export function rankAppEntries(keyword: string, developmentDressTools = false) {
   const query = keyword.trim();
   if (!query) return { entries: [], bestRank: 0 };
   const pinyin = createPinyinMatcher(query);
+  const surface = clientSurface();
   const ranked = appSearchEntries
     .filter((entry) => entry.target.kind !== 'dressup' || developmentDressTools)
-    .filter((entry) => {
-      if (!isRemoteClient() || entry.target.kind !== 'setting') return true;
-      return settingFeatureAllowed(entry.target, 'remote');
-    })
+    .filter((entry) => searchEntryAllowed(entry, surface))
     .map((entry, index) => ({
       entry,
       index,
@@ -218,13 +221,7 @@ export function findLinkedAppEntry(featureId: string): AppSearchEntry | undefine
   const feature = findFeature(featureId);
   if (!feature || !canLinkToFeature(feature)) return undefined;
   const entry = appSearchEntries.find((candidate) => candidate.id === featureId);
-  if (
-    entry?.target.kind === 'setting' &&
-    isRemoteClient() &&
-    !settingFeatureAllowed(entry.target, 'remote')
-  )
-    return undefined;
-  return entry;
+  return entry && searchEntryAllowed(entry, clientSurface()) ? entry : undefined;
 }
 
 export { appSearchEntries as APP_SEARCH_ENTRIES };

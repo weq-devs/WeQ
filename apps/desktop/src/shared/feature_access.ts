@@ -8,6 +8,16 @@ import { remoteSettingAvailable } from './remote_capabilities';
 
 export const FEATURE_CLIENTS = ['desktop', 'web', 'remote'] as const;
 export type FeatureClient = (typeof FEATURE_CLIENTS)[number];
+export type SettingsClient = FeatureClient | 'standalone-web';
+const standaloneHiddenPages = new Set(['browser-access', 'remote', 'long-term-authorization']);
+const standaloneHiddenSettings = new Set([
+  'startup-enabled',
+  'startup-show-window',
+  'app-lock',
+  'unlock-method',
+  'auto-lock',
+  'totp-authenticator',
+]);
 type Observation = 'ready' | 'missing' | 'stale';
 export type FeatureAccess =
   | { status: 'available' }
@@ -26,14 +36,19 @@ export interface FeatureAccessFacts {
   imageCached?: boolean;
 }
 
-/** 设置导航、搜索和外部说明使用原设置注册表及 Remote 能力表。 */
+/** 设置导航与搜索沿用设置注册表，并按实际宿主过滤入口。 */
 export function settingFeatureAllowed(
   target: Parameters<typeof resolveSettingsTarget>[0],
-  client: FeatureClient,
+  client: SettingsClient,
 ): boolean {
   const { section, settingId, item } = resolveSettingsTarget(target);
   if (client !== 'desktop' && settingId && findSettingDefinition(settingId)?.desktopOnly)
     return false;
+  if (client === 'standalone-web')
+    return (
+      !standaloneHiddenPages.has(section) &&
+      (!settingId || !standaloneHiddenSettings.has(settingId))
+    );
   return client !== 'remote' || remoteSettingAvailable(section, settingId, item);
 }
 

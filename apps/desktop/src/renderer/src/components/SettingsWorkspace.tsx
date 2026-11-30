@@ -12,13 +12,14 @@ import {
 } from 'react';
 import { AlertTriangle, ArrowLeft, ChevronRight, X } from 'lucide-react';
 import { z } from 'zod/v3';
-import { remoteSettingAvailable } from '../../../shared/remote_capabilities';
+import { settingFeatureAllowed } from '../../../shared/feature_access';
 import { useMobileBack, mobileBack } from '../hooks/useMobileNavigation';
 import { useMobileWebLayout } from '../hooks/useMobileWebViewport';
 import type { SettingsNavigation } from '../hooks/useSettingsNavigation';
 import { DraftCloseContext, useDraftClose } from '../lib/draftClose';
 import { pageSnapshots } from '../lib/pageSnapshots';
 import { useRemoteClient } from '../lib/remoteClient';
+import { clientSurface } from '../lib/clientSurface';
 import { flushSettingsSaves, hasPendingSettingsSaves } from '../lib/settingsSaveQueue';
 import { useEnhancementUpdateBadge } from '../lib/unreadMarkers';
 import { useAppLock } from '../state/lock';
@@ -144,7 +145,7 @@ function SettingsContent({
   PageContent: ComponentType<SettingsPageContentProps>;
 }): ReactElement | null {
   const notificationToast = useToastApi();
-  const remote = useRemoteClient();
+  const surface = clientSurface(useRemoteClient());
   const hasExplicitTarget = initialSection !== undefined || searchTarget != null;
   const target = useMemo(
     () =>
@@ -175,7 +176,9 @@ function SettingsContent({
   const [detailReturns, setDetailReturns] = useState<
     Array<{ page: SettingsPageId; target: SettingsSearchTarget | null }>
   >([]);
-  const activePage = remote && !remoteSettingAvailable(activeId) ? DEFAULT_SETTINGS_PAGE : activeId;
+  const activePage = settingFeatureAllowed({ section: activeId }, surface)
+    ? activeId
+    : DEFAULT_SETTINGS_PAGE;
   const snapshots = usePageSnapshotReset('workspace:main:设置');
   const activeKey = usePageSnapshotKey('settings:active');
   useEffect(() => {
@@ -223,7 +226,7 @@ function SettingsContent({
   );
   const switchSection = useCallback(
     (section: SettingsPageId, showMobileDetail: boolean, fromDirectory: boolean) => {
-      if (remote && !remoteSettingAvailable(section)) section = DEFAULT_SETTINGS_PAGE;
+      if (!settingFeatureAllowed({ section }, surface)) section = DEFAULT_SETTINGS_PAGE;
       const apply = () => {
         if (section === 'model-usage')
           setLinkedTarget((current) => (current?.apiUsagePeriod ? null : current));
@@ -235,7 +238,7 @@ function SettingsContent({
       if (section === activeId) apply();
       else requestNavigation(apply);
     },
-    [activeId, requestNavigation, setActiveId, remote],
+    [activeId, requestNavigation, setActiveId, surface],
   );
   const navigateToSetting: SettingsPageContentProps['navigateToSetting'] = (
     section,
@@ -246,6 +249,7 @@ function SettingsContent({
       section: section as SectionId,
       settingId,
     });
+    if (surface === 'standalone-web' && !settingFeatureAllowed(next, surface)) return;
     requestNavigation(() => {
       if (singleColumn && mobileDetailOpen) {
         setDetailReturns((current) => [...current, { page: activePage, target: linkedTarget }]);
@@ -394,9 +398,9 @@ function SettingsContent({
             </div>
             <div className="weq-settings-nav-groups">
               {SETTINGS_NAV_GROUPS.map(({ id, label, sections }) => {
-                const pages = remote
-                  ? sections.filter((page) => remoteSettingAvailable(page))
-                  : sections;
+                const pages = sections.filter((page) =>
+                  settingFeatureAllowed({ section: page }, surface),
+                );
                 if (!pages.length) return null;
                 return (
                   <div className="weq-settings-nav-group" key={id}>

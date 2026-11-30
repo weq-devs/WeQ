@@ -35,6 +35,7 @@ import { OverlayLayer } from './OverlayLayer';
 import { FaceEmoji } from './FaceEmoji';
 import { AnalyticsSkeleton } from './AnalyticsSkeleton';
 import { useAnalyticsExport } from './useAnalyticsExport';
+import { clientSurface } from '../lib/clientSurface';
 import { HourlyBarChart } from './analyticsCharts';
 import { formatDate, formatNumber } from './analyticsCharts.shared';
 import type { AnalysisScope } from '../views/analysis/model';
@@ -342,15 +343,17 @@ export function MemberAnalyticsDialog({
         </div>
         {exportMode ? null : (
           <div className="ga-head-actions">
-            <button
-              className="icon-button"
-              type="button"
-              title={imageAvailable ? '保存为图片' : '当前环境不支持保存长图'}
-              onClick={startExport}
-              disabled={!imageAvailable || exporting || loading || !!error || !data}
-            >
-              {exporting ? <Loader2 size={18} className="weq-spin" /> : <ImageDown size={18} />}
-            </button>
+            {clientSurface() !== 'standalone-web' && (
+              <button
+                className="icon-button"
+                type="button"
+                title={imageAvailable ? '保存为图片' : '当前环境不支持保存长图'}
+                onClick={startExport}
+                disabled={!imageAvailable || exporting || loading || !!error || !data}
+              >
+                {exporting ? <Loader2 size={18} className="weq-spin" /> : <ImageDown size={18} />}
+              </button>
+            )}
             <button className="icon-button" type="button" title="关闭" onClick={onClose}>
               <X size={18} />
             </button>

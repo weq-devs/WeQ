@@ -603,12 +603,14 @@ async function preview(ctx: RpcContext, input: SettingsResetTarget) {
     'notification-scopes',
     'onebot',
   ]);
+  const standalone = Boolean(ctx.authorize && !ctx.host);
   const selected = new Set(
     resetCards(input)
       .filter(
         ([page, card]) =>
-          !ctx.host?.remoteClient ||
-          (remoteSettingAvailable(page) && remoteResetCardAvailable(card)),
+          (!standalone || (card !== 'startup-system' && card !== 'app-lock')) &&
+          (!ctx.host?.remoteClient ||
+            (remoteSettingAvailable(page) && remoteResetCardAvailable(card))),
       )
       .map(([, card]) => card),
   );

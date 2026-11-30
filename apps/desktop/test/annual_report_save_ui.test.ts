@@ -9,6 +9,8 @@ import { resolve } from 'node:path';
 const state = vi.hoisted(() => ({
   year: 2025,
   web: false,
+  accountGateway: false,
+  albumAccess: vi.fn(async () => ({ qqOnline: false })),
   configId: 'source-a',
   slides: [] as unknown[],
   scope: { expectedAccountUin: '10001', expectedAccountConfigId: 'source-a' },
@@ -35,6 +37,11 @@ vi.mock('../src/renderer/src/lib/target', () => ({
 vi.mock('../src/renderer/src/lib/target.shared', () => ({
   get IS_WEB() {
     return state.web;
+  },
+}));
+vi.mock('../src/renderer/src/lib/accountGateway', () => ({
+  get isAccountGateway() {
+    return state.accountGateway;
   },
 }));
 vi.mock('../src/renderer/src/hooks/useExportSavePolicy', () => ({
@@ -72,7 +79,7 @@ vi.mock('../src/renderer/src/components/Toast.shared', () => ({
 vi.mock('../src/renderer/src/trpc/client', () => ({
   client: {
     account: {
-      getGroupAlbumAccessState: { query: async () => ({ qqOnline: false }) },
+      getGroupAlbumAccessState: { query: state.albumAccess },
       annualReport: {
         exportHtml: { mutate: state.html },
         exportPdf: { mutate: state.pdf },
@@ -96,6 +103,8 @@ beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   state.year = 2025;
   state.web = false;
+  state.accountGateway = false;
+  state.albumAccess.mockReset().mockResolvedValue({ qqOnline: false });
   state.configId = 'source-a';
   state.prepare.mockReset().mockResolvedValue({ mode: 'before', directory: '/fixture/export' });
   state.html.mockClear();
@@ -209,13 +218,28 @@ it('观看结尾页不读导出图片，换年份后丢弃正在准备的旧导�
     expect.objectContaining({ year: 2024, html: '<html>report-2024</html>' }),
   );
 });
-it('Web 导出标明服务器保存，单按钮跟随全局偏好', async () => {
+it('独立 Web 保留 HTML 保存，不显示需离屏渲染的导出和分享', async () => {
   state.web = true;
+  state.albumAccess.mockResolvedValue({ qqOnline: true });
   const view = await mount();
   expect(view.host.querySelectorAll('.weq-end-take-hint')[0]?.textContent).toBe('保存到服务器');
   expect(view.host.querySelector('.weq-save-options')).toBeNull();
+  expect(
+    [...view.host.querySelectorAll('.weq-end-take-name')].map((node) => node.textContent),
+  ).toEqual(['HTML']);
+  expect(state.albumAccess).not.toHaveBeenCalled();
+  await exportClick(view.host, 'HTML');
+  expect(state.html).toHaveBeenCalledOnce();
+});
+it('桌面内置 Web 保留 PDF 导出和在线时的空间分享', async () => {
+  state.web = true;
+  state.accountGateway = true;
+  state.albumAccess.mockResolvedValue({ qqOnline: true });
+  const view = await mount();
+  expect(view.host.textContent).toContain('分享到空间');
   await exportClick(view.host, 'PDF');
   expect(state.prepare.mock.calls[0]![0]).toBeUndefined();
+  expect(state.pdf).toHaveBeenCalledOnce();
 });
 it('末页内容过高时优先保留原生滚动，到边缘后再交给报告翻页', async () => {
   const view = await mount();

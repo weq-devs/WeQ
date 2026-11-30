@@ -9,6 +9,7 @@ import { ArrowDownLeft, ArrowUpRight, ChevronRight, Clock3 } from 'lucide-react'
 import type { inferRouterOutputs } from '@trpc/server';
 import type { AppRouter } from '../../../../shared/router';
 import { trpc } from '../../trpc/client';
+import { clientSurface } from '../../lib/clientSurface';
 import { IS_WEB } from '../../lib/target.shared';
 import { useTabActive } from '../RetainedTabs.shared';
 import { NumericText } from '../NumericText';
@@ -347,7 +348,10 @@ export function OverviewSettingsSection({
   const messages = statistics.data?.messages;
   const api = usage.data;
   const mode = capability.data ?? status.data?.capability.mode;
-  const cards = cardStatuses(status.data, mode, hasFeedbackDraft);
+  const standalone = clientSurface() === 'standalone-web';
+  const cards = cardStatuses(status.data, mode, hasFeedbackDraft).filter(
+    ({ page }) => !standalone || page !== 'remote',
+  );
   const failed = [statistics, usage, status].filter((query) => query.isError);
   const messagesUnavailable = statistics.data ? '打开 QQ 数据源后查看' : '当前 QQ 数据源';
   const messageStart = messages?.startedAt

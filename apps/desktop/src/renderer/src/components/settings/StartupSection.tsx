@@ -9,6 +9,7 @@ import { Card, Row, SectionHeader, Toggle } from './controls';
 import { SegmentedControl } from '../SegmentedControl';
 import { DesktopOnly } from '../../lib/target';
 import { IS_WEB } from '../../lib/target.shared';
+import { clientSurface } from '../../lib/clientSurface';
 
 const CLOSE_BEHAVIOR_OPTIONS = [
   { value: 'ask', label: '每次询问' },
@@ -18,14 +19,16 @@ const CLOSE_BEHAVIOR_OPTIONS = [
 
 export function StartupSection() {
   const refresh = useQQAutoRefresh(true);
-  const status = trpc.bootstrap.getAutostartStatus.useQuery(undefined, refresh);
+  const standalone = clientSurface() === 'standalone-web';
+  const autostartRefresh = { ...refresh, enabled: refresh.enabled && !standalone };
+  const status = trpc.bootstrap.getAutostartStatus.useQuery(undefined, autostartRefresh);
   const update = trpc.bootstrap.setAutostart.useMutation();
   const settings = trpc.bootstrap.getSettings.useQuery(undefined, refresh);
   const windowUpdate = trpc.bootstrap.setShowWindowOnAutostart.useMutation();
   const pageUpdate = trpc.bootstrap.setStartupPage.useMutation();
   const closeUpdate = trpc.bootstrap.setWindowCloseBehavior.useMutation();
   const [closeBehavior, setCloseBehavior] = useState<WindowCloseBehavior>('tray');
-  const assistant = trpc.bootstrap.getWeqAssistantStatus.useQuery(undefined, refresh);
+  const assistant = trpc.bootstrap.getWeqAssistantStatus.useQuery(undefined, autostartRefresh);
   const confirm = useDialog((state) => state.confirm);
   const [changing, setChanging] = useState(false);
   const changingRef = useRef(false);
@@ -104,62 +107,66 @@ export function StartupSection() {
   return (
     <div className="weq-set">
       <SectionHeader page="startup" title="启动与退出" />
-      <Card title="开机启动" icon={<Power size={15} strokeWidth={1.8} />} remoteUnsupported>
-        <Row
-          settingId="startup-enabled"
-          desc={autostartDescription}
-          control={
-            <Toggle
-              label="开机自动启动"
-              checked={Boolean(data?.enabled || data?.requiresApproval)}
-              disabled={
-                !data?.supported ||
-                data.readOnly ||
-                status.isLoading ||
-                !!status.error ||
-                update.isLoading ||
-                changing
-              }
-              onChange={(enabled) => void change(enabled)}
-            />
-          }
-        />
-        {status.error && <p className="weq-set-note weq-set-note-warn">{status.error.message}</p>}
-        {data?.enabled || data?.requiresApproval ? (
+      {!standalone && (
+        <Card title="开机启动" icon={<Power size={15} strokeWidth={1.8} />} remoteUnsupported>
           <Row
-            label="自启时显示窗口"
-            desc="默认关闭，自启后在托盘中运行；手动打开 WeQ 时仍显示窗口。"
-            indent
+            settingId="startup-enabled"
+            desc={autostartDescription}
             control={
               <Toggle
-                label="自启时显示窗口"
-                checked={settings.data?.showWindowOnAutostart ?? false}
+                label="开机自动启动"
+                checked={Boolean(data?.enabled || data?.requiresApproval)}
                 disabled={
                   !data?.supported ||
                   data.readOnly ||
-                  !(data.enabled || data.requiresApproval) ||
                   status.isLoading ||
                   !!status.error ||
-                  settings.isLoading ||
-                  !!settings.error ||
                   update.isLoading ||
-                  windowUpdate.isLoading
+                  changing
                 }
-                onChange={(enabled) => void changeWindow(enabled)}
+                onChange={(enabled) => void change(enabled)}
               />
             }
           />
-        ) : null}
-        {settings.error && (
-          <p className="weq-set-note weq-set-note-warn">{settings.error.message}</p>
-        )}
-        {data?.migrationError && (
-          <p className="weq-set-note weq-set-note-warn">旧后台迁移未完成：{data.migrationError}</p>
-        )}
-      </Card>
+          {status.error && <p className="weq-set-note weq-set-note-warn">{status.error.message}</p>}
+          {data?.enabled || data?.requiresApproval ? (
+            <Row
+              label="自启时显示窗口"
+              desc="默认关闭，自启后在托盘中运行；手动打开 WeQ 时仍显示窗口。"
+              indent
+              control={
+                <Toggle
+                  label="自启时显示窗口"
+                  checked={settings.data?.showWindowOnAutostart ?? false}
+                  disabled={
+                    !data?.supported ||
+                    data.readOnly ||
+                    !(data.enabled || data.requiresApproval) ||
+                    status.isLoading ||
+                    !!status.error ||
+                    settings.isLoading ||
+                    !!settings.error ||
+                    update.isLoading ||
+                    windowUpdate.isLoading
+                  }
+                  onChange={(enabled) => void changeWindow(enabled)}
+                />
+              }
+            />
+          ) : null}
+          {settings.error && (
+            <p className="weq-set-note weq-set-note-warn">{settings.error.message}</p>
+          )}
+          {data?.migrationError && (
+            <p className="weq-set-note weq-set-note-warn">
+              旧后台迁移未完成：{data.migrationError}
+            </p>
+          )}
+        </Card>
+      )}
       <Card
         title="启动时进入"
-        desc={IS_WEB ? '浏览器模式下，窗口关闭行为由浏览器管理。' : undefined}
+        desc={IS_WEB && !standalone ? '浏览器模式下，窗口关闭行为由浏览器管理。' : undefined}
         icon={<PlayCircle size={15} strokeWidth={1.8} />}
         resetId="startup-page"
       >

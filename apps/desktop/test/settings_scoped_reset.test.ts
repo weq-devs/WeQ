@@ -4,7 +4,7 @@ import {
   DEFAULT_INTENT_SENSE_CONFIG,
   mergeAssistantConfig,
 } from '@weq/service';
-import type { AppSettings } from '@weq/service';
+import type { AppSettings, HostBridge } from '@weq/service';
 import { SETTINGS_RESET_CARDS, resetCards } from '../src/shared/settings_reset';
 import { settingsResetRouter } from '../src/main/ipc/routers/settings_reset';
 import { sharedSettingsRouter } from '../src/main/ipc/routers/shared_settings';
@@ -336,6 +336,15 @@ describe('分级恢复默认', () => {
     ).toEqual([{ id: 'startup-system:autostart', ok: true }]);
     expect(state.autostart.registered).toBe(false);
   });
+  it('独立 Web 恢复隐私和启动设置时不包含应用锁与开机启动', async () => {
+    const api = settingsResetRouter.createCaller({ authorize: () => undefined });
+    const privacy = await api.preview({ page: 'privacy' });
+    const startup = await api.preview({ page: 'startup' });
+    expect(privacy.items.map(({ id }) => id)).toContain('privacy-mode:enabled');
+    expect(privacy.items.some(({ id }) => id.startsWith('app-lock:'))).toBe(false);
+    expect(startup.items.map(({ id }) => id)).toContain('startup-page:startupPage');
+    expect(startup.items.some(({ id }) => id.startsWith('startup-system:'))).toBe(false);
+  });
   it('防撤回默认保护全部会话，恢复时替换已保存的范围', async () => {
     const recall = sharedSettingsRouter.createCaller({}).antiRecall;
     expect(await recall.getStatus()).toMatchObject({ enabled: false, mode: 'all' });
@@ -514,7 +523,10 @@ describe('分级恢复默认', () => {
     ]);
   });
   it('所有登记的全局恢复字段均有真实适配器，不依赖设置控件是否挂载', async () => {
-    const api = settingsResetRouter.createCaller({ authorize: () => {} });
+    const api = settingsResetRouter.createCaller({
+      authorize: () => {},
+      host: { accountScoped: true } as HostBridge,
+    });
     for (const page of new Set(SETTINGS_RESET_CARDS.map(([page]) => page))) {
       const preview = await api.preview({ page });
       const cards = new Set(resetCards({ page }).map(([, card]) => card));

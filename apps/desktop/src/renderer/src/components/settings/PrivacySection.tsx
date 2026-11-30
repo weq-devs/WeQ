@@ -3,12 +3,14 @@ import { EyeOff } from 'lucide-react';
 import { usePrivacyStore } from '../../state/privacy';
 import { Card, Row, SectionHeader, Toggle } from './controls';
 import { AppLockSection } from './AppLockSection';
+import { clientSurface } from '../../lib/clientSurface';
 import { IS_WEB } from '../../lib/target.shared';
 import { NotificationSettingsLink } from './NotificationSettingsLink';
 import { BeforeLoginSettingsContext, OPEN_ACCOUNT_SETTINGS_HINT } from './controls.shared';
 
 export function PrivacySection() {
   const beforeLogin = useContext(BeforeLoginSettingsContext);
+  const standalone = clientSurface() === 'standalone-web';
   const enabled = usePrivacyStore((state) => state.enabled);
   const set = usePrivacyStore((state) => state.set);
   const capturePrivacy = usePrivacyStore((state) => state.capturePrivacy);
@@ -42,13 +44,14 @@ export function PrivacySection() {
           />
         </Card>
       </div>
-      {beforeLogin ? (
-        <div className="weq-set">
-          <Card title="应用锁" desc={OPEN_ACCOUNT_SETTINGS_HINT} />
-        </div>
-      ) : (
-        <AppLockSection heading={false} />
-      )}
+      {!standalone &&
+        (beforeLogin ? (
+          <div className="weq-set">
+            <Card title="应用锁" desc={OPEN_ACCOUNT_SETTINGS_HINT} />
+          </div>
+        ) : (
+          <AppLockSection heading={false} />
+        ))}
       {IS_WEB && (
         <div className="weq-set">
           <NotificationSettingsLink settingId="web-notifications">

@@ -1,5 +1,5 @@
 import { findFeature } from '@weq/service/feature-catalog';
-import { describeFeatureAccess } from '../src/shared/feature_access';
+import { describeFeatureAccess, settingFeatureAllowed } from '../src/shared/feature_access';
 import { resolveWorkspaceFeature } from '../src/renderer/src/lib/workspaceFeature';
 import { describe, expect, it } from 'vitest';
 
@@ -88,5 +88,25 @@ describe('功能入口和业务条件', () => {
       entry: { status: 'available' },
       operation: { status: 'unavailable', reason: 'profile-write' },
     });
+  });
+
+  it('独立 Web 隐藏不可用的宿主管理入口，仍可选择启动页', () => {
+    for (const section of ['browser-access', 'remote', 'long-term-authorization'] as const) {
+      expect(settingFeatureAllowed({ section }, 'standalone-web')).toBe(false);
+      expect(settingFeatureAllowed({ section }, 'web')).toBe(true);
+      expect(settingFeatureAllowed({ section }, 'desktop')).toBe(true);
+    }
+    const startup = { section: 'startup' } as const;
+    expect(settingFeatureAllowed(startup, 'standalone-web')).toBe(true);
+    expect(settingFeatureAllowed({ ...startup, item: '开机自动启动' }, 'standalone-web')).toBe(
+      false,
+    );
+    expect(settingFeatureAllowed({ ...startup, settingId: 'startup-page' }, 'standalone-web')).toBe(
+      true,
+    );
+    expect(settingFeatureAllowed({ section: 'applock' }, 'standalone-web')).toBe(false);
+    expect(
+      settingFeatureAllowed({ section: 'privacy', settingId: 'privacy-mode' }, 'standalone-web'),
+    ).toBe(true);
   });
 });

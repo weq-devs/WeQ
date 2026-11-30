@@ -2,12 +2,17 @@
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { settingDefinition } from '@weq/service/settings-catalog';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   APP_SEARCH_ENTRIES,
+  findLinkedAppEntry,
   searchAppEntries,
 } from '../src/renderer/src/components/search/appSearchCatalog';
 import { DEFAULT_EXPORT_MODE } from '../src/renderer/src/views/export/exportScope';
+import type { SettingsClient } from '../src/shared/feature_access';
+
+const surface = vi.hoisted(() => ({ client: 'desktop' as SettingsClient }));
+vi.mock('../src/renderer/src/lib/clientSurface', () => ({ clientSurface: () => surface.client }));
 
 // 从实际控件取名称，避免覆盖测试和目录共同抄漏同一个新增选项。
 const pages = {
@@ -23,6 +28,22 @@ const pages = {
 } as const;
 
 describe('功能目录与真实设置控件同步', () => {
+  it('独立 Web 搜索和功能链接均不跳到占位管理页', () => {
+    expect(findLinkedAppEntry('settings.page.remote')).toBeDefined();
+    surface.client = 'standalone-web';
+    try {
+      expect(findLinkedAppEntry('settings.page.remote')).toBeUndefined();
+      expect(findLinkedAppEntry('setting:startup-enabled')).toBeUndefined();
+      expect(
+        searchAppEntries('手机连接').some((entry) => entry.id === 'settings.page.remote'),
+      ).toBe(false);
+      expect(
+        searchAppEntries('启动时进入').some((entry) => entry.id === 'setting:startup-page'),
+      ).toBe(true);
+    } finally {
+      surface.client = 'desktop';
+    }
+  });
   it('移除后台服务搜索入口，关闭窗口相关搜索定位到启动与退出', () => {
     expect(
       APP_SEARCH_ENTRIES.some(
