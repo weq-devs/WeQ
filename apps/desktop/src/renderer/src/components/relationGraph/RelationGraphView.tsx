@@ -17,19 +17,10 @@ import { profileTargetUser } from '../../lib/profileNavigation';
 import { NumericText } from '../NumericText';
 import { EmptyState } from '../EmptyState';
 import { createPortal } from 'react-dom';
-import {
-  type KeyboardEvent,
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { type KeyboardEvent, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { z } from 'zod/v3';
 import { SnapshotContext, usePageState } from '../PageSnapshots.shared';
 import { pageValue } from '../../lib/pageSnapshots';
-import type { PageDataCache } from '../../lib/pageDataCache';
 import {
   Check,
   CheckCheck,
@@ -48,7 +39,7 @@ import {
 } from 'lucide-react';
 import { trpc } from '../../trpc/client';
 import { useGroupMemberRefresh } from '../../hooks/useGroupMemberRefresh';
-import { GraphCanvas, type GraphCanvasLayout } from './GraphCanvas';
+import { GraphCanvas } from './GraphCanvas';
 import { OverlayLayer } from '../OverlayLayer';
 import { WindowedList } from '../WindowedList';
 import { useMultiSelection } from '../../hooks/useMultiSelection';
@@ -56,7 +47,9 @@ import { ConversationDirectoryContext } from '../../lib/conversationDirectory';
 import { useRenderDocument } from '../../lib/renderDocument';
 import { GroupProfileDialog } from '../../im-template/template/profilePanes';
 import { sharedGroupConversation } from '../ark/groupShareCard';
-import { buildGraph, buildOverlapModel, groupAvatar } from './graphModel';
+import { groupAvatar } from './graphModel';
+import { useRelationGraphModel } from './useRelationGraphModel';
+import { graphEdgeCount } from './types';
 import { AvatarPicture } from '../AvatarPicture';
 import { RelationHome } from './RelationHome';
 import { OverlapChord } from './OverlapChord';
@@ -174,17 +167,6 @@ const pairSchema = z
   })
   .nullable();
 
-// 账号与数据源的工作区各保留最近一次计算，随工作区释放。
-const recentModel = new WeakMap<
-  PageDataCache,
-  {
-    key: string;
-    graph: ReturnType<typeof buildGraph> | null;
-    overlap: ReturnType<typeof buildOverlapModel> | null;
-    layout: GraphCanvasLayout;
-  }
->();
-
 const isOverlapMode = (mode: GraphMode): mode is 'chord' | 'matrix' =>
   mode === 'chord' || mode === 'matrix';
 
@@ -235,30 +217,12 @@ export function RelationGraphView({
   const data = query.data;
   const loading = query.isLoading;
 
-  const model = useMemo(() => {
-    if (!entered || !data) return null;
-    const key = JSON.stringify([
-      data.selfUin,
-      data.builtAt,
-      {
-        ...settings,
-        showAvatars: undefined,
-        showValues: undefined,
-      },
-    ]);
-    const cached = cacheScope && recentModel.get(cacheScope);
-    if (cached?.key === key) return cached;
-    const overlapMode = isOverlapMode(settings.mode);
-    return {
-      key,
-      graph: overlapMode ? null : buildGraph(data, settings),
-      overlap: overlapMode ? buildOverlapModel(data, settings) : null,
-      layout: { positioned: false, settled: false } satisfies GraphCanvasLayout,
-    };
-  }, [cacheScope, data, settings, entered]);
-  useLayoutEffect(() => {
-    if (cacheScope && model) recentModel.set(cacheScope, model);
-  }, [cacheScope, model]);
+  const {
+    model,
+    preparing,
+    error: graphError,
+    retry,
+  } = useRelationGraphModel(entered ? data : undefined, settings, cacheScope);
   const graph = model?.graph;
   const overlap = model?.overlap;
   const selectedGroup = data?.groups.find((group) => group.code === groupCardId);
@@ -352,8 +316,10 @@ export function RelationGraphView({
           <span className="weq-graph-overlay-stat">
             {overlapMode && overlap ? (
               <NumericText>{`${overlap.groups.length} 个群 · ${overlap.totalPeople} 位群友 · ${overlap.pairs.filter((item) => item.weight > 0).length} 对群有交集`}</NumericText>
+            ) : preparing ? (
+              <span role="status">正在生成群友圈子…</span>
             ) : graph ? (
-              <NumericText>{`${graph.nodes.length} 节点 · ${graph.edges.length} 连线 · ${graph.communityCount} 圈子`}</NumericText>
+              <NumericText>{`${graph.nodes.length} 节点 · ${graphEdgeCount(graph)} 连线 · ${graph.communityCount} 圈子`}</NumericText>
             ) : (
               '暂无数据'
             )}
@@ -370,6 +336,23 @@ export function RelationGraphView({
           <div className="weq-graph-state">
             <Crosshair size={26} />
             <span>没能读到群成员数据，可点右上角更新成员后重试。</span>
+          </div>
+        ) : graphError ? (
+          <div className="weq-graph-state" role="alert">
+            <span>群友圈子生成失败：{graphError}</span>
+            <button
+              type="button"
+              className="weq-graph-icon-btn"
+              onClick={retry}
+              title="重试生成群友圈子"
+              aria-label="重试生成群友圈子"
+            >
+              <RefreshCw size={15} />
+            </button>
+          </div>
+        ) : preparing && !graph ? (
+          <div className="weq-graph-state">
+            <div className="weq-graph-spinner" />
           </div>
         ) : overlapMode && overlap ? (
           mode === 'chord' ? (
@@ -398,6 +381,7 @@ export function RelationGraphView({
           <GraphCanvas
             graph={graph}
             layout={model?.layout}
+            takeWorker={model?.takeWorker}
             showRemarks={showRemarks}
             selectedId={selectedId}
             onSelect={(node, anchor, event) => {

@@ -100,9 +100,10 @@ export function forEachIntersection<T>(
 
   // 每行复用计数器，只访问实际共现的候选，不创建 O(N²) 的群对字符串 Map。
   const counts = new Uint32Array(rows.length);
-  const touched: number[] = [];
+  const touched = new Uint32Array(rows.length);
   for (let i = 0; i < unique.length; i++) {
     if (unique[i]!.length < minimum) continue;
+    let count = 0;
     for (const value of unique[i]!) {
       const list = postings.get(value)!;
       // 倒排表按行号递增，仅枚举后面的行，避免重复计数。
@@ -115,15 +116,15 @@ export function forEachIntersection<T>(
       }
       for (let k = low; k < list.length; k++) {
         const j = list[k]!;
-        if (counts[j] === 0) touched.push(j);
+        if (counts[j] === 0) touched[count++] = j;
         counts[j] = counts[j]! + 1;
       }
     }
-    touched.sort((a, b) => a - b);
-    for (const j of touched) {
+    const ordered = touched.subarray(0, count);
+    ordered.sort();
+    for (const j of ordered) {
       if (counts[j]! >= minimum) visit(i, j, counts[j]!);
       counts[j] = 0;
     }
-    touched.length = 0;
   }
 }

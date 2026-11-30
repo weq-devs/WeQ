@@ -12,16 +12,19 @@ export function observeGraphAvatarLoads(listener: () => void): () => void {
 
 export function graphAvatarImage(
   images: Map<string, HTMLImageElement>,
-  url: string,
+  key: string,
   visible: boolean,
+  resolveUrl?: (key: string) => string | null,
 ): HTMLImageElement | null {
-  const cached = images.get(url);
+  const cached = images.get(key);
   if (cached) return cached.complete && cached.naturalWidth > 0 ? cached : null;
   if (!visible || active.size >= MAX_ACTIVE_AVATARS) return null;
 
+  const url = resolveUrl ? resolveUrl(key) : key;
+  if (!url) return null;
   const image = new Image();
   image.referrerPolicy = 'no-referrer';
-  images.set(url, image);
+  images.set(key, image);
   active.add(image);
   const settle = () => {
     if (!active.delete(image)) return;

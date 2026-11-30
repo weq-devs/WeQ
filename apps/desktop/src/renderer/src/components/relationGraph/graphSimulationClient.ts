@@ -5,7 +5,8 @@ import {
   type GraphSimulationCommand,
   type GraphSimulationEvent,
 } from './graphSimulationProtocol';
-import type { BuiltGraph } from './types';
+import type { PeopleGraphInput } from './graphPeople';
+import type { CompactPeopleGraph, GraphSettings, RenderableGraph } from './types';
 
 export interface GraphSimulationWorker {
   onmessage: ((event: MessageEvent<GraphSimulationEvent>) => void) | null;
@@ -15,13 +16,62 @@ export interface GraphSimulationWorker {
   terminate: () => void;
 }
 
+function createGraphWorker(): GraphSimulationWorker {
+  return new Worker(new URL('./graphSimulation.worker.ts', import.meta.url), { type: 'module' });
+}
+
+export type TakeGraphWorker = () => GraphSimulationWorker | undefined;
+
+/** 构图结果交给画布后，同一 Worker 接着布局。切换设置时可取消未交接的工作。 */
+export function buildPeopleGraphInWorker(
+  data: PeopleGraphInput,
+  settings: GraphSettings,
+  onBuilt: (graph: CompactPeopleGraph, takeWorker: TakeGraphWorker) => void,
+  onError: (message: string) => void,
+  factory = createGraphWorker,
+): () => void {
+  let worker: GraphSimulationWorker | undefined;
+  function takeWorker() {
+    const current = worker;
+    worker = undefined;
+    if (current) {
+      current.onmessage = null;
+      current.onerror = null;
+      current.onmessageerror = null;
+    }
+    return current;
+  }
+  const cancel = () => takeWorker()?.terminate();
+  const fail = (message: string) => {
+    cancel();
+    onError(message);
+  };
+  try {
+    worker = factory();
+    worker.onmessage = ({ data: event }) => {
+      if (!worker) return;
+      if (event.type === 'error') fail(event.message);
+      if (event.type === 'built') onBuilt(event.graph, takeWorker);
+    };
+    worker.onerror = (event) => {
+      event.preventDefault();
+      fail(event.message || '群友圈子生成失败');
+    };
+    worker.onmessageerror = () => fail('群友圈子数据读取失败');
+    worker.postMessage({ type: 'build', data, settings }, []);
+  } catch (error) {
+    fail(error instanceof Error ? error.message : String(error));
+  }
+  return cancel;
+}
+
 export function createGraphSimulationClient(
-  graph: BuiltGraph,
+  graph: RenderableGraph,
   previous: GraphPosition[],
   onFrame: (ended: boolean) => void,
   onError: (message: string) => void,
-  factory: () => GraphSimulationWorker = () =>
-    new Worker(new URL('./graphSimulation.worker.ts', import.meta.url), { type: 'module' }),
+  factory = createGraphWorker,
+  takeWorker?: TakeGraphWorker,
 ) {
   let worker: GraphSimulationWorker | undefined;
   let stopped = false;
@@ -58,13 +108,15 @@ export function createGraphSimulationClient(
   }
 
   try {
-    worker = factory();
+    const prepared = takeWorker?.();
+    worker = prepared ?? factory();
     worker.onmessage = ({ data }) => {
       if (stopped) return;
       if (data.type === 'error') {
         fail(data.message);
         return;
       }
+      if (data.type !== 'frame') return;
       if (data.buffer.byteLength !== graph.nodes.length * GRAPH_POSITION_STRIDE * 8) {
         fail('布局坐标数量不匹配');
         return;
@@ -90,7 +142,16 @@ export function createGraphSimulationClient(
       fail(event.message || '布局线程启动失败');
     };
     worker.onmessageerror = () => fail('布局线程消息读取失败');
-    if (graph.edges.length >= PACKED_LINK_EDGE_THRESHOLD) {
+    if (prepared) send({ type: 'start-built', previous });
+    else if ('topology' in graph) {
+      const { endpoints, weights, offsets } = graph.topology;
+      // 重新进入已缓存的图时，渲染继续持有缓冲，只复制布局需要的端点、权重和度数。
+      send({
+        type: 'init-compact',
+        graph: { ...graph, topology: { endpoints, weights, offsets } },
+        previous,
+      });
+    } else if (graph.edges.length >= PACKED_LINK_EDGE_THRESHOLD) {
       // 只转移模拟所需的数据；渲染仍持有原始图和完整边集。
       const edges = packLinkEdges(graph.nodes, graph.edges);
       send(

@@ -8,8 +8,7 @@ import {
   GRAPH_CHARGE_STRENGTH,
   GRAPH_COLLISION_ITERATIONS,
   graphCollisionRadius,
-  preparedChargeForce,
-  preparedCollisionForce,
+  createPreparedTreeForces,
 } from './graphTreeForces';
 import type { BuiltGraph, GEdge, GNode } from './types';
 
@@ -64,11 +63,14 @@ export function createGraphSimulation(graph: GraphSimulationGraph, previous: Gra
     Array.isArray(graph.edges) && graph.edges.length < PACKED_LINK_EDGE_THRESHOLD
       ? graph.edges
       : null;
-  const largeTree = graph.nodes.length >= PREPARED_TREE_NODE_THRESHOLD;
   // 群聊交集较少时，过强的斥力会把节点推远，导致自适应取景把头像缩得很小。
   const chargeStrength = graph.nodes.some((node) => node.kind === 'group')
     ? GROUP_CHARGE_STRENGTH
     : GRAPH_CHARGE_STRENGTH;
+  const treeForces =
+    graph.nodes.length >= PREPARED_TREE_NODE_THRESHOLD
+      ? createPreparedTreeForces(chargeStrength)
+      : undefined;
   const degree = new Map<string, number>();
   for (const edge of smallEdges ?? []) {
     for (const endpoint of [edge.source, edge.target]) {
@@ -92,20 +94,14 @@ export function createGraphSimulation(graph: GraphSimulationGraph, previous: Gra
             )
         : packedLinkForce(graph.edges),
     )
-    .force(
-      'charge',
-      largeTree
-        ? preparedChargeForce(chargeStrength)
-        : d3.forceManyBody<GNode>().strength(chargeStrength),
-    )
+    .force('charge', treeForces?.charge ?? d3.forceManyBody<GNode>().strength(chargeStrength))
     .force(
       'collide',
-      largeTree
-        ? preparedCollisionForce()
-        : d3
-            .forceCollide<GNode>()
-            .radius(graphCollisionRadius)
-            .iterations(GRAPH_COLLISION_ITERATIONS),
+      treeForces?.collide ??
+        d3
+          .forceCollide<GNode>()
+          .radius(graphCollisionRadius)
+          .iterations(GRAPH_COLLISION_ITERATIONS),
     )
     .force('center', d3.forceCenter<GNode>(0, 0));
 }

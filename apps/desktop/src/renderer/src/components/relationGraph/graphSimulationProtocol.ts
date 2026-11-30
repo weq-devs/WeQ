@@ -1,12 +1,19 @@
 import type { GraphPosition, GraphSimulationGraph } from './graphLayout';
+import type { PeopleGraphInput } from './graphPeople';
+import type { CompactPeopleSimulation } from './graphTopology';
+import type { CompactPeopleGraph, GraphSettings } from './types';
 
 export type GraphSimulationCommand =
+  | { type: 'build'; data: PeopleGraphInput; settings: GraphSettings }
+  | { type: 'start-built'; previous: GraphPosition[] }
+  | { type: 'init-compact'; graph: CompactPeopleSimulation; previous: GraphPosition[] }
   | { type: 'init'; graph: GraphSimulationGraph; previous: GraphPosition[] }
   | { type: 'pin'; id: string; x: number; y: number; revision: number }
   | { type: 'release'; id: string; revision: number }
   | { type: 'recycle'; buffer: ArrayBuffer };
 
 export type GraphSimulationEvent =
+  | { type: 'built'; graph: CompactPeopleGraph }
   | { type: 'frame'; buffer: ArrayBuffer; revision: number; ended: boolean; stepMs?: number }
   | { type: 'error'; message: string };
 

@@ -3,12 +3,18 @@
 // data and the current control-panel settings. Pure, no React / canvas.
 
 import { cachedAvatarUrl } from '../../lib/avatarCache';
+import {
+  allowedGroupPredicate,
+  clamp,
+  makeSelfNode,
+  peopleLinkDistance,
+  peopleSelfLink,
+  preparePeople,
+  radiusBySqrt,
+  SELF_ID,
+} from './graphPeople';
 import { forEachIntersection } from './intersections';
-import type { BuiltGraph, GEdge, GNode, GraphSettings, RawNode, RelationGraphData } from './types';
-
-/** Friends carry a base intimacy of 100; non-friends a flat 80 (weight model). */
-const NON_FRIEND_WEIGHT = 80;
-const FRIEND_BASE_WEIGHT = 100;
+import type { BuiltGraph, GEdge, GNode, GraphSettings, RelationGraphData } from './types';
 
 type GraphModel = BuiltGraph & { availableNodeCount: number };
 
@@ -19,9 +25,7 @@ export function graphNodeLabel(
   return node.kind === 'person' && showRemarks ? node.remark?.trim() || node.label : node.label;
 }
 
-/** The synthetic "me" node id (present in both modes, pinned to centre). */
-export const SELF_ID = '__self__';
-const SELF_RADIUS = 26;
+export { personWeight, SELF_ID } from './graphPeople';
 const GROUP_HUB_MAX_DISTANCE = 165;
 const GROUP_HUB_BASE_STRENGTH = 0.12;
 
@@ -39,34 +43,6 @@ export function groupAvatar(code: string): string | null {
   return code ? cachedAvatarUrl(`https://p.qlogo.cn/gh/${code}/${code}/100`) : null;
 }
 
-/** Per-person importance weight (friend base 100, non-friend ~80). */
-export function personWeight(node: Pick<RawNode, 'isFriend' | 'intimacy'>): number {
-  if (node.isFriend) return Math.max(node.intimacy || 0, FRIEND_BASE_WEIGHT);
-  return NON_FRIEND_WEIGHT;
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(Math.max(value, min), max);
-}
-
-/**
- * Avatar radius from intimacy weight — a saturating exponential (1 − e^−x):
- * grows fast at low intimacy then flattens to a capped maximum, so a few very
- * close friends don't dwarf everyone. Avatars are kept small overall.
- */
-function radiusByIntimacy(weight: number): number {
-  const MIN_R = 10;
-  const MAX_R = 24;
-  const SCALE = 420;
-  const t = 1 - Math.exp(-weight / SCALE);
-  return MIN_R + t * (MAX_R - MIN_R);
-}
-
-function radiusBySqrt(value: number, divisor: number, min: number, max: number): number {
-  const t = Math.min(Math.sqrt(Math.max(value, 0)) / divisor, 1);
-  return min + t * (max - min);
-}
-
 /**
  * Group-node radius from my member level — same saturating shape as
  * {@link radiusByIntimacy} (group levels run in the tens, so a smaller scale).
@@ -79,121 +55,30 @@ function radiusByLevel(level: number): number {
   return MIN_R + t * (MAX_R - MIN_R);
 }
 
-/** Which group codes are allowed under the current white/black-list filter. */
-function allowedGroupPredicate(settings: GraphSettings): (code: string) => boolean {
-  if (settings.groupFilterMode === 'all' || settings.groupFilter.length === 0) {
-    return () => true;
-  }
-  const set = new Set(settings.groupFilter);
-  return settings.groupFilterMode === 'whitelist'
-    ? (code) => set.has(code)
-    : (code) => !set.has(code);
-}
-
-function makeSelfNode(data: RelationGraphData, label: string): GNode {
-  return {
-    id: SELF_ID,
-    kind: 'self',
-    label,
-    // pinned: true,
-    avatarUrl: personAvatar(data.selfUin),
-    community: 0,
-    weight: 0,
-    radius: SELF_RADIUS,
-    uin: data.selfUin,
-    isFriend: true,
-    x: 0,
-    y: 0,
-    vx: 0,
-    vy: 0,
-    fx: null,
-    fy: null,
-  };
-}
-
-/** People mode: one node per shared contact, edges = shared-group count. */
 function buildPeople(data: RelationGraphData, settings: GraphSettings): GraphModel {
-  const allow = allowedGroupPredicate(settings);
-
-  const prepared: Array<{ raw: RawNode; groups: string[] }> = [];
-  for (const raw of data.nodes) {
-    if (settings.friendsOnly && !raw.isFriend) continue;
-    const groups = raw.groupCodes.filter(allow);
-    if (groups.length === 0) continue;
-    prepared.push({ raw, groups });
-  }
-
-  prepared.sort((a, b) => b.groups.length - a.groups.length);
-  const top = prepared.slice(0, settings.nodeLimit);
-
-  const nodes: GNode[] = top.map((p) => {
-    const intimacyWeight = personWeight(p.raw);
-    return {
-      id: p.raw.uid,
-      kind: 'person',
-      label: p.raw.nick || p.raw.card || p.raw.uin || p.raw.uid,
-      remark: p.raw.remark,
-      avatarUrl: personAvatar(p.raw.uin),
-      community: 0,
-      weight: intimacyWeight,
-      radius: settings.intimacySize
-        ? radiusByIntimacy(intimacyWeight)
-        : radiusBySqrt(p.groups.length, 6, 9, 18),
-      uin: p.raw.uin,
-      isFriend: p.raw.isFriend,
-      intimacy: p.raw.intimacy,
-      groupCount: p.raw.groupCount,
-      x: 0,
-      y: 0,
-      vx: 0,
-      vy: 0,
-      fx: null,
-      fy: null,
-    };
-  });
-
+  const { nodes, groups, availableNodeCount } = preparePeople(data, settings);
   const edges: GEdge[] = [];
-  forEachIntersection(
-    top.map((p) => p.groups),
-    settings.minCommon,
-    (i, j, common) => {
-      edges.push({
-        source: nodes[i].id,
-        target: nodes[j].id,
-        weight: common,
-        dist: 200 / Math.sqrt(common),
-      });
-    },
-  );
-
-  // Communities are computed on the real contacts only (self connects to all,
-  // so including it would smear every cluster together).
+  forEachIntersection(groups, settings.minCommon, (i, j, weight) => {
+    edges.push({
+      source: nodes[i].id,
+      target: nodes[j].id,
+      weight,
+      dist: peopleLinkDistance(weight),
+    });
+  });
   const communityCount = detectCommunities(nodes, edges);
-
-  // "Me" at the centre, linked to everyone. Two pull models:
-  //  - default: more shared groups → shorter, slightly firmer link.
-  //  - intimacyPull: intimacy (friend weight) decides the pull, so close
-  //    friends are reeled in near the centre and acquaintances drift out.
-  const self = makeSelfNode(data, '我');
-  for (let i = 0; i < top.length; i++) {
-    const node = nodes[i];
-    const shared = top[i].groups.length;
-    let dist: number;
-    let strength: number;
-    if (settings.intimacyPull) {
-      // Saturating 0→1 on the intimacy weight; higher → reeled in closer.
-      const t = 1 - Math.exp(-node.weight / 600);
-      dist = 340 - t * 260; // ~340 (far) down to ~80 (very close)
-      strength = 0.02 + t * 0.16; // intimate friends pull as hard as a cluster tie
-    } else {
-      dist = clamp(360 / Math.sqrt(shared), 60, 360);
-      strength = 0.006;
-    }
-    edges.push({ source: SELF_ID, target: node.id, weight: shared, dist, strength });
+  for (const [i, node] of nodes.entries()) {
+    const weight = groups[i].length;
+    edges.push({
+      source: SELF_ID,
+      target: node.id,
+      weight,
+      ...peopleSelfLink(node.weight, weight, settings.intimacyPull),
+    });
   }
-  nodes.push(self);
-
-  return { nodes, edges, communityCount, availableNodeCount: prepared.length };
+  nodes.push(makeSelfNode(data.selfUin));
+  for (const node of nodes) node.avatarUrl = personAvatar(node.uin ?? '');
+  return { nodes, edges, communityCount, availableNodeCount };
 }
 
 /** Group mode: one node per group, edges = members shared between two groups. */
@@ -238,7 +123,8 @@ function buildGroups(data: RelationGraphData, settings: GraphSettings): GraphMod
   const communityCount = detectCommunities(nodes, edges);
 
   // 交集稀少的群主要靠「我」的连线收拢，限制弹簧长度并保留基础拉力，避免拖远整张图。
-  const self = makeSelfNode(data, '我');
+  const self = makeSelfNode(data.selfUin);
+  self.avatarUrl = personAvatar(data.selfUin);
   for (const g of top) {
     let dist: number;
     let strength = GROUP_HUB_BASE_STRENGTH;

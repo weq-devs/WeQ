@@ -6,10 +6,10 @@ import { usePrivacyStore } from '../../state/privacy';
 import { drawPersonGlyph } from '../../lib/canvasAvatar';
 import { isForceClick } from '../../lib/forceClick';
 import { graphAvatarImage, observeGraphAvatarLoads } from './graphAvatarImages';
-import { communityColor, graphNodeLabel } from './graphModel';
-import type { BuiltGraph, GNode } from './types';
+import { communityColor, graphNodeLabel, personAvatar } from './graphModel';
+import { type GNode, graphEdgeCount, type RenderableGraph } from './types';
 import { fitGraphView, type GraphView } from './graphLayout';
-import { createGraphSimulationClient } from './graphSimulationClient';
+import { createGraphSimulationClient, type TakeGraphWorker } from './graphSimulationClient';
 import { graphLabelVisible, indexGraphHit, indexGraphRender, type RenderEdge } from './graphRender';
 import { createGraphEdgeGpu, graphEdgePixelRatio } from './graphEdgeGpu';
 import type { ProfilePoint } from '../../lib/profileCardMotion';
@@ -27,8 +27,10 @@ export function GraphCanvas({
   selectedId,
   onSelect,
   showRemarks = false,
+  takeWorker,
 }: {
-  graph: BuiltGraph;
+  graph: RenderableGraph;
+  takeWorker?: TakeGraphWorker;
   layout?: GraphCanvasLayout;
   selectedId: string | null;
   onSelect: (
@@ -47,7 +49,7 @@ export function GraphCanvas({
   const startSimulationRef = useRef<() => void>(() => {});
   const positionedRef = useRef(false);
   const settledRef = useRef(false);
-  const previousGraphRef = useRef<BuiltGraph | null>(null);
+  const previousGraphRef = useRef<RenderableGraph | null>(null);
 
   const viewRef = useRef<GraphView>({ scale: 1, x: 0, y: 0 });
   const sizeRef = useRef({ w: 0, h: 0, dpr: 1 });
@@ -191,6 +193,8 @@ export function GraphCanvas({
           scheduleDraw();
         },
         setSimulationError,
+        undefined,
+        takeWorker,
       );
     };
     if (!settledRef.current) startSimulationRef.current();
@@ -214,7 +218,7 @@ export function GraphCanvas({
       }
       fitRequestedRef.current = false;
     };
-  }, [graph, layout, attempt, scheduleDraw]);
+  }, [graph, layout, attempt, scheduleDraw, takeWorker]);
 
   useEffect(() => {
     const wrap = wrapRef.current;
@@ -277,10 +281,13 @@ export function GraphCanvas({
     const bottom = (h - v.y) / v.scale;
     const loadAvatars = canvas.ownerDocument.visibilityState !== 'hidden';
 
-    function strokeEdges(edges: RenderEdge[], excludeFocus = false) {
+    const endpoints = 'topology' in graph ? graph.topology.endpoints : null;
+    function strokeEdges(edges: RenderEdge[] | Uint32Array, excludeFocus = false) {
       ctx.beginPath();
       let count = 0;
-      for (const { source: s, target: t } of edges) {
+      for (const edge of edges) {
+        const s = typeof edge === 'number' ? nodes[endpoints[2 * edge]] : edge.source;
+        const t = typeof edge === 'number' ? nodes[endpoints[2 * edge + 1]] : edge.target;
         if (excludeFocus && (s.id === focus || t.id === focus)) continue;
         // 两端在视口同侧的线段不可能可见；保留穿过画布的线段。
         if (
@@ -301,7 +308,7 @@ export function GraphCanvas({
       if (count % 2048) ctx.stroke();
     }
     const gpu = edgeGpuRef.current;
-    const edgeDpr = graphEdgePixelRatio(graph.edges.length, v.scale, dpr);
+    const edgeDpr = graphEdgePixelRatio(graphEdgeCount(graph), v.scale, dpr);
     const gpuDrawn = gpu?.draw(v, w, h, edgeDpr, focus) ?? false;
     for (const batch of gpuDrawn ? [] : topology.batches) {
       ctx.strokeStyle = batch.self ? 'rgba(120,140,165,0.07)' : 'rgba(120,140,165,0.18)';
@@ -362,8 +369,12 @@ export function GraphCanvas({
       const avatarVisible =
         n.x + r >= left && n.x - r <= right && n.y + r >= top && n.y - r <= bottom;
       const img =
-        !privacy && avatarVisible && n.avatarUrl
-          ? graphAvatarImage(imgCache.current, n.avatarUrl, loadAvatars)
+        !privacy && avatarVisible
+          ? n.avatarUrl
+            ? graphAvatarImage(imgCache.current, n.avatarUrl, loadAvatars)
+            : endpoints && n.uin && n.uin !== '0'
+              ? graphAvatarImage(imgCache.current, n.uin, loadAvatars, personAvatar)
+              : null
           : null;
       if (img) {
         ctx.save();

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PACKED_LINK_EDGE_THRESHOLD } from '../src/renderer/src/components/relationGraph/graphLinkForce';
 import { createGraphSimulation } from '../src/renderer/src/components/relationGraph/graphLayout';
 import {
+  buildPeopleGraphInWorker,
   createGraphSimulationClient,
   type GraphSimulationWorker,
 } from '../src/renderer/src/components/relationGraph/graphSimulationClient';
@@ -15,7 +16,11 @@ import {
   createGraphSimulationRuntime,
   GRAPH_SIMULATION_FRAME_MS,
 } from '../src/renderer/src/components/relationGraph/graphSimulationRuntime';
-import type { BuiltGraph } from '../src/renderer/src/components/relationGraph/types';
+import type {
+  BuiltGraph,
+  CompactPeopleGraph,
+  GraphSettings,
+} from '../src/renderer/src/components/relationGraph/types';
 
 vi.mock('../src/renderer/src/components/relationGraph/graphLayout', async (importOriginal) => {
   const actual =
@@ -197,6 +202,88 @@ describe('群交集 Worker 物理核心', () => {
 });
 
 describe('群交集 Worker 渲染桥接', () => {
+  it('后台建图只转移渲染一次，同一线程续作布局，缓存图可重新启动', () => {
+    const settings: GraphSettings = {
+      mode: 'people',
+      nodeLimit: 5,
+      minCommon: 2,
+      friendsOnly: false,
+      intimacySize: true,
+      intimacyPull: true,
+      groupLevelSize: false,
+      groupLevelPull: false,
+      groupFilterMode: 'all',
+      groupFilter: [],
+      overlapGroupLimit: 30,
+      overlapThreshold: 3,
+      overlapDirection: 'large',
+      overlapSort: 'overlap',
+      showAvatars: true,
+      showValues: true,
+    };
+    const data = {
+      selfUin: '1',
+      nodes: ['a', 'b', 'c'].map((uid) => ({
+        uid,
+        uin: '',
+        nick: uid,
+        card: '',
+        groupCount: 2,
+        groupCodes: ['g1', 'g2'],
+        intimacy: 0,
+        isFriend: false,
+      })),
+    };
+    const events: GraphSimulationEvent[] = [];
+    const runtime = createGraphSimulationRuntime((event, transfer) => {
+      events.push(structuredClone(event, { transfer }));
+    });
+    const worker = new WorkerStub();
+    const onBuilt =
+      vi.fn<(graph: CompactPeopleGraph, take: () => GraphSimulationWorker | undefined) => void>();
+    const fail = vi.fn();
+    const cancel = buildPeopleGraphInWorker(data, settings, onBuilt, fail, () => worker);
+    runtime.receive(worker.commands[0]!);
+    worker.emit(events.shift()!);
+    expect(onBuilt).toHaveBeenCalledOnce();
+    const [graph, takeWorker] = onBuilt.mock.calls[0]!;
+    expect([...graph.topology.weights]).toEqual([2, 2, 2, 2, 2, 2]);
+
+    const previous = [{ id: 'a', x: 25, y: 50, vx: 4, vy: -5 }];
+    const client = createGraphSimulationClient(
+      graph,
+      previous,
+      vi.fn(),
+      fail,
+      () => {
+        throw new Error('应复用原 Worker');
+      },
+      takeWorker,
+    );
+    cancel();
+    expect(worker.terminate).not.toHaveBeenCalled();
+    expect(worker.commands[1]).toEqual({ type: 'start-built', previous });
+    runtime.receive(worker.commands[1]!);
+    worker.emit(events.shift()!);
+    expect(client.nodes()[0]).toMatchObject(previous[0]);
+    expect(fail).not.toHaveBeenCalled();
+    client.stop();
+    runtime.stop();
+    expect(worker.terminate).toHaveBeenCalledOnce();
+    const reopened = new WorkerStub();
+    const resumed = createGraphSimulationClient(graph, previous, vi.fn(), fail, () => reopened);
+    expect(reopened.commands[0]).toMatchObject({ type: 'init-compact', previous });
+    const command = reopened.commands[0];
+    if (command?.type !== 'init-compact') throw new Error('缺少缓存图初始化');
+    expect(command.graph.topology).not.toHaveProperty('incidentEdges');
+    runtime.receive(command);
+    reopened.emit(events.shift()!);
+    expect([...graph.topology.weights]).toEqual([2, 2, 2, 2, 2, 2]);
+    expect(resumed.nodes()[0]).toMatchObject(previous[0]);
+    resumed.stop();
+    runtime.stop();
+  });
+
   it('密集图转移双精度连线并保留原渲染边集、计算顺序和轨迹', () => {
     const graph = fixture();
     graph.edges = Array.from({ length: PACKED_LINK_EDGE_THRESHOLD }, (_, i) => ({

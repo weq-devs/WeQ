@@ -117,3 +117,23 @@ export interface BuiltGraph {
   edges: GEdge[];
   communityCount: number;
 }
+
+/** 端点与权重遵循原边顺序。每个下标的邻接范围保存连续的边编号。 */
+export interface GraphTopology {
+  endpoints: Uint32Array<ArrayBuffer>;
+  weights: Float32Array<ArrayBuffer>;
+  offsets: Uint32Array<ArrayBuffer>;
+  incidentEdges: Uint32Array<ArrayBuffer>;
+}
+
+export interface CompactPeopleGraph extends Omit<BuiltGraph, 'edges'> {
+  topology: GraphTopology;
+  availableNodeCount: number;
+  intimacyPull: boolean;
+}
+
+export type RenderableGraph = BuiltGraph | CompactPeopleGraph;
+
+export function graphEdgeCount(graph: RenderableGraph): number {
+  return 'topology' in graph ? graph.topology.weights.length : graph.edges.length;
+}

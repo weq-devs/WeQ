@@ -25,28 +25,87 @@ import {
 import type { GNode } from './types';
 
 type SimNode = GNode & SimulationNodeDatum;
-type QuadBounds = QuadtreeInternalNode<SimNode> | QuadtreeLeaf<SimNode>;
-type Charge = { x: number; y: number; value: number };
-type QuadVisitor = (quad: QuadBounds, x0: number, y0: number, x1: number, y1: number) => boolean;
+type Quad = QuadtreeInternalNode<SimNode> | QuadtreeLeaf<SimNode>;
+type ChargeQuad = Quad & { x: number; y: number; value: number };
+type CollisionQuad = Quad & { radius: number };
 
-/** 复用一棵树的 D3 深度优先顺序；剪枝直接跳到子树末尾。 */
-function prepareWalk(tree: Quadtree<SimNode>, collision: boolean) {
-  const cells: QuadBounds[] = [];
-  const left: number[] = [];
-  const top: number[] = [];
-  const right: number[] = [];
-  const bottom: number[] = [];
-  const end: number[] = [];
-  const maxIndex: number[] = [];
+export const GRAPH_CHARGE_STRENGTH = -300;
+const CHARGE_THETA_SQUARED = 0.81;
+export const GRAPH_COLLISION_ITERATIONS = 2;
+export const graphCollisionRadius = (node: GNode) => node.radius + 3;
 
-  function append(quad: QuadBounds, x0: number, y0: number, x1: number, y1: number): number {
-    const index = cells.length;
-    cells.push(quad);
-    left.push(x0);
-    top.push(y0);
-    right.push(x1);
-    bottom.push(y1);
-    let highest = collision && !quad.length ? quad.data.index! : -1;
+function createTreeBuffers() {
+  return {
+    // 节点为 x、y、vx、vy、半径，每个值保持双精度。
+    node: new Float64Array(0),
+    // 斥力为质心、剪枝阈值与合力，碰撞为四边界及最大半径。
+    cells: new Float64Array(0),
+    // 每格记录子树末尾、叶节点下标及碰撞所需的最大节点下标。
+    visits: new Int32Array(0),
+    next: new Int32Array(0),
+  };
+}
+type TreeBuffers = ReturnType<typeof createTreeBuffers>;
+
+function initializeBuffers(buffers: TreeBuffers, nodes: SimNode[]) {
+  if (buffers.node.length !== nodes.length * 5) {
+    buffers.node = new Float64Array(nodes.length * 5);
+    buffers.next = new Int32Array(nodes.length);
+  }
+  for (const n of nodes) buffers.node[n.index! * 5 + 4] = graphCollisionRadius(n);
+}
+
+function readPositions(state: Float64Array, nodes: SimNode[]) {
+  for (const n of nodes) {
+    const i = n.index! * 5;
+    state[i] = n.x;
+    state[i + 1] = n.y;
+    state[i + 2] = n.vx;
+    state[i + 3] = n.vy;
+  }
+}
+
+function writeVelocities(state: Float64Array, nodes: SimNode[]) {
+  for (const n of nodes) {
+    const i = n.index! * 5;
+    n.vx = state[i + 2]!;
+    n.vy = state[i + 3]!;
+  }
+}
+
+/** 树按 D3 的深度优先顺序展开，剪枝时直接跳到子树末尾。 */
+function flattenTree(tree: Quadtree<SimNode>, buffers: TreeBuffers, collision: boolean) {
+  let length = 0;
+  function append(quad: Quad, x0: number, y0: number, x1: number, y1: number): number {
+    const index = length++;
+    if (index * 5 >= buffers.cells.length) {
+      const capacity = Math.max(256, index * 2);
+      const cells = new Float64Array(capacity * 5);
+      const visits = new Int32Array(capacity * 3);
+      cells.set(buffers.cells);
+      visits.set(buffers.visits);
+      buffers.cells = cells;
+      buffers.visits = visits;
+    }
+    const f = index * 5;
+    const v = index * 3;
+    const { cells, visits, next } = buffers;
+    let highest = quad.length ? -1 : quad.data.index!;
+    visits[v + 1] = highest;
+    if (collision) {
+      cells[f] = x0;
+      cells[f + 1] = y0;
+      cells[f + 2] = x1;
+      cells[f + 3] = y1;
+      cells[f + 4] = (quad as CollisionQuad).radius;
+    } else {
+      const cell = quad as ChargeQuad;
+      const width = x1 - x0;
+      cells[f] = cell.x;
+      cells[f + 1] = cell.y;
+      cells[f + 2] = (width * width) / CHARGE_THETA_SQUARED;
+      cells[f + 3] = cell.value;
+    }
     if (quad.length) {
       const xm = (x0 + x1) / 2;
       const ym = (y0 + y1) / 2;
@@ -54,52 +113,171 @@ function prepareWalk(tree: Quadtree<SimNode>, collision: boolean) {
       if (quad[1]) highest = Math.max(highest, append(quad[1], xm, y0, x1, ym));
       if (quad[2]) highest = Math.max(highest, append(quad[2], x0, ym, xm, y1));
       if (quad[3]) highest = Math.max(highest, append(quad[3], xm, ym, x1, y1));
+    } else if (!collision) {
+      for (let leaf: QuadtreeLeaf<SimNode> | undefined = quad; leaf; leaf = leaf.next)
+        next[leaf.data.index!] = leaf.next?.data.index ?? -1;
     }
-    end[index] = cells.length;
-    if (collision) maxIndex[index] = highest;
+    // 递归中可能增长数组，祖先写回使用当前缓冲区。
+    buffers.visits[v] = length;
+    if (collision) buffers.visits[v + 2] = highest;
     return highest;
   }
-
   const root = tree.root();
   const bounds = tree.extent();
   if (root && bounds) append(root, ...bounds[0], ...bounds[1]);
-
-  return collision
-    ? (visit: QuadVisitor, index = -1) => {
-        // D3 只处理编号更大的叶节点，重合叶只检查链首。
-        for (let i = 0; i < cells.length; )
-          i =
-            maxIndex[i]! <= index || visit(cells[i]!, left[i]!, top[i]!, right[i]!, bottom[i]!)
-              ? end[i]!
-              : i + 1;
-      }
-    : (visit: QuadVisitor) => {
-        for (let i = 0; i < cells.length; )
-          i = visit(cells[i]!, left[i]!, top[i]!, right[i]!, bottom[i]!) ? end[i]! : i + 1;
-      };
+  return length;
 }
 
-const jiggle = (random: () => number) => (random() - 0.5) * 1e-6;
-export const GRAPH_CHARGE_STRENGTH = -300;
-const CHARGE_THETA_SQUARED = 0.81;
-export const GRAPH_COLLISION_ITERATIONS = 2;
-export const graphCollisionRadius = (node: GNode) => node.radius + 3;
+function chargeFlat(
+  b: TreeBuffers,
+  count: number,
+  length: number,
+  alpha: number,
+  strength: number,
+  random: () => number,
+) {
+  const { node, cells, visits, next } = b;
+  for (let i = 0; i < count; i++) {
+    const pos = i * 5;
+    const xi = node[pos]!;
+    const yi = node[pos + 1]!;
+    let vx = node[pos + 2]!;
+    let vy = node[pos + 3]!;
+    for (let index = 0; index < length; ) {
+      const f = index * 5;
+      const v = index * 3;
+      const value = cells[f + 3]!;
+      if (!value) {
+        index = visits[v]!;
+        continue;
+      }
+      let x = cells[f]! - xi;
+      let y = cells[f + 1]! - yi;
+      let l = x * x + y * y;
+      if (cells[f + 2]! < l) {
+        if (l < Infinity) {
+          if (x === 0) {
+            x = (random() - 0.5) * 1e-6;
+            l += x * x;
+          }
+          if (y === 0) {
+            y = (random() - 0.5) * 1e-6;
+            l += y * y;
+          }
+          if (l < 1) l = Math.sqrt(l);
+          vx += (x * value * alpha) / l;
+          vy += (y * value * alpha) / l;
+        }
+        index = visits[v]!;
+        continue;
+      }
+      const leaf = visits[v + 1]!;
+      if (leaf >= 0 && l < Infinity) {
+        if (leaf !== i || next[leaf]! >= 0) {
+          if (x === 0) {
+            x = (random() - 0.5) * 1e-6;
+            l += x * x;
+          }
+          if (y === 0) {
+            y = (random() - 0.5) * 1e-6;
+            l += y * y;
+          }
+          if (l < 1) l = Math.sqrt(l);
+        }
+        for (let member = leaf; member >= 0; member = next[member]!) {
+          if (member === i) continue;
+          const weight = (strength * alpha) / l;
+          vx += x * weight;
+          vy += y * weight;
+        }
+      }
+      index++;
+    }
+    node[pos + 2] = vx;
+    node[pos + 3] = vy;
+  }
+}
 
-export function preparedChargeForce(strength: number): Force<GNode, undefined> {
-  let nodes: GNode[] = [];
+function collideFlat(b: TreeBuffers, count: number, length: number, random: () => number) {
+  const { node, cells, visits } = b;
+  for (let i = 0; i < count; i++) {
+    const pos = i * 5;
+    const ri = node[pos + 4]!;
+    const ri2 = ri * ri;
+    let vx = node[pos + 2]!;
+    let vy = node[pos + 3]!;
+    const xi = node[pos]! + vx;
+    const yi = node[pos + 1]! + vy;
+    for (let index = 0; index < length; ) {
+      const v = index * 3;
+      if (visits[v + 2]! <= i) {
+        index = visits[v]!;
+        continue;
+      }
+      const f = index * 5;
+      const leaf = visits[v + 1]!;
+      const rj = cells[f + 4]!;
+      const radius = ri + rj;
+      if (leaf < 0) {
+        if (
+          cells[f]! > xi + radius ||
+          cells[f + 2]! < xi - radius ||
+          cells[f + 1]! > yi + radius ||
+          cells[f + 3]! < yi - radius
+        ) {
+          index = visits[v]!;
+          continue;
+        }
+      } else {
+        const j = leaf * 5;
+        let x = xi - node[j]! - node[j + 2]!;
+        let y = yi - node[j + 1]! - node[j + 3]!;
+        let l = x * x + y * y;
+        if (l < radius * radius) {
+          if (x === 0) {
+            x = (random() - 0.5) * 1e-6;
+            l += x * x;
+          }
+          if (y === 0) {
+            y = (random() - 0.5) * 1e-6;
+            l += y * y;
+          }
+          l = Math.sqrt(l);
+          l = (radius - l) / l;
+          const rj2 = rj * rj;
+          const bias = rj2 / (ri2 + rj2);
+          x *= l;
+          y *= l;
+          vx += x * bias;
+          vy += y * bias;
+          const opposite = 1 - bias;
+          node[j + 2]! -= x * opposite;
+          node[j + 3]! -= y * opposite;
+        }
+      }
+      index++;
+    }
+    node[pos + 2] = vx;
+    node[pos + 3] = vy;
+  }
+}
+
+export function preparedChargeForce(
+  strength: number,
+  buffers = createTreeBuffers(),
+): Force<GNode, undefined> {
+  let nodes: SimNode[] = [];
   let random = Math.random;
-  let node: GNode;
-  let alpha: number;
 
-  function accumulate(quad: QuadBounds) {
-    const cell = quad as QuadBounds & Charge;
+  function accumulate(quad: Quad) {
+    const cell = quad as ChargeQuad;
     let value = 0;
     if (quad.length) {
       let x = 0;
       let y = 0;
       let weight = 0;
       for (let i = 0; i < 4; i++) {
-        const child = quad[i] as (QuadBounds & Charge) | undefined;
+        const child = quad[i] as ChargeQuad | undefined;
         if (!child) continue;
         const mass = Math.abs(child.value);
         if (!mass) continue;
@@ -119,151 +297,68 @@ export function preparedChargeForce(strength: number): Force<GNode, undefined> {
     cell.value = value;
   }
 
-  function apply(quad: QuadBounds, x0: number, _y0: number, x1: number) {
-    const cell = quad as QuadBounds & Charge;
-    if (!cell.value) return true;
-    let x = cell.x - node.x;
-    let y = cell.y - node.y;
-    const width = x1 - x0;
-    let l = x * x + y * y;
-    if ((width * width) / CHARGE_THETA_SQUARED < l) {
-      if (l < Infinity) {
-        if (x === 0) {
-          x = jiggle(random);
-          l += x * x;
-        }
-        if (y === 0) {
-          y = jiggle(random);
-          l += y * y;
-        }
-        if (l < 1) l = Math.sqrt(l);
-        node.vx += (x * cell.value * alpha) / l;
-        node.vy += (y * cell.value * alpha) / l;
-      }
-      return true;
-    }
-    if (quad.length || l >= Infinity) return false;
-    if (quad.data !== node || quad.next) {
-      if (x === 0) {
-        x = jiggle(random);
-        l += x * x;
-      }
-      if (y === 0) {
-        y = jiggle(random);
-        l += y * y;
-      }
-      if (l < 1) l = Math.sqrt(l);
-    }
-    for (let leaf: QuadtreeLeaf<SimNode> | undefined = quad; leaf; leaf = leaf.next) {
-      if (leaf.data === node) continue;
-      const w = (strength * alpha) / l;
-      node.vx += x * w;
-      node.vy += y * w;
-    }
-    return false;
+  function force(alpha: number) {
+    readPositions(buffers.node, nodes);
+    const tree = quadtree(
+      nodes,
+      (n) => n.x,
+      (n) => n.y,
+    ).visitAfter(accumulate);
+    const length = flattenTree(tree, buffers, false);
+    chargeFlat(buffers, nodes.length, length, alpha, strength, random);
+    writeVelocities(buffers.node, nodes);
   }
 
-  function force(value: number) {
-    alpha = value;
-    const visit = prepareWalk(
-      quadtree(
-        nodes,
-        (d) => d.x,
-        (d) => d.y,
-      ).visitAfter(accumulate),
-      false,
-    );
-    for (const current of nodes) {
-      node = current;
-      visit(apply);
-    }
-  }
-  force.initialize = (next: GNode[], randomSource: () => number) => {
+  force.initialize = (next: SimNode[], randomSource: () => number) => {
     nodes = next;
     random = randomSource;
+    initializeBuffers(buffers, next);
   };
   return force;
 }
 
-export function preparedCollisionForce(): Force<GNode, undefined> {
+export function preparedCollisionForce(buffers = createTreeBuffers()): Force<GNode, undefined> {
   let nodes: SimNode[] = [];
-  let radii: number[] = [];
   let random = Math.random;
 
-  function prepare(quad: QuadBounds) {
+  function prepare(quad: Quad) {
     let r = 0;
     if (quad.length) {
       for (let i = 0; i < 4; i++) {
-        const child = quad[i] as (QuadBounds & { r: number }) | undefined;
-        if (child && child.r > r) r = child.r;
+        const child = quad[i] as CollisionQuad | undefined;
+        if (child && child.radius > r) r = child.radius;
       }
-    } else r = radii[quad.data.index!]!;
-    (quad as QuadBounds & { r: number }).r = r;
+    } else r = buffers.node[quad.data.index! * 5 + 4]!;
+    (quad as CollisionQuad).radius = r;
   }
 
   function force() {
-    let node: SimNode;
-    let xi: number;
-    let yi: number;
-    let ri: number;
-    let ri2: number;
-
-    function apply(quad: QuadBounds, x0: number, y0: number, x1: number, y1: number) {
-      let rj = (quad as QuadBounds & { r: number }).r;
-      const radius = ri + rj;
-      if (quad.length)
-        return x0 > xi + radius || x1 < xi - radius || y0 > yi + radius || y1 < yi - radius;
-      const data = quad.data;
-      // prepareWalk 已排除编号不大于当前节点的叶节点。
-      let x = xi - data.x - data.vx;
-      let y = yi - data.y - data.vy;
-      let l = x * x + y * y;
-      if (l < radius * radius) {
-        if (x === 0) {
-          x = jiggle(random);
-          l += x * x;
-        }
-        if (y === 0) {
-          y = jiggle(random);
-          l += y * y;
-        }
-        l = Math.sqrt(l);
-        l = (radius - l) / l;
-        rj *= rj;
-        const bias = rj / (ri2 + rj);
-        x *= l;
-        y *= l;
-        node.vx += x * bias;
-        node.vy += y * bias;
-        const opposite = 1 - bias;
-        data.vx -= x * opposite;
-        data.vy -= y * opposite;
-      }
-      return false;
-    }
-
+    const state = buffers.node;
+    readPositions(state, nodes);
     for (let k = 0; k < GRAPH_COLLISION_ITERATIONS; k++) {
       const tree = quadtree(
         nodes,
-        (d) => d.x + d.vx,
-        (d) => d.y + d.vy,
+        (n) => state[n.index! * 5]! + state[n.index! * 5 + 2]!,
+        (n) => state[n.index! * 5 + 1]! + state[n.index! * 5 + 3]!,
       ).visitAfter(prepare);
-      const visit = prepareWalk(tree, true);
-      for (const current of nodes) {
-        node = current;
-        ri = radii[node.index!]!;
-        ri2 = ri * ri;
-        xi = node.x + node.vx;
-        yi = node.y + node.vy;
-        visit(apply, node.index!);
-      }
+      const length = flattenTree(tree, buffers, true);
+      collideFlat(buffers, nodes.length, length, random);
     }
+    writeVelocities(state, nodes);
   }
+
   force.initialize = (next: SimNode[], randomSource: () => number) => {
     nodes = next;
-    radii = [];
-    for (const node of next) radii[node.index!] = graphCollisionRadius(node);
     random = randomSource;
+    initializeBuffers(buffers, next);
   };
   return force;
+}
+
+export function createPreparedTreeForces(strength: number) {
+  const buffers = createTreeBuffers();
+  return {
+    charge: preparedChargeForce(strength, buffers),
+    collide: preparedCollisionForce(buffers),
+  };
 }

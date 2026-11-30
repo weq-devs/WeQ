@@ -4,12 +4,14 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { Storage } from 'happy-dom';
 import { PageSnapshots } from '../src/renderer/src/components/PageSnapshots';
 import { RelationGraphView } from '../src/renderer/src/components/relationGraph/RelationGraphView';
+import { buildCompactPeopleGraph } from '../src/renderer/src/components/relationGraph/graphTopology';
+import type { GraphSimulationCommand } from '../src/renderer/src/components/relationGraph/graphSimulationProtocol';
 import type {
-  BuiltGraph,
+  RenderableGraph,
   RelationGraphData,
 } from '../src/renderer/src/components/relationGraph/types';
 
-const renderedGraphs = vi.hoisted(() => [] as BuiltGraph[]);
+const renderedGraphs = vi.hoisted(() => [] as RenderableGraph[]);
 
 const query = vi.hoisted(() => ({
   data: undefined as RelationGraphData | undefined,
@@ -77,6 +79,22 @@ afterEach(() => {
 
 it('节点滑动条使用平方根刻度，群友和群聊模式的计数和上限都包含自己', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  class BuildWorker {
+    onmessage: ((event: { data: unknown }) => void) | null = null;
+    command: Extract<GraphSimulationCommand, { type: 'build' }> | undefined;
+    terminate = vi.fn();
+    postMessage(command: GraphSimulationCommand) {
+      if (command.type !== 'build') throw new Error('预期后台建图');
+      this.command = command;
+      pending.push(this);
+    }
+    complete() {
+      const { data, settings } = this.command!;
+      this.onmessage?.({ data: { type: 'built', graph: buildCompactPeopleGraph(data, settings) } });
+    }
+  }
+  const pending: BuildWorker[] = [];
+  vi.stubGlobal('Worker', BuildWorker);
   vi.useFakeTimers();
   query.isLoading = false;
   query.data = {
@@ -133,10 +151,19 @@ it('节点滑动条使用平方根刻度，群友和群聊模式的计数和上�
     moveThumb(0.5);
     expectCount(401, 1601);
     moveThumb(1);
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('正在生成群友圈子…');
+    expect(renderedGraphs.at(-1)!.nodes).toHaveLength(401);
+    act(() => pending[0]!.complete());
     expectCount(1601, 1601);
+    expect(renderedGraphs.at(-1)).toHaveProperty('topology');
     moveThumb(0);
     expectCount(1, 1601);
     expect(renderedGraphs.at(-1)!.nodes[0].kind).toBe('self');
+    moveThumb(1);
+    moveThumb(0);
+    expect(pending[1]!.terminate).toHaveBeenCalledOnce();
+    act(() => pending[1]!.complete());
+    expectCount(1, 1601);
     act(() =>
       slider().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })),
     );

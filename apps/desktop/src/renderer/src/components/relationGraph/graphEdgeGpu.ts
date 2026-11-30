@@ -1,6 +1,6 @@
 import type { GraphView } from './graphLayout';
 import type { RenderEdge } from './graphRender';
-import type { BuiltGraph } from './types';
+import { type BuiltGraph, graphEdgeCount, type RenderableGraph } from './types';
 
 export const GPU_EDGE_THRESHOLD = 10000;
 export const GPU_EDGE_CSS_PIXEL_THRESHOLD = 100000;
@@ -68,8 +68,12 @@ void main() {
 }`;
 
 /** 完整边集一次上传，逐帧只更新节点坐标；不支持 WebGL 时交回原 Canvas。 */
-export function createGraphEdgeGpu(graph: BuiltGraph, incident: Map<string, RenderEdge[]>) {
-  if (graph.edges.length < GPU_EDGE_THRESHOLD) return null;
+export function createGraphEdgeGpu(
+  graph: RenderableGraph,
+  incident: Pick<Map<string, RenderEdge[]>, 'get'>,
+) {
+  const edgeCount = graphEdgeCount(graph);
+  if (edgeCount < GPU_EDGE_THRESHOLD) return null;
   const canvas = document.createElement('canvas');
   const gl = canvas.getContext('webgl2', {
     alpha: true,
@@ -157,7 +161,7 @@ export function createGraphEdgeGpu(graph: BuiltGraph, incident: Map<string, Rend
     );
     if (gl.getError() !== gl.NO_ERROR) throw new Error('GPU 坐标纹理分配失败');
 
-    function geometry(edges: RenderEdge[] | BuiltGraph['edges']) {
+    function geometry() {
       const array = gl!.createVertexArray();
       const endpointBuffer = gl!.createBuffer();
       const weightBuffer = gl!.createBuffer();
@@ -174,11 +178,19 @@ export function createGraphEdgeGpu(graph: BuiltGraph, incident: Map<string, Rend
       gl!.enableVertexAttribArray(1);
       gl!.vertexAttribPointer(1, 1, gl!.FLOAT, false, 0, 0);
       gl!.vertexAttribDivisor(1, 1);
+      function uploadBuffers(
+        endpoints: Uint32Array<ArrayBuffer>,
+        weights: Float32Array<ArrayBuffer>,
+      ) {
+        gl!.bindBuffer(gl!.ARRAY_BUFFER, endpointBuffer);
+        gl!.bufferData(gl!.ARRAY_BUFFER, endpoints, gl!.STATIC_DRAW);
+        gl!.bindBuffer(gl!.ARRAY_BUFFER, weightBuffer);
+        gl!.bufferData(gl!.ARRAY_BUFFER, weights, gl!.STATIC_DRAW);
+      }
       return {
         array,
-        endpointBuffer,
-        weightBuffer,
-        upload(items: typeof edges) {
+        uploadBuffers,
+        upload(items: RenderEdge[] | BuiltGraph['edges']) {
           const endpoints = new Uint32Array(items.length * 2);
           const weights = new Float32Array(items.length);
           items.forEach((edge, i) => {
@@ -188,16 +200,14 @@ export function createGraphEdgeGpu(graph: BuiltGraph, incident: Map<string, Rend
             endpoints[i * 2 + 1] = indices.get(id(edge.target))!;
             weights[i] = edge.weight;
           });
-          gl!.bindBuffer(gl!.ARRAY_BUFFER, endpointBuffer);
-          gl!.bufferData(gl!.ARRAY_BUFFER, endpoints, gl!.STATIC_DRAW);
-          gl!.bindBuffer(gl!.ARRAY_BUFFER, weightBuffer);
-          gl!.bufferData(gl!.ARRAY_BUFFER, weights, gl!.STATIC_DRAW);
+          uploadBuffers(endpoints, weights);
         },
       };
     }
-    const base = geometry(graph.edges);
-    base.upload(graph.edges);
-    const highlighted = geometry([]);
+    const base = geometry();
+    if ('topology' in graph) base.uploadBuffers(graph.topology.endpoints, graph.topology.weights);
+    else base.upload(graph.edges);
+    const highlighted = geometry();
     let previousFocus: string | null | undefined;
     let highlightedCount = 0;
     gl.enable(gl.BLEND);
@@ -241,7 +251,7 @@ export function createGraphEdgeGpu(graph: BuiltGraph, incident: Map<string, Rend
         const thin = 2.4 * view.scale * dpr <= 1;
         gl.uniform1i(thinLayer, thin ? 1 : 0);
         gl.bindVertexArray(base.array);
-        gl.drawArraysInstanced(thin ? gl.LINES : gl.TRIANGLES, 0, thin ? 2 : 6, graph.edges.length);
+        gl.drawArraysInstanced(thin ? gl.LINES : gl.TRIANGLES, 0, thin ? 2 : 6, edgeCount);
         if (focus !== previousFocus) {
           const edges = focus === null ? [] : (incident.get(focus) ?? []);
           highlighted.upload(edges);

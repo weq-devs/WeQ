@@ -1,5 +1,10 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
+import { packLinkEdges } from '../src/renderer/src/components/relationGraph/graphLinkForce';
+import {
+  buildCompactPeopleGraph,
+  packCompactPeopleLinks,
+} from '../src/renderer/src/components/relationGraph/graphTopology';
 import { forEachIntersection } from '../src/renderer/src/components/relationGraph/intersections';
 import {
   createGraphSimulation,
@@ -129,6 +134,60 @@ describe('精确自适应交集', () => {
 });
 
 describe('群交集模型与渲染索引', () => {
+  it.each([false, true])(
+    '数组拓扑保留边顺序、圈子、弹簧及 Canvas 分组，亲密度拉力=%s',
+    (intimacyPull) => {
+      const data = fixture(80, 14, 7);
+      const options: GraphSettings = {
+        ...settings,
+        intimacyPull,
+        groupFilterMode: 'blacklist',
+        groupFilter: ['g4'],
+      };
+      const original = buildGraph(data, options);
+      const compact = buildCompactPeopleGraph(data, options);
+      const { endpoints, weights } = compact.topology;
+      expect(compact.nodes.map((node) => [node.id, node.community])).toEqual(
+        original.nodes.map((node) => [node.id, node.community]),
+      );
+      expect(compact.communityCount).toBe(original.communityCount);
+      expect(packCompactPeopleLinks(compact)).toEqual(
+        packLinkEdges(original.nodes, original.edges),
+      );
+      const edges = Array.from(weights, (weight, i) => ({
+        source: compact.nodes[endpoints[2 * i]!]!.id,
+        target: compact.nodes[endpoints[2 * i + 1]!]!.id,
+        weight,
+      }));
+      expect(edges).toEqual(
+        original.edges.map(({ source, target, weight }) => ({ source, target, weight })),
+      );
+      const render = indexGraphRender(compact);
+      const reference = indexGraphRender(original);
+      for (const id of [compact.nodes[0]!.id, compact.nodes.at(-1)!.id, 'absent']) {
+        expect([...render.adjacent.get(id)!]).toEqual([...(reference.adjacent.get(id) ?? [])]);
+        expect(render.incident.get(id)).toEqual(reference.incident.get(id) ?? []);
+      }
+      expect(
+        render.batches.map(({ self, width, edges: indices }) => ({
+          self,
+          width,
+          edges: Array.from(indices as Uint32Array, (i) => edges[i]!),
+        })),
+      ).toEqual(
+        reference.batches.map(({ self, width, edges }) => ({
+          self,
+          width,
+          edges: edges.map(({ source, target, weight }) => ({
+            source: source.id,
+            target: target.id,
+            weight,
+          })),
+        })),
+      );
+    },
+  );
+
   it.each([false, true])('外围群聊参与自动取景时仍可辨认，等级决定拉力=%s', (groupLevelPull) => {
     const data = fixture(35, 16, 12);
     const sharedGroupCodes = data.groups.slice(0, 12).map((group) => group.code);

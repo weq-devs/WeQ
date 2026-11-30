@@ -1,4 +1,9 @@
-import { createGraphSimulation } from './graphLayout';
+import {
+  createGraphSimulation,
+  type GraphPosition,
+  type GraphSimulationGraph,
+} from './graphLayout';
+import { buildCompactPeopleGraph, packCompactPeopleLinks } from './graphTopology';
 import type { GNode } from './types';
 import {
   GRAPH_POSITION_STRIDE,
@@ -25,6 +30,7 @@ export function createGraphSimulationRuntime(
   scheduler = clock,
 ) {
   let simulation: ReturnType<typeof createGraphSimulation> | undefined;
+  let prepared: GraphSimulationGraph | undefined;
   let nodes = new Map<string, GNode>();
   let buffer: ArrayBuffer | undefined;
   let revision = 0;
@@ -72,23 +78,49 @@ export function createGraphSimulationRuntime(
     send({ type: 'frame', buffer: outgoing, revision, ended, stepMs }, [outgoing]);
   }
 
+  function init(graph: GraphSimulationGraph, previous: GraphPosition[]) {
+    cancelTick?.();
+    cancelTick = undefined;
+    simulation?.stop();
+    revision = 0;
+    ended = false;
+    stepMs = 0;
+    simulation = createGraphSimulation(graph, previous).stop();
+    nodes = new Map(simulation.nodes().map((node) => [node.id, node]));
+    buffer = new ArrayBuffer(simulation.nodes().length * GRAPH_POSITION_STRIDE * 8);
+    simulation.on('tick', onTick);
+    simulation.on('end', onEnd);
+    dirty = true;
+    publish();
+    enqueue(GRAPH_SIMULATION_FRAME_MS);
+  }
+
   return {
     receive(command: GraphSimulationCommand) {
-      if (command.type === 'init') {
-        cancelTick?.();
-        cancelTick = undefined;
-        simulation?.stop();
-        revision = 0;
-        ended = false;
-        stepMs = 0;
-        simulation = createGraphSimulation(command.graph, command.previous).stop();
-        nodes = new Map(simulation.nodes().map((node) => [node.id, node]));
-        buffer = new ArrayBuffer(simulation.nodes().length * GRAPH_POSITION_STRIDE * 8);
-        simulation.on('tick', onTick);
-        simulation.on('end', onEnd);
-        dirty = true;
-        publish();
-        enqueue(GRAPH_SIMULATION_FRAME_MS);
+      if (command.type === 'build') {
+        const graph = buildCompactPeopleGraph(command.data, command.settings);
+        prepared = {
+          nodes: graph.nodes,
+          communityCount: graph.communityCount,
+          edges: packCompactPeopleLinks(graph),
+        };
+        send(
+          { type: 'built', graph },
+          Object.values(graph.topology).map((array) => array.buffer),
+        );
+      } else if (command.type === 'start-built') {
+        if (!prepared) throw new Error('群友圈子尚未构建');
+        const graph = prepared;
+        prepared = undefined;
+        init(graph, command.previous);
+      } else if (command.type === 'init-compact') {
+        const { nodes, communityCount } = command.graph;
+        init(
+          { nodes, communityCount, edges: packCompactPeopleLinks(command.graph) },
+          command.previous,
+        );
+      } else if (command.type === 'init') {
+        init(command.graph, command.previous);
       } else if (command.type === 'recycle') {
         buffer = command.buffer;
         publish();
@@ -124,6 +156,7 @@ export function createGraphSimulationRuntime(
       cancelTick = undefined;
       simulation?.stop();
       simulation = undefined;
+      prepared = undefined;
       nodes.clear();
       buffer = undefined;
     },
