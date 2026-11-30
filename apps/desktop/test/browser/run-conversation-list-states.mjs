@@ -12,14 +12,17 @@ const output = process.env.WEQ_STYLE_ARTIFACTS;
 const sample = (row) =>
   row.evaluate((node) => {
     const css = getComputedStyle(node);
+    const inset = getComputedStyle(node, '::before');
+    const fill = node.classList.contains('pinned') && inset.content !== 'none' ? inset : css;
     const rect = node.getBoundingClientRect();
     return {
       width: rect.width,
       height: rect.height,
       radius: css.borderRadius,
-      background: css.backgroundColor,
-      shadow: css.boxShadow,
+      background: fill.backgroundColor,
+      shadow: fill.boxShadow,
       clip: css.backgroundClip,
+      outline: css.outlineStyle,
       pinColor: node.querySelector('.row-pinned')
         ? getComputedStyle(node.querySelector('.row-pinned')).color
         : null,
@@ -70,7 +73,10 @@ try {
       ? { executablePath: process.env.WEQ_BROWSER_EXECUTABLE }
       : {}),
   });
-  const context = await browser.newContext({ permissions: ['clipboard-read', 'clipboard-write'] });
+  const context = await browser.newContext({
+    permissions: ['clipboard-read', 'clipboard-write'],
+    reducedMotion: 'reduce',
+  });
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -111,9 +117,7 @@ try {
           const inactive = page.locator(
             '.weq-conversation-directory [data-conversation-id="10002"]',
           );
-          await page.locator('.weq-merged-overlay').evaluate((node) => {
-            node.style.visibility = 'hidden';
-          });
+          await page.evaluate(() => window.conversationStatesQa.setAssistant(false));
           await page.mouse.move(width - 1, 899);
           const pinned = page.locator('.weq-conversation-directory [data-conversation-id="10003"]');
           const pinnedIdle = await sample(pinned);
@@ -149,7 +153,7 @@ try {
           );
           await inactive.hover();
           const hovered = await sample(inactive);
-          assert.equal(pinnedHover.shadow, hovered.shadow, '置顶与普通行悬停应共用行内缩');
+          assert.equal(pinnedHover.radius, hovered.radius, '置顶与普通行悬停应共用圆角');
           const selected = await sample(active);
           for (const key of ['width', 'height', 'radius', 'clip'])
             assert.equal(
@@ -157,27 +161,26 @@ try {
               selected[key],
               `${width}/${theme}/${style}/${density}: ${key}`,
             );
-          if (style === 'qqnt')
-            assert.equal(hovered.shadow, selected.shadow, '悬停底色应与选中底色使用相同内缩');
           if (output && style === 'qqnt' && density === 'comfortable')
             await page.screenshot({ path: resolve(output, `${width}-${theme}-hover.png`) });
           await inactive.click({ button: 'right' });
           const target = await sample(inactive);
+          assert.equal(target.outline, 'solid', '右键菜单应标出目标行');
+          await page.keyboard.press('Escape');
           assert.equal(
-            target.background,
-            selected.background,
-            `${theme}/${style}: 右键底色应与已进入会话相同`,
+            await inactive.evaluate((node) => node.classList.contains('is-context-target')),
+            false,
+            '关闭菜单后清除目标标记',
           );
-          await page.keyboard.press('Escape');
           await active.click({ button: 'right' });
-          assert.equal((await sample(active)).background, target.background);
+          assert.equal((await sample(active)).outline, target.outline);
           await page.keyboard.press('Escape');
-          await page.locator('.weq-merged-overlay').evaluate((node) => {
-            node.style.visibility = 'visible';
-          });
-          const assistant = page.locator('.weq-conversation-list [data-conversation-id="10002"]');
+          await page.evaluate(() => window.conversationStatesQa.setAssistant(true));
+          const assistant = page.locator(
+            '.weq-conversation-directory [data-conversation-id="10002"]',
+          );
           const assistantPinned = page.locator(
-            '.weq-conversation-list [data-conversation-id="10003"]',
+            '.weq-conversation-directory [data-conversation-id="10003"]',
           );
           assert.equal(
             (await sample(assistantPinned)).background,
@@ -187,45 +190,21 @@ try {
           await assistant.click({ button: 'right' });
           await page.getByRole('menu').waitFor();
           assert.equal(
-            (await sample(assistant)).background,
-            target.background,
-            `${theme}/${style}: 群助手应使用同一选中底色`,
-          );
-          assert.ok(
-            await assistant.evaluate((node) => node.classList.contains('is-context-target')),
+            (await sample(assistant)).outline,
+            target.outline,
+            '群助手应使用同一右键目标标记',
           );
           const copy = page.getByRole('menuitem', { name: '复制群号', exact: true });
           await copy.click();
           assert.equal(await page.evaluate(() => navigator.clipboard.readText()), '10002');
           await copy.getByRole('status').waitFor();
-          if (style === 'qqnt' && density === 'comfortable') {
-            await page.waitForTimeout(1450);
-            const opacity = await copy
-              .getByRole('status')
-              .evaluate((node) => Number(getComputedStyle(node).opacity));
-            assert.ok(opacity > 0 && opacity < 1, `反馈应淡出：${opacity}`);
-            if (output)
-              await page.screenshot({ path: resolve(output, `${width}-${theme}-${style}.png`) });
-          }
           await page.keyboard.press('Escape');
           results.push({ width, theme, style, density, hovered, selected, target });
         }
       }
     }
   }
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page
-    .locator('.weq-conversation-list [data-conversation-id="10002"]')
-    .click({ button: 'right' });
-  const reducedCopy = page.getByRole('menuitem', { name: '复制群号', exact: true });
-  await reducedCopy.click();
-  assert.equal(
-    await reducedCopy.getByRole('status').evaluate((node) => getComputedStyle(node).animationName),
-    'none',
-  );
-  await reducedCopy.getByRole('status').waitFor({ state: 'detached' });
-  await page.keyboard.press('Escape');
-  const touchContext = await browser.newContext({ hasTouch: true });
+  const touchContext = await browser.newContext({ hasTouch: true, reducedMotion: 'reduce' });
   const touchPage = await touchContext.newPage();
   touchPage.on('pageerror', (error) => errors.push(error.message));
   await touchPage.route('**/*', (route) =>

@@ -150,9 +150,6 @@ function Fixture() {
           </button>
         </div>
         <div data-label>排行指标</div>
-        <span className="weq-rank-value" data-readout data-weight="600">
-          12,345
-        </span>
         <div data-label>空间访问</div>
         <div className="weq-qzn-space-stats">
           <dl>

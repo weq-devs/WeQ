@@ -13,10 +13,9 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { QzoneFriendPermissions } from '../src/renderer/src/components/qq-actions/QzoneFriendPermissions';
 import { QqAvatar } from '../src/renderer/src/components/QqAvatar';
-import {
-  EditableSelfProfile,
-  RegionEditor,
-} from '../src/renderer/src/components/settings/EditableSelfProfile';
+import { RegionEditor } from '../src/renderer/src/components/settings/EditableSelfProfileEditors';
+import { SelfProfileProvider } from '../src/renderer/src/components/settings/SelfQQControls';
+import { SelfProfileSlot } from '../src/renderer/src/components/SelfProfileFields';
 import { GroupAlbumManagement } from '../src/renderer/src/components/qq-actions/GroupAlbumManagement';
 import { QQExactLookup } from '../src/renderer/src/components/QQExactLookup';
 import { CommonRelationships } from '../src/renderer/src/components/qq-actions/CommonRelationships';
@@ -169,6 +168,8 @@ vi.mock('../src/renderer/src/trpc/client', () => {
           },
         },
         qqWrite: {
+          selfState: { useQuery: () => ({ data: undefined }) },
+          selfProfile: { useMutation: () => ({}) },
           editableSelfProfile: {
             useQuery: () => ({
               data: {
@@ -495,7 +496,15 @@ describe('可接入功能交互回归', () => {
   });
   it('邮箱旧值读取失败仍可提交新值，未确认时保留编辑', async () => {
     state.errors = { email: '邮箱读取失败' };
-    const f = mount(() => h(EditableSelfProfile));
+    const f = mount(() =>
+      h(
+        SelfProfileProvider,
+        null,
+        h(SelfProfileSlot, { field: 'birthday' }),
+        h(SelfProfileSlot, { field: 'email' }),
+        h(SelfProfileSlot, { field: 'profession' }),
+      ),
+    );
     act(() => f.host.querySelector<HTMLButtonElement>('[aria-label="编辑生日"]')!.click());
     expect(f.host.querySelector<HTMLButtonElement>('[aria-label="保存生日"]')!.disabled).toBe(
       false,
@@ -516,7 +525,15 @@ describe('可接入功能交互回归', () => {
     expect(f.host.contains(email)).toBe(true);
   });
   it('职业展开后确认保存单字段，浏览态没有输入框', async () => {
-    const f = mount(() => h(EditableSelfProfile));
+    const f = mount(() =>
+      h(
+        SelfProfileProvider,
+        null,
+        h(SelfProfileSlot, { field: 'birthday' }),
+        h(SelfProfileSlot, { field: 'email' }),
+        h(SelfProfileSlot, { field: 'profession' }),
+      ),
+    );
     expect(f.host.querySelector('input, select')).toBeNull();
     act(() => f.host.querySelector<HTMLButtonElement>('[aria-label="编辑职业"]')!.click());
     expect(f.host.querySelector('[aria-label="保存职业"]')).not.toBeNull();

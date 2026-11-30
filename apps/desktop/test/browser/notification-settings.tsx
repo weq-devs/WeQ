@@ -1,6 +1,7 @@
+import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { SettingsDialog } from '../../src/renderer/src/components/SettingsDialog';
-import { DatabaseDamagedDialog } from '../../src/renderer/src/components/DatabaseDamagedDialog';
+import { DatabaseRepairSection } from '../../src/renderer/src/components/settings/DatabaseRepairSection';
 import { useThemeStore } from '../../src/renderer/src/state/theme';
 import { useViewState } from '../../src/renderer/src/state/view';
 import {
@@ -20,34 +21,27 @@ acceptPreferences(
   false,
 );
 Object.assign(window, { notificationTheme: useThemeStore });
-const dialogState = { closes: 0 };
-Object.assign(window, { notificationDialogState: dialogState });
-createRoot(document.getElementById('root')!).render(
-  <div style={{ height: '100dvh', display: 'flex' }}>
-    {new URL(location.href).searchParams.get('surface') === 'damage' ? (
-      <DatabaseDamagedDialog
-        event={{
-          reason: 'database-damaged',
-          kind: 'confirmed',
-          uin: '10001',
-          title: '合成数据库异常',
-          message: '合成检查结果',
-          details: [],
-          failures: [],
-          reportPath: null,
-        }}
-        onClose={() => dialogState.closes++}
-        onOpenSettings={() => {}}
-        onOpenRepair={() => {}}
-      />
-    ) : (
-      <SettingsDialog
-        open
-        initialSection="mail"
-        onClose={() => {}}
-        onOpenMaintenance={() => {}}
-        onOpenRecalls={() => {}}
-      />
-    )}
-  </div>,
-);
+function Fixture() {
+  const [section, setSection] = useState<'mail' | 'global'>('mail');
+  Object.assign(window, { openNotificationSettings: setSection });
+  return (
+    <div style={{ height: '100dvh', display: 'flex' }}>
+      {new URL(location.href).searchParams.get('surface') === 'damage' ? (
+        <div className="weq-set">
+          <DatabaseRepairSection onOpen={() => {}} />
+        </div>
+      ) : (
+        <SettingsDialog
+          key={section}
+          open
+          initialSection={section}
+          onClose={() => {}}
+          onOpenMaintenance={() => {}}
+          onOpenRecalls={() => {}}
+        />
+      )}
+    </div>
+  );
+}
+
+createRoot(document.getElementById('root')!).render(<Fixture />);

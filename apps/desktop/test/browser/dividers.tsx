@@ -18,7 +18,6 @@ ensureThemeInitialized();
 Object.assign(window, { dividerQa: useThemeStore });
 
 const samples = [
-  ['weq-welcome-scan-toggle', 'top', '欢迎页'],
   ['weq-acct-new', 'top', '账号菜单'],
   ['weq-set-server-form-wrap', 'top', '服务配置'],
   ['weq-bot-block', 'top', '机器人配置'],
@@ -52,7 +51,6 @@ const samples = [
   ['weq-epk-actions', 'top', '表情操作'],
   ['weq-roaming-actions', 'top', '漫游操作'],
   ['weq-roaming-receipts', 'top', '漫游请求记录'],
-  ['weq-merged-popover-header', 'bottom', '合并会话'],
   ['weq-ark-feed-header', 'bottom', '订阅内容'],
   ['weq-mf-nested-bar', 'bottom', '嵌套聊天记录'],
   ['group-keyword-editor-panel', 'top', '提醒词编辑'],
@@ -64,8 +62,6 @@ const samples = [
   ['tools-row', 'bottom', '工具列表'],
   ['weq-grouppick-head', 'bottom', '关系图选群标题'],
   ['weq-grouppick-foot', 'top', '关系图选群操作'],
-  ['weq-rank-head', 'bottom', '关系排行标题'],
-  ['weq-rank-foot', 'top', '关系排行操作'],
   ['weq-editor-header', 'bottom', '消息编辑标题'],
   ['weq-editor-tabs', 'bottom', '消息编辑分类'],
   ['weq-editor-footer', 'top', '消息编辑操作'],

@@ -35,18 +35,6 @@ html[data-theme='dark'] .weq-notification-method-select {
   overflow-wrap: anywhere;
 }
 
-.weq-db-damaged-notification {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.weq-db-damaged-foot {
-  flex-wrap: wrap;
-}
-
 @media (pointer: coarse) {
   html[data-theme] .weq-notification-method-select {
     min-height: 44px;

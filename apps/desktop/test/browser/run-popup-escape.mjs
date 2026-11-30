@@ -54,7 +54,6 @@ import {QzoneShareLightbox} from '/src/renderer/src/views/annual-report/QzoneSha
 import {ReportViewContext} from '/src/renderer/src/views/annual-report/reportContext';
 import {OcrTextPanel} from '/src/renderer/src/components/OcrTextPanel';
 import {MediaPreviewShell} from '/src/renderer/src/components/MediaPreviewShell';
-import {DatabaseDamagedDialog} from '/src/renderer/src/components/DatabaseDamagedDialog';
 import {ArkPanel} from '/src/renderer/src/im-template/template/arkPanel';
 import {ConfirmDialog} from '/src/renderer/src/im-template/template/chatPane';
 import {Modal} from '/src/renderer/src/components/Dialog';
@@ -125,9 +124,6 @@ function Fixture() {
         onExit={() => setOcr(false)} />}
     </MediaPreviewShell>}
     {kind === 'database' && <DbExplorer />}
-    {kind === 'feedback' && <DatabaseDamagedDialog
-      event={{reason: 'database-damaged', kind: 'check-error', uin: 'fixture', title: '合成提醒', message: '', details: [], failures: [], reportPath: null}}
-      onClose={close} onOpenSettings={() => {}} onOpenRepair={() => {}} />}
     {kind === 'ark' && <div style={{position: 'fixed', left: 12, bottom: 20, zIndex: 1200}}>
       <ArkPanel disabled={false} disabledHint="" contacts={{friends: [{id: '123', name: '合成好友'}], groups: [{id: '456', name: '合成群'}]}}
         onSend={async () => unexpected()} onClose={close} />
@@ -259,7 +255,7 @@ try {
           theme === 'light' ? '#167d67' : '#db7aa4',
         );
       }, theme);
-      for (const kind of ['blob', 'confirm', 'share', 'ocr', 'database', 'feedback', 'ark']) {
+      for (const kind of ['blob', 'confirm', 'share', 'ocr', 'database', 'ark']) {
         await page.evaluate(() => window.escapeQa.show(''));
         await page.locator('#trigger').focus();
         await page.evaluate((kind) => window.escapeQa.show(kind), kind);
@@ -269,14 +265,11 @@ try {
           share: '.weq-qzshare-card',
           ocr: '.weq-ocr-panel',
           database: '.weq-cache-db',
-          feedback: '.weq-db-damaged',
           ark: '.ark-panel',
         }[kind];
         await page.locator(selector).waitFor();
         if (kind === 'share') await page.locator('.weq-qzshare-text').fill('合成测试文案');
         if (kind === 'database') await page.locator('.weq-cache-dbpick-btn').click();
-        if (kind === 'feedback')
-          await page.getByRole('button', { name: '反馈问题', exact: true }).click();
         if (kind === 'ark') {
           await page.locator('.ark-contact input').focus();
           await page.locator('.ark-contact-list').waitFor();
@@ -309,10 +302,8 @@ try {
           await page.locator('.weq-cache-dbpick-menu').waitFor({ state: 'detached' });
           assert.equal(await page.locator('.weq-cache-db').count(), 1);
         }
-        if (kind === 'feedback' || kind === 'ark') {
-          await page
-            .locator(kind === 'feedback' ? '.weq-db-feedback-menu' : '.ark-contact-list')
-            .waitFor({ state: 'detached' });
+        if (kind === 'ark') {
+          await page.locator('.ark-contact-list').waitFor({ state: 'detached' });
           assert.equal(await page.locator(selector).count(), 1);
           await page.keyboard.press('Escape');
           await page.locator(selector).waitFor({ state: 'detached' });

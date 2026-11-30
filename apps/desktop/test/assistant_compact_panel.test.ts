@@ -98,22 +98,6 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
 vi.mock('../src/renderer/src/lib/dialogUtils', () => ({
   useAppDialog: () => ({ error: vi.fn(), confirm: vi.fn() }),
 }));
-vi.mock('../src/renderer/src/views/agentlab/useGeneratedSelection', () => ({
-  useGeneratedSelection: () => ({
-    control: null,
-    rootProps: { ref: () => {} },
-    itemProps: () => ({}),
-    selected: () => false,
-  }),
-}));
-vi.mock('../src/renderer/src/views/agentlab/messageSearch', () => ({
-  GeneratedSearchNotice: () => null,
-  useGeneratedSearchJump: () => false,
-}));
-vi.mock('../src/renderer/src/views/agentlab/messageSearch.shared', () => ({
-  GeneratedSearchNotice: () => null,
-  useGeneratedSearchJump: () => false,
-}));
 
 beforeEach(() => {
   fixture.config.model = { providerId: 'synthetic', model: 'model-a' };

@@ -4,7 +4,6 @@ import { ContentSelectionProvider } from '../../src/renderer/src/state/contentSe
 import { useContentExportRequest } from '../../src/renderer/src/state/contentSelection.shared';
 import type { ContentReference } from '../../src/shared/content_selection';
 import { ReferenceExportTool } from '../../src/renderer/src/views/export/ReferenceExportTool';
-import { MessageNotificationRows } from '../../src/renderer/src/components/settings/MessageNotificationRows';
 import { MediaView, AlbumGridView } from '../../src/renderer/src/components/QzoneAlbumDialog';
 import { AnalysisReportsTool } from '../../src/renderer/src/views/analysis/AnalysisReportsTool';
 import { SavedAnalysisBody } from '../../src/renderer/src/views/analysis/SavedAnalysisBody';
@@ -121,10 +120,6 @@ function Work() {
           initial={request.selection.scope.items}
         />
       ) : null}
-      <h2 style={{ fontSize: 18 }}>通知</h2>
-      <section className="weq-set">
-        <MessageNotificationRows />
-      </section>
       <h2 style={{ fontSize: 18 }}>分析报告</h2>
       <SavedAnalysisBody request={savedReport.request} onClose={() => undefined} />
       <section style={{ height: 500 }}>

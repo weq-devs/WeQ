@@ -125,13 +125,8 @@ try {
   await page.goto(url + '?platform=linux&offline');
   await main.getByRole('button', { name: '打开 QQ', exact: true }).waitFor();
   assert.equal(await prepare.count(), 0);
-  await page.goto(url + '?welcome');
-  const welcome = page.locator('.weq-welcome');
-  await welcome.getByRole('button', { name: '以本地模式开始使用', exact: true }).waitFor();
-  await welcome.getByRole('switch', { name: '允许扫描 QQ 内存' }).click();
-  await welcome.getByRole('button', { name: '开启 QQ 在线能力并开始使用', exact: true }).waitFor();
   assert.deepEqual(errors, []);
-  console.log('四档设置、连接状态、调试副本、窄屏与首次使用入口通过。');
+  console.log('四档设置、连接状态、调试副本与窄屏入口通过。');
 } finally {
   await browser?.close();
   await server.close();

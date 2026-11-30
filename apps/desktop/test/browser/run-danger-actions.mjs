@@ -17,10 +17,6 @@ const server = await createServer({
   plugins: [react(), tailwind()],
   resolve: {
     alias: [
-      {
-        find: /^.*\/trpc\/client$/,
-        replacement: resolve(root, 'test/browser/danger-actions.stub.ts'),
-      },
       { find: '@renderer', replacement: resolve(root, 'src/renderer/src') },
       { find: '@resources', replacement: resolve(root, '../../resources') },
       { find: '@transport', replacement: resolve(root, 'test/support/transport.stub.ts') },
@@ -46,7 +42,7 @@ try {
   await page.goto(
     `http://127.0.0.1:${server.httpServer.address().port}/test/browser/danger-actions.html`,
   );
-  await page.getByRole('button', { name: '清除 WeQ 已读记录', exact: true }).waitFor();
+  await page.getByRole('button', { name: '清理缓存', exact: true }).waitFor();
   if (output) await mkdir(output, { recursive: true });
   const failures = [];
   let cases = 0;
@@ -204,11 +200,11 @@ try {
             await page.screenshot({
               path: resolve(output, `${width}-${theme}-${style}-controls.png`),
             });
-          await page.getByRole('button', { name: '清除 WeQ 已读记录', exact: true }).click();
+          await page.getByRole('button', { name: '清理缓存', exact: true }).click();
           const dialog = page.getByRole('dialog');
           assert.equal(
             await dialog
-              .getByRole('button', { name: '清除', exact: true })
+              .getByRole('button', { name: '清理', exact: true })
               .getAttribute('data-danger'),
             'outline',
           );
@@ -255,12 +251,12 @@ try {
       }
     }
   }
-  await page.getByRole('button', { name: '清除 WeQ 已读记录', exact: true }).focus();
+  await page.getByRole('button', { name: '清理缓存', exact: true }).focus();
   await page.keyboard.press('Tab');
   await page.keyboard.press('Shift+Tab');
   assert.notEqual(
     await page
-      .getByRole('button', { name: '清除 WeQ 已读记录', exact: true })
+      .getByRole('button', { name: '清理缓存', exact: true })
       .evaluate((node) => getComputedStyle(node).outlineStyle),
     'none',
   );

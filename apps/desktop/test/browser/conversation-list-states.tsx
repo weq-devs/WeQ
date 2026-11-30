@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import { ConversationList } from '../../src/renderer/src/im-template/template/conversationLists';
-import { MergedSessionPanel } from '../../src/renderer/src/components/sidebar/MergedSessionPanel';
+import { ConversationDirectoryContext } from '../../src/renderer/src/lib/conversationDirectory';
+import { conversationViewFixture } from '../support/conversation-view-fixture';
 import { ContentSelectionProvider } from '../../src/renderer/src/state/contentSelection';
 import { ensureThemeInitialized, useThemeStore } from '../../src/renderer/src/state/theme';
 import { createTemplateDemoData } from '../support/templateDemoData';
@@ -21,7 +22,9 @@ const conversations = ['10001', '10002', '10003'].map((id, index) => ({
 }));
 
 const root = createRoot(document.getElementById('root')!);
-function render(rows = conversations) {
+function render(rows = conversations, assistant = false) {
+  const view = assistant ? 'groupAssistant' : 'regular';
+  const directory = conversationViewFixture({ regular: rows, groupAssistant: rows }, view);
   root.render(
     <ContentSelectionProvider>
       <style>{`
@@ -33,23 +36,24 @@ function render(rows = conversations) {
     `}</style>
       <div className="states-fixture app-shell-root weq-web-shell">
         <div className="app-shell">
-          <ConversationList
-            conversations={rows}
-            activeConversationId="10001"
-            preferences={{}}
-            drafts={{}}
-            onSelect={() => {}}
-          />
+          <ConversationDirectoryContext.Provider
+            value={{
+              ...directory,
+              real: rows,
+              virtual: [],
+              onCreate: () => {},
+              onVirtual: () => {},
+            }}
+          >
+            <ConversationList
+              conversations={directory.rows}
+              activeConversationId="10001"
+              preferences={{}}
+              drafts={{}}
+              onSelect={() => {}}
+            />
+          </ConversationDirectoryContext.Provider>
         </div>
-        <MergedSessionPanel
-          kind="groupAssistant"
-          conversations={conversations}
-          groupAssistantIds={new Set(conversations.map((row) => row.id))}
-          anchorX={360}
-          anchorY={250}
-          onBack={() => {}}
-          onSelectConversation={() => {}}
-        />
       </div>
     </ContentSelectionProvider>,
   );
@@ -57,6 +61,7 @@ function render(rows = conversations) {
 Object.assign(window, {
   conversationStatesQa: {
     store: useThemeStore,
+    setAssistant: (enabled: boolean) => render(conversations, enabled),
     promote: () =>
       render(
         conversations.map((row) =>

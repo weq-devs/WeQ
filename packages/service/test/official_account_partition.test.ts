@@ -17,7 +17,6 @@ const message: C2cMsg = {
 };
 
 function fixture(uidMap: UidMap) {
-  const latest = vi.fn().mockResolvedValue([message]);
   const history = vi.fn().mockResolvedValue([message]);
   const calendar = vi.fn().mockResolvedValue([message]);
   const profile = vi.fn().mockResolvedValue({ nick: '本地公众号', uin: 10002n });
@@ -29,10 +28,10 @@ function fixture(uidMap: UidMap) {
         { chatType: 103, targetUid: peerUid, targetDisplayName: '目录名称', targetUin: 10001n },
       ]),
     },
-    c2cMsgs: { listLatest: latest, listHistory: history, calendarMessage: calendar },
+    c2cMsgs: { listHistory: history, calendarMessage: calendar },
     profileInfo: { getProfile: profile },
   } as unknown as AccountSession;
-  return { service: new OfficialAccountService(session), latest, history, calendar, profile };
+  return { service: new OfficialAccountService(session), history, calendar, profile };
 }
 
 it.each([0n, 42n, 9007199254740993n])(
@@ -55,11 +54,10 @@ it.each([0n, 42n, 9007199254740993n])(
       expect.objectContaining({ limit: 1, descending: true, includeSeqless: true }),
     );
     expect(f.profile).toHaveBeenCalledOnce();
-    const feed = await f.service.listArkFeed(peerUid, 5);
-    expect(f.latest).toHaveBeenLastCalledWith({ sortNo }, 5);
-    expect(feed[0]?.arkPrompt).toBe('合成公众号摘要');
-    expect(feed[0]?.elements).toEqual([{ type: 'ark', data: { arkData } }]);
-    await f.service.listArkFeed(peerUid, 5, '9007199254740993');
+    const feed = await f.service.listMessages(peerUid, { limit: 5 });
+    expect(f.history).toHaveBeenLastCalledWith({ sortNo }, expect.objectContaining({ limit: 6 }));
+    expect(feed.items[0]?.elements).toEqual([{ type: 'ark', data: { arkData } }]);
+    await f.service.listMessages(peerUid, { limit: 5, anchorId: '9007199254740993' });
     expect(f.calendar).toHaveBeenLastCalledWith({ sortNo }, 9007199254740993n);
   },
 );
@@ -68,12 +66,13 @@ it('账号打开后新出现的公众号按现有映射补查，后续请求复�
   const lookup = vi.fn().mockResolvedValue({ uid: peerUid, sortNo: 99n, uin: 10001n });
   const f = fixture(UidMap.from([], lookup));
   await f.service.listAccounts();
-  await f.service.listArkFeed(peerUid);
+  await f.service.listMessages(peerUid, {});
   expect(lookup).toHaveBeenCalledOnce();
   expect(lookup).toHaveBeenCalledWith(peerUid);
-  expect([...f.history.mock.calls, ...f.latest.mock.calls].map(([partition]) => partition)).toEqual(
-    [{ sortNo: 99n }, { sortNo: 99n }],
-  );
+  expect(f.history.mock.calls.map(([partition]) => partition)).toEqual([
+    { sortNo: 99n },
+    { sortNo: 99n },
+  ]);
 });
 
 it.each(['missing', 'failed'])('公众号映射 %s 时保留 UID 回退与目录资料兜底', async (kind) => {
@@ -93,14 +92,14 @@ it.each(['missing', 'failed'])('公众号映射 %s 时保留 UID 回退与目录
     targetUin: '10001',
     prompt: '[ARK 卡片]\n合成公众号摘要',
   });
-  await f.service.listArkFeed(peerUid, 5, '10');
+  await f.service.listMessages(peerUid, { limit: 5, anchorId: '10' });
   expect(f.calendar).toHaveBeenLastCalledWith({ uid: peerUid }, 10n);
 });
 
 it('映射补查被取消后不再启动未索引消息读取', async () => {
   const error = new DOMException('合成取消', 'AbortError');
   const f = fixture(UidMap.from([], vi.fn().mockRejectedValue(error)));
-  await expect(f.service.listArkFeed(peerUid)).rejects.toBe(error);
-  expect(f.latest).not.toHaveBeenCalled();
+  await expect(f.service.listMessages(peerUid, {})).rejects.toBe(error);
+  expect(f.history).not.toHaveBeenCalled();
   expect(f.calendar).not.toHaveBeenCalled();
 });

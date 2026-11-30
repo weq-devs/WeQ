@@ -122,7 +122,7 @@ describe('消息富文本及图片', () => {
       configurable: true,
       value: { ipcRenderer: { invoke } },
     });
-    expect(await exportMedia({ url: 'weq-media://pic?name=fixture.png' }, 'clipboard')).toEqual({
+    expect(await exportMedia({ url: 'weq-media://pic?name=fixture.png' })).toEqual({
       ok: true,
     });
     expect(invoke).toHaveBeenCalledWith(
@@ -135,7 +135,7 @@ describe('消息富文本及图片', () => {
     vi.stubGlobal('ClipboardItem', undefined);
     const fetcher = vi.fn();
     vi.stubGlobal('fetch', fetcher);
-    const result = await exportMedia({ url: '/media/pic?name=fixture.png' }, 'clipboard');
+    const result = await exportMedia({ url: '/media/pic?name=fixture.png' });
     expect(result.ok).toBe(false);
     expect(result.error).toContain('不支持');
     expect(fetcher).not.toHaveBeenCalled();
@@ -159,7 +159,7 @@ describe('消息富文本及图片', () => {
       text: 'image.png',
       html: '<div data-weq-composer-clipboard="fixture"><img></div>',
     };
-    expect(await exportMedia({ url: 'blob:fixture' }, 'clipboard', document, rich)).toEqual({
+    expect(await exportMedia({ url: 'blob:fixture' }, document, rich)).toEqual({
       ok: true,
     });
     const item = write.mock.calls[0]![0][0] as unknown as Item;

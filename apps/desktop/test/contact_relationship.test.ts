@@ -137,9 +137,6 @@ vi.mock('../src/renderer/src/components/qq-actions/ProfileLikesRow', () => ({
   ProfileLikesRow: () => null,
 }));
 vi.mock('../src/renderer/src/components/ProfileExtras', () => ({ ProfileExtras: () => null }));
-vi.mock('../src/renderer/src/components/GroupExtendedProfile', () => ({
-  GroupExtendedProfile: () => null,
-}));
 
 const directory: RelationshipDirectory = {
   selfUid: 'u_self',

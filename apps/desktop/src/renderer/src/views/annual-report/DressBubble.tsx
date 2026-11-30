@@ -96,7 +96,7 @@ export function DressBubble({
 }: {
   skin: BubbleSkin | null;
   className?: string;
-  /** 九宫格贴图比例。默认 {@link SCALE}，主体气泡传 {@link HERO_SCALE}。 */
+  /** 九宫格贴图比例。默认 {@link SCALE}，主体气泡可传入独立比例。 */
   scale?: number;
   /** 追加样式（字体等）。几何量由本组件计算，会覆盖同名项。 */
   style?: CSSProperties;

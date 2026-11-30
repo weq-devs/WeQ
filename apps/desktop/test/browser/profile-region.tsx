@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { RegionEditor } from '../../src/renderer/src/components/settings/EditableSelfProfile';
+import { RegionEditor } from '../../src/renderer/src/components/settings/EditableSelfProfileEditors';
 import '../../src/renderer/src/styles/index.css';
 import '../../src/renderer/src/styles/settings-controls.css';
 import '../../src/renderer/src/styles/self-profile-editor.css';

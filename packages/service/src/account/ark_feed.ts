@@ -1,8 +1,5 @@
 /**
- * ARK feed helpers — extract & filter ARK elements for 服务号 (118) / 公众号 (103).
- *
- * 仅供旧 Ark 专用接口与卡片预览提取使用。
- * 完整会话页、目录和导出不得通过本层过滤其他消息类型。
+ * 服务号（118）和公众号（103）的会话预览及 ARK 搜索文本。
  */
 
 import type { Element } from '@weq/codec';
@@ -78,25 +75,4 @@ export function extractArkCard(arkData: string): ArkCard | null {
   } catch {
     return null;
   }
-}
-
-/**
- * Filter a message array to ARK-only, attaching the extracted prompt to each
- * kept message. Messages with zero ARK elements (or all-failed prompt extraction)
- * are dropped.
- */
-export function filterArkOnly<T extends { elements: RenderElement[] }>(
-  msgs: T[],
-): Array<T & { arkPrompt: string }> {
-  const out: Array<T & { arkPrompt: string }> = [];
-  for (const msg of msgs) {
-    const arkEls = msg.elements.filter((el) => el.type === 'ark');
-    if (arkEls.length === 0) continue;
-    const firstArk = arkEls[0];
-    if (!firstArk) continue;
-    const prompt = extractArkPrompt(firstArk);
-    if (!prompt) continue;
-    out.push({ ...msg, arkPrompt: prompt });
-  }
-  return out;
 }

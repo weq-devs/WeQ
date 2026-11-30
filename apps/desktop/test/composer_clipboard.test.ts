@@ -303,15 +303,10 @@ it.each([
       expect(event.defaultPrevented).toBe(true);
       expect(data.getData('text/html')).toContain('<img');
       if (single && kind === 'pic') {
-        expect(systemClipboard).toHaveBeenCalledWith(
-          { url: 'blob:clipboard-fixture', name: '[图片]' },
-          'clipboard',
-          document,
-          {
-            text: data.getData('text/plain'),
-            html: data.getData('text/html'),
-          },
-        );
+        expect(systemClipboard).toHaveBeenCalledWith({ url: 'blob:clipboard-fixture' }, document, {
+          text: data.getData('text/plain'),
+          html: data.getData('text/html'),
+        });
       } else {
         expect(systemClipboard).not.toHaveBeenCalled();
       }

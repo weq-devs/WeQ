@@ -36,7 +36,6 @@ export function setProxyFixture(patch: Partial<typeof proxyStatus>) {
 export const saves: string[] = [];
 const bootstrap = new Proxy(Reflect.get(baseTrpc as object, 'bootstrap'), {
   get(target, key) {
-    if (key === 'getWelcomeAcknowledged') return { useQuery: () => ({ data: false }) };
     if (key === 'qqDataAccess') return { useQuery: () => ({ data: { status: 'readable' } }) };
     if (key === 'getQqClientSyncStatus')
       return {

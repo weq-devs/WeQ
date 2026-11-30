@@ -3,13 +3,13 @@
  *
  * 118 conversations live in dedicated tables: `service_assistant_contact` (roster)
  * and `service_assistant_msg_table` (messages, partitioned by `appId` == 40035).
- * 完整会话保留全部消息类型；旧 listArkFeed 保持兼容语义。
+ * 完整会话保留全部消息类型。
  */
 
 import type { AccountSession } from '@weq/account';
 import type { RenderC2cMsg } from './msg';
 import type { C2cMsg } from '@weq/db';
-import { feedConversationPreview, filterArkOnly } from './ark_feed';
+import { feedConversationPreview } from './ark_feed';
 import { toRenderElements } from './msg_view';
 import { readonlyConversationPage, type ReadonlyPageRequest } from './readonly_conversation';
 import { messageReadPosition, messageReadCursor } from '../common/client_preferences';
@@ -21,10 +21,6 @@ export interface ServiceAccountSummary {
   sendTime: bigint;
   prompt: string;
   latestReadPosition: string;
-}
-
-export interface ArkFeedMessage extends RenderC2cMsg {
-  arkPrompt: string;
 }
 
 export class ServiceAccountService {
@@ -64,17 +60,6 @@ export class ServiceAccountService {
     }
 
     return out;
-  }
-
-  /**
-   * Fetch the full ARK feed for one 服务号 (latest `limit` messages, ARK-only).
-   */
-  async listArkFeed(appId: bigint, limit = 100, anchorId?: string): Promise<ArkFeedMessage[]> {
-    const msgs = anchorId
-      ? await this.session.serviceAssistantMsgs.calendarMessage({ appId }, BigInt(anchorId))
-      : await this.session.serviceAssistantMsgs.listLatest({ appId }, limit);
-    const rendered = msgs.map((msg: C2cMsg) => this.renderC2c(msg));
-    return filterArkOnly(rendered);
   }
 
   listMessages(appId: string, request: ReadonlyPageRequest) {

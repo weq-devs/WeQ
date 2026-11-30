@@ -30,6 +30,11 @@ const server = await createServer({
   },
   server: { host: '127.0.0.1', port: 0, hmr: false, watch: null },
 });
+const selectedValue = (control) => control.getAttribute('data-value');
+async function selectMethod(page, control, value) {
+  await control.click();
+  await page.getByRole('listbox').locator(`[role="option"][data-value="${value}"]`).click();
+}
 let browser;
 const errors = [];
 const engines = (process.env.WEQ_NOTIFICATION_ENGINES ?? 'chromium,webkit').split(',');
@@ -80,10 +85,13 @@ try {
         }, theme);
         const method = page.getByRole('combobox', { name: '新邮件通知方式', exact: true });
         await method.waitFor();
-        assert.equal(await method.inputValue(), 'both');
-        assert.equal(await method.locator('option').count(), 4);
+        assert.equal(await selectedValue(method), 'both');
+        await method.click();
+        assert.equal(await page.getByRole('listbox').getByRole('option').count(), 4);
+        await page.keyboard.press('Escape');
         const box = await method.boundingBox();
-        assert(box.width > 180 && box.width <= 224, JSON.stringify(box));
+        assert(box.width >= 44 && box.width <= 224, JSON.stringify(box));
+        assert(box.x >= 0 && box.x + box.width <= width, JSON.stringify(box));
         assert(box.height >= 44, JSON.stringify(box));
         for (const [value, channels] of [
           ['banner', { banner: true, system: false }],
@@ -91,7 +99,7 @@ try {
           ['system', { banner: false, system: true }],
           ['both', { banner: true, system: true }],
         ]) {
-          await method.selectOption(value);
+          await selectMethod(page, method, value);
           await page.waitForFunction(
             ({ channels }) => {
               const state = window.notificationFixture.settings.notificationEvents.mail;
@@ -99,7 +107,7 @@ try {
             },
             { channels },
           );
-          assert.equal(await method.inputValue(), value);
+          assert.equal(await selectedValue(method), value);
         }
         const updates = await page.evaluate(() =>
           window.notificationFixture.calls.filter(
@@ -114,7 +122,7 @@ try {
           0,
         );
         if (await page.evaluate(() => typeof Notification !== 'undefined')) {
-          await method.selectOption('banner');
+          await selectMethod(page, method, 'banner');
           await page.evaluate(() => {
             const original = Notification.requestPermission;
             window.notificationRestorePermission = () => {
@@ -125,20 +133,20 @@ try {
                 window.notificationResolvePermission = resolve;
               });
           });
-          await method.selectOption('system');
+          await selectMethod(page, method, 'system');
           await page.waitForFunction(
             () =>
               window.notificationResolvePermission &&
               !document.querySelector('[aria-label="新邮件通知方式"]').disabled,
           );
-          await method.selectOption('off');
+          await selectMethod(page, method, 'off');
           await page.evaluate(() => {
             window.notificationResolvePermission('denied');
             window.notificationRestorePermission();
           });
-          assert.equal(await method.inputValue(), 'off');
+          assert.equal(await selectedValue(method), 'off');
           assert.equal(await page.locator('.weq-notification-method [role="alert"]').count(), 0);
-          await method.selectOption('both');
+          await selectMethod(page, method, 'both');
         }
         const overflow = await page.evaluate(() => ({
           document: document.documentElement.scrollWidth > innerWidth,
@@ -159,15 +167,17 @@ try {
         assert.deepEqual(overflow, { document: false, rows: [] });
         if (output)
           await page.screenshot({ path: resolve(output, `${engine}-${width}-${theme}.png`) });
-        await page.getByRole('button', { name: '邮箱红点设置', exact: true }).click();
-        await page.getByRole('button', { name: '其他动态', exact: true }).click();
+        await page.evaluate(() => window.openNotificationSettings('global'));
+        await page.getByRole('button', { name: '其他通知', exact: true }).click();
         const banner = page.getByRole('switch', { name: '新邮件：应用内横幅通知', exact: true });
         assert.equal(await banner.getAttribute('aria-checked'), 'true');
-        await banner.click();
-        const back = page.getByRole('button', { name: '返回设置', exact: true });
-        if (await back.isVisible()) await back.click();
-        await page.getByRole('button', { name: 'QQ 邮箱', exact: true }).click();
-        assert.equal(await method.inputValue(), 'system');
+        await banner.press('Space');
+        await page.waitForFunction(
+          () => !window.notificationFixture.settings.notificationEvents.mail.banner,
+        );
+        await page.evaluate(() => window.openNotificationSettings('mail'));
+        await method.waitFor();
+        assert.equal(await selectedValue(method), 'system');
         cases++;
         await page.goto(
           `http://127.0.0.1:${server.httpServer.address().port}/test/browser/notification-settings.html?surface=damage`,
@@ -178,22 +188,9 @@ try {
           store.setAccent(theme === 'light' ? '#b5243e' : '#81c995');
         }, theme);
         const damage = page.getByRole('combobox', { name: '数据库异常提醒通知方式', exact: true });
-        await damage.selectOption('off');
+        await selectMethod(page, damage, 'off');
         await page.waitForFunction(
           () => !window.notificationFixture.settings.notificationEvents.databaseDamage.banner,
-        );
-        assert.equal(await page.evaluate(() => window.notificationDialogState.closes), 0);
-        const footer = await page.locator('.weq-db-damaged-foot').evaluate((node) => ({
-          overflow: node.scrollWidth > node.clientWidth,
-          children: [...node.children].map((child) => {
-            const rect = child.getBoundingClientRect();
-            return { left: rect.left, right: rect.right };
-          }),
-        }));
-        assert.equal(footer.overflow, false, JSON.stringify(footer));
-        assert(
-          footer.children.every((rect) => rect.left >= 0 && rect.right <= width),
-          JSON.stringify(footer),
         );
         if (output)
           await page.screenshot({

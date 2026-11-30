@@ -204,7 +204,6 @@ html[data-component-style][data-theme]
     .profile-popover,
     .weq-directory-scope-menu,
     .weq-conversation-actions-menu,
-    .weq-merged-popover,
     .conversation-details,
     /* 群聊右侧资料栏是聊天画布的一部分，不是弹层：保持透明，让 --chat-surface
      * 连续铺过去。资料页里的群资料面板也排除（它们各自有透明覆写）。 */
@@ -482,13 +481,7 @@ html[data-component-style][data-theme]:not([data-component-style='classic'])
 html[data-density='compact'] {
   --weq-conversation-row-height: 54px;
 }
-html[data-density='compact']
-  body
-  :is(
-    .weq-conversation-window .conversation-row,
-    .weq-conversation-list .conversation-row,
-    .contact-row
-  ) {
+html[data-density='compact'] body :is(.weq-conversation-window .conversation-row, .contact-row) {
   height: var(--weq-conversation-row-height);
   min-height: var(--weq-conversation-row-height);
   padding: 5px 12px;
@@ -551,7 +544,8 @@ html:where([data-weq-layout='single'])[data-density='compact'] .app-shell-root.w
 }
 html:where([data-weq-layout='single'])[data-density='compact']
   body
-  :is(.weq-web-shell .app-shell, .weq-conversation-list)
+  .weq-web-shell
+  .app-shell
   :is(.conversation-row, .contact-row) {
   height: var(--weq-conversation-row-height);
   min-height: var(--weq-conversation-row-height);
@@ -561,7 +555,8 @@ html:where([data-weq-layout='single'])[data-density='compact']
 }
 html:where([data-weq-layout='single'])[data-density='compact']
   body
-  :is(.weq-web-shell .app-shell, .weq-conversation-list)
+  .weq-web-shell
+  .app-shell
   :is(.conversation-row, .contact-row)
   .avatar {
   width: 36px;

@@ -307,8 +307,7 @@ html[data-theme='dark'] .weq-profile-dialog.weq-group-page {
 }
 
 .weq-group-details-rows,
-.weq-group-label-sources,
-.weq-group-extras-rows {
+.weq-group-label-sources {
   display: flex;
   flex-direction: column;
 }

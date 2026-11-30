@@ -6,7 +6,6 @@ import {
   RestrictedModeHost,
   RestrictedModeIndicator,
 } from '../../src/renderer/src/components/RestrictedMode';
-import { WelcomeDialog } from '../../src/renderer/src/components/WelcomeDialog';
 import { ensureThemeInitialized, useThemeStore } from '../../src/renderer/src/state/theme';
 import { setFixture, setOnlineFixture } from './qq-debug-copy.stub';
 import { saves, setProxyFixture } from './full-functions.stub';
@@ -28,20 +27,14 @@ createRoot(document.getElementById('root')!).render(
       .full-functions-fixture.weq-settings-dialog{display:block;width:100%;height:auto;min-width:0;border:0;border-radius:0;box-shadow:none}
       @media(max-width:600px){.full-functions-fixture{padding:16px}}
     `}</style>
-    {new URLSearchParams(location.search).has('welcome') ? (
-      <WelcomeDialog />
-    ) : (
-      <>
-        <main className="weq-settings-dialog full-functions-fixture">
-          <div className="weq-set">
-            <AccountBasicsSection heading={false} />
-            <LongTermAuthorizationSection />
-          </div>
-        </main>
-        <RestrictedModeIndicator />
-        <RestrictedModeHost />
-      </>
-    )}
+    <main className="weq-settings-dialog full-functions-fixture">
+      <div className="weq-set">
+        <AccountBasicsSection heading={false} />
+        <LongTermAuthorizationSection />
+      </div>
+    </main>
+    <RestrictedModeIndicator />
+    <RestrictedModeHost />
     <DialogHost />
   </>,
 );

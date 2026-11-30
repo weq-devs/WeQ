@@ -126,22 +126,6 @@ vi.mock('../src/renderer/src/lib/dialogUtils', () => ({
   // 与真实 hook 一样，每次渲染返回新对象，而方法本身保持稳定。
   useAppDialog: () => ({ error: fixture.error, confirm: vi.fn() }),
 }));
-vi.mock('../src/renderer/src/views/agentlab/useGeneratedSelection', () => ({
-  useGeneratedSelection: () => ({
-    control: null,
-    rootProps: { ref: () => {} },
-    itemProps: () => ({}),
-    selected: () => false,
-  }),
-}));
-vi.mock('../src/renderer/src/views/agentlab/messageSearch', () => ({
-  GeneratedSearchNotice: () => null,
-  useGeneratedSearchJump: () => false,
-}));
-vi.mock('../src/renderer/src/views/agentlab/messageSearch.shared', () => ({
-  GeneratedSearchNotice: () => null,
-  useGeneratedSearchJump: () => false,
-}));
 vi.mock('../src/renderer/src/views/agentlab/AssistantMessage', () => ({
   AssistantMessage: ({ text, streaming }: { text: string; streaming?: boolean }) =>
     h('div', { className: 'stream-body', 'data-streaming': Boolean(streaming) }, text),

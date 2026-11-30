@@ -1,13 +1,13 @@
 /**
  * QQ 公众号（103）只读入口，按 peerUid 读取 c2c_msg_table。
- * 目录与完整消息页保留全部元素类型；旧 listArkFeed 只用于兼容调用方。
+ * 目录与完整消息页保留全部元素类型。
  */
 
 import type { AccountSession } from '@weq/account';
 import type { RenderC2cMsg } from './msg';
 import type { C2cMsg } from '@weq/db';
 import { classifyChatType } from '@weq/codec';
-import { feedConversationPreview, filterArkOnly } from './ark_feed';
+import { feedConversationPreview } from './ark_feed';
 import { toRenderElements } from './msg_view';
 import { resolveC2cPartition } from './c2c_partition';
 import { readonlyConversationPage, type ReadonlyPageRequest } from './readonly_conversation';
@@ -21,10 +21,6 @@ export interface OfficialAccountSummary {
   sendTime: bigint;
   prompt: string;
   latestReadPosition: string;
-}
-
-export interface ArkFeedMessage extends RenderC2cMsg {
-  arkPrompt: string;
 }
 
 export class OfficialAccountService {
@@ -79,18 +75,6 @@ export class OfficialAccountService {
     }
 
     return out;
-  }
-
-  /**
-   * Fetch the full ARK feed for one 公众号 (latest `limit` messages, ARK-only).
-   */
-  async listArkFeed(peerUid: string, limit = 100, anchorId?: string): Promise<ArkFeedMessage[]> {
-    const partition = await resolveC2cPartition(this.session.uidMap, peerUid);
-    const msgs = anchorId
-      ? await this.session.c2cMsgs.calendarMessage(partition, BigInt(anchorId))
-      : await this.session.c2cMsgs.listLatest(partition, limit);
-    const rendered = msgs.map((msg: C2cMsg) => this.renderC2c(msg));
-    return filterArkOnly(rendered);
   }
 
   listMessages(peerUid: string, request: ReadonlyPageRequest) {

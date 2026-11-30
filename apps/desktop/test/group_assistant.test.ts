@@ -2,7 +2,6 @@ import { act, createElement as h, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Storage } from 'happy-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MergedSessionPanel } from '../src/renderer/src/components/sidebar/MergedSessionPanel';
 import { ConversationList } from '../src/renderer/src/im-template/template/conversationLists';
 import { ConversationDirectoryContext } from '../src/renderer/src/lib/conversationDirectory';
 import { ContentSelectionProvider } from '../src/renderer/src/state/contentSelection';
@@ -10,6 +9,7 @@ import { useCurrentContentSelection } from '../src/renderer/src/state/contentSel
 import { createTemplateDemoData } from './support/templateDemoData';
 import type { Conversation } from '../src/renderer/src/im-template/template/types';
 import {
+  groupAssistantPreferences,
   loadGroupAssistantPins,
   saveGroupAssistantPins,
   sidebarConversationsWithoutAssistant,
@@ -36,6 +36,45 @@ vi.mock('../src/renderer/src/trpc/client', () => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+function AssistantList({
+  rows,
+  pins = {},
+  onSelect = () => {},
+  onPin,
+}: {
+  rows: Conversation[];
+  pins?: Record<string, boolean>;
+  onSelect?: (id: string) => void;
+  onPin?: (row: Conversation, pinned: boolean) => void;
+}) {
+  const fixture = conversationViewFixture({ groupAssistant: rows }, 'groupAssistant');
+  return h(
+    ContentSelectionProvider,
+    null,
+    h(
+      ConversationDirectoryContext.Provider,
+      {
+        value: {
+          ...fixture,
+          real: rows,
+          virtual: [],
+          groupAssistantIds: new Set(rows.map((row) => row.id)),
+          onVirtual: () => {},
+          onCreate: () => {},
+          onPin,
+        },
+      },
+      h(ConversationList, {
+        conversations: fixture.rows,
+        activeConversationId: null,
+        preferences: groupAssistantPreferences(rows, {}, pins),
+        drafts: {},
+        onSelect,
+      }),
+    ),
+  );
+}
+
 it('群助手共用悬停保持、菜单目标与身份高亮，设置关闭和失焦立即恢复排序', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('localStorage', new Storage());
@@ -61,19 +100,7 @@ it('群助手共用悬停保持、菜单目标与身份高亮，设置关闭和�
     preference: { ...row.preference, pinned: false },
   }));
   const render = (values: Conversation[]) =>
-    act(() =>
-      root.render(
-        h(MergedSessionPanel, {
-          kind: 'groupAssistant',
-          conversations: values,
-          groupAssistantIds: new Set(values.map((row) => row.id)),
-          anchorX: 10,
-          anchorY: 10,
-          onBack: vi.fn(),
-          onSelectConversation: vi.fn(),
-        }),
-      ),
-    );
+    act(() => root.render(h(AssistantList, { rows: values })));
   const buttons = () => [...host.querySelectorAll<HTMLButtonElement>('.conversation-row')];
   const ids = () => buttons().map((row) => row.dataset.conversationId);
   const pointer = (
@@ -167,27 +194,11 @@ describe('群助手', () => {
     const root = createRoot(host);
     const rows = groups();
     try {
-      act(() =>
-        root.render(
-          h(
-            ContentSelectionProvider,
-            null,
-            h(MergedSessionPanel, {
-              kind: 'groupAssistant',
-              conversations: rows,
-              groupAssistantIds: new Set(rows.map((row) => row.id)),
-              anchorX: 0,
-              anchorY: 0,
-              onBack: vi.fn(),
-              onSelectConversation: vi.fn(),
-            }),
-          ),
-        ),
-      );
+      act(() => root.render(h(AssistantList, { rows })));
       const toolbar = host.querySelector('.weq-directory-toolbar')!;
       expect(host.querySelector('input')).toBeNull();
-      expect(toolbar.querySelector('[aria-label="多选群助手会话"]')).not.toBeNull();
-      act(() => toolbar.querySelector<HTMLButtonElement>('[aria-label="搜索群助手会话"]')!.click());
+      expect(toolbar.querySelector('[aria-label="多选会话"]')).not.toBeNull();
+      act(() => toolbar.querySelector<HTMLButtonElement>('[aria-label="搜索会话"]')!.click());
       const input = toolbar.querySelector('input')!;
       expect(document.activeElement).toBe(input);
       const search = (value: string) => {
@@ -200,20 +211,26 @@ describe('群助手', () => {
         });
       };
       search('群一');
-      expect(host.querySelectorAll('.weq-merged-popover-row')).toHaveLength(1);
-      expect(host.querySelector('.weq-merged-popover-body')?.textContent).toContain('合成助手群一');
+      expect(host.querySelectorAll('.conversation-row')).toHaveLength(1);
+      expect(host.querySelector('.weq-conversation-directory')?.textContent).toContain(
+        '合成助手群一',
+      );
       search('10002');
-      expect(host.querySelectorAll('.weq-merged-popover-row')).toHaveLength(1);
-      expect(host.querySelector('.weq-merged-popover-body')?.textContent).toContain('合成助手群二');
+      expect(host.querySelectorAll('.conversation-row')).toHaveLength(1);
+      expect(host.querySelector('.weq-conversation-directory')?.textContent).toContain(
+        '合成助手群二',
+      );
       act(() =>
         input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })),
       );
       expect(toolbar.querySelector('input')).toBeNull();
-      expect(host.querySelectorAll('.weq-merged-popover-row')).toHaveLength(2);
-      expect(host.querySelectorAll('.weq-conversation-list .conversation-row')).toHaveLength(2);
-      expect(host.querySelector('.weq-conversation-list .row-main strong')).not.toBeNull();
-      expect(host.querySelector('.weq-conversation-list .row-preview-line')).not.toBeNull();
-      act(() => toolbar.querySelector<HTMLButtonElement>('[aria-label="多选群助手会话"]')!.click());
+      expect(host.querySelectorAll('.conversation-row')).toHaveLength(2);
+      expect(host.querySelectorAll('.weq-conversation-directory .conversation-row')).toHaveLength(
+        2,
+      );
+      expect(host.querySelector('.weq-conversation-directory .row-main strong')).not.toBeNull();
+      expect(host.querySelector('.weq-conversation-directory .row-preview-line')).not.toBeNull();
+      act(() => toolbar.querySelector<HTMLButtonElement>('[aria-label="多选会话"]')!.click());
       expect(toolbar.querySelector('[aria-label="全选当前结果"]')).not.toBeNull();
     } finally {
       act(() => root.unmount());
@@ -221,7 +238,7 @@ describe('群助手', () => {
     }
   });
 
-  it('会话时间与外层列表一致：今天、昨天、周内、更早和跨年', () => {
+  it('群助手使用会话列表的时间格式：今天、昨天、周内、更早和跨年', () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-10-26T12:00:00+08:00'));
@@ -241,35 +258,11 @@ describe('群助手', () => {
       updatedAt: date.toISOString(),
     }));
     try {
-      act(() =>
-        root.render(
-          h(
-            ContentSelectionProvider,
-            null,
-            h(ConversationList, {
-              conversations: rows,
-              activeConversationId: null,
-              preferences: {},
-              drafts: {},
-              onSelect: vi.fn(),
-            }),
-            h(MergedSessionPanel, {
-              kind: 'groupAssistant',
-              conversations: rows,
-              groupAssistantIds: new Set(rows.map((row) => row.id)),
-              anchorX: 0,
-              anchorY: 0,
-              onBack: vi.fn(),
-              onSelectConversation: vi.fn(),
-            }),
-          ),
-        ),
-      );
+      act(() => root.render(h(AssistantList, { rows })));
       const times = (selector: string) =>
         Array.from(host.querySelectorAll(selector), (node) => node.textContent);
       const expected = dates.map((date) => formatConversationTime(date.toISOString()));
-      expect(times('.weq-conversation-window .row-time-line')).toEqual(expected);
-      expect(times('.weq-conversation-list .row-time-line')).toEqual(expected);
+      expect(times('.weq-conversation-directory .row-time-line')).toEqual(expected);
     } finally {
       act(() => root.unmount());
       host.remove();
@@ -580,57 +573,50 @@ describe('群助手', () => {
     expect(loadGroupAssistantPins('account-b')).toEqual({ '10001': true });
   });
 
-  it('右键置顶不打开会话或关闭面板，取消后恢复按时间排序，搜索保留置顶状态', () => {
+  it('群助手内右键置顶不打开会话，取消后恢复按时间排序，搜索保留置顶状态', () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     const host = document.createElement('div');
     document.body.append(host);
     const root = createRoot(host);
     const conversations = groups();
-    const back = vi.fn(),
-      select = vi.fn();
+    const select = vi.fn();
     function View() {
       const [pins, setPins] = useState<Record<string, boolean>>({});
-      return h(MergedSessionPanel, {
-        kind: 'groupAssistant',
-        conversations,
-        groupAssistantIds: new Set(conversations.map((row) => row.id)),
-        groupAssistantPins: pins,
-        onGroupAssistantPin: (id, pinned) => setPins((value) => ({ ...value, [id]: pinned })),
-        anchorX: 10,
-        anchorY: 10,
-        onBack: back,
-        onSelectConversation: select,
+      return h(AssistantList, {
+        rows: conversations,
+        pins,
+        onPin: (row, pinned) => setPins((value) => ({ ...value, [row.id]: pinned })),
+        onSelect: select,
       });
     }
     try {
       act(() => root.render(h(View)));
-      expect(host.querySelector('[aria-label="取消群助手内置顶"]')).toBeNull();
+      expect(host.querySelector('[aria-label="取消置顶"]')).toBeNull();
       act(() =>
         host
-          .querySelector('.weq-merged-popover-item')!
+          .querySelector('.conversation-row')!
           .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })),
       );
       act(() =>
         [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
-          .find((node) => node.textContent === '取消群助手内置顶')!
+          .find((node) => node.textContent === '取消置顶')!
           .click(),
       );
-      expect(back).not.toHaveBeenCalled();
       expect(select).not.toHaveBeenCalled();
-      expect(host.querySelector('.is-pinned')).toBeNull();
-      act(() => host.querySelector<HTMLButtonElement>('.weq-merged-popover-item')!.click());
-      expect(select.mock.calls[0][0].id).toBe('10001');
+      expect(host.querySelector('.row-pinned')).toBeNull();
+      act(() => host.querySelector<HTMLButtonElement>('.conversation-row')!.click());
+      expect(select.mock.calls[0][0]).toBe('10001');
       act(() =>
         host
-          .querySelectorAll('.weq-merged-popover-item')[1]
+          .querySelectorAll('.conversation-row')[1]
           .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })),
       );
       act(() =>
         [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
-          .find((node) => node.textContent === '在群助手内置顶')!
+          .find((node) => node.textContent === '置顶')!
           .click(),
       );
-      act(() => host.querySelector<HTMLButtonElement>('[aria-label="搜索群助手会话"]')!.click());
+      act(() => host.querySelector<HTMLButtonElement>('[aria-label="搜索会话"]')!.click());
       const input = host.querySelector<HTMLInputElement>('input')!;
       act(() => {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
@@ -639,8 +625,8 @@ describe('群助手', () => {
         );
         input.dispatchEvent(new Event('input', { bubbles: true }));
       });
-      expect(host.querySelectorAll('.weq-merged-popover-item')).toHaveLength(1);
-      expect(host.querySelector('.is-pinned')).not.toBeNull();
+      expect(host.querySelectorAll('.conversation-row')).toHaveLength(1);
+      expect(host.querySelector('.row-pinned')).not.toBeNull();
     } finally {
       act(() => root.unmount());
       host.remove();
@@ -654,21 +640,9 @@ describe('群助手', () => {
     const conversations = groups();
     const select = vi.fn();
     try {
-      act(() =>
-        root.render(
-          h(MergedSessionPanel, {
-            kind: 'groupAssistant',
-            conversations,
-            groupAssistantIds: new Set(conversations.map((row) => row.id)),
-            anchorX: 10,
-            anchorY: 10,
-            onBack: vi.fn(),
-            onSelectConversation: select,
-          }),
-        ),
-      );
-      act(() => host.querySelector<HTMLButtonElement>('.weq-merged-popover-item')!.click());
-      expect(select.mock.calls[0][0].id).toBe('10002');
+      act(() => root.render(h(AssistantList, { rows: conversations, onSelect: select })));
+      act(() => host.querySelector<HTMLButtonElement>('.conversation-row')!.click());
+      expect(select.mock.calls[0][0]).toBe('10002');
     } finally {
       act(() => root.unmount());
       host.remove();

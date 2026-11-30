@@ -712,7 +712,7 @@ async function writeImageToClipboard(image: Electron.NativeImage): Promise<void>
 }
 
 /**
- * 图片灯箱底部的「另存为 / 复制到剪贴板」。
+ * 图片复制到剪贴板。
  *
  * 入参是渲染层手上那个 `src`（`weq-media://` 代理、CDN 直链，或乐观渲染的 `blob:`）。
  * 前两种主进程自己就能取：weq-media 是 `protocol.handle` 注册过的自定义 scheme
@@ -724,35 +724,14 @@ function registerMediaExportIpc(): void {
     'media:export',
     async (
       _event,
-      input: {
-        url?: string;
-        name?: string;
-        mode?: 'save' | 'clipboard';
-        savePolicy?: ExportSavePolicy;
-        expectedAccountUin?: string;
-        expectedAccountConfigId?: string;
-      },
-    ): Promise<{
-      ok: boolean;
-      canceled?: boolean;
-      taskId?: string;
-      path?: string;
-      error?: string;
-    }> => {
-      const url = input?.url ?? '';
-      if (!url) return { ok: false, error: '没有可导出的图片来源' };
+      input: { url?: string; mode?: string },
+    ): Promise<{ ok: boolean; error?: string }> => {
+      if (input?.mode !== 'clipboard') return { ok: false, error: '请使用图片的保存操作' };
+      const url = input.url ?? '';
+      if (!url) return { ok: false, error: '没有可复制的图片来源' };
       if (!/^(https?:|weq-media:|weq-asset:)/i.test(url))
-        return { ok: false, error: '这张图还没有落盘，暂时导出不了' };
+        return { ok: false, error: '这张图还没有落盘，暂时无法复制' };
       try {
-        if (input.mode !== 'clipboard') {
-          const taskId = await mediaSaveRouter.createCaller({}).save({
-            source: { kind: 'url', url, name: input.name, mediaKind: 'image' },
-            savePolicy: input.savePolicy,
-            expectedAccountUin: input.expectedAccountUin,
-            expectedAccountConfigId: input.expectedAccountConfigId,
-          });
-          return taskId ? { ok: true, taskId } : { ok: false, canceled: true };
-        }
         const response = await (accountSession()?.fetch(url) ?? net.fetch(url));
         if (!response.ok) return { ok: false, error: `读取图片失败（HTTP ${response.status}）` };
         const bytes = Buffer.from(await response.arrayBuffer());
@@ -762,7 +741,7 @@ function registerMediaExportIpc(): void {
         await writeImageToClipboard(image);
         return { ok: true };
       } catch (error) {
-        return { ok: false, error: error instanceof Error ? error.message : '导出失败' };
+        return { ok: false, error: error instanceof Error ? error.message : '复制图片失败' };
       }
     },
   );

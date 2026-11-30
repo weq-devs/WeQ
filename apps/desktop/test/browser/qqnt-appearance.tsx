@@ -7,7 +7,8 @@ import { ConversationList } from '../../src/renderer/src/im-template/template/co
 import { createTemplateDemoData } from '../support/templateDemoData';
 import type { Message } from '../../src/renderer/src/im-template/template/types';
 import { ContentSelectionProvider } from '../../src/renderer/src/state/contentSelection';
-import { MergedSessionPanel } from '../../src/renderer/src/components/sidebar/MergedSessionPanel';
+import { ConversationDirectoryContext } from '../../src/renderer/src/lib/conversationDirectory';
+import { conversationViewFixture } from '../support/conversation-view-fixture';
 import { SidebarHeader } from '../../src/renderer/src/im-template/template/sidebarHeader';
 import { ContactList } from '../../src/renderer/src/im-template/template/conversationLists';
 import { contrastRatio } from '../../src/shared/theme_colors';
@@ -88,8 +89,12 @@ const groups = names.map((name, index) => ({
 function Fixture() {
   const desktop = new URLSearchParams(location.search).has('desktop');
   const [draft, setDraft] = useState('');
-  const [detail, setDetail] = useState(true);
   const [assistant, setAssistant] = useState(new URLSearchParams(location.search).has('assistant'));
+  const [detail, setDetail] = useState(!assistant);
+  const directory = conversationViewFixture(
+    { regular: conversations, groupAssistant: groups },
+    assistant ? 'groupAssistant' : 'regular',
+  );
   const theme = useThemeStore((state) => state.resolved);
   const style = useThemeStore((state) => state.componentStyle);
   const contactsView = new URLSearchParams(location.search).has('contacts');
@@ -105,9 +110,12 @@ function Fixture() {
           <button
             type="button"
             className="weq-set-btn weq-set-btn-soft"
-            onClick={() => setAssistant(true)}
+            onClick={() => {
+              setAssistant(!assistant);
+              setDetail(false);
+            }}
           >
-            群助手
+            {assistant ? '常规会话' : '群助手'}
           </button>
           <select
             aria-label="组件风格"
@@ -171,14 +179,24 @@ function Fixture() {
                 <ContactList contacts={[peer]} activeContactId={peer.id} onSelect={noop} />
               </>
             ) : (
-              <ConversationList
-                user={user}
-                conversations={conversations}
-                activeConversationId={conversation.id}
-                preferences={{}}
-                drafts={{}}
-                onSelect={() => setDetail(true)}
-              />
+              <ConversationDirectoryContext.Provider
+                value={{
+                  ...directory,
+                  real: [...conversations, ...groups],
+                  virtual: [],
+                  onVirtual: noop,
+                  onCreate: noop,
+                }}
+              >
+                <ConversationList
+                  user={user}
+                  conversations={directory.rows}
+                  activeConversationId={conversation.id}
+                  preferences={{}}
+                  drafts={{}}
+                  onSelect={() => setDetail(true)}
+                />
+              </ConversationDirectoryContext.Provider>
             )}
           </aside>
           <section className={`chat-main${detail ? ' chat-main-open' : ''}`}>
@@ -197,17 +215,6 @@ function Fixture() {
           </section>
         </div>
       </div>
-      {assistant ? (
-        <MergedSessionPanel
-          kind="groupAssistant"
-          conversations={groups}
-          groupAssistantIds={new Set(groups.map((row) => row.id))}
-          anchorX={70}
-          anchorY={100}
-          onBack={() => setAssistant(false)}
-          onSelectConversation={noop}
-        />
-      ) : null}
     </ContentSelectionProvider>
   );
 }

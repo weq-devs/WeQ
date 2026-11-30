@@ -11,7 +11,6 @@ import { TitleBarSearch } from '../src/renderer/src/components/TitleBarSearch';
 import { focusComposerEnd } from '../src/renderer/src/im-template/template/composer.shared';
 import { AppRail } from '../src/renderer/src/im-template/template/rail';
 import { SidebarHeader } from '../src/renderer/src/im-template/template/sidebarHeader';
-import { MergedSessionPanel } from '../src/renderer/src/components/sidebar/MergedSessionPanel';
 
 vi.mock('../src/renderer/src/trpc/client', () => {
   const proxy = (): unknown =>
@@ -312,34 +311,4 @@ it('侧栏添加菜单不受外部默认行为及冒泡拦截影响', async () =
   obstructOutside(host);
   press(host);
   expect(host.querySelector('.sidebar-add-menu')).toBeNull();
-});
-
-it('合并会话面板延迟注册外部关闭，卸载后移除捕获监听', () => {
-  vi.useFakeTimers();
-  try {
-    const onBack = vi.fn();
-    const host = mount(
-      h(MergedSessionPanel, {
-        kind: 'official',
-        conversations: [],
-        anchorX: 0,
-        anchorY: 0,
-        onBack,
-        onSelectConversation: vi.fn(),
-      }),
-    );
-    obstructOutside(host);
-    press(host);
-    expect(onBack).not.toHaveBeenCalled();
-    act(() => vi.advanceTimersByTime(100));
-    press(host.querySelector('.weq-merged-popover')!);
-    expect(onBack).not.toHaveBeenCalled();
-    press(host);
-    expect(onBack).toHaveBeenCalledOnce();
-    cleanups.pop()!();
-    press(document.body);
-    expect(onBack).toHaveBeenCalledOnce();
-  } finally {
-    vi.useRealTimers();
-  }
 });

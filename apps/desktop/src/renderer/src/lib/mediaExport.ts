@@ -1,21 +1,11 @@
 /**
- * 图片剪贴板与旧保存调用的兼容入口（`media:export`）。新保存控件直接使用公共任务，
- * 旧 save 调用同样只返回任务受理，不把排队冒称已经落盘。
- *
- * 为什么不让渲染层自己取字节：灯箱的 `src` 可能是 `weq-media://` 代理地址，主进程用
+ * 图片复制。为什么不让渲染层自己取字节：灯箱的 `src` 可能是 `weq-media://` 代理地址，主进程用
  * `net.fetch` 走注册过的自定义 scheme 最稳；CDN 直链也一并能取。`blob:` 只活在
  * 渲染层，灯箱用已解码的图像生成 PNG。
  */
 
-export type MediaExportMode = 'save' | 'clipboard';
-
-export interface MediaExportResult {
+interface MediaExportResult {
   ok: boolean;
-  taskId?: string;
-  /** 用户在保存对话框里点了取消（不算错误，不用弹提示）。 */
-  canceled?: boolean;
-  /** 保存成功后的落盘路径。 */
-  path?: string;
   error?: string;
 }
 
@@ -40,15 +30,13 @@ async function imageToPng(
 }
 
 export async function exportMedia(
-  source: { url: string; name?: string; previewImage?: HTMLImageElement | null },
-  mode: MediaExportMode,
+  source: { url: string; previewImage?: HTMLImageElement | null },
   ownerDocument: Document = document,
   richClipboard?: { text: string; html: string },
 ): Promise<MediaExportResult> {
   const invoke = window.electron?.ipcRenderer?.invoke;
   const blobUrl = source.url.startsWith('blob:');
-  if (!invoke || blobUrl || (mode === 'clipboard' && richClipboard)) {
-    if (mode !== 'clipboard') return { ok: false, error: '当前环境不支持另存为' };
+  if (!invoke || blobUrl || richClipboard) {
     try {
       const clipboard =
         ownerDocument === document
@@ -100,10 +88,9 @@ export async function exportMedia(
   try {
     const result = (await invoke('media:export', {
       url: source.url,
-      name: source.name,
-      mode,
+      mode: 'clipboard',
     })) as MediaExportResult | undefined;
-    return result ?? { ok: false, error: '导出失败' };
+    return result ?? { ok: false, error: '复制图片失败' };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : '导出失败' };
   }

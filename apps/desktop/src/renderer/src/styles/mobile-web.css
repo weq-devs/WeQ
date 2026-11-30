@@ -423,7 +423,8 @@ html:where([data-weq-layout='single'])[data-theme='dark']
 }
 
 :where(html[data-weq-layout='single'])
-  :is(.weq-web-shell .app-shell, .weq-conversation-list)
+  .weq-web-shell
+  .app-shell
   :is(.conversation-row, .contact-row) {
   min-height: var(--weq-conversation-row-height);
   grid-template-columns: 50px minmax(0, 1fr) 48px;
@@ -432,7 +433,8 @@ html:where([data-weq-layout='single'])[data-theme='dark']
 }
 
 :where(html[data-weq-layout='single'])
-  :is(.weq-web-shell .app-shell, .weq-conversation-list)
+  .weq-web-shell
+  .app-shell
   :is(.conversation-row, .contact-row)
   .avatar {
   width: 50px;
@@ -444,14 +446,16 @@ html:where([data-weq-layout='single'])[data-theme='dark']
 }
 
 :where(html[data-weq-layout='single'])
-  :is(.weq-web-shell .app-shell, .weq-conversation-list)
+  .weq-web-shell
+  .app-shell
   :is(.conversation-row, .contact-row)
   .row-main {
   gap: 6px;
 }
 
 :where(html[data-weq-layout='single'])
-  :is(.weq-web-shell .app-shell, .weq-conversation-list)
+  .weq-web-shell
+  .app-shell
   :is(.conversation-row, .contact-row)
   .row-main
   strong {
@@ -461,7 +465,8 @@ html:where([data-weq-layout='single'])[data-theme='dark']
 }
 
 :where(html[data-weq-layout='single'])
-  :is(.weq-web-shell .app-shell, .weq-conversation-list)
+  .weq-web-shell
+  .app-shell
   :is(.conversation-row, .contact-row)
   .row-main
   strong
@@ -469,9 +474,7 @@ html:where([data-weq-layout='single'])[data-theme='dark']
   color: inherit;
 }
 
-:where(html[data-weq-layout='single'])
-  :is(.weq-web-shell .app-shell, .weq-conversation-list)
-  :is(.row-preview-line, .row-meta) {
+:where(html[data-weq-layout='single']) .weq-web-shell .app-shell :is(.row-preview-line, .row-meta) {
   color: var(--weq-fg-muted);
   font-size: 12px;
 }

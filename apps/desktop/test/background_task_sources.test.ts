@@ -4,12 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { backgroundTasks, runBackgroundTask } from '../src/main/background_tasks';
-import { trackModelDownload } from '../src/main/model_download_task';
 import { updateFavoriteImportTask } from '../src/main/favorite_import_task';
 import { backgroundTasksRouter } from '../src/main/ipc/routers/background_tasks';
 import { taskArchiveRouter } from '../src/main/ipc/routers/task_archive';
 import { backgroundResult } from '../src/shared/task_archive';
-import type { FavoriteEmojiImportPreview, ModelDownloadProgress } from '@weq/service';
+import type { FavoriteEmojiImportPreview } from '@weq/service';
 
 const fixture = vi.hoisted(() => ({ root: '', scope: { uin: 'synthetic', configId: 'live' } }));
 vi.mock('../src/main/context/app_context', () => ({
@@ -38,40 +37,6 @@ afterEach(() => {
 });
 
 describe('真实后台状态接入', () => {
-  it('模型下载按下载器与模型去重、按模型过滤进度并在结束移除监听', async () => {
-    let resolve!: (value: { success: boolean; error?: string }) => void;
-    const store = Object.assign(new EventEmitter(), {
-      downloadModel: vi.fn(
-        () =>
-          new Promise<{ success: boolean; error?: string }>((done) => {
-            resolve = done;
-          }),
-      ),
-    });
-    const download = trackModelDownload(store, 'synthetic', 'OCR');
-    expect(trackModelDownload(store, 'synthetic', 'OCR')).toBe(download);
-    expect(store.downloadModel).toHaveBeenCalledOnce();
-    const progress: ModelDownloadProgress = {
-      id: 'other',
-      percent: 99,
-      downloadedBytes: 10,
-      totalBytes: 20,
-      speed: 0,
-    };
-    store.emit('progress', progress);
-    expect(backgroundTasks.snapshot()[0]?.progress).toBeUndefined();
-    store.emit('progress', { ...progress, id: 'synthetic', percent: 50 });
-    expect(backgroundTasks.snapshot()[0]?.progress).toBe(50);
-    resolve({ success: false, error: '合成下载失败' });
-    await expect(download).rejects.toThrow('合成下载失败');
-    expect(backgroundTasks.snapshot()[0]).toMatchObject({ status: 'failed', note: '合成下载失败' });
-    expect(store.listenerCount('progress')).toBe(0);
-    const retry = trackModelDownload(store, 'synthetic', 'OCR');
-    resolve({ success: true });
-    await retry;
-    expect(backgroundTasks.snapshot().map((task) => task.status)).toEqual(['failed', 'completed']);
-  });
-
   it('返回业务失败不能因 Promise 正常返回而显示完成', async () => {
     await runBackgroundTask(
       { kind: 'database', name: '修复' },

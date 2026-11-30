@@ -2400,41 +2400,6 @@ export const bootstrapRouter = router({
       return input.page;
     }),
 
-  // ---- first-run onboarding (欢迎使用) ----
-
-  getWelcomeAcknowledged: procedure.query(() => {
-    return requireBootstrap().userConfig.isWelcomeAcknowledged();
-  }),
-
-  /**
-   * Mark the first-run 欢迎使用 dialog as confirmed (persists to config.json).
-   * `allowMemoryScan` 是用户在框里对「扫描 QQ 内存」的选择，直接落到 autoAttachQq。
-   */
-  acknowledgeWelcome: procedure
-    .input(z.object({ allowMemoryScan: z.boolean() }))
-    .mutation(async ({ input }) => {
-      requireBootstrap().userConfig.acknowledgeWelcome({
-        allowMemoryScan: input.allowMemoryScan,
-      });
-      return true;
-    }),
-
-  // ---- 加入交流群引导（一次） ----
-
-  /** True once the user confirmed the 「加入交流群」 prompt (立即加群 / 不再提醒都会写)。 */
-  getJoinGroupPromptAcknowledged: procedure.query(() => {
-    return requireBootstrap().userConfig.isJoinGroupPromptAcknowledged();
-  }),
-
-  /**
-   * 确认「加入交流群」引导（persists to config.json）。点「立即加群」与「不再提醒」
-   * 共用这一条 —— 两者都代表「这条引导我看过了」，区别只在弹窗里要不要顺手加群。
-   */
-  acknowledgeJoinGroupPrompt: procedure.mutation(() => {
-    requireBootstrap().userConfig.acknowledgeJoinGroupPrompt();
-    return true;
-  }),
-
   // ---- voice transcription models (设置 → 语音转录) ----
 
   transcribeRecording: procedure

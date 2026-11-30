@@ -12,7 +12,6 @@ import {
   calendarCloneRevision,
   calendarAssistantRevision,
 } from '../src/renderer/src/lib/calendarSourceRevision';
-import { setCalendarKinds } from '../src/renderer/src/hooks/useCalendarKinds';
 import type { ConversationView } from '../src/renderer/src/lib/conversationViews';
 import type { CalendarTaskOpening } from '../src/renderer/src/lib/calendarNavigation';
 import type { CalendarControlState } from '@weq/service/conversation-calendar';
@@ -113,7 +112,7 @@ const defaultTargets: CalendarTarget[] = [
 it.each([{ kinds: [] }, { kinds: ['c2c'] }] as const)(
   '日历跟随外部范围，不受记忆类型 $kinds 限制',
   async ({ kinds }) => {
-    setCalendarKinds([...kinds]);
+    localStorage.setItem('weq.calendar.kinds', JSON.stringify(kinds));
     const view = mount();
     try {
       await tick();
@@ -205,7 +204,7 @@ it('外部类型偏好变更不改变日历范围，重新打开仍统计当前�
   let view = mount();
   try {
     await tick();
-    act(() => setCalendarKinds([]));
+    localStorage.setItem('weq.calendar.kinds', '[]');
     await tick();
     expect(fixture.start).toHaveBeenCalledTimes(1);
     expect(fixture.poll.mock.lastCall?.[0].kinds).toEqual(CALENDAR_SOURCE_ORDER);

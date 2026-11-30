@@ -100,6 +100,7 @@ it('同长度坏文件列为缺项，校验通过的另一文件复用，轮询�
 
 it('新增文件候选下载失败时旧完整能力仍可用，成功校验前不换路径', async () => {
   const f = await fixture();
+  const revisionStore = vi.spyOn(f.store, 'revisionStore');
   for (const [index, bytes] of f.data.entries())
     await writeFile(f.store.resolveModelPaths('sensevoice')[String(index)]!, bytes);
   const oldDirectory = f.store.resolveModelDir('sensevoice');
@@ -121,6 +122,8 @@ it('新增文件候选下载失败时旧完整能力仍可用，成功校验前�
   );
   f.packs.start(['voice']);
   await f.packs.wait();
+  const candidate = revisionStore.mock.results.at(-1)?.value;
+  expect(candidate?.listenerCount('progress')).toBe(0);
   expect(f.store.resolveModelDir('sensevoice')).toBe(oldDirectory);
   expect(await f.store.verifyModel('sensevoice')).toBe(true);
   expect((await f.packs.list())[0]).toMatchObject({

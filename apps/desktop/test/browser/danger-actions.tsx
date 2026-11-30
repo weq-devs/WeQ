@@ -2,7 +2,6 @@ import { createRoot } from 'react-dom/client';
 import { Trash2, Undo2 } from 'lucide-react';
 import { DialogHost } from '../../src/renderer/src/components/Dialog';
 import { useDialog } from '../../src/renderer/src/components/Dialog.shared';
-import { ClearReadRecordsSetting } from '../../src/renderer/src/components/settings/ClearReadRecordsSetting';
 import { ensureThemeInitialized, useThemeStore } from '../../src/renderer/src/state/theme';
 import '../../src/renderer/src/styles/index.css';
 import '../../src/renderer/src/styles/component-appearance.css';
@@ -25,9 +24,6 @@ createRoot(document.getElementById('root')!).render(
       .danger-fixture-row button,.weq-set button{transition-duration:0s}
     `}</style>
     <main>
-      <div className="weq-set">
-        <ClearReadRecordsSetting />
-      </div>
       <div className="danger-fixture-row">
         <button type="button" className="weq-set-iconbtn" aria-label="编辑单项">
           <Undo2 size={16} />
@@ -44,6 +40,19 @@ createRoot(document.getElementById('root')!).render(
           }
         >
           恢复全局默认设置
+        </button>
+        <button
+          type="button"
+          className="weq-set-btn"
+          data-danger="outline"
+          onClick={() =>
+            void useDialog.getState().confirm('清理缓存？', '合成内容', {
+              danger: 'outline',
+              okLabel: '清理',
+            })
+          }
+        >
+          清理缓存
         </button>
         <button type="button" className="weq-set-btn weq-set-btn-danger" data-legacy>
           普通缓存清理

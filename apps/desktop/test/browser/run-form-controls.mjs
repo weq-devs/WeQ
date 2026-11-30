@@ -49,7 +49,6 @@ const containers = [
   'weq-mf-mall-search',
   'weq-gift-search',
   'weq-grouppick-search',
-  'weq-rank-search',
   'ark-search',
   'link-card-input',
   'redpacket-input-wrap',

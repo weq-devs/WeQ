@@ -6,7 +6,6 @@ import { DbExplorer } from '../src/renderer/src/views/cache/DbExplorer';
 import { QzoneShareLightbox } from '../src/renderer/src/views/annual-report/QzoneShareLightbox';
 import { OcrTextPanel } from '../src/renderer/src/components/OcrTextPanel';
 import { MediaPreviewShell } from '../src/renderer/src/components/MediaPreviewShell';
-import { DatabaseDamagedDialog } from '../src/renderer/src/components/DatabaseDamagedDialog';
 import { ArkPanel } from '../src/renderer/src/im-template/template/arkPanel';
 import { Modal } from '../src/renderer/src/components/Dialog';
 import { ConfirmDialog } from '../src/renderer/src/im-template/template/chatPane';
@@ -217,36 +216,6 @@ it('数据库选择菜单按 Esc 只收起菜单，保留工具页和原选择',
   expect(button.textContent).toContain('fixture.db');
   expect(document.activeElement).toBe(button);
   expect(f.close).not.toHaveBeenCalled();
-});
-
-it('损坏提醒的 Esc 先收起反馈菜单，再关闭提醒框', () => {
-  const f = mount((close) =>
-    h(DatabaseDamagedDialog, {
-      event: {
-        reason: 'database-damaged',
-        kind: 'check-error',
-        uin: 'fixture',
-        title: '合成提醒',
-        message: '',
-        details: [],
-        failures: [],
-        reportPath: null,
-      },
-      onClose: close,
-      onOpenSettings: vi.fn(),
-      onOpenRepair: vi.fn(),
-    }),
-  );
-  const button = [...document.querySelectorAll<HTMLButtonElement>('button')].find((item) =>
-    item.textContent?.includes('反馈问题'),
-  )!;
-  act(() => button.click());
-  act(() => button.focus());
-  pressEscape(button);
-  expect(document.querySelector('.weq-db-feedback-menu')).toBeNull();
-  expect(f.close).not.toHaveBeenCalled();
-  pressEscape(button);
-  expect(f.close).toHaveBeenCalledOnce();
 });
 
 it('删除本地聊天记录确认框的 Esc 等同取消，不执行删除', () => {

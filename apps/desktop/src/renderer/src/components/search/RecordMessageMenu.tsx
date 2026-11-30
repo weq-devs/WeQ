@@ -105,7 +105,7 @@ export function RecordMessageMenu({
     onClose();
     try {
       if (copyImage && !menu.clipboard) {
-        const result = await exportMedia({ url: copyImage }, 'clipboard');
+        const result = await exportMedia({ url: copyImage });
         if (!result.ok) throw new Error(result.error);
       } else {
         const content = menu.clipboard ?? messageContentClipboard(message.qqElements, message.body);

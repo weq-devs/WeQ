@@ -1,13 +1,4 @@
-/**
- * v2.0.0 首次运行引导改版的离线单测（tmp 目录，不碰真实配置）。
- *
- * 这一版做两件事，都直接改用户配置，代价实在，不能只靠"跑一遍看看"：
- *   1. 把「扫描 QQ 内存」默认关掉，让欢迎框重新征得同意；
- *   2. 把所有人的欢迎框重新弹一次（旧配置被视为"未确认"当前策略版本）。
- *
- * 这里钉住迁移的边界（旧配置认、当前版本不动、没 settings 不写）、版本门，以及
- * `acknowledgeWelcome` 把用户选择落到 autoAttachQq 且重启后不再被重置。
- */
+/** 旧版内存扫描偏好迁移的离线测试。 */
 
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -44,13 +35,12 @@ function writeRaw(root: string, config: unknown): void {
 describe('planWelcomePolicyMigration', () => {
   it('旧配置里开过扫描内存 → 重置为关闭，其余偏好原样保留', () => {
     const patch = planWelcomePolicyMigration({
-      welcomeAcknowledged: true,
       settings: { autoAttachQq: true, preferCdn: true },
     });
     expect(patch).not.toBeNull();
     expect(patch?.settings?.autoAttachQq).toBe(false);
     expect(patch?.settings?.preferCdn).toBe(true); // 相邻偏好没被弄丢
-    expect(patch?.welcomePolicyVersion).toBeUndefined(); // 版本号留给确认时写
+    expect(patch?.welcomePolicyVersion).toBeUndefined();
   });
 
   it('旧配置有 settings 但没动过这个开关 → 也补成关闭', () => {
@@ -58,10 +48,9 @@ describe('planWelcomePolicyMigration', () => {
     expect(patch?.settings?.autoAttachQq).toBe(false);
   });
 
-  it('已经是当前策略版本 → 不动（不重弹、不重置）', () => {
+  it('已经是当前策略版本 → 保留选择', () => {
     expect(
       planWelcomePolicyMigration({
-        welcomeAcknowledged: true,
         welcomePolicyVersion: WELCOME_POLICY_VERSION,
         settings: { autoAttachQq: true },
       }),
@@ -77,46 +66,35 @@ describe('planWelcomePolicyMigration', () => {
   });
 });
 
-describe('UserConfigService 欢迎框版本门 + 扫描内存同意', () => {
-  it('旧配置（确认过 v1、开着扫描内存）→ 迁移重置为关、视为未确认', () => {
+describe('UserConfigService 内存扫描偏好迁移', () => {
+  it('旧配置启用扫描内存 → 迁移重置为关闭', () => {
     const dir = tmpDir();
     writeRaw(dir, {
-      welcomeAcknowledged: true,
       settings: { autoAttachQq: true },
     });
 
     const svc = new UserConfigService(fakePlatform(dir));
     expect(svc.getSettings().autoAttachQq).toBe(false);
-    expect(svc.isWelcomeAcknowledged()).toBe(false); // 会重新弹一次
   });
 
-  it('全新安装 → 默认关闭且未确认', () => {
+  it('全新安装 → 默认关闭', () => {
     const dir = tmpDir();
     const svc = new UserConfigService(fakePlatform(dir));
     expect(svc.getSettings().autoAttachQq).toBe(false);
-    expect(svc.isWelcomeAcknowledged()).toBe(false);
   });
 
-  it('确认时选择「允许」→ autoAttachQq 落 true，重启后不再被重置', () => {
+  it('升级自已确认内存扫描策略的安装时保留选择', () => {
     const dir = tmpDir();
-    const svc = new UserConfigService(fakePlatform(dir));
-    svc.acknowledgeWelcome({ allowMemoryScan: true });
-    expect(svc.getSettings().autoAttachQq).toBe(true);
-    expect(svc.isWelcomeAcknowledged()).toBe(true);
-
-    // 重启：迁移看到当前版本号就撒手，不把用户的选择盖掉。
-    const restarted = new UserConfigService(fakePlatform(dir));
-    expect(restarted.getSettings().autoAttachQq).toBe(true);
-    expect(restarted.isWelcomeAcknowledged()).toBe(true);
+    writeRaw(dir, {
+      welcomePolicyVersion: WELCOME_POLICY_VERSION,
+      settings: { autoAttachQq: true },
+    });
+    expect(new UserConfigService(fakePlatform(dir)).getSettings().autoAttachQq).toBe(true);
   });
 
-  it('确认时选择「保持离线」→ autoAttachQq 落 false，重启后仍是 false', () => {
+  it('已设置现行 QQ 能力档位的安装保留在线能力', () => {
     const dir = tmpDir();
-    const svc = new UserConfigService(fakePlatform(dir));
-    svc.acknowledgeWelcome({ allowMemoryScan: false });
-
-    const restarted = new UserConfigService(fakePlatform(dir));
-    expect(restarted.getSettings().autoAttachQq).toBe(false);
-    expect(restarted.isWelcomeAcknowledged()).toBe(true);
+    writeRaw(dir, { settings: { qqCapabilityMode: 'online', autoAttachQq: true } });
+    expect(new UserConfigService(fakePlatform(dir)).getSettings().autoAttachQq).toBe(true);
   });
 });

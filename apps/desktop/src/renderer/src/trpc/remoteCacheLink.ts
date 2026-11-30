@@ -46,8 +46,6 @@ const accountReads = new Set([
   'guildDirectAfter',
   'guildDirectAround',
   'readonlyConversationPage',
-  'listOfficialAccountArkFeed',
-  'listServiceAccountArkFeed',
   'getSystemFaces',
   'getHomeDress',
   'listBuddyRequests',

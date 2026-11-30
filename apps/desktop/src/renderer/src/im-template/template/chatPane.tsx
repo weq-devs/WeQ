@@ -4739,7 +4739,7 @@ function ChatPaneContent({
       element.kind === 'pic'
     ) {
       // 单张图片同时走现有系统图片剪贴板，便于粘到其他应用；图文混排保留富文本。
-      void exportMedia({ url: image.src, name: image.alt }, 'clipboard', editor.ownerDocument, {
+      void exportMedia({ url: image.src }, editor.ownerDocument, {
         text: event.clipboardData.getData('text/plain'),
         html: event.clipboardData.getData('text/html'),
       });
@@ -6063,7 +6063,7 @@ function ChatPaneContent({
     const image = contextMenu?.imageUrl;
     if (image && !selected) {
       setContextMenu(null);
-      const result = await exportMedia({ url: image }, 'clipboard');
+      const result = await exportMedia({ url: image });
       if (!result.ok) pushToast({ tone: 'error', title: '复制图片失败', detail: result.error });
       else pushToast({ tone: 'success', title: '已复制' });
       return;

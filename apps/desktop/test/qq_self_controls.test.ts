@@ -9,9 +9,6 @@ import { ProfileNavigationContext } from '../src/renderer/src/lib/profileNavigat
 import SelfOnlineStatusEditor from '../src/renderer/src/components/SelfOnlineStatusEditor';
 import { chooseFormOption } from './support/form-controls';
 
-vi.mock('../src/renderer/src/components/settings/EditableSelfProfile', () => ({
-  useEditableSelfProfileFields: () => ({ fields: {}, feedback: null }),
-}));
 vi.mock('../src/renderer/src/components/settings/EditableSelfProfile.shared', () => ({
   useEditableSelfProfileFields: () => ({ fields: {}, feedback: null }),
 }));

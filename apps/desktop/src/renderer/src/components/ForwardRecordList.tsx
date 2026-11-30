@@ -352,7 +352,7 @@ export function ForwardRecordList({
     try {
       const { message, clipboard, imageUrl } = state;
       if (imageUrl && !clipboard) {
-        const result = await exportMedia({ url: imageUrl }, 'clipboard');
+        const result = await exportMedia({ url: imageUrl });
         if (!result.ok) throw new Error(result.error);
       } else {
         const value =

@@ -70,10 +70,6 @@ html[data-theme] .conversation-row .row-pinned {
     background: color-mix(in srgb, var(--weq-accent-effective) 11%, transparent);
   }
 }
-
-.weq-conversation-list {
-  background: var(--weq-bg-surface);
-}
 .weq-conversation-row-content {
   grid-column: 2 / -1;
 }
@@ -92,7 +88,7 @@ html[data-theme] .conversation-row .row-pinned {
 .weq-conversation-row-line .row-time-line {
   align-self: stretch;
 }
-:is(.app-shell, .weq-conversation-list) :is(.conversation-row, .contact-row) {
+.app-shell :is(.conversation-row, .contact-row) {
   box-sizing: border-box;
   display: grid;
   height: var(--weq-conversation-row-height, 62px);
@@ -101,34 +97,28 @@ html[data-theme] .conversation-row .row-pinned {
   gap: 9px;
   padding: 7px 13px;
 }
-:is(.app-shell, .weq-conversation-list) :is(.conversation-row, .contact-row) .avatar {
+.app-shell :is(.conversation-row, .contact-row) .avatar {
   width: 38px;
   height: 38px;
   font-size: 12px;
 }
-:is(.app-shell, .weq-conversation-list) :is(.conversation-row, .contact-row) .row-main {
+.app-shell :is(.conversation-row, .contact-row) .row-main {
   gap: 3px;
 }
-:is(.app-shell, .weq-conversation-list) :is(.conversation-row, .contact-row) .row-main strong {
+.app-shell :is(.conversation-row, .contact-row) .row-main strong {
   font-size: 14px;
   line-height: 1.1;
 }
-:is(.app-shell, .weq-conversation-list) .conversation-row .row-preview-line,
-:is(.app-shell, .weq-conversation-list) .contact-row .row-main > span {
+.app-shell .conversation-row .row-preview-line,
+.app-shell .contact-row .row-main > span {
   font-size: 12px;
   line-height: 1.12;
 }
-:is(.app-shell, .weq-conversation-list) .conversation-row .row-meta {
+.app-shell .conversation-row .row-meta {
   font-size: 12px;
   line-height: 1.1;
 }
 .app-shell .weq-contact-directory .row-unread {
   right: 13px;
   bottom: 10px;
-}
-:where(html[data-weq-layout='single']) .weq-conversation-list {
-  --weq-conversation-row-height: 76px;
-}
-html:where([data-weq-layout='single'])[data-density='compact'] .weq-conversation-list {
-  --weq-conversation-row-height: 64px;
 }

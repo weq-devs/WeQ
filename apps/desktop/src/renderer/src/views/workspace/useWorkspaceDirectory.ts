@@ -197,7 +197,7 @@ export function useWorkspaceDirectory({
     }
     return map;
   }, [topContacts.data, groupAssistantEntry]);
-  // 群号 → 群名。隐藏会话面板（MergedSessionPanel）解析群聊显示名也要用它，
+  // 群号 → 群名。隐藏会话视图解析群聊显示名也要用它，
   // 提到 conversations useMemo 外面，避免闭包内重复构建两份。
   const [visibleGroupNames, setVisibleGroupNames] = useState<Record<string, string>>({});
   const attemptedGroupNames = useRef(new Set<string>());

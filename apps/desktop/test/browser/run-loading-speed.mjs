@@ -48,11 +48,6 @@ function value(path) {
   if (path === 'clientState.snapshot')
     return { serverId: 'fixture', epoch: 'fixture', revision: 1, records: {}, values: {} };
   if (path === 'bootstrap.getNativeBuildInfo' || path.startsWith('bootstrap.consume')) return null;
-  if (
-    path === 'bootstrap.getWelcomeAcknowledged' ||
-    path === 'bootstrap.getJoinGroupPromptAcknowledged'
-  )
-    return true;
   if (path.includes('.list') || path.includes('getAll') || path.includes('getUnread')) return [];
   return undefined;
 }

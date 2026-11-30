@@ -108,7 +108,7 @@
   color: var(--weq-fg-secondary);
   font-size: 11px;
 }
-:is(.weq-conversation-directory, .weq-conversation-list) .conversation-row.is-context-target {
+.weq-conversation-directory .conversation-row.is-context-target {
   outline: 1px solid var(--weq-accent-effective);
   outline-offset: -2px;
 }
