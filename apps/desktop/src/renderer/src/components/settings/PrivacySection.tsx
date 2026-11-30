@@ -1,5 +1,5 @@
 import { useContext } from 'react';
-import { EyeOff } from 'lucide-react';
+import { EyeOff, LockKeyhole } from 'lucide-react';
 import { usePrivacyStore } from '../../state/privacy';
 import { Card, Row, SectionHeader, Toggle } from './controls';
 import { AppLockSection } from './AppLockSection';
@@ -47,7 +47,11 @@ export function PrivacySection() {
       {!standalone &&
         (beforeLogin ? (
           <div className="weq-set">
-            <Card title="应用锁" desc={OPEN_ACCOUNT_SETTINGS_HINT} />
+            <Card
+              title="应用锁"
+              icon={<LockKeyhole size={15} strokeWidth={1.8} />}
+              desc={OPEN_ACCOUNT_SETTINGS_HINT}
+            />
           </div>
         ) : (
           <AppLockSection heading={false} />

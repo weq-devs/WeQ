@@ -1,5 +1,15 @@
 import { useId, useState } from 'react';
-import { ChevronDown, Database, Eye, Network, Zap } from 'lucide-react';
+import {
+  ChevronDown,
+  Database,
+  Eye,
+  LogIn,
+  MonitorCog,
+  Network,
+  ShieldCheck,
+  SlidersHorizontal,
+  Zap,
+} from 'lucide-react';
 import {
   QQ_CAPABILITY_MODES,
   QQ_CAPABILITY_MODE_LABELS,
@@ -75,7 +85,12 @@ export function QqCapabilitySetup({ mode }: { mode?: QqCapabilityMode }) {
 
   return (
     <>
-      <Card title="QQ 能力档位" settingId="full-features" resetId="attach">
+      <Card
+        title="QQ 能力档位"
+        icon={<SlidersHorizontal size={15} strokeWidth={1.8} />}
+        settingId="full-features"
+        resetId="attach"
+      >
         <div
           className="weq-applock-methods"
           role="radiogroup"
@@ -261,7 +276,11 @@ function QqCapabilityActions({
   return (
     <>
       {(missingInstall || needsCopy || showMacChoice || (mac && sip.isError)) && (
-        <Card title="准备本机 QQ" settingId="full-feature-routes">
+        <Card
+          title="准备本机 QQ"
+          icon={<MonitorCog size={15} strokeWidth={1.8} />}
+          settingId="full-feature-routes"
+        >
           {missingInstall ? (
             <Row
               label="未检测到 QQ 安装"
@@ -330,6 +349,7 @@ function QqCapabilityActions({
       {needsLogin && !missingInstall && !needsCopy && (
         <Card
           title={uin ? '登录当前账号' : '登录 QQ'}
+          icon={<LogIn size={15} strokeWidth={1.8} />}
           desc={
             uin
               ? '在本机 QQ 登录当前账号后，WeQ 会继续准备在线功能。'
@@ -350,7 +370,7 @@ function QqCapabilityActions({
         !needsCopy &&
         !ready &&
         (credentials || auth || current?.credentialsPending) && (
-          <Card title="授权读取 QQ 会话">
+          <Card title="授权读取 QQ 会话" icon={<ShieldCheck size={15} strokeWidth={1.8} />}>
             {auth ? (
               <AuthorizationForm key={auth.token} request={auth} />
             ) : (
@@ -384,7 +404,7 @@ function QqCapabilityActions({
         <Card
           title="连接本机 QQ"
           settingId="qq-proxy-connection"
-          icon={<Network size={15} aria-hidden />}
+          icon={<Network size={15} strokeWidth={1.8} />}
           titleBadge={
             <SettingsStatusBadge
               label={

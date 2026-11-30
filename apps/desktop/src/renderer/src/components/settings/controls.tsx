@@ -136,7 +136,7 @@ export function Card({
   titleBadge?: ReactNode;
   /** 卡片标题下的一句说明。 */
   desc?: ReactNode;
-  /** 标题前的图标（lucide 组件或资源图），与设置页各分区的视觉语言保持一致。 */
+  /** 设置页的三级分组标题配图标，卡片内的条目标题用纯文字。 */
   icon?: ReactNode;
   action?: ReactNode;
   resetId?: SettingsResetCardId;

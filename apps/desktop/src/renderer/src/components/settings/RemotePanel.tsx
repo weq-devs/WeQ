@@ -6,8 +6,10 @@ import { SETTINGS_PAGE_LABELS, settingDefinition } from '@weq/service/settings-c
 import { useTabActive } from '../RetainedTabs.shared';
 import {
   ChevronRight,
+  Clock3,
   ExternalLink,
   MonitorSmartphone,
+  Network,
   Play,
   QrCode,
   Square,
@@ -184,7 +186,11 @@ export function RemotePanel({
           </p>
         ) : null}
       </Card>
-      <Card title="跨网络连接" settingId="remote-tailscale">
+      <Card
+        title="跨网络连接"
+        icon={<Network size={15} strokeWidth={1.8} />}
+        settingId="remote-tailscale"
+      >
         <Row
           label="电脑端 Tailscale"
           desc={<span role="status">{states[networkState]}</span>}
@@ -278,7 +284,7 @@ export function RemotePanel({
         />
       ) : null}
       {data?.pending.length ? (
-        <Card title="待确认设备">
+        <Card title="待确认设备" icon={<Clock3 size={15} strokeWidth={1.8} />}>
           {data?.pending.map((request) => (
             <div className="weq-remote-request" key={request.id}>
               <Smartphone size={22} />
@@ -303,7 +309,11 @@ export function RemotePanel({
           ))}
         </Card>
       ) : null}
-      <Card title="已配对设备" settingId="remote-devices">
+      <Card
+        title="已配对设备"
+        icon={<Smartphone size={15} strokeWidth={1.8} />}
+        settingId="remote-devices"
+      >
         {!data?.devices.length ? (
           <p className="weq-remote-muted">暂无已配对设备</p>
         ) : (
