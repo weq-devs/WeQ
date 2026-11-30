@@ -329,9 +329,6 @@ export function McpServerSection(): ReactElement {
         title="MCP 服务器"
         desc="支持 MCP 的 AI 客户端通过本机接口读取已授权账号的聊天数据。"
       />
-      {data?.sharedService && !IS_WEB && (
-        <McpAccountAccess active={active} hasDefaultToken={Boolean(token)} />
-      )}
 
       {/* Switch + live state */}
       <Card title="服务开关" icon={<Power size={15} strokeWidth={1.8} />}>
@@ -424,6 +421,10 @@ export function McpServerSection(): ReactElement {
           }
         />
       </Card>
+
+      {data?.sharedService && !IS_WEB && (
+        <McpAccountAccess active={active} hasDefaultToken={Boolean(token)} />
+      )}
 
       {/* Connection details */}
       <Card
