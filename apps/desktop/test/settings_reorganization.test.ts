@@ -223,7 +223,8 @@ describe('设置归位后的实际页面', () => {
       [...f.body().querySelectorAll('.weq-set-card-title')].map((node) => node.textContent);
     try {
       expect(titles()).toEqual(['QQ 能力档位', 'QQ 协议签名', '状态提醒']);
-      expect(f.body().querySelectorAll('[role="radio"]')).toHaveLength(4);
+      const tiers = f.body().querySelector('[role="radiogroup"][aria-label="QQ 能力档位"]');
+      expect(tiers?.querySelectorAll('[role="radio"]')).toHaveLength(4);
       conditional.mode = 'complete';
       f.render('account');
       expect(titles()).toContain('连接本机 QQ');
