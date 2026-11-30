@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   CONTACT_CARD_FIELDS,
+  CONTACT_IDENTITY_BODY_FIELDS,
   DEFAULT_CONTACT_CARD,
+  isContactIdentityBodyField,
   normalizeContactCard,
   moveContactCardField,
 } from '../src/common/contact_card';
@@ -24,7 +26,12 @@ describe('联系人名片偏好', () => {
     expect(saved.order[0]).toBe('energy');
   });
   it('同一份全局配置进入现有备份且可恢复', () => {
-    const contactCard = normalizeContactCard({ visible: { energy: true }, order: ['energy'] });
+    const contactCard = normalizeContactCard({
+      visible: { energy: true, senderNameHistory: false, category: false },
+      order: ['qid', ...CONTACT_IDENTITY_BODY_FIELDS.filter((key) => key !== 'qid'), 'energy'],
+      groupOrder: ['senderNameHistory', ...DEFAULT_CONTACT_CARD.groupOrder],
+    });
+    expect(contactCard.order.filter(isContactIdentityBodyField)[0]).toBe('qid');
     const snapshot = snapshotWeqSettings({ ...DEFAULT_APP_SETTINGS, contactCard });
     expect(() => validateWeqAppSettings(snapshot)).not.toThrow();
     expect(snapshot.contactCard).toEqual(contactCard);
@@ -74,12 +81,24 @@ describe('联系人名片偏好', () => {
     });
     expect(value.order.slice(0, 2)).toEqual(['energy', 'company']);
     expect(value.order).toHaveLength(DEFAULT_CONTACT_CARD.order.length);
+    expect(value.order.filter(isContactIdentityBodyField)).toEqual(CONTACT_IDENTITY_BODY_FIELDS);
     expect(value.visible.energy).toBe(true);
     expect(value.visible.company).toBe(false);
     expect(value.visible.description).toBe(false);
     expect(value.visible.email).toBe(false);
     expect(value.visible).not.toHaveProperty('energyLevel');
-    expect(value.groupOrder).toEqual(['joinedAt', 'groupLevel', 'lastSpeakAt']);
+    expect(value.groupOrder).toEqual([
+      'groupNickname',
+      'groupTitle',
+      'groupRole',
+      'leftGroup',
+      'joinedAt',
+      'groupLevel',
+      'lastSpeakAt',
+      'muteUntil',
+      'senderNameHistory',
+    ]);
+    expect(value.visible.senderNameHistory).toBe(true);
   });
   it('调序不改原数组，首尾和缺失项不越界', () => {
     const keys = [...DEFAULT_CONTACT_CARD.order];

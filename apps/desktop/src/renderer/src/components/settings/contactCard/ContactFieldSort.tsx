@@ -23,12 +23,13 @@ export function ContactFieldSort<K extends string>({
   keys: readonly K[];
   labels: (key: K) => string;
   disabled?: boolean;
-  sortable?: boolean;
+  sortable?: boolean | ((key: K) => boolean);
   control: (key: K) => ReactNode;
   onMove: (key: K, offset: number) => void;
 }) {
   const [dragged, setDragged] = useState<K | null>(null);
   const [target, setTarget] = useState<K | null>(null);
+  const canSort = (key: K) => (typeof sortable === 'function' ? sortable(key) : sortable);
   function onKeyDown(event: KeyboardEvent<HTMLButtonElement>, key: K) {
     if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
     event.preventDefault();
@@ -40,6 +41,7 @@ export function ContactFieldSort<K extends string>({
         <li
           key={key}
           data-field={key}
+          data-setting-id={`contact-card-${key}`}
           className={[
             'weq-contact-sort-item',
             dragged === key ? 'is-dragging' : '',
@@ -52,20 +54,20 @@ export function ContactFieldSort<K extends string>({
             setTarget(null);
           }}
           onDragOver={(event) => {
-            if (disabled || !sortable || !dragged) return;
+            if (disabled || !canSort(key) || !dragged) return;
             event.preventDefault();
             event.dataTransfer.dropEffect = 'move';
             setTarget(key);
           }}
           onDrop={(event) => {
             event.preventDefault();
-            if (!disabled && sortable && dragged && dragged !== key)
+            if (!disabled && canSort(key) && dragged && dragged !== key)
               onMove(dragged, index - keys.indexOf(dragged));
             setDragged(null);
             setTarget(null);
           }}
         >
-          {sortable ? (
+          {canSort(key) ? (
             <button
               type="button"
               className="weq-contact-sort-handle"

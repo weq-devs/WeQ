@@ -27,12 +27,14 @@ export function useGroupMemberUnmute({
   name,
   role,
   muteUntil,
+  readDetails = true,
 }: {
   groupCode: string;
   uid: string;
   name: string;
   role?: GroupMemberRole;
   muteUntil?: string | null;
+  readDetails?: boolean;
 }) {
   const session = useQQWriteSession(`unmute:${groupCode}:${uid}`, true);
   const active = useTabActive();
@@ -48,7 +50,7 @@ export function useGroupMemberUnmute({
     { ...session.binding!, groupId, uid },
     {
       ...PROFILE_QUERY_OPTIONS,
-      enabled: active && valid && Boolean(session.binding),
+      enabled: readDetails && active && valid && Boolean(session.binding),
       staleTime: 0,
     },
   );

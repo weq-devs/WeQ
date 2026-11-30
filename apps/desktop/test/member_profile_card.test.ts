@@ -21,6 +21,8 @@ const preferences = vi.hoisted(() => ({
   uid: false,
   occupation: false,
   memberDetails: null as Record<string, unknown> | null,
+  visible: {} as Partial<Record<ContactCardContent, boolean>>,
+  order: undefined as ContactCardField[] | undefined,
 }));
 
 // 卡片会拉 tRPC 补全陌生人资料 —— 单测不建 ipc 链接，给个死数据桩。
@@ -52,10 +54,12 @@ vi.mock('@renderer/trpc/client', () => ({
         useQuery: () => ({
           data: {
             contactCard: {
+              order: preferences.order,
               visible: {
                 friendClue: preferences.friendClue,
                 uid: preferences.uid,
                 occupation: preferences.occupation,
+                ...preferences.visible,
               },
             },
           },
@@ -170,7 +174,11 @@ import {
   ContactContent,
   ContactIdentity,
 } from '@renderer/components/contactProfile/ContactContent';
-import { DEFAULT_CONTACT_CARD } from '@weq/service/contact-card';
+import {
+  DEFAULT_CONTACT_CARD,
+  type ContactCardContent,
+  type ContactCardField,
+} from '@weq/service/contact-card';
 import {
   RelationshipDirectoryContext,
   type RelationshipDirectory,
@@ -321,8 +329,51 @@ describe('群成员资料卡浮层', () => {
     ).toEqual(['备注']);
     expect(remarks.textContent).toBe('备注好友备注');
   });
+  it.each([true, false])('好友分组与好友关系独立显示，分组开启：%s', async (category) => {
+    preferences.visible = { category, friendRelationship: !category };
+    await mountCard(() => {}, undefined, { ...MEMBER, nick: '合成昵称' }, undefined, {
+      friends: new Map([[MEMBER.id, { categoryName: '合成分组' }]]),
+      friendsComplete: true,
+      groups: new Map(),
+    });
+    const identity = layer().querySelector('.weq-contact-identity');
+    expect(identity?.textContent?.includes('合成分组')).toBe(category);
+    expect(identity?.textContent?.includes('我的好友')).toBe(!category);
+  });
+  it('隐藏名片身份字段后仍能展开完整资料', async () => {
+    preferences.visible = {
+      avatar: false,
+      nickname: false,
+      remark: false,
+      qqNumber: false,
+      accountIdentity: false,
+    };
+    await mountCard(() => {}, undefined, {
+      ...MEMBER,
+      nick: '合成昵称',
+      kind: 'bot',
+      remark: '合成备注',
+    });
+    expect(layer().querySelector('[aria-label="查看头像"]')).toBeNull();
+    expect(layer().querySelector('[aria-label="复制 QQ 号码"]')).toBeNull();
+    expect(layer().querySelector('.weq-contact-identity')?.textContent).not.toContain('合成昵称');
+    expect(layer().querySelector('.weq-contact-identity')?.textContent).not.toContain('机器人');
+    expect(layer().querySelector('.weq-contact-remarks')).toBeNull();
+    await act(async () =>
+      layer().querySelector<HTMLButtonElement>('[aria-label="打开完整资料页"]')!.click(),
+    );
+    expect(expandContact).toHaveBeenLastCalledWith(
+      expect.objectContaining({ contact: expect.objectContaining({ nick: '合成昵称' }) }),
+    );
+  });
+  it('隐藏 QQ 号后，缺昵称时也不拿 QQ 号当标题', async () => {
+    preferences.visible = { qqNumber: false };
+    await mountCard(() => {});
+    expect(layer().querySelector('.weq-profile-name')?.textContent).toBe('联系人');
+  });
   it('公司、个人说明和邮箱直接展示在个人资料，不再保留详细资料跳转', async () => {
     preferences.extraDetails = true;
+    preferences.visible = { company: true, description: true, email: true };
     await mountCard(() => {});
     for (const [field, text] of [
       ['company', '合成公司'],
@@ -350,6 +401,7 @@ describe('群成员资料卡浮层', () => {
   it('职业与公司各占一行，不合并为单个字段', async () => {
     preferences.occupation = true;
     preferences.extraDetails = true;
+    preferences.visible = { company: true };
     await mountCard(() => {}, undefined, {
       ...MEMBER,
       extInfo: { occupation: 1, interests: [], privileges: [], interactMarks: [], album: [] },
@@ -364,6 +416,7 @@ describe('群成员资料卡浮层', () => {
     expect(occupation.closest('section')).toBe(company.closest('section'));
   });
   it('群名紧随群内资料标题，群内分区与基本信息使用同一个分区容器', async () => {
+    preferences.visible = { company: true };
     await mountCard(() => {}, undefined, {
       ...MEMBER,
       profileContext: { groupCode: '20001', groupName: '合成群', member: { role: 'member' } },
@@ -409,6 +462,19 @@ describe('群成员资料卡浮层', () => {
       layer().querySelector('[data-profile-field="birthday"] .weq-profile-data-label svg'),
     ).toBeNull();
     expect(contactCardFieldGroup('level')).toBe('account');
+  });
+  it('名片身份正文按保存的顺序显示', async () => {
+    preferences.order = ['qid', 'signature', 'qqNumber', 'remark', 'uid'];
+    await mountCard(() => {}, undefined, {
+      ...MEMBER,
+      qid: 'synthetic-qid',
+      signature: '合成签名',
+      remark: '合成备注',
+    });
+    const body = layer().querySelector('.weq-contact-identity-body')!;
+    expect(
+      [...body.querySelectorAll('.weq-profile-data-label')].map((node) => node.textContent),
+    ).toEqual(['QID', '个性签名', 'QQ', '备注']);
   });
   it.each([
     ['signature', 'identity'],
@@ -619,6 +685,7 @@ describe('群成员资料卡浮层', () => {
     expect(layer().textContent).not.toContain('最后群发言');
   });
   it('打开名片自动补全群内资料，禁言截止紧随最后群发言；普通成员也能查看', async () => {
+    preferences.visible = { groupLevel: true, joinedAt: true, lastSpeakAt: true };
     preferences.memberDetails = {
       uid: MEMBER.id,
       uin: MEMBER.identityValue,
@@ -646,6 +713,38 @@ describe('群成员资料卡浮层', () => {
     expect(section.textContent).toContain('Lv.8');
     expect(labels.slice(-2)).toEqual(['最后群发言', '禁言截止']);
     expect(section.querySelector('[title="解除禁言"]')).toBeNull();
+    expect(section.textContent).toContain('历史称呼');
+  });
+  it('禁言截止、历史称呼和群身份可隐藏，最后发言仍显示', async () => {
+    preferences.visible = {
+      groupNickname: false,
+      groupTitle: false,
+      groupRole: false,
+      leftGroup: false,
+      lastSpeakAt: true,
+      muteUntil: false,
+      senderNameHistory: false,
+    };
+    await mountCard(
+      () => {},
+      undefined,
+      {
+        ...MEMBER,
+        card: '合成群昵称',
+        customTitle: '合成群头衔',
+        role: 'member',
+        leftGroup: true,
+        muteUntil: '2060-01-01T00:00:00.000Z',
+        lastSpeakAt: '2024-09-02T00:00:00.000Z',
+      } as User,
+      '20001',
+    );
+    const section = [...layer().querySelectorAll('section')].find((node) =>
+      node.querySelector('h3')?.textContent?.startsWith('群内资料'),
+    );
+    expect(section?.textContent).toContain('最后群发言');
+    for (const hidden of ['群昵称', '专属头衔', '群角色', '已退出这个群', '禁言截止', '历史称呼'])
+      expect(section?.textContent).not.toContain(hidden);
   });
   it('各入口补全资料后以真实昵称为主标题，不使用备注或群昵称', async () => {
     vi.spyOn(client.account.getProfile, 'query').mockResolvedValueOnce({
@@ -729,6 +828,7 @@ describe('群成员资料卡浮层', () => {
     expect(layer().querySelector('.weq-relationship-status')?.textContent).toBe('关系待确认');
   });
   it('共同群跳转通知关闭成员名片', async () => {
+    preferences.visible = { common: true };
     const close = vi.fn();
     await mountCard(close);
     act(() => document.querySelector<HTMLButtonElement>('[aria-label="合成共同群跳转"]')!.click());
@@ -866,6 +966,8 @@ describe('群成员资料卡浮层', () => {
     preferences.uid = false;
     preferences.occupation = false;
     preferences.memberDetails = null;
+    preferences.visible = {};
+    preferences.order = undefined;
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     vi.clearAllMocks();
   });

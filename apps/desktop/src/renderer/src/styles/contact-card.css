@@ -42,7 +42,13 @@ html[data-theme='dark'] .weq-contact-card {
 }
 
 .weq-contact-card .weq-profile-hero {
+  min-block-size: 16px;
   padding-inline-end: var(--weq-profile-card-controls-inset);
+}
+
+.weq-contact-card
+  :is(.weq-contact-title-line, .weq-contact-meta, .weq-contact-identity-body):empty {
+  display: none;
 }
 
 /* 群名片的操作区位于内容容器内，不一定是卡片的直接子元素。 */
@@ -323,7 +329,9 @@ html[data-theme='dark'] .weq-contact-card {
   margin-top: 12px;
 }
 
-.weq-contact-card .weq-contact-identity-body + .weq-contact-sections:has(.weq-profile-data-row) {
+.weq-contact-card
+  .weq-contact-identity-body:not(:empty)
+  + .weq-contact-sections:has(.weq-profile-data-row) {
   margin-top: 14px;
   padding-top: 14px;
   border-top: 1px solid var(--weq-border-subtle);

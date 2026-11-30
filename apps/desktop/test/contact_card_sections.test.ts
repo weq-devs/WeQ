@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CONTACT_CARD_FIELDS, DEFAULT_CONTACT_CARD } from '@weq/service/contact-card';
+import { CONTACT_CARD_FIELDS } from '@weq/service/contact-card';
 import {
   CONTACT_CARD_SECTIONS,
   contactCardFieldGroup,
@@ -43,9 +43,24 @@ describe('名片设置分区', () => {
   });
 
   it('首尾移动不越过分区，未保存的字段不改变配置', () => {
-    const order = [...DEFAULT_CONTACT_CARD.order];
-    expect(moveContactCardSectionField(order, 'gender', -1)).toBe(order);
-    expect(moveContactCardSectionField(order, 'email', 1)).toBe(order);
+    const order = ['gender', 'qid', 'age', 'email', 'qqShow'] as const;
+    const saved = [...order];
+    expect(moveContactCardSectionField(saved, 'gender', -1)).toBe(saved);
+    expect(moveContactCardSectionField(saved, 'email', 1)).toBe(saved);
     expect(moveContactCardSectionField(['age'], 'birthday', 1)).toEqual(['age']);
+  });
+
+  it('身份正文可以跨过固定字段排序，固定字段不会参与移动', () => {
+    const saved = ['avatar', 'remark', 'status', 'qqNumber', 'qid'] as const;
+    const order = [...saved];
+    expect(moveContactCardSectionField(order, 'qqNumber', -1)).toEqual([
+      'avatar',
+      'qqNumber',
+      'status',
+      'remark',
+      'qid',
+    ]);
+    expect(moveContactCardSectionField(order, 'status', 1)).toBe(order);
+    expect(moveContactCardSectionField(order, 'remark', -1)).toBe(order);
   });
 });

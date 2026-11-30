@@ -8,7 +8,13 @@ import {
   chineseZodiacText,
   profileTimeText,
 } from '@weqbot/protocol/profile-values';
-import type { ContactCardContent, ContactCardSettings } from '@weq/service/contact-card';
+import {
+  CONTACT_IDENTITY_BODY_FIELDS,
+  isContactIdentityBodyField,
+  type ContactCardContent,
+  type ContactCardSettings,
+  type ContactGroupField,
+} from '@weq/service/contact-card';
 import { contactCardFieldGroup } from '../../lib/contactCardSections';
 import { Avatar } from '../../im-template/template/primitives';
 import type { Contact } from '../../im-template/template/types';
@@ -96,26 +102,34 @@ export function ContactIdentity({
   pendant = false,
   settings,
   cardBody = false,
+  full = false,
 }: {
   person: ProfilePerson;
   pendant?: boolean;
   settings?: ContactCardSettings;
   /** 名片与联系人资料页共用分行身份正文。 */
   cardBody?: boolean;
+  full?: boolean;
 }) {
   const relationship = usePersonRelationship(person);
   const self = useSelfProfileFields();
+  const showAvatar = full || settings?.visible.avatar !== false;
+  const showNickname = full || settings?.visible.nickname !== false;
+  const showNumber = full || settings?.visible.qqNumber !== false;
+  const showRemark = full || settings?.visible.remark !== false;
   const names = useCardDisplayNames(
     'user',
     person.identityValue,
-    !person.clone && ['QQ', 'UIN'].includes(person.identityLabel),
+    (showAvatar || showNickname || showRemark) &&
+      !person.clone &&
+      ['QQ', 'UIN'].includes(person.identityLabel),
   );
   const remark = person.clone ? undefined : (names?.remark ?? person.remark)?.trim();
   // 主标题必须是真实昵称（云端昵称 → 本地昵称 → 身份），备注单独展示，不顶替标题。
   const nickname = !person.clone ? names?.name || person.nick?.trim() : undefined;
   const title = person.clone
     ? person.displayName
-    : nickname || person.identityValue || person.username;
+    : nickname || (showNumber ? person.identityValue || person.username : '联系人');
   const renderName = (value: ReactNode, copyable: boolean) => {
     const className = 'weq-profile-name weq-contact-name';
     return copyable && typeof value === 'string' && value.trim() ? (
@@ -133,6 +147,10 @@ export function ContactIdentity({
   };
   const identity = person.clone ? person.id.replace(/^virtual:/, '') : person.identityValue;
   const identityLabel = person.clone ? 'ID' : person.identityLabel;
+  const showRelationship = full || settings?.visible.friendRelationship !== false;
+  const showCategory = full || settings?.visible.category !== false;
+  const showAccountIdentity =
+    !person.clone && (full || settings?.visible.accountIdentity !== false);
   const editableRemark =
     relationship === 'friend' && !person.clone && /^u_/.test(person.uid || person.id);
   const showStatus = !person.clone && settings?.visible.status !== false;
@@ -143,7 +161,7 @@ export function ContactIdentity({
       ? `${onlineStatus} · ${customStatus}`
       : onlineStatus || customStatus) || (relationship === 'self' ? '尚未读取' : undefined);
   const remarks =
-    remark || editableRemark ? (
+    showRemark && (remark || editableRemark) ? (
       <div className="weq-contact-remarks">
         {editableRemark ? (
           <QQProfileField
@@ -161,6 +179,9 @@ export function ContactIdentity({
   const signatureTime = settings?.visible.signatureUpdated
     ? profileTimeText(person.sigUpdateTime)
     : null;
+  const showQid = !person.clone && settings?.visible.qid !== false;
+  const showUid = !person.clone && settings?.visible.uid && /^u_/.test(person.uid || person.id);
+  const showSignature = !person.clone && (settings?.visible.signature !== false || signatureTime);
   const avatarClass = `weq-profile-avatar${person.clone ? ' weq-clone-profile-avatar' : ''}`;
   const avatarContent = (
     <>
@@ -171,48 +192,123 @@ export function ContactIdentity({
       ) : null}
     </>
   );
+  const orderedIdentity =
+    full || !settings
+      ? CONTACT_IDENTITY_BODY_FIELDS
+      : settings.order.filter(isContactIdentityBodyField);
+  const identityRows = {
+    remark: remarks,
+    qqNumber: showNumber ? (
+      <ContactRow
+        label={identityLabel}
+        value={identity}
+        number
+        copyValue={identity}
+        activateTitle={`复制 ${identityLabel}${['ID', 'QID', 'UID'].includes(identityLabel) ? '' : ' 号码'}`}
+      />
+    ) : null,
+    qid: showQid ? (
+      <ContactRow
+        label="QID"
+        value={person.qid}
+        number
+        copyValue={person.qid ?? undefined}
+        activateTitle="复制 QID"
+      />
+    ) : null,
+    uid: showUid ? (
+      <ContactRow
+        label="UID"
+        value={person.uid || person.id}
+        number
+        copyValue={person.uid || person.id}
+        activateTitle="复制 UID"
+      />
+    ) : null,
+    signature: showSignature ? (
+      self ? (
+        <SelfProfileSlot
+          field="signature"
+          valueHasAction
+          renderValue={(value) => (
+            <SignatureRow
+              unframed
+              text={typeof value === 'string' ? value : '尚未读取'}
+              historyUin={person.identityValue}
+              updated={signatureTime}
+            />
+          )}
+        />
+      ) : (
+        <SignatureRow
+          key={person.identityValue}
+          text={settings?.visible.signature !== false ? person.signature || '' : ''}
+          updated={signatureTime}
+          historyUin={
+            person.kind !== 'bot' &&
+            !person.extInfo?.isEnterprise &&
+            ['QQ', 'UIN'].includes(person.identityLabel) &&
+            /^[1-9]\d{4,19}$/.test(person.identityValue)
+              ? person.identityValue
+              : undefined
+          }
+        />
+      )
+    ) : null,
+  };
   return (
     <>
       <div className="weq-profile-hero weq-contact-identity" data-privacy-sensitive>
-        <div className={self ? 'weq-self-identity-avatar' : 'weq-profile-avatar-pass'}>
-          {relationship === 'self' && !person.clone ? (
-            <SelfAvatarHistory uin={person.identityValue} className={avatarClass}>
-              {avatarContent}
-            </SelfAvatarHistory>
-          ) : (
-            <button
-              type="button"
-              className={avatarClass}
-              title="查看头像"
-              aria-label="查看头像"
-              onClick={() =>
-                person.avatarUrl &&
-                openMediaPreview({
-                  items: [
-                    { key: person.avatarUrl, kind: 'image', src: person.avatarUrl, title: title },
-                  ],
-                })
-              }
-            >
-              {avatarContent}
-            </button>
-          )}
-        </div>
-        <ContactFieldHistoryButton field="avatar" label="头像" />
+        {showAvatar ? (
+          <>
+            <div className={self ? 'weq-self-identity-avatar' : 'weq-profile-avatar-pass'}>
+              {relationship === 'self' && !person.clone ? (
+                <SelfAvatarHistory uin={person.identityValue} className={avatarClass}>
+                  {avatarContent}
+                </SelfAvatarHistory>
+              ) : (
+                <button
+                  type="button"
+                  className={avatarClass}
+                  title="查看头像"
+                  aria-label="查看头像"
+                  onClick={() =>
+                    person.avatarUrl &&
+                    openMediaPreview({
+                      items: [
+                        {
+                          key: person.avatarUrl,
+                          kind: 'image',
+                          src: person.avatarUrl,
+                          title: title,
+                        },
+                      ],
+                    })
+                  }
+                >
+                  {avatarContent}
+                </button>
+              )}
+            </div>
+            <ContactFieldHistoryButton field="avatar" label="头像" />
+          </>
+        ) : null}
         <div className="weq-profile-heading">
           <div className="weq-contact-title-line">
-            <div className="weq-contact-name-line">
-              <SelfProfileSlot
-                field="nickname"
-                inline
-                renderValue={(value, editable) =>
-                  value === '' ? renderName('未设置', false) : renderName(value, !editable)
-                }
-              >
-                {renderName(title, Boolean(nickname))}
-              </SelfProfileSlot>
-              <ContactFieldHistoryButton field="nick" label="昵称" />
-            </div>
+            {showNickname ? (
+              <div className="weq-contact-name-line">
+                <SelfProfileSlot
+                  field="nickname"
+                  inline
+                  renderValue={(value, editable) =>
+                    value === '' ? renderName('未设置', false) : renderName(value, !editable)
+                  }
+                >
+                  {renderName(title, Boolean(nickname))}
+                </SelfProfileSlot>
+                <ContactFieldHistoryButton field="nick" label="昵称" />
+              </div>
+            ) : null}
             {showStatus ? (
               <div className="weq-contact-status-line">
                 {/^u_/.test(person.uid || person.id) ? (
@@ -238,16 +334,25 @@ export function ContactIdentity({
             ) : null}
           </div>
           <div className="weq-contact-meta">
-            {!person.clone ? <PersonRelationshipStatus person={person} editableCategory /> : null}
-            <ContactFieldHistoryButton field="relationship" label="好友关系" />
-            <ContactFieldHistoryButton field="category" label="好友分组" />
-            {!person.clone && person.kind === 'bot' ? (
+            {!person.clone && (showRelationship || showCategory) ? (
+              <PersonRelationshipStatus
+                person={person}
+                editableCategory
+                showRelationship={showRelationship}
+                showCategory={showCategory}
+              />
+            ) : null}
+            {showRelationship ? (
+              <ContactFieldHistoryButton field="relationship" label="好友关系" />
+            ) : null}
+            {showCategory ? <ContactFieldHistoryButton field="category" label="好友分组" /> : null}
+            {showAccountIdentity && person.kind === 'bot' ? (
               <span className="weq-contact-identity-kind">
                 <Bot size={12} />
                 机器人
               </span>
             ) : null}
-            {!person.clone && person.extInfo?.isEnterprise ? (
+            {showAccountIdentity && person.extInfo?.isEnterprise ? (
               <span className="weq-contact-identity-kind">
                 <Building2 size={12} />
                 企业用户
@@ -256,75 +361,18 @@ export function ContactIdentity({
           </div>
           {!cardBody ? (
             <div className="weq-contact-meta">
-              <IdentityNumber label={identityLabel} value={identity} />
-              {!person.clone && person.qid && settings?.visible.qid !== false ? (
-                <IdentityNumber label="QID" value={person.qid} />
-              ) : null}
-              {!person.clone && settings?.visible.uid && /^u_/.test(person.uid || person.id) ? (
-                <IdentityNumber label="UID" value={person.uid || person.id} />
-              ) : null}
+              {showNumber ? <IdentityNumber label={identityLabel} value={identity} /> : null}
+              {showQid && person.qid ? <IdentityNumber label="QID" value={person.qid} /> : null}
+              {showUid ? <IdentityNumber label="UID" value={person.uid || person.id} /> : null}
             </div>
           ) : null}
         </div>
       </div>
       {cardBody ? (
         <div className="weq-contact-identity-body weq-profile-data">
-          {remarks}
-          <ContactRow
-            label={identityLabel}
-            value={identity}
-            number
-            copyValue={identity}
-            activateTitle={`复制 ${identityLabel}${['ID', 'QID', 'UID'].includes(identityLabel) ? '' : ' 号码'}`}
-          />
-          {!person.clone && settings?.visible.qid !== false ? (
-            <ContactRow
-              label="QID"
-              value={person.qid}
-              number
-              copyValue={person.qid ?? undefined}
-              activateTitle="复制 QID"
-            />
-          ) : null}
-          {!person.clone && settings?.visible.uid && /^u_/.test(person.uid || person.id) ? (
-            <ContactRow
-              label="UID"
-              value={person.uid || person.id}
-              number
-              copyValue={person.uid || person.id}
-              activateTitle="复制 UID"
-            />
-          ) : null}
-          {!person.clone && (settings?.visible.signature !== false || signatureTime) ? (
-            self ? (
-              <SelfProfileSlot
-                field="signature"
-                valueHasAction
-                renderValue={(value) => (
-                  <SignatureRow
-                    unframed
-                    text={typeof value === 'string' ? value : '尚未读取'}
-                    historyUin={person.identityValue}
-                    updated={signatureTime}
-                  />
-                )}
-              />
-            ) : (
-              <SignatureRow
-                key={person.identityValue}
-                text={settings?.visible.signature !== false ? person.signature || '' : ''}
-                updated={signatureTime}
-                historyUin={
-                  person.kind !== 'bot' &&
-                  !person.extInfo?.isEnterprise &&
-                  ['QQ', 'UIN'].includes(person.identityLabel) &&
-                  /^[1-9]\d{4,19}$/.test(person.identityValue)
-                    ? person.identityValue
-                    : undefined
-                }
-              />
-            )
-          ) : null}
+          {orderedIdentity.map((key) => (
+            <Fragment key={key}>{identityRows[key]}</Fragment>
+          ))}
         </div>
       ) : (
         remarks
@@ -743,12 +791,14 @@ export function ContactGroupContent({
   const context = person.profileContext;
   const relationship = useGroupRelationship({ id: context?.groupCode });
   const cachedMember = { ...person, ...context?.member };
+  const visibleOrder = settings.groupOrder.filter((key) => full || settings.visible[key]);
   const action = useGroupMemberUnmute({
     groupCode: context?.groupCode ?? '',
     uid: person.uid || person.id,
     name: displayUserName(person),
     role: cachedMember.role,
     muteUntil: cachedMember.muteUntil,
+    readDetails: visibleOrder.some((key) => key !== 'senderNameHistory' && key !== 'leftGroup'),
   });
   const freshMember = action.member ? previewMemberView(action.member) : null;
   const member = freshMember
@@ -779,7 +829,7 @@ export function ContactGroupContent({
     navigate,
     onNavigate,
   );
-  if (!context) return null;
+  if (!context || !visibleOrder.length) return null;
   const groupLevel = member.memberLevel ? (
     <>
       <span className="weq-number weq-number-inherit">{`Lv.${member.memberLevel}`}</span>
@@ -788,53 +838,62 @@ export function ContactGroupContent({
   ) : (
     member.levelName
   );
-  const optional: Partial<Record<(typeof settings.groupOrder)[number], ReactNode>> = {
-    groupLevel,
-    joinedAt: memberTimeReadout(member.joinedAt),
-    lastSpeakAt: memberTimeReadout(member.lastSpeakAt),
-  };
-  const visibleOrder = settings.groupOrder.filter((key) => full || settings.visible[key]);
-  const rows = visibleOrder.map((key) => (
-    <Fragment key={key}>
+  function memberTimeRow(key: 'joinedAt' | 'lastSpeakAt', label: string, value?: string | null) {
+    const time = memberTimeReadout(value);
+    return (
       <ContactRow
-        label={{ groupLevel: '群等级', joinedAt: '入群时间', lastSpeakAt: '最后群发言' }[key]}
-        value={optional[key]}
-        onActivate={
-          key !== 'groupLevel' && optional[key] && navigate ? () => void locate(key) : undefined
-        }
-        activateTitle={key === 'joinedAt' ? '定位到入群时间' : '定位到最后群发言'}
+        label={label}
+        value={time}
+        onActivate={time && navigate ? () => void locate(key) : undefined}
+        activateTitle={`定位到${label}`}
       />
-      {key === 'lastSpeakAt' ? <MemberMuteUntil action={action} /> : null}
-    </Fragment>
-  ));
-  const body = (
-    <>
-      {relationship === 'nonmember' || member.leftGroup ? (
-        <>
-          <ContactRow label="群昵称" value={member.card} />
-          <ContactRow label="专属头衔" value={member.customTitle} />
-        </>
-      ) : (
-        <QQGroupMemberControls
-          groupCode={context.groupCode}
-          uid={person.uid || person.id}
-          profile={{ card: member.card, title: member.customTitle ?? undefined, role: member.role }}
-        />
-      )}
+    );
+  }
+  const editable = relationship !== 'nonmember' && !member.leftGroup;
+  const profile = { card: member.card, title: member.customTitle ?? undefined, role: member.role };
+  const editorProps = { groupCode: context.groupCode, uid: person.uid || person.id, profile };
+  const rows: Record<ContactGroupField, ReactNode> = {
+    groupNickname: editable ? (
+      <QQGroupMemberControls {...editorProps} field="card" />
+    ) : (
+      <ContactRow label="群昵称" value={member.card} />
+    ),
+    groupTitle: editable ? (
+      <QQGroupMemberControls {...editorProps} field="title" />
+    ) : (
+      <ContactRow label="专属头衔" value={member.customTitle} />
+    ),
+    groupRole: (
       <ContactRow
         label="群角色"
         value={member.role ? { owner: '群主', admin: '管理员', member: '成员' }[member.role] : null}
       />
-      {member.leftGroup ? <ContactEmptyState>已退出这个群</ContactEmptyState> : null}
-      {rows}
-      {!visibleOrder.includes('lastSpeakAt') ? <MemberMuteUntil action={action} /> : null}
-      <GroupSenderNameHistory person={person} groupCode={context.groupCode} />
-    </>
-  );
-  if (full) return <>{body}</>;
+    ),
+    leftGroup: member.leftGroup ? <ContactEmptyState>已退出这个群</ContactEmptyState> : null,
+    groupLevel: <ContactRow label="群等级" value={groupLevel} />,
+    joinedAt: memberTimeRow('joinedAt', '入群时间', member.joinedAt),
+    lastSpeakAt: memberTimeRow('lastSpeakAt', '最后群发言', member.lastSpeakAt),
+    muteUntil: <MemberMuteUntil action={action} />,
+    senderNameHistory: <GroupSenderNameHistory person={person} groupCode={context.groupCode} />,
+  };
+  if (full)
+    return (
+      <>
+        {visibleOrder.map((key) => (
+          <Fragment key={key}>{rows[key]}</Fragment>
+        ))}
+      </>
+    );
   return (
-    <ContactSection title={context.groupName ? `群内资料 · ${context.groupName}` : '群内资料'}>
-      {body}
+    <ContactSection
+      fields
+      title={context.groupName ? `群内资料 · ${context.groupName}` : '群内资料'}
+    >
+      {visibleOrder.map((key) => (
+        <div className="weq-profile-row-slot" key={key}>
+          {rows[key]}
+        </div>
+      ))}
     </ContactSection>
   );
 }

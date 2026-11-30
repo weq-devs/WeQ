@@ -113,6 +113,7 @@ function ContactProfilePage({
                     person={person}
                     settings={settings}
                     cardBody
+                    full
                     pendant={settings.ready && settings.visible.pendant}
                   />
                 }

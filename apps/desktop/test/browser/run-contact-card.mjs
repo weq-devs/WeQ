@@ -773,9 +773,11 @@ try {
           'QQ 账号',
           '机器人信息',
         ]);
-        assert.equal(
-          await settings.locator('#contact-card-identity-sort .weq-contact-sort-handle').count(),
-          0,
+        assert.deepEqual(
+          await settings
+            .locator('#contact-card-identity-sort li:has(button[draggable])')
+            .evaluateAll((rows) => rows.map((row) => row.dataset.field)),
+          ['remark', 'qqNumber', 'qid', 'uid', 'signature'],
         );
         assert.equal(await settings.getByRole('button', { name: /^(上移|下移)/ }).count(), 0);
         assert.equal(

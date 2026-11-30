@@ -1,4 +1,5 @@
 import {
+  isContactIdentityBodyField,
   moveContactCardField,
   type ContactCardContent,
   type ContactCardField,
@@ -15,6 +16,12 @@ export const CONTACT_CARD_SECTIONS = [
 export type ContactCardGroup = (typeof CONTACT_CARD_SECTIONS)[number]['key'] | 'tech';
 
 const FIELD_GROUPS: Record<ContactCardField, ContactCardGroup> = {
+  avatar: 'identity',
+  nickname: 'identity',
+  friendRelationship: 'identity',
+  accountIdentity: 'identity',
+  remark: 'identity',
+  qqNumber: 'identity',
   pendant: 'identity',
   status: 'identity',
   category: 'identity',
@@ -62,9 +69,13 @@ export function moveContactCardSectionField(
   offset: number,
 ): ContactCardField[] {
   const group = contactCardFieldGroup(key);
-  const fields = order.filter((field) => contactCardFieldGroup(field) === group);
+  const inSection =
+    group === 'identity'
+      ? isContactIdentityBodyField
+      : (field: ContactCardField) => contactCardFieldGroup(field) === group;
+  const fields = order.filter(inSection);
   const moved = moveContactCardField(fields, key, offset);
   if (moved === fields) return order;
   let index = 0;
-  return order.map((field) => (contactCardFieldGroup(field) === group ? moved[index++]! : field));
+  return order.map((field) => (inSection(field) ? moved[index++]! : field));
 }

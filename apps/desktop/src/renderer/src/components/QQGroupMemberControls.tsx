@@ -15,10 +15,12 @@ export function QQGroupMemberControls({
   groupCode,
   uid,
   profile,
+  field = 'all',
 }: {
   groupCode: string;
   uid: string;
   profile?: { card?: string; title?: string; role?: GroupMemberRole };
+  field?: 'all' | 'card' | 'title';
 }) {
   const [editing, setEditing] = useState<'群昵称' | '专属头衔' | null>(null);
   const session = useQQWriteSession(`member-entry:${groupCode}:${uid}`, true);
@@ -37,35 +39,35 @@ export function QQGroupMemberControls({
       <div className="weq-qq-member-profile">
         {(
           [
-            ['群昵称', profile.card],
-            ['专属头衔', profile.title],
+            ['card', '群昵称', profile.card],
+            ['title', '专属头衔', profile.title],
           ] as const
-        ).map(([label, value]) => {
-          const editable =
-            relationship !== 'nonmember' &&
-            (label === '群昵称' ? permissions.card : permissions.title);
-          if (!value?.trim() && (!editable || !session.available))
-            return <ContactRow key={label} label={label} value={null} />;
-          // 已有值在权限未知时仍可点击读取；空值必须已有明确可编辑权限。
-          const inspect = relationship !== 'nonmember' && (!current || editable);
-          return (
-            <ContactRow key={label} label={label}>
-              {!inspect ? (
-                value
-              ) : (
-                <button
-                  type="button"
-                  className="weq-contact-value"
-                  aria-label={`查看${label}`}
-                  disabled={!session.available}
-                  onClick={() => setEditing(label)}
-                >
-                  {value || `设置${label}`}
-                </button>
-              )}
-            </ContactRow>
-          );
-        })}
+        )
+          .filter(([key]) => field === 'all' || field === key)
+          .map(([key, label, value]) => {
+            const editable = relationship !== 'nonmember' && permissions[key];
+            if (!value?.trim() && (!editable || !session.available))
+              return <ContactRow key={label} label={label} value={null} />;
+            // 已有值在权限未知时仍可点击读取；空值必须已有明确可编辑权限。
+            const inspect = relationship !== 'nonmember' && (!current || editable);
+            return (
+              <ContactRow key={label} label={label}>
+                {!inspect ? (
+                  value
+                ) : (
+                  <button
+                    type="button"
+                    className="weq-contact-value"
+                    aria-label={`查看${label}`}
+                    disabled={!session.available}
+                    onClick={() => setEditing(label)}
+                  >
+                    {value || `设置${label}`}
+                  </button>
+                )}
+              </ContactRow>
+            );
+          })}
       </div>
     );
   return (
@@ -75,6 +77,7 @@ export function QQGroupMemberControls({
       uid={uid}
       profile={profile}
       initialField={editing}
+      field={field}
     />
   );
 }
@@ -88,7 +91,7 @@ export function QQGroupMemberEditor({
 }: {
   groupCode: string;
   uid: string;
-  field?: 'all' | 'title';
+  field?: 'all' | 'card' | 'title';
   initialField?: '群昵称' | '专属头衔' | null;
   profile?: { card?: string; title?: string };
 }) {
@@ -126,52 +129,57 @@ export function QQGroupMemberEditor({
         className="weq-qq-member-profile"
         key={`${session.binding?.expectedAccountUin}:${session.binding?.expectedAccountConfigId}:${groupCode}:${uid}`}
       >
-        <MemberProfileField
-          label="群昵称"
-          initialEditing={initialField === '群昵称'}
-          initial={matched ? (state.data?.card ?? '') : (profile.card ?? '')}
-          editable={matched && permissions.card}
-          disabled={disabled}
-          onSave={(value) =>
-            session.run(
-              (binding) => card.mutateAsync({ ...binding, groupId, targetUid: uid, card: value }),
-              undefined,
-              {
-                groupCode,
-                memberUid: uid,
-                readbackSuccessText: value ? '群昵称已保存' : '群昵称已清空',
-                readback: async () => {
-                  const updated = await state.refetch();
-                  if (updated.error) throw updated.error;
-                  return updated.data?.card === value;
+        {field !== 'title' ? (
+          <MemberProfileField
+            label="群昵称"
+            initialEditing={initialField === '群昵称'}
+            initial={matched ? (state.data?.card ?? '') : (profile.card ?? '')}
+            editable={matched && permissions.card}
+            disabled={disabled}
+            onSave={(value) =>
+              session.run(
+                (binding) => card.mutateAsync({ ...binding, groupId, targetUid: uid, card: value }),
+                undefined,
+                {
+                  groupCode,
+                  memberUid: uid,
+                  readbackSuccessText: value ? '群昵称已保存' : '群昵称已清空',
+                  readback: async () => {
+                    const updated = await state.refetch();
+                    if (updated.error) throw updated.error;
+                    return updated.data?.card === value;
+                  },
                 },
-              },
-            )
-          }
-        />
-        <MemberProfileField
-          label="专属头衔"
-          initialEditing={initialField === '专属头衔'}
-          initial={matched ? (state.data?.title ?? '') : (profile.title ?? '')}
-          editable={matched && permissions.title}
-          disabled={disabled}
-          onSave={(value) =>
-            session.run(
-              (binding) => title.mutateAsync({ ...binding, groupId, targetUid: uid, title: value }),
-              undefined,
-              {
-                groupCode,
-                memberUid: uid,
-                readbackSuccessText: value ? '专属头衔已保存' : '专属头衔已清空',
-                readback: async () => {
-                  const updated = await state.refetch();
-                  if (updated.error) throw updated.error;
-                  return updated.data?.title === value;
+              )
+            }
+          />
+        ) : null}
+        {field !== 'card' ? (
+          <MemberProfileField
+            label="专属头衔"
+            initialEditing={initialField === '专属头衔'}
+            initial={matched ? (state.data?.title ?? '') : (profile.title ?? '')}
+            editable={matched && permissions.title}
+            disabled={disabled}
+            onSave={(value) =>
+              session.run(
+                (binding) =>
+                  title.mutateAsync({ ...binding, groupId, targetUid: uid, title: value }),
+                undefined,
+                {
+                  groupCode,
+                  memberUid: uid,
+                  readbackSuccessText: value ? '专属头衔已保存' : '专属头衔已清空',
+                  readback: async () => {
+                    const updated = await state.refetch();
+                    if (updated.error) throw updated.error;
+                    return updated.data?.title === value;
+                  },
                 },
-              },
-            )
-          }
-        />
+              )
+            }
+          />
+        ) : null}
         <QQWriteResult result={session.result} />
         {state.error ? (
           <p role="alert" className="weq-qq-write-result">
@@ -192,8 +200,7 @@ export function QQGroupMemberEditor({
     );
   if (
     !matched ||
-    (!permissions.card && !permissions.title) ||
-    (field === 'title' && !permissions.title)
+    (field === 'all' ? !permissions.card && !permissions.title : !permissions[field])
   ) {
     if (state.error)
       return (
@@ -232,7 +239,7 @@ export function QQGroupMemberEditor({
       <div
         key={`${session.binding?.expectedAccountUin}:${session.binding?.expectedAccountConfigId}:${groupCode}:${uid}`}
       >
-        {field === 'all' && permissions.card && (
+        {field !== 'title' && permissions.card && (
           <QQWriteTextRow
             label="群昵称"
             initial={state.data?.card ?? null}
@@ -256,7 +263,7 @@ export function QQGroupMemberEditor({
             }
           />
         )}
-        {permissions.title && (
+        {field !== 'card' && permissions.title && (
           <QQWriteTextRow
             label="专属头衔"
             initial={state.data?.title ?? null}

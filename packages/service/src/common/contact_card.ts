@@ -1,8 +1,18 @@
 export const CONTACT_CARD_FIELDS = [
-  ['qqShow', '当前 QQ 秀', false],
+  ['avatar', '头像', true],
   ['pendant', '头像挂件', true],
-  ['signature', '当前签名', true],
+  ['nickname', '昵称', true],
+  ['status', '在线状态', true],
+  ['friendRelationship', '好友关系', true],
+  ['category', '好友分组', true],
+  ['accountIdentity', '账号身份（机器人、企业用户）', true],
   ['signatureUpdated', '签名更新时间', false],
+  ['remark', '备注', true],
+  ['qqNumber', 'QQ 号', true],
+  ['qid', 'QID', true],
+  ['uid', 'UID', false],
+  ['signature', '当前签名', true],
+  ['qqShow', '当前 QQ 秀', false],
   ['gender', '性别', true],
   ['age', '年龄', true],
   ['birthday', '生日', true],
@@ -14,9 +24,7 @@ export const CONTACT_CARD_FIELDS = [
   ['occupation', '职业', false],
   ['labels', '标签', false],
   ['photos', '精选图片', false],
-  ['status', '在线状态', true],
   ['common', '共同关系', false],
-  ['category', '好友分组', true],
   ['intimacy', 'QQ 亲密度', false],
   ['relations', '关系标签', false],
   ['marks', '互动标识摘要', false],
@@ -24,8 +32,6 @@ export const CONTACT_CARD_FIELDS = [
   ['level', 'QQ 等级', true],
   ['energy', 'QQ 能量值', false],
   ['likes', '累计获赞', false],
-  ['qid', 'QID', true],
-  ['uid', 'UID', false],
   ['company', '公司', false],
   ['email', '邮箱', false],
   ['description', '个人说明', false],
@@ -34,11 +40,29 @@ export const CONTACT_CARD_FIELDS = [
   ['botFeatures', '机器人功能', true],
 ] as const;
 export const CONTACT_GROUP_FIELDS = [
+  ['groupNickname', '群昵称', true],
+  ['groupTitle', '专属头衔', true],
+  ['groupRole', '群角色', true],
+  ['leftGroup', '退群状态', true],
   ['groupLevel', '群等级', false],
   ['joinedAt', '入群时间', false],
   ['lastSpeakAt', '最后群发言时间', false],
+  ['muteUntil', '禁言截止', true],
+  ['senderNameHistory', '历史称呼', true],
 ] as const;
 export type ContactCardField = (typeof CONTACT_CARD_FIELDS)[number][0];
+export const CONTACT_IDENTITY_BODY_FIELDS = [
+  'remark',
+  'qqNumber',
+  'qid',
+  'uid',
+  'signature',
+] as const;
+export function isContactIdentityBodyField(
+  key: ContactCardField,
+): key is (typeof CONTACT_IDENTITY_BODY_FIELDS)[number] {
+  return CONTACT_IDENTITY_BODY_FIELDS.some((field) => field === key);
+}
 export type ContactGroupField = (typeof CONTACT_GROUP_FIELDS)[number][0];
 export type ContactCardContent = ContactCardField | ContactGroupField;
 export interface ContactCardSettings {
@@ -65,6 +89,24 @@ function order<T extends string>(value: unknown, defaults: readonly T[]): T[] {
     : [];
   return [...new Set([...selected, ...defaults])];
 }
+function groupOrder(value: unknown): ContactGroupField[] {
+  const saved = Array.isArray(value) ? value : [];
+  // 旧版只能为等级和时间排序，新开关沿用这些字段前后的原有位置。
+  const leading = (['groupNickname', 'groupTitle', 'groupRole', 'leftGroup'] as const).filter(
+    (key) => !saved.includes(key),
+  );
+  return order([...leading, ...saved], DEFAULT_CONTACT_CARD.groupOrder);
+}
+function cardOrder(value: unknown): ContactCardField[] {
+  const normalized = order(value, DEFAULT_CONTACT_CARD.order);
+  if (!Array.isArray(value) || (value.includes('remark') && value.includes('qqNumber')))
+    return normalized;
+  // 旧版身份正文使用固定顺序，保留其渲染顺序和其他分区已保存的排序。
+  let index = 0;
+  return normalized.map((key) =>
+    isContactIdentityBodyField(key) ? CONTACT_IDENTITY_BODY_FIELDS[index++]! : key,
+  );
+}
 /** 旧配置缺项补默认，未知及已移除字段不重新进入设置。 */
 export function normalizeContactCard(value: unknown): ContactCardSettings {
   const source = record(value) ? value : {};
@@ -76,8 +118,8 @@ export function normalizeContactCard(value: unknown): ContactCardSettings {
         typeof visible[key] === 'boolean' ? visible[key] : fallback,
       ]),
     ) as Record<ContactCardContent, boolean>,
-    order: order(source.order, DEFAULT_CONTACT_CARD.order),
-    groupOrder: order(source.groupOrder, DEFAULT_CONTACT_CARD.groupOrder),
+    order: cardOrder(source.order),
+    groupOrder: groupOrder(source.groupOrder),
   };
 }
 export function moveContactCardField<T extends string>(keys: T[], key: T, offset: number): T[] {

@@ -51,6 +51,8 @@ export function PersonRelationshipStatus({
   person,
   compact,
   editableCategory = false,
+  showRelationship = true,
+  showCategory = true,
 }: {
   person: PersonIdentity & {
     categoryName?: string | null;
@@ -59,6 +61,8 @@ export function PersonRelationshipStatus({
   };
   compact?: boolean;
   editableCategory?: boolean;
+  showRelationship?: boolean;
+  showCategory?: boolean;
 }) {
   const directory = useContext(RelationshipDirectoryContext);
   if (person.clone || person.identityLabel === '设备') return null;
@@ -67,16 +71,23 @@ export function PersonRelationshipStatus({
     directory?.friends.get(person.uid || person.id || '') ??
     directory?.friends.get(person.identityValue || '');
   const category =
-    !compact && status === 'friend' ? friend?.categoryName || person.categoryName : null;
+    showCategory && !compact && status === 'friend'
+      ? friend?.categoryName || person.categoryName
+      : null;
   const uid = person.uid || person.id || '';
-  if (editableCategory && !compact && status === 'friend' && /^u_/.test(uid))
+  if (showCategory && editableCategory && !compact && status === 'friend' && /^u_/.test(uid))
     return (
       <div className="weq-relationship-with-category">
-        <RelationshipStatus status={status} />
-        <span aria-hidden="true">·</span>
+        {showRelationship ? (
+          <>
+            <RelationshipStatus status={status} />
+            <span aria-hidden="true">·</span>
+          </>
+        ) : null}
         <QQProfileField field="friendCategory" target={uid} initial={category || ''} inline />
       </div>
     );
+  if (!showRelationship) return category ? <span>{category}</span> : null;
   return <RelationshipStatus status={status} compact={compact} detail={category} />;
 }
 

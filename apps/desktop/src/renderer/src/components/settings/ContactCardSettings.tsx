@@ -13,6 +13,8 @@ import {
 import {
   CONTACT_CARD_FIELDS,
   CONTACT_GROUP_FIELDS,
+  DEFAULT_CONTACT_CARD,
+  isContactIdentityBodyField,
   moveContactCardField,
   normalizeContactCard,
   type ContactCardContent,
@@ -63,6 +65,12 @@ export function ContactCardSettings() {
   const value = optimistic ?? saved;
   const disabled = !source.ready || mutation.isLoading;
   const allFields = [...value.order, ...value.groupOrder];
+  const identityFields = [
+    ...DEFAULT_CONTACT_CARD.order.filter(
+      (key) => contactCardFieldGroup(key) === 'identity' && !isContactIdentityBodyField(key),
+    ),
+    ...value.order.filter(isContactIdentityBodyField),
+  ];
   const visibleCount = allFields.filter((key) => value.visible[key]).length;
   function save(next: Preferences) {
     setOptimistic(next);
@@ -81,7 +89,7 @@ export function ContactCardSettings() {
         <SectionHeader
           title="联系人名片"
           page="contact-card"
-          desc="控制联系人与群名片上显示哪些字段、按什么顺序显示；拖动行首把手可调整顺序。"
+          desc="选择联系人名片显示的字段。带把手的字段可拖动排序，群内资料只在有群聊上下文时显示。"
         />
         <Card
           title="全部字段"
@@ -135,10 +143,14 @@ export function ContactCardSettings() {
               <ContactFieldSort
                 id={`contact-card-${section.key}-sort`}
                 title={section.title}
-                keys={value.order.filter((key) => contactCardFieldGroup(key) === section.key)}
+                keys={
+                  section.key === 'identity'
+                    ? identityFields
+                    : value.order.filter((key) => contactCardFieldGroup(key) === section.key)
+                }
                 labels={(key: ContactCardField) => cardLabels.get(key) ?? key}
                 disabled={disabled}
-                sortable={section.key !== 'identity'}
+                sortable={section.key === 'identity' ? isContactIdentityBodyField : true}
                 control={(key) => (
                   <Toggle
                     checked={Boolean(value.visible[key])}
