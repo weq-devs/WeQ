@@ -39,7 +39,8 @@ import {
 } from 'lucide-react';
 import { trpc } from '../../trpc/client';
 import { useGroupMemberRefresh } from '../../hooks/useGroupMemberRefresh';
-import { GraphCanvas } from './GraphCanvas';
+import { GraphCanvas, type GraphCanvasHandle } from './GraphCanvas';
+import { GraphSearch } from './GraphSearch';
 import { OverlayLayer } from '../OverlayLayer';
 import { WindowedList } from '../WindowedList';
 import { useMultiSelection } from '../../hooks/useMultiSelection';
@@ -200,6 +201,7 @@ export function RelationGraphView({
   } | null>(null);
   const groupCardId = groupCard?.code ?? null;
   const groupAnchorRef = useRef<HTMLSpanElement | null>(null);
+  const canvasRef = useRef<GraphCanvasHandle>(null);
   const directory = useContext(ConversationDirectoryContext);
   const chatShortcut = useContext(ProfileChatShortcutContext);
   const document = useRenderDocument();
@@ -309,7 +311,7 @@ export function RelationGraphView({
               options={MODE_OPTIONS}
             />
             <button
-              className="weq-graph-icon-btn"
+              className="weq-graph-icon-btn weq-graph-refresh"
               type="button"
               onClick={refresh}
               disabled={!ready}
@@ -318,6 +320,19 @@ export function RelationGraphView({
             >
               <RefreshCw size={15} className={refreshing ? 'weq-spin' : ''} />
             </button>
+            {mode === 'people' || mode === 'groups' ? (
+              <GraphSearch
+                key={mode}
+                mode={mode}
+                nodes={!loading && !graphError && availableNodeCount > 0 ? graph?.nodes : undefined}
+                showRemarks={showRemarks}
+                onLocate={(node) => {
+                  setGroupCard(null);
+                  setSelectedId(null);
+                  canvasRef.current?.focusNode(node);
+                }}
+              />
+            ) : null}
           </div>
           <span className="weq-graph-overlay-stat">
             {overlapMode && overlap ? (
@@ -385,6 +400,7 @@ export function RelationGraphView({
           </div>
         ) : graph ? (
           <GraphCanvas
+            ref={canvasRef}
             graph={graph}
             layout={model?.layout}
             takeWorker={model?.takeWorker}

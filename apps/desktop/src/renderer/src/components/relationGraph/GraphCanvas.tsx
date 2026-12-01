@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { NumericText } from '../NumericText';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type Ref, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { RefreshCw, Scan } from 'lucide-react';
 import { usePrivacyStore } from '../../state/privacy';
 import { drawPersonGlyph } from '../../lib/canvasAvatar';
@@ -21,7 +21,19 @@ export interface GraphCanvasLayout {
   view?: GraphView;
 }
 
+export interface GraphCanvasHandle {
+  focusNode: (node: GNode) => void;
+}
+
+function graphToolbarInset(wrap: HTMLDivElement | null): number {
+  const overlay = wrap?.parentElement?.querySelector('.weq-graph-overlay');
+  return overlay && wrap
+    ? overlay.getBoundingClientRect().bottom - wrap.getBoundingClientRect().top + 12
+    : 96;
+}
+
 export function GraphCanvas({
+  ref,
   graph,
   layout,
   selectedId,
@@ -29,6 +41,7 @@ export function GraphCanvas({
   showRemarks = false,
   takeWorker,
 }: {
+  ref?: Ref<GraphCanvasHandle>;
   graph: RenderableGraph;
   takeWorker?: TakeGraphWorker;
   layout?: GraphCanvasLayout;
@@ -55,6 +68,7 @@ export function GraphCanvas({
   const sizeRef = useRef({ w: 0, h: 0, dpr: 1 });
   const imgCache = useRef<Map<string, HTMLImageElement>>(new Map());
   const autoFitRef = useRef(true);
+  const searchFocusRef = useRef<{ node: GNode; top: number } | null>(null);
   const drawRafRef = useRef(0);
   const fitRequestedRef = useRef(false);
   const renderIndexRef = useRef<ReturnType<typeof indexGraphRender> | null>(null);
@@ -99,6 +113,20 @@ export function GraphCanvas({
     });
   }, []);
 
+  useImperativeHandle(
+    ref,
+    () => ({
+      focusNode(node) {
+        autoFitRef.current = false;
+        searchFocusRef.current = { node, top: graphToolbarInset(wrapRef.current) };
+        hoverRef.current = null;
+        setHoverNode(null);
+        scheduleDraw(false);
+      },
+    }),
+    [scheduleDraw],
+  );
+
   useEffect(() => {
     const doc = canvasRef.current?.ownerDocument;
     if (!doc) return;
@@ -116,13 +144,7 @@ export function GraphCanvas({
 
   function fitView(): void {
     const { w, h } = sizeRef.current;
-    const wrap = wrapRef.current;
-    const overlay = wrap?.parentElement?.querySelector('.weq-graph-overlay');
-    const top =
-      overlay && wrap
-        ? overlay.getBoundingClientRect().bottom - wrap.getBoundingClientRect().top + 12
-        : 96;
-    viewRef.current = fitGraphView(currentNodes(), w, h, top);
+    viewRef.current = fitGraphView(currentNodes(), w, h, graphToolbarInset(wrapRef.current));
     drawRef.current();
   }
   fitViewRef.current = fitView;
@@ -154,6 +176,7 @@ export function GraphCanvas({
     prevSim?.stop();
     simulationRef.current = null;
     previousGraphRef.current = graph;
+    searchFocusRef.current = null;
     positionedRef.current = layout?.positioned ?? false;
     settledRef.current = layout?.settled ?? false;
     if (!previousGraph && layout?.view) {
@@ -239,6 +262,7 @@ export function GraphCanvas({
 
       if (autoFitRef.current) fitViewRef.current();
       else {
+        if (searchFocusRef.current) searchFocusRef.current.top = graphToolbarInset(wrap);
         viewRef.current.x += (rect.width - previous.w) / 2;
         viewRef.current.y += (rect.height - previous.h) / 2;
         drawRef.current();
@@ -259,6 +283,17 @@ export function GraphCanvas({
 
     const { w, h, dpr } = sizeRef.current;
     const v = viewRef.current;
+    const nodes = currentNodes();
+    const searchFocus = searchFocusRef.current;
+    // 布局线程首帧尚未返回时保留定位请求，随后随目标移动，直到用户接管视角。
+    if (searchFocus && nodes.length) {
+      const { node, top } = searchFocus;
+      const scale = Math.max(v.scale, Math.min(4, Math.max(1.7, 24 / node.radius)));
+      const bottom = h - 40;
+      v.scale = scale;
+      v.x = w / 2 - node.x * scale;
+      v.y = (Math.min(top, bottom) + bottom) / 2 - node.y * scale;
+    }
     // Node labels must flip with the theme — dark text + white halo is
     // unreadable on the dark canvas, so swap to light text + dark halo.
     const dark = document.documentElement.dataset.theme === 'dark';
@@ -270,10 +305,9 @@ export function GraphCanvas({
     ctx.translate(v.x, v.y);
     ctx.scale(v.scale, v.scale);
 
-    const nodes = currentNodes();
     const topology = renderIndexRef.current;
     if (!nodes.length || !topology) return;
-    const focus = hoverRef.current?.id ?? selectedRef.current ?? null;
+    const focus = searchFocus?.node.id ?? hoverRef.current?.id ?? selectedRef.current ?? null;
     const focusNeighbours = topology.adjacent.get(focus) ?? new Set<string>();
     const left = -v.x / v.scale;
     const right = (w - v.x) / v.scale;
@@ -449,6 +483,7 @@ export function GraphCanvas({
       pinchRef.current = { ...pair, view: { ...viewRef.current } };
       movedRef.current = Infinity;
       autoFitRef.current = false;
+      searchFocusRef.current = null;
       hoverRef.current = null;
       setHoverNode(null);
       scheduleDraw();
@@ -501,6 +536,7 @@ export function GraphCanvas({
       movedRef.current += Math.abs(sx - previous.x) + Math.abs(sy - previous.y);
       if (movedRef.current < 4) return;
       autoFitRef.current = false;
+      searchFocusRef.current = null;
       const w = screenToWorld(sx, sy);
       startSimulationRef.current();
       simulationRef.current?.pin(dragNodeRef.current.id, w.x, w.y);
@@ -512,6 +548,7 @@ export function GraphCanvas({
       movedRef.current += Math.abs(sx - previous.x) + Math.abs(sy - previous.y);
       if (movedRef.current < 4) return;
       autoFitRef.current = false;
+      searchFocusRef.current = null;
       viewRef.current.x += sx - panRef.current.x;
       viewRef.current.y += sy - panRef.current.y;
       panRef.current = { x: sx, y: sy };
@@ -564,6 +601,7 @@ export function GraphCanvas({
 
   function onWheel(e: React.WheelEvent<HTMLDivElement>) {
     autoFitRef.current = false;
+    searchFocusRef.current = null;
     const rect = wrapRef.current!.getBoundingClientRect();
     const mx = e.clientX - rect.left;
     const my = e.clientY - rect.top;
@@ -594,6 +632,7 @@ export function GraphCanvas({
           : clickedNode.current;
         clickedNode.current = undefined;
         if (node === undefined || (force && !node)) return;
+        searchFocusRef.current = null;
         const trigger = node
           ? {
               element,
@@ -642,6 +681,7 @@ export function GraphCanvas({
         onWheel={(event) => event.stopPropagation()}
         onClick={() => {
           autoFitRef.current = true;
+          searchFocusRef.current = null;
           fitView();
         }}
       >

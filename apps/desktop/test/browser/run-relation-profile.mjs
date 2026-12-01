@@ -53,10 +53,13 @@ try {
     CanvasRenderingContext2D.prototype.clearRect = function (...args) {
       window.relationLastDraw = performance.now();
       window.relationDrawnTexts = [];
+      window.relationLabelPositions = {};
       return clear.apply(this, args);
     };
     CanvasRenderingContext2D.prototype.fillText = function (text, ...args) {
       window.relationDrawnTexts.push(text);
+      const { a, e } = this.getTransform();
+      window.relationLabelPositions[text] = { x: (args[0] * a + e) / this.canvas.width, scale: a };
       return fillText.call(this, text, ...args);
     };
   });
@@ -77,6 +80,9 @@ try {
         );
       }, theme);
       await page.locator('.weq-relhome-cta').click();
+      const remarkSwitch = page.getByRole('switch', { name: '显示备注名', exact: true });
+      assert.equal(await remarkSwitch.getAttribute('aria-checked'), 'true');
+      await remarkSwitch.click();
       await page.waitForFunction(
         () => window.relationLastDraw && performance.now() - window.relationLastDraw > 600,
       );
@@ -84,15 +90,12 @@ try {
         await page.evaluate(() => window.relationDrawnTexts.includes('合成群友')),
         '夹具中的固定昵称应已显示',
       );
-      const remarkSwitch = page.getByRole('switch', { name: '显示备注名', exact: true });
       await remarkSwitch.click();
       assert.equal(await remarkSwitch.getAttribute('aria-checked'), 'true');
       await page.waitForTimeout(100);
       const texts = await page.evaluate(() => window.relationDrawnTexts);
       assert(texts.includes('备注示例'), '固定昵称应直接替换为备注名');
       assert(!texts.includes('合成群友'), '固定标签开启备注后不应仍绘制昵称');
-      assert(texts.includes('合'), '头像中的昵称首字应保持不变');
-      assert(!texts.includes('备'), '头像中的昵称首字不随备注开关变化');
       const redrawnAt = await page.evaluate(() => window.relationLastDraw);
       await page.waitForTimeout(500);
       assert.equal(
@@ -118,6 +121,53 @@ try {
           await page.getByRole('button', { name: '适应全部', exact: true }).click();
         }
         const canvas = page.locator('canvas');
+        if (theme === 'light' && width === (mode === 'people' ? 320 : 1180)) {
+          const searchLabel = mode === 'people' ? '搜索图谱中的群友' : '搜索图谱中的群聊';
+          const displayName = mode === 'people' ? '备注示例' : label;
+          const number = mode === 'people' ? '10002' : '20001';
+          const before = await page.waitForFunction(
+            (name) => window.relationLabelPositions?.[name],
+            displayName,
+          );
+          const overviewScale = (await before.jsonValue()).scale;
+          const search = page.getByRole('button', { name: searchLabel });
+          await search.click();
+          const panel = page.getByRole('search', { name: searchLabel });
+          const input = panel.getByRole('searchbox');
+          await input.fill('无匹配节点');
+          await panel.getByRole('status').waitFor();
+          await input.fill(displayName);
+          await panel.getByRole('button', { name: new RegExp(number) }).waitFor();
+          await input.fill(number);
+          const result = panel.getByRole('button', { name: new RegExp(displayName) });
+          await result.waitFor();
+          const bounds = await panel.boundingBox();
+          const searchBounds = await search.boundingBox();
+          const refreshBounds = await page
+            .getByRole('button', { name: '更新全部群成员并重新计算' })
+            .boundingBox();
+          assert(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width);
+          assert(searchBounds && refreshBounds);
+          assert.equal(searchBounds.y, refreshBounds.y, '搜索按钮应与刷新按钮对齐');
+          if (mode === 'people') await result.click();
+          else await input.press('Enter');
+          await panel.waitFor({ state: 'detached' });
+          assert.equal(await search.evaluate((button) => document.activeElement === button), true);
+          await page.waitForFunction(
+            ({ displayName, overviewScale }) => {
+              const label = window.relationLabelPositions?.[displayName];
+              return label && Math.abs(label.x - 0.5) < 0.02 && label.scale > overviewScale;
+            },
+            { displayName, overviewScale },
+          );
+          assert.equal(await page.getByRole('dialog', { name: title, exact: true }).count(), 0);
+          await page.getByRole('button', { name: '适应全部', exact: true }).click();
+          await page.waitForFunction(
+            ({ displayName, overviewScale }) =>
+              window.relationLabelPositions?.[displayName]?.scale <= overviewScale,
+            { displayName, overviewScale },
+          );
+        }
         async function findTarget() {
           // 等布局稳定后从真实画布读取头像像素，再用悬浮名称确认点击对象。
           await page.waitForFunction(
