@@ -4,10 +4,22 @@ export interface GeneratedReply {
   id: string;
   title: string;
   preview: string;
+  /** 群回复将成员身份与正文分开，供更名后更新提醒文案。 */
+  senderId?: string;
+  senderName?: string;
   messageId?: string;
   /** 实际入库的回复时间，与会话目录使用同一阅读位置。 */
   ts?: number;
 }
+
+export interface GeneratedConversationRename {
+  kind: 'renamed';
+  conversationKind: 'persona' | 'group';
+  conversationId: string;
+  name: string;
+}
+
+export type GeneratedReplyEvent = GeneratedReply | GeneratedConversationRename;
 
 export function generatedMessageSummary(message: {
   text: string;

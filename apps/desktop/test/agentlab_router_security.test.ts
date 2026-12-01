@@ -7,7 +7,13 @@ import { accountRouter } from '../src/main/ipc/routers/account';
 import { aiApiStatus } from '../src/main/ipc/routers/ai_api_status';
 
 const f = vi.hoisted(() => ({
-  get: vi.fn(() => ({ id: 'valid-old_id-123' })),
+  get: vi.fn<() => { id: string; name?: string }>(() => ({ id: 'valid-old_id-123' })),
+  update: vi.fn((_id: string, patch: { name?: string }) => ({
+    id: _id,
+    name: patch.name?.trim() || '旧克隆',
+  })),
+  groupDetail: vi.fn(() => ({ group: { name: '旧群' } })),
+  renameGroup: vi.fn((_id: string, name: string) => ({ id: _id, name: name.trim() })),
   remove: vi.fn(() => true),
   refresh: vi.fn(async () => ({ id: 'valid-old_id-123' })),
   saveConfig: vi.fn(() => ({})),
@@ -25,6 +31,9 @@ vi.mock('../src/main/context/app_context', () => {
       accountConfig: { getRecord: () => record },
       agentLab: Object.assign(new EventEmitter(), {
         getPersona: f.get,
+        updatePersona: f.update,
+        getGroupDetail: f.groupDetail,
+        renameGroup: f.renameGroup,
         deletePersona: f.remove,
         refreshFromC2c: f.refresh,
         buildFromC2c: f.build,
@@ -49,6 +58,46 @@ vi.mock('../src/main/context/app_context', () => {
   };
 });
 beforeEach(() => vi.clearAllMocks());
+
+it('名称实际保存后向原数据源订阅发送更名事件，普通配置保存和失败不发送', async () => {
+  const caller = accountRouter.createCaller({});
+  const receive = vi.fn();
+  const subscription = (
+    await caller.onGeneratedReply({
+      expectedAccountUin: '10001',
+      expectedAccountConfigId: 'fixture',
+    })
+  ).subscribe({ next: receive });
+  try {
+    f.get.mockReturnValueOnce({ id: 'valid-old_id-123', name: '旧克隆' });
+    await caller.updateAgentLabPersona({ personaId: 'valid-old_id-123', name: '新克隆' });
+    expect(receive).toHaveBeenLastCalledWith({
+      kind: 'renamed',
+      conversationKind: 'persona',
+      conversationId: 'valid-old_id-123',
+      name: '新克隆',
+    });
+    await caller.renameAgentLabGroup({ groupId: 'g', name: '  新群  ' });
+    expect(receive).toHaveBeenLastCalledWith({
+      kind: 'renamed',
+      conversationKind: 'group',
+      conversationId: 'g',
+      name: '新群',
+    });
+    await caller.updateAgentLabPersona({ personaId: 'valid-old_id-123', customPrompt: '新提示' });
+    f.get.mockReturnValueOnce({ id: 'valid-old_id-123', name: '新克隆' });
+    await caller.updateAgentLabPersona({ personaId: 'valid-old_id-123', name: '新克隆' });
+    f.renameGroup.mockImplementationOnce(() => {
+      throw new Error('保存失败');
+    });
+    await expect(caller.renameAgentLabGroup({ groupId: 'g', name: '失败名称' })).rejects.toThrow(
+      '保存失败',
+    );
+    expect(receive).toHaveBeenCalledTimes(2);
+  } finally {
+    subscription.unsubscribe();
+  }
+});
 
 it.each([
   '../outside',

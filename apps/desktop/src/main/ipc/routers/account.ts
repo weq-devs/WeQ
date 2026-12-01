@@ -238,12 +238,16 @@ import {
 } from '../../mcp/assistant_bus';
 import { assistantSettingsProcedures } from './shared_settings';
 import { groupChatBus, type GroupChatStreamEvent } from '../../mcp/agentlab_group_bus';
-import { generatedReplyBus, publishGeneratedReply } from '../../mcp/generated_reply_bus';
+import {
+  generatedReplyBus,
+  publishGeneratedReply,
+  publishGeneratedConversationRename,
+} from '../../mcp/generated_reply_bus';
 import {
   generatedDraftSummary,
   generatedMessageSummary,
   latestGeneratedActivity,
-  type GeneratedReply,
+  type GeneratedReplyEvent,
 } from '../../../shared/generated_reply';
 import {
   captureGeneratedContent,
@@ -2040,7 +2044,9 @@ export const accountRouter = router({
           id: reply.id,
           messageId: reply.id,
           ts: reply.ts,
-          preview: sender && preview ? `${sender.displayName}：${preview}` : preview,
+          preview,
+          senderId: sender?.memberId,
+          senderName: sender?.displayName,
           title:
             group?.group.name ??
             services.agentLab.getPersonaRecord(input.id)?.persona.name ??
@@ -2426,7 +2432,16 @@ export const accountRouter = router({
       z.object({ groupId: z.string().min(1), name: z.string().trim().min(1, '群聊名称不能为空') }),
     )
     .mutation(({ input }) => {
-      return requireServices().agentLab.renameGroup(input.groupId, input.name);
+      const services = requireServices();
+      const previousName = services.agentLab.getGroupDetail(input.groupId)?.group.name;
+      const group = services.agentLab.renameGroup(input.groupId, input.name);
+      if (group.name !== previousName)
+        publishGeneratedConversationRename(services.accountConfig.getRecord()?.configId, {
+          conversationKind: 'group',
+          conversationId: input.groupId,
+          name: group.name,
+        });
+      return group;
     }),
 
   deleteAgentLabGroup: procedure
@@ -2550,7 +2565,9 @@ export const accountRouter = router({
             conversationId: groupId,
             id: groupRunId,
             title: detail.group.name,
-            preview: sender && preview ? `${sender.displayName}：${preview}` : preview,
+            preview,
+            senderId: sender?.memberId,
+            senderName: sender?.displayName,
             messageId: reply.id,
             ts: reply.ts,
           });
@@ -2569,16 +2586,16 @@ export const accountRouter = router({
     });
   }),
 
-  /** 只推实时回复，不用历史未读或界面的运行状态猜测是否完成。 */
+  /** 推送实时回复及名称变更，不用历史未读或界面的运行状态猜测是否完成。 */
   onGeneratedReply: procedure.input(generatedAccountInput).subscription(({ input }) => {
     const services = requireExpectedAccount(
       input.expectedAccountUin,
       input.expectedAccountConfigId,
     );
-    return observable<GeneratedReply>((emit) => {
+    return observable<GeneratedReplyEvent>((emit) => {
       const active = (configId?: string) =>
         configId === input.expectedAccountConfigId && getAppContext().services === services;
-      const clone = (configId: string, reply: GeneratedReply) => {
+      const clone = (configId: string, reply: GeneratedReplyEvent) => {
         if (active(configId)) emit.next(reply);
       };
       const assistant = (event: AssistantStreamEvent) => {
@@ -2652,7 +2669,10 @@ export const accountRouter = router({
       }),
     )
     .mutation(({ input }) => {
-      return requireServices().agentLab.updatePersona(input.personaId, {
+      const services = requireServices();
+      const previousName =
+        input.name === undefined ? undefined : services.agentLab.getPersona(input.personaId)?.name;
+      const persona = services.agentLab.updatePersona(input.personaId, {
         chatModel: input.chatModel,
         generation: input.generation,
         name: input.name,
@@ -2662,6 +2682,13 @@ export const accountRouter = router({
         willing: input.willing,
         typo: input.typo,
       });
+      if (persona && input.name !== undefined && persona.name !== previousName)
+        publishGeneratedConversationRename(services.accountConfig.getRecord()?.configId, {
+          conversationKind: 'persona',
+          conversationId: input.personaId,
+          name: persona.name,
+        });
+      return persona;
     }),
 
   /** 宿主全局 API 用量；保留旧请求路径和范围值。 */

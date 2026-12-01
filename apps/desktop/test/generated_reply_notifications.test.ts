@@ -2,7 +2,7 @@ import { act, createElement as h } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { generatedMuteKey } from '@weq/service/client-preferences';
-import type { GeneratedReply } from '../src/shared/generated_reply';
+import type { GeneratedReply, GeneratedReplyEvent } from '../src/shared/generated_reply';
 import { useGeneratedReplyNotifications } from '../src/renderer/src/hooks/useGeneratedReplyNotifications';
 import { useToast } from '../src/renderer/src/components/Toast.shared';
 import {
@@ -12,7 +12,7 @@ import {
 
 const fixture = vi.hoisted(() => ({
   binding: { expectedAccountUin: 'synthetic', expectedAccountConfigId: 'source' },
-  onData: undefined as ((reply: GeneratedReply) => void) | undefined,
+  onData: undefined as ((reply: GeneratedReplyEvent) => void) | undefined,
   invalidate: vi.fn(),
   publish: vi.fn(),
   banner: true,
@@ -34,7 +34,9 @@ vi.mock('../src/renderer/src/lib/notificationPolicy', () => ({
   publishNotificationSystem: fixture.publish,
 }));
 vi.mock('../src/renderer/src/trpc/client', () => {
-  const utils = { account: { listAgentLabGroups: { invalidate: fixture.invalidate } } };
+  const utils = {
+    account: new Proxy({}, { get: () => ({ invalidate: fixture.invalidate }) }),
+  };
   return {
     trpc: { useUtils: () => utils },
     client: {
@@ -52,6 +54,103 @@ vi.mock('../src/renderer/src/trpc/client', () => {
       },
     },
   };
+});
+
+it('更名原位更新私聊标题、群名与群回复发言者，保留定位和计时且不重复通知', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const root = createRoot(document.createElement('div'));
+  function Probe() {
+    useGeneratedReplyNotifications('synthetic', 'source');
+    return null;
+  }
+  try {
+    act(() => root.render(h(Probe)));
+    fixture.onData?.({
+      kind: 'persona',
+      conversationId: 'p',
+      id: 'rename-persona',
+      title: '旧克隆',
+      preview: '私聊新回复',
+      messageId: 'p-turn',
+      ts: 300,
+    });
+    fixture.onData?.({
+      kind: 'group',
+      conversationId: 'g',
+      id: 'rename-group',
+      title: '旧群',
+      senderId: 'p',
+      senderName: '旧克隆',
+      preview: '群聊新回复',
+      messageId: 'g-turn',
+      ts: 400,
+    });
+    fixture.onData?.({
+      kind: 'group',
+      conversationId: 'other',
+      id: 'rename-other',
+      title: '旧群',
+      senderId: 'other-persona',
+      senderName: '旧克隆',
+      preview: '另一条回复',
+    });
+    fixture.private = true;
+    fixture.onData?.({
+      kind: 'persona',
+      conversationId: 'p',
+      id: 'rename-private',
+      title: '旧克隆',
+      preview: '隐藏回复',
+    });
+    fixture.private = false;
+    const before = useToast.getState().toasts;
+    const published = fixture.publish.mock.calls.length;
+    fixture.onData?.({
+      kind: 'renamed',
+      conversationKind: 'persona',
+      conversationId: 'p',
+      name: '新克隆',
+    });
+    fixture.onData?.({
+      kind: 'renamed',
+      conversationKind: 'group',
+      conversationId: 'g',
+      name: '新群',
+    });
+    const after = useToast.getState().toasts;
+    expect(after).toHaveLength(4);
+    expect(after[0]).toMatchObject({ title: '新克隆 · 新回复', summary: '私聊新回复' });
+    expect(after[1]).toMatchObject({
+      title: '新群 · 新回复',
+      summary: '新克隆：群聊新回复',
+      detail: '新克隆：群聊新回复',
+    });
+    expect(after[2]).toBe(before[2]);
+    expect(after[3]).toMatchObject({ title: 'WeQ', summary: '收到新回复', detail: '' });
+    for (let index = 0; index < after.length; index++) {
+      expect(after[index]).toMatchObject({
+        id: before[index]!.id,
+        source: before[index]!.source,
+        occurredAt: before[index]!.occurredAt,
+        timerRevision: before[index]!.timerRevision,
+        ttl: before[index]!.ttl,
+      });
+    }
+    expect(fixture.publish).toHaveBeenCalledTimes(published);
+    fixture.reads = { 'clone-group:g': '400' };
+    act(() => root.render(h(Probe)));
+    expect(useToast.getState().leaving).toContain(after[1]!.id);
+    fixture.binding.expectedAccountConfigId = 'new-source';
+    fixture.onData?.({
+      kind: 'renamed',
+      conversationKind: 'persona',
+      conversationId: 'p',
+      name: '异账号名称',
+    });
+    expect(useToast.getState().toasts[0]!.title).toBe('新克隆 · 新回复');
+  } finally {
+    act(() => root.unmount());
+  }
 });
 
 afterEach(() => {
