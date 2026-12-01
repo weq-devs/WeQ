@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
+import { graphCommunitySpacingForce } from '../src/renderer/src/components/relationGraph/graphCommunitySpacing';
 import {
   createGraphSimulation,
   fitGraphView,
@@ -50,6 +51,52 @@ describe('群交集紧凑布局', () => {
       true,
     );
     expect(graph.nodes.map((n) => [n.x, n.y])).toEqual(other.nodes.map((n) => [n.x, n.y]));
+  });
+
+  it('模拟冷却后缩小圈间空白并保留圈内节点间距', () => {
+    const before = fixture(50);
+    const after = fixture(50);
+    createGraphSimulation(before).force('community-spacing', null).stop().tick(300);
+    createGraphSimulation(after).stop().tick(300);
+
+    expect(fitGraphView(after.nodes, 1180, 620).scale).toBeGreaterThan(
+      fitGraphView(before.nodes, 1180, 620).scale * 1.15,
+    );
+    for (let i = 0; i < 50; i++) {
+      for (let j = i + 1; j < 50; j++) {
+        const a = before.nodes[i]!;
+        const b = before.nodes[j]!;
+        if (a.community !== b.community) continue;
+        const distance = Math.hypot(a.x - b.x, a.y - b.y);
+        const c = after.nodes[i]!;
+        const d = after.nodes[j]!;
+        expect(Math.abs(Math.hypot(c.x - d.x, c.y - d.y) - distance)).toBeLessThan(
+          distance * 0.035,
+        );
+      }
+    }
+  });
+
+  it('收拢时整圈平移且保持间隔，拖动固定节点期间不参与', () => {
+    const nodes = fixture(4).nodes.slice(0, 4);
+    for (let i = 0; i < nodes.length; i++) {
+      Object.assign(nodes[i]!, { community: i < 2 ? 0 : 1, x: i < 2 ? i * 36 : 500 + i * 36 });
+    }
+    const force = graphCommunitySpacingForce();
+    force.initialize?.(nodes, () => 0.5);
+    const original = nodes.map((node) => node.x);
+
+    nodes[0]!.fx = nodes[0]!.x;
+    force(0.001);
+    expect(nodes.map((node) => node.x)).toEqual(original);
+
+    nodes[0]!.fx = null;
+    for (let tick = 0; tick < 40; tick++) force(0.001);
+    expect(nodes[1]!.x - nodes[0]!.x).toBeCloseTo(original[1]! - original[0]!);
+    expect(nodes[3]!.x - nodes[2]!.x).toBeCloseTo(original[3]! - original[2]!);
+    const gap = nodes[2]!.x - nodes[2]!.radius - nodes[1]!.x - nodes[1]!.radius;
+    expect(gap).toBeGreaterThan(35);
+    expect(gap).toBeLessThan(55);
   });
 
   it('高阈值下只连接自己的零散节点仍保持有限坐标', () => {

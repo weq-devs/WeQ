@@ -1,4 +1,5 @@
 import * as d3 from 'd3';
+import { graphCommunitySpacingForce } from './graphCommunitySpacing';
 import {
   PACKED_LINK_EDGE_THRESHOLD,
   type PackedLinkEdges,
@@ -111,7 +112,8 @@ export function createGraphSimulation(
           .radius(graphCollisionRadius)
           .iterations(GRAPH_COLLISION_ITERATIONS),
     )
-    .force('center', d3.forceCenter<GNode>(0, 0));
+    .force('center', d3.forceCenter<GNode>(0, 0))
+    .force('community-spacing', graphCommunitySpacingForce());
   function updateCharge() {
     const strength = (chargeStrength * currentRepulsion) / 100;
     if ('setStrength' in charge) charge.setStrength(strength);
