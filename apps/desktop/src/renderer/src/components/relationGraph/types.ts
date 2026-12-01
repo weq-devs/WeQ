@@ -48,12 +48,8 @@ export interface GraphSettings {
   friendsOnly: boolean;
   /** People mode: node size driven by intimacy weight. */
   intimacySize: boolean;
-  /** People mode: intimacy drives the spring pull toward the "me" node. */
-  intimacyPull: boolean;
   /** Groups mode: node size driven by my member level in the group. */
   groupLevelSize: boolean;
-  /** Groups mode: my member level drives the spring pull toward the "me" node. */
-  groupLevelPull: boolean;
   groupFilterMode: GroupFilterMode;
   /** Selected group codes for the white/black list. */
   groupFilter: string[];
@@ -130,7 +126,6 @@ export interface GraphTopology {
 export interface CompactPeopleGraph extends Omit<BuiltGraph, 'edges'> {
   topology: GraphTopology;
   availableNodeCount: number;
-  intimacyPull: boolean;
 }
 
 export type RenderableGraph = BuiltGraph | CompactPeopleGraph;

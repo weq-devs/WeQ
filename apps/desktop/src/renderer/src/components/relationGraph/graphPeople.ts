@@ -112,10 +112,8 @@ export function preparePeople(data: PeopleGraphInput, settings: GraphSettings) {
   return { nodes, groups: top.map((person) => person.groups), availableNodeCount: prepared.length };
 }
 
-export function peopleSelfLink(weight: number, shared: number, intimacyPull: boolean) {
-  if (!intimacyPull) return { dist: clamp(360 / Math.sqrt(shared), 60, 360), strength: 0.006 };
-  const t = 1 - Math.exp(-weight / 600);
-  return { dist: 340 - t * 260, strength: 0.02 + t * 0.16 };
+export function peopleSelfLink(shared: number) {
+  return { dist: clamp(360 / Math.sqrt(shared), 60, 360), strength: 0.006 };
 }
 
 export function peopleLinkDistance(shared: number) {

@@ -107,7 +107,6 @@ export function buildCompactPeopleGraph(
     topology,
     communityCount,
     availableNodeCount,
-    intimacyPull: settings.intimacyPull,
   };
 }
 
@@ -133,7 +132,7 @@ export function packCompactPeopleLinks(graph: CompactPeopleSimulation): PackedLi
     target[i] = b * 4;
     biases[i] = degreeA / (degreeA + degreeB);
     if (a === self) {
-      const link = peopleSelfLink(graph.nodes[b]!.weight, weights[i]!, graph.intimacyPull);
+      const link = peopleSelfLink(weights[i]!);
       distances[i] = link.dist;
       strengths[i] = link.strength;
     } else {

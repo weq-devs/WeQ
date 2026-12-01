@@ -20,9 +20,7 @@ const settings: GraphSettings = {
   minCommon: 2,
   friendsOnly: false,
   intimacySize: true,
-  intimacyPull: false,
   groupLevelSize: false,
-  groupLevelPull: false,
   groupFilterMode: 'all',
   groupFilter: [],
   overlapGroupLimit: 30,
@@ -82,8 +80,6 @@ function Fixture() {
       mode,
       nodeLimit: limit,
       minCommon: sparse ? 60 : 2,
-      intimacyPull: params.has('strong'),
-      groupLevelPull: params.has('strong'),
     });
     Object.assign(window.relationLayoutQa, {
       buildMs: performance.now() - start,

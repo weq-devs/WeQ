@@ -18,6 +18,7 @@ import {
   buildGraph,
   buildOverlapModel,
   graphNodeLabel,
+  SELF_ID,
 } from '../src/renderer/src/components/relationGraph/graphModel';
 import type {
   GraphSettings,
@@ -30,9 +31,7 @@ const settings: GraphSettings = {
   minCommon: 2,
   friendsOnly: false,
   intimacySize: false,
-  intimacyPull: false,
   groupLevelSize: false,
-  groupLevelPull: false,
   groupFilterMode: 'all',
   groupFilter: [],
   overlapGroupLimit: 3,
@@ -134,61 +133,59 @@ describe('精确自适应交集', () => {
 });
 
 describe('群交集模型与渲染索引', () => {
-  it.each([false, true])(
-    '数组拓扑保留边顺序、圈子、弹簧及 Canvas 分组，亲密度拉力=%s',
-    (intimacyPull) => {
-      const data = fixture(80, 14, 7);
-      const options: GraphSettings = {
-        ...settings,
-        intimacyPull,
-        groupFilterMode: 'blacklist',
-        groupFilter: ['g4'],
-      };
-      const original = buildGraph(data, options);
-      const compact = buildCompactPeopleGraph(data, options);
-      const { endpoints, weights } = compact.topology;
-      expect(compact.nodes.map((node) => [node.id, node.community])).toEqual(
-        original.nodes.map((node) => [node.id, node.community]),
-      );
-      expect(compact.communityCount).toBe(original.communityCount);
-      expect(packCompactPeopleLinks(compact)).toEqual(
-        packLinkEdges(original.nodes, original.edges),
-      );
-      const edges = Array.from(weights, (weight, i) => ({
-        source: compact.nodes[endpoints[2 * i]!]!.id,
-        target: compact.nodes[endpoints[2 * i + 1]!]!.id,
-        weight,
-      }));
-      expect(edges).toEqual(
-        original.edges.map(({ source, target, weight }) => ({ source, target, weight })),
-      );
-      const render = indexGraphRender(compact);
-      const reference = indexGraphRender(original);
-      for (const id of [compact.nodes[0]!.id, compact.nodes.at(-1)!.id, 'absent']) {
-        expect([...render.adjacent.get(id)!]).toEqual([...(reference.adjacent.get(id) ?? [])]);
-        expect(render.incident.get(id)).toEqual(reference.incident.get(id) ?? []);
-      }
-      expect(
-        render.batches.map(({ self, width, edges: indices }) => ({
-          self,
-          width,
-          edges: Array.from(indices as Uint32Array, (i) => edges[i]!),
+  it('数组拓扑保留边顺序、圈子、弹簧及 Canvas 分组', () => {
+    const data = fixture(80, 14, 7);
+    data.nodes[0].intimacy = 1800;
+    const options: GraphSettings = {
+      ...settings,
+      groupFilterMode: 'blacklist',
+      groupFilter: ['g4'],
+    };
+    const original = buildGraph(data, options);
+    expect(
+      original.edges.find((edge) => edge.source === SELF_ID && edge.target === 'u0'),
+    ).toMatchObject({ dist: 360 / Math.sqrt(6), strength: 0.006 });
+    const compact = buildCompactPeopleGraph(data, options);
+    const { endpoints, weights } = compact.topology;
+    expect(compact.nodes.map((node) => [node.id, node.community])).toEqual(
+      original.nodes.map((node) => [node.id, node.community]),
+    );
+    expect(compact.communityCount).toBe(original.communityCount);
+    expect(packCompactPeopleLinks(compact)).toEqual(packLinkEdges(original.nodes, original.edges));
+    const edges = Array.from(weights, (weight, i) => ({
+      source: compact.nodes[endpoints[2 * i]!]!.id,
+      target: compact.nodes[endpoints[2 * i + 1]!]!.id,
+      weight,
+    }));
+    expect(edges).toEqual(
+      original.edges.map(({ source, target, weight }) => ({ source, target, weight })),
+    );
+    const render = indexGraphRender(compact);
+    const reference = indexGraphRender(original);
+    for (const id of [compact.nodes[0]!.id, compact.nodes.at(-1)!.id, 'absent']) {
+      expect([...render.adjacent.get(id)!]).toEqual([...(reference.adjacent.get(id) ?? [])]);
+      expect(render.incident.get(id)).toEqual(reference.incident.get(id) ?? []);
+    }
+    expect(
+      render.batches.map(({ self, width, edges: indices }) => ({
+        self,
+        width,
+        edges: Array.from(indices as Uint32Array, (i) => edges[i]!),
+      })),
+    ).toEqual(
+      reference.batches.map(({ self, width, edges }) => ({
+        self,
+        width,
+        edges: edges.map(({ source, target, weight }) => ({
+          source: source.id,
+          target: target.id,
+          weight,
         })),
-      ).toEqual(
-        reference.batches.map(({ self, width, edges }) => ({
-          self,
-          width,
-          edges: edges.map(({ source, target, weight }) => ({
-            source: source.id,
-            target: target.id,
-            weight,
-          })),
-        })),
-      );
-    },
-  );
+      })),
+    );
+  });
 
-  it.each([false, true])('外围群聊参与自动取景时仍可辨认，等级决定拉力=%s', (groupLevelPull) => {
+  it('外围群聊参与自动取景时仍可辨认', () => {
     const data = fixture(35, 16, 12);
     const sharedGroupCodes = data.groups.slice(0, 12).map((group) => group.code);
     for (const person of data.nodes) person.groupCodes = sharedGroupCodes;
@@ -196,7 +193,13 @@ describe('群交集模型与渲染索引', () => {
       group.sharedCount = index < 12 ? 35 : 0;
       group.myLevel = index < 12 ? 50 : 0;
     }
-    const graph = buildGraph(data, { ...settings, mode: 'groups', groupLevelPull });
+    data.groups[0].myLevel = 100;
+    const graph = buildGraph(data, { ...settings, mode: 'groups' });
+    for (const target of ['g0', 'g1']) {
+      expect(
+        graph.edges.find((edge) => edge.source === SELF_ID && edge.target === target),
+      ).toMatchObject({ dist: 380 / Math.sqrt(35), strength: 0.06 });
+    }
     createGraphSimulation(graph).stop().tick(300);
     const { scale } = fitGraphView(graph.nodes, 390, 520, 80);
     expect(graph.nodes).toHaveLength(17);
@@ -204,7 +207,7 @@ describe('群交集模型与渲染索引', () => {
     expect(Math.min(...graph.nodes.map((node) => 2 * node.radius * scale))).toBeGreaterThan(24);
   });
 
-  it.each([false, true])('密集群聊网络的圈子仍能分辨，等级决定拉力=%s', (groupLevelPull) => {
+  it('密集群聊网络的圈子仍能分辨', () => {
     const groupsPerCommunity = 24;
     const data = fixture(140, 99, groupsPerCommunity);
     for (const [index, person] of data.nodes.entries()) {
@@ -215,7 +218,7 @@ describe('群交集模型与渲染索引', () => {
       group.sharedCount = index < 96 ? 35 : 0;
       group.myLevel = index < 96 ? 50 : 0;
     }
-    const graph = buildGraph(data, { ...settings, mode: 'groups', minCommon: 5, groupLevelPull });
+    const graph = buildGraph(data, { ...settings, mode: 'groups', minCommon: 5 });
     createGraphSimulation(graph).stop().tick(300);
     const { scale } = fitGraphView(graph.nodes, 390, 520, 80);
     const connected = graph.nodes.slice(0, 96);

@@ -106,7 +106,7 @@ try {
       for (const mode of ['people', 'groups']) {
         await page.setViewportSize({ width, height: 760 });
         await page.goto(
-          `http://127.0.0.1:${server.httpServer.address().port}/test/browser/relation-layout.html?count=500&dense=1&strong=1&mode=${mode}`,
+          `http://127.0.0.1:${server.httpServer.address().port}/test/browser/relation-layout.html?count=500&dense=1&mode=${mode}`,
         );
         await page.waitForFunction(() => window.motionQa.circles.length > 0);
         await page.evaluate(

@@ -128,9 +128,7 @@ const DEFAULT_SETTINGS: GraphSettings = {
   minCommon: 2,
   friendsOnly: false,
   intimacySize: true,
-  intimacyPull: true,
   groupLevelSize: false,
-  groupLevelPull: false,
   groupFilterMode: 'all',
   groupFilter: [],
   overlapGroupLimit: 30,
@@ -146,9 +144,7 @@ const settingsSchema = z.object({
   minCommon: pageValue.number,
   friendsOnly: pageValue.boolean,
   intimacySize: pageValue.boolean,
-  intimacyPull: pageValue.boolean,
   groupLevelSize: pageValue.boolean,
-  groupLevelPull: pageValue.boolean,
   groupFilterMode: z.enum(['all', 'whitelist', 'blacklist']),
   groupFilter: pageValue.strings,
   overlapGroupLimit: pageValue.number,
@@ -583,31 +579,17 @@ export function RelationGraphView({
                 onChange={mode === 'groups' ? setShowGroupRemarks : setShowPeopleRemarks}
               />
               {mode === 'people' ? (
-                <>
-                  <Toggle
-                    label="亲密度决定大小"
-                    checked={settings.intimacySize}
-                    onChange={(value) => patch({ intimacySize: value })}
-                  />
-                  <Toggle
-                    label="亲密度决定拉力"
-                    checked={settings.intimacyPull}
-                    onChange={(value) => patch({ intimacyPull: value })}
-                  />
-                </>
+                <Toggle
+                  label="亲密度决定大小"
+                  checked={settings.intimacySize}
+                  onChange={(value) => patch({ intimacySize: value })}
+                />
               ) : (
-                <>
-                  <Toggle
-                    label="等级决定大小"
-                    checked={settings.groupLevelSize}
-                    onChange={(value) => patch({ groupLevelSize: value })}
-                  />
-                  <Toggle
-                    label="等级决定拉力"
-                    checked={settings.groupLevelPull}
-                    onChange={(value) => patch({ groupLevelPull: value })}
-                  />
-                </>
+                <Toggle
+                  label="等级决定大小"
+                  checked={settings.groupLevelSize}
+                  onChange={(value) => patch({ groupLevelSize: value })}
+                />
               )}
             </div>
 

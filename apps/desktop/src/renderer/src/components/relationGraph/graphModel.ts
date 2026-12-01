@@ -73,7 +73,7 @@ function buildPeople(data: RelationGraphData, settings: GraphSettings): GraphMod
       source: SELF_ID,
       target: node.id,
       weight,
-      ...peopleSelfLink(node.weight, weight, settings.intimacyPull),
+      ...peopleSelfLink(weight),
     });
   }
   nodes.push(makeSelfNode(data.selfUin));
@@ -132,16 +132,10 @@ function buildGroups(data: RelationGraphData, settings: GraphSettings): GraphMod
   const self = makeSelfNode(data.selfUin);
   self.avatarUrl = personAvatar(data.selfUin);
   for (const g of top) {
-    let dist: number;
-    let strength = GROUP_HUB_BASE_STRENGTH;
-    if (settings.groupLevelPull) {
-      const t = 1 - Math.exp(-Math.max(g.myLevel, 0) / 60);
-      dist = GROUP_HUB_MAX_DISTANCE - t * (GROUP_HUB_MAX_DISTANCE - 80);
-      strength += t * 0.1;
-    } else {
-      dist = clamp(380 / Math.sqrt(g.sharedCount), 64, GROUP_HUB_MAX_DISTANCE);
-    }
-    if (groupsWithOverlap.has(g.code)) strength *= 0.5;
+    const dist = clamp(380 / Math.sqrt(g.sharedCount), 64, GROUP_HUB_MAX_DISTANCE);
+    const strength = groupsWithOverlap.has(g.code)
+      ? GROUP_HUB_BASE_STRENGTH * 0.5
+      : GROUP_HUB_BASE_STRENGTH;
     edges.push({ source: SELF_ID, target: g.code, weight: g.sharedCount, dist, strength });
   }
   nodes.push(self);
