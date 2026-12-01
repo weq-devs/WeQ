@@ -32,7 +32,7 @@ async function setup(existingRoot?: string) {
         { groupCode: '20002', memberCount: 2 },
       ]),
       refreshGroupMembers: vi.fn(async (_code: string) => 2),
-      getRelationGraph: vi.fn(async () => ({})),
+      getRelationGraphSummary: vi.fn(async () => ({})),
       listExportMembers: vi.fn(),
       listAllGroups: vi.fn(),
       listAllGroupsExt: vi.fn(),
@@ -67,7 +67,7 @@ async function setup(existingRoot?: string) {
 it('群成员刷新先重算群交集，完整结果写入后归档', async () => {
   const { root, runtime, services } = await setup();
   const graph = Promise.withResolvers<object>();
-  services.groupInfo.getRelationGraph.mockReturnValueOnce(graph.promise);
+  services.groupInfo.getRelationGraphSummary.mockReturnValueOnce(graph.promise);
   const changed = vi.fn();
   runtime.cache.on('relationGraphChanged', changed);
   const caller = createContactMetricsRouter(() => runtime).createCaller({});
@@ -82,14 +82,14 @@ it('群成员刷新先重算群交集，完整结果写入后归档', async () =
   const id = await caller.rebuild(input);
   const archives = taskArchiveStore(root, 'synthetic');
   const key = `background:host:${id}`;
-  await vi.waitFor(() => expect(services.groupInfo.getRelationGraph).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(services.groupInfo.getRelationGraphSummary).toHaveBeenCalledOnce());
   expect(archives.get(key)).toBeUndefined();
   graph.resolve({});
   await vi.waitFor(() => expect(archives.get(key)?.archivedAt).toEqual(expect.any(Number)));
   expect(runtime.cache.progress.status).toBe('completed');
   expect(services.groupInfo.refreshGroupMembers.mock.calls).toEqual([['10001'], ['20002']]);
-  expect(services.groupInfo.getRelationGraph).toHaveBeenCalledTimes(1);
-  expect(services.groupInfo.getRelationGraph).toHaveBeenCalledWith({ force: true });
+  expect(services.groupInfo.getRelationGraphSummary).toHaveBeenCalledTimes(1);
+  expect(services.groupInfo.getRelationGraphSummary).toHaveBeenCalledWith({ force: true });
   expect(changed).toHaveBeenCalledTimes(1);
   expect(notify).toHaveBeenCalledWith({ base: false, relationGraph: true });
   expect(services.groupInfo.listExportMembers).not.toHaveBeenCalled();
@@ -111,7 +111,7 @@ it('个别群失败继续更新其余群并重算，任务可只重试失败群'
   const id = await runtime.rebuild(false, undefined, 'all', 'groupMembers');
   await vi.waitFor(() => expect(runtime.cache.progress.status).toBe('failed'));
   expect(services.groupInfo.refreshGroupMembers).toHaveBeenCalledTimes(2);
-  expect(services.groupInfo.getRelationGraph).toHaveBeenCalledTimes(1);
+  expect(services.groupInfo.getRelationGraphSummary).toHaveBeenCalledTimes(1);
   await backgroundTasks.act(id!, 'retry');
   await vi.waitFor(() => expect(runtime.cache.progress.status).toBe('completed'));
   expect(services.groupInfo.refreshGroupMembers.mock.calls).toEqual([
@@ -119,7 +119,7 @@ it('个别群失败继续更新其余群并重算，任务可只重试失败群'
     ['20002'],
     ['10001'],
   ]);
-  expect(services.groupInfo.getRelationGraph).toHaveBeenCalledTimes(2);
+  expect(services.groupInfo.getRelationGraphSummary).toHaveBeenCalledTimes(2);
 });
 
 it('离线沿用任务暂停和继续，不以本地名单假冒在线更新，也不误复用另一范围任务', async () => {
@@ -128,7 +128,7 @@ it('离线沿用任务暂停和继续，不以本地名单假冒在线更新，�
   const id = await runtime.rebuild(false, undefined, 'all', 'groupMembers');
   await vi.waitFor(() => expect(runtime.cache.progress.status).toBe('paused'));
   expect(services.groupInfo.refreshGroupMembers).not.toHaveBeenCalled();
-  expect(services.groupInfo.getRelationGraph).not.toHaveBeenCalled();
+  expect(services.groupInfo.getRelationGraphSummary).not.toHaveBeenCalled();
   expect(await runtime.rebuild(false, undefined, 'all', 'groupMembers')).toBe(id);
   await expect(runtime.rebuild()).rejects.toThrow('另一范围');
   setOnline(true);
@@ -148,7 +148,7 @@ it('手动暂停收尾后重开，从原名单的剩余群继续，不重复查�
   first.resolve(2);
   await vi.waitFor(() => expect(runtime.cache.progress.status).toBe('paused'));
   expect(services.groupInfo.refreshGroupMembers.mock.calls).toEqual([['10001']]);
-  expect(services.groupInfo.getRelationGraph).not.toHaveBeenCalled();
+  expect(services.groupInfo.getRelationGraphSummary).not.toHaveBeenCalled();
   await runtime.dispose();
 
   const reopened = await setup(root);
@@ -166,7 +166,7 @@ it('手动暂停收尾后重开，从原名单的剩余群继续，不重复查�
     await backgroundTasks.act(id, 'resume');
     await vi.waitFor(() => expect(reopened.runtime.cache.progress.status).toBe('completed'));
     expect(reopened.services.groupInfo.refreshGroupMembers.mock.calls).toEqual([['20002']]);
-    expect(reopened.services.groupInfo.getRelationGraph).toHaveBeenCalledOnce();
+    expect(reopened.services.groupInfo.getRelationGraphSummary).toHaveBeenCalledOnce();
   } finally {
     await reopened.runtime.dispose();
   }
@@ -187,11 +187,11 @@ it('取消后不再启动下一个群，继续仍复用原任务并在最后重�
   release();
   await vi.waitFor(() => expect(runtime.cache.progress.status).toBe('cancelled'));
   expect(services.groupInfo.refreshGroupMembers.mock.calls).toEqual([['10001']]);
-  expect(services.groupInfo.getRelationGraph).not.toHaveBeenCalled();
+  expect(services.groupInfo.getRelationGraphSummary).not.toHaveBeenCalled();
   await backgroundTasks.act(id!, 'retry');
   await vi.waitFor(() => expect(runtime.cache.progress.status).toBe('completed'));
   expect(services.groupInfo.refreshGroupMembers.mock.calls).toEqual([['10001'], ['20002']]);
-  expect(services.groupInfo.getRelationGraph).toHaveBeenCalledTimes(1);
+  expect(services.groupInfo.getRelationGraphSummary).toHaveBeenCalledTimes(1);
 });
 
 it('本地资料准备阶段取消后仍可重新准备，不误用尚未创建的在线队列', async () => {
@@ -221,7 +221,7 @@ it('本地资料准备阶段取消后仍可重新准备，不误用尚未创建�
 
 it('重算失败不标为完成，重试只重算而不重复拉取已成功名单', async () => {
   const { runtime, services } = await setup();
-  services.groupInfo.getRelationGraph.mockRejectedValueOnce(new Error('合成重算失败'));
+  services.groupInfo.getRelationGraphSummary.mockRejectedValueOnce(new Error('合成重算失败'));
   const id = await runtime.rebuild(false, undefined, 'all', 'groupMembers');
   await vi.waitFor(() => expect(runtime.cache.progress.status).toBe('failed'));
   expect(backgroundTasks.snapshot().find((task) => task.id === id)?.statusLabel).toBe('部分完成');
@@ -229,14 +229,14 @@ it('重算失败不标为完成，重试只重算而不重复拉取已成功名�
   await backgroundTasks.act(id!, 'retry');
   await vi.waitFor(() => expect(runtime.cache.progress.status).toBe('completed'));
   expect(services.groupInfo.refreshGroupMembers).toHaveBeenCalledTimes(2);
-  expect(services.groupInfo.getRelationGraph).toHaveBeenCalledTimes(2);
+  expect(services.groupInfo.getRelationGraphSummary).toHaveBeenCalledTimes(2);
   expect(runtime.status().relationGraphRevision).toBe(1);
 });
 
 it.each([false, true])('群交集在重算期间仍保留原位进度（中途离开：%s）', async (leavesEarly) => {
   const { runtime, services } = await setup();
   let release!: () => void;
-  services.groupInfo.getRelationGraph.mockImplementationOnce(
+  services.groupInfo.getRelationGraphSummary.mockImplementationOnce(
     () => new Promise((resolve) => (release = () => resolve({}))),
   );
   const caller = createContactMetricsRouter(() => runtime).createCaller({});

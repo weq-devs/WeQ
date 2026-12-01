@@ -46,8 +46,8 @@ import {
   X,
   SearchX,
 } from 'lucide-react';
-import { trpc } from '../../trpc/client';
 import { useGroupMemberRefresh } from '../../hooks/useGroupMemberRefresh';
+import { useRelationGraphData } from './useRelationGraphData';
 import { createGraphNodeSource } from './graphNodeCountPreview';
 import { GRAPH_REPULSION } from './graphLayout';
 import { GraphCanvas, type GraphCanvasHandle, type GraphNodeCountControl } from './GraphCanvas';
@@ -264,13 +264,13 @@ export function RelationGraphView({
   );
   const cacheScope = useContext(SnapshotContext)?.data;
 
-  const query = trpc.account.getRelationGraph.useQuery(binding, {
-    enabled: ready,
-    staleTime: 0,
-    refetchOnWindowFocus: false,
-  });
-  const data = query.data;
-  const loading = query.isLoading;
+  const {
+    stats,
+    scanning,
+    data,
+    loading,
+    retry: retryData,
+  } = useRelationGraphData(binding, ready, entered);
 
   const {
     model,
@@ -369,8 +369,8 @@ export function RelationGraphView({
     return (
       <section className="weq-graph-embed weq-graph-embed-home">
         <RelationHome
-          data={data}
-          loading={loading}
+          stats={stats}
+          loading={scanning}
           refreshing={refreshing}
           refreshReady={ready}
           refreshDetails={refreshDetails}
@@ -443,12 +443,21 @@ export function RelationGraphView({
         {loading ? (
           <div className="weq-graph-state">
             <div className="weq-graph-spinner" />
-            <span>正在扫描群成员、计算关系网…首次较慢，之后会缓存。</span>
+            <span>{stats ? '正在读取群交集图谱…' : '正在扫描群成员、统计交集…'}</span>
           </div>
         ) : !data ? (
           <div className="weq-graph-state">
             <Crosshair size={26} />
-            <span>没能读到群成员数据，可点右上角更新成员后重试。</span>
+            <span>没能读到群交集数据。</span>
+            <button
+              type="button"
+              className="weq-graph-icon-btn"
+              onClick={() => void retryData()}
+              title="重试读取群交集"
+              aria-label="重试读取群交集"
+            >
+              <RefreshCw size={15} />
+            </button>
           </div>
         ) : graphError ? (
           <div className="weq-graph-state" role="alert">

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { AccountSession } from '@weq/account';
 import { GroupDetailDb, GroupMemberDb } from '@weq/db';
 import { closeAllFixtureDbs, createSqliteStub, fixtureDb } from '@weq/testkit';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { GroupInfoService } from '../src/account/group_info';
 
 const dirs: string[] = [];
@@ -43,14 +43,34 @@ function fixture(groupCount: number, memberCount: number, profiles: GraphProfile
       (1,'u_self',42,'self','',0),(2,'u_self',42,'self','',0),
       (1,'u_single',123,'single','',0),(2,'u_single',123,'single','',1);`);
   const nt = createSqliteStub();
+  const profilesByUids = vi.fn(async () => profiles);
   const session = {
     context: { uin: 42 },
     groupDetail: new GroupDetailDb(nt, { dbPath }),
     groupMembers: new GroupMemberDb(nt, { dbPath }),
-    profileInfo: { profilesByUids: async () => profiles },
+    profileInfo: { profilesByUids },
   } as unknown as AccountSession;
-  return { service: new GroupInfoService(session), sql };
+  return { service: new GroupInfoService(session), sql, profilesByUids };
 }
+
+it('统计精确去重群对，按版本读取明细，同一版本仅补一次资料', async () => {
+  const { service, profilesByUids } = fixture(3, 5);
+  const summary = await service.getRelationGraphSummary();
+  expect(summary).toEqual({ revision: expect.any(String), groups: 3, people: 5, pairs: 3 });
+  expect(profilesByUids).not.toHaveBeenCalled();
+  expect(await service.getRelationGraphSummary()).toBe(summary);
+  const [detail, shared] = await Promise.all([
+    service.getRelationGraphForRevision(summary.revision),
+    service.getRelationGraphForRevision(summary.revision),
+  ]);
+  expect(detail?.nodes).toHaveLength(5);
+  expect(shared).toBe(detail);
+  expect(profilesByUids).toHaveBeenCalledTimes(1);
+  const refreshed = await service.getRelationGraphSummary({ force: true });
+  expect(refreshed.revision).not.toBe(summary.revision);
+  expect(await service.getRelationGraphForRevision(summary.revision)).toBeNull();
+  expect(profilesByUids).toHaveBeenCalledTimes(1);
+});
 
 it('图谱分别返回群友昵称、群名称及各自的备注', async () => {
   const { service, sql } = fixture(2, 1, [

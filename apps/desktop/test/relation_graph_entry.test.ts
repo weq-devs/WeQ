@@ -30,6 +30,17 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
   trpc: {
     account: {
       getRelationGraph: { useQuery: () => query },
+      getRelationGraphSummary: {
+        useQuery: () => ({
+          isLoading: query.isLoading,
+          data: query.data && {
+            revision: String(query.data.builtAt),
+            people: query.data.nodes.length,
+            groups: query.data.groups.length,
+            pairs: 0,
+          },
+        }),
+      },
       getHomeDress: { useQuery: () => ({ data: undefined }) },
     },
   },
@@ -382,7 +393,7 @@ it.each([false, true])('首页和图谱共用群成员刷新，更新时保留�
     act(() => button.click());
     expect(memberRefresh.refresh).toHaveBeenCalledTimes(2);
     expect(host.querySelector(entered ? '.weq-graph-stage' : '.weq-relhome-stats')).not.toBeNull();
-    expect(host.textContent).not.toContain('正在扫描群成员、计算关系网');
+    expect(host.textContent).not.toContain('正在读取群交集图谱');
   } finally {
     act(() => root.unmount());
     host.remove();

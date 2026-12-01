@@ -1286,7 +1286,7 @@ export class ContactDirectoryRuntime {
                 if (refresh.graphDone) return;
                 this.appendLog('群成员更新结束，开始重新计算群交集');
                 await withDatabaseSignal(this.lifetime.signal, () =>
-                  this.services.groupInfo.getRelationGraph({ force: true }),
+                  this.services.groupInfo.getRelationGraphSummary({ force: true }),
                 );
                 if (!this.current() || this.disposed) return;
                 refresh.graphDone = true;

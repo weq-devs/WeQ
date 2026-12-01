@@ -5062,12 +5062,21 @@ export const accountRouter = router({
     return list.map(groupExtToWire);
   }),
 
-  /**
-   * Relation graph: everyone sharing ≥2 of my groups, with profile intimacy /
-   * friend status. Heavy on first call (scans all group membership once), then
-   * served from the per-session cache. Pass `force: true` to rebuild. The
-   * payload is already IPC-safe (uin / group codes are strings).
-   */
+  getRelationGraphSummary: procedure
+    .input(
+      z.object({
+        expectedAccountUin: z.string().min(1),
+        expectedAccountConfigId: z.string().min(1),
+      }),
+    )
+    .query(({ input }) => {
+      return requireExpectedAccount(
+        input.expectedAccountUin,
+        input.expectedAccountConfigId,
+      ).groupInfo.getRelationGraphSummary();
+    }),
+
+  /** 版本过期时返回空值，调用方重新读取统计后只取当前版本明细。 */
   getRelationGraph: procedure
     .input(
       z
@@ -5075,14 +5084,18 @@ export const accountRouter = router({
           expectedAccountUin: z.string().min(1).optional(),
           expectedAccountConfigId: z.string().min(1).optional(),
           force: z.boolean().optional(),
+          revision: z.string().uuid().optional(),
         })
         .optional(),
     )
     .query(async ({ input }) => {
-      return requireExpectedAccount(
+      const groups = requireExpectedAccount(
         input?.expectedAccountUin,
         input?.expectedAccountConfigId,
-      ).groupInfo.getRelationGraph({ force: input?.force });
+      ).groupInfo;
+      return input?.revision
+        ? groups.getRelationGraphForRevision(input.revision)
+        : groups.getRelationGraph({ force: input?.force });
     }),
 
   /** List all groups from group_info.db. */

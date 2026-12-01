@@ -29,6 +29,7 @@ export interface RelationGraphData {
   groups: RawGroup[];
   scannedGroups: number;
   builtAt: number;
+  revision?: string;
 }
 
 /** 两种力图 + 两张群成员重合图（和弦 / 矩阵）。 */

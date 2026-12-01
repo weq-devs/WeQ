@@ -91,6 +91,48 @@ it('群名册按最近完整观察选择来源，保留同时间优先级及空�
   expect(await cache.read('12345')).toEqual([]);
 });
 
+it('旧历史库按需补写快照，损坏快照恢复，随后直接读取新观察', async () => {
+  const history = await open();
+  const key = {
+    entity: 'group:23456',
+    category: 'members',
+    source: 'local',
+    completeness: 'complete',
+  } as const;
+  const roster = [
+    { uid: 'u_first', uin: 10001n },
+    { uid: 'u_second', uin: 10002n },
+  ];
+  await history.observe({ ...key, value: roster, at: 100 });
+  const db = new DatabaseSync(join(history.root, 'history.sqlite'));
+  try {
+    const snapshot = db.prepare('SELECT hash FROM group_roster_snapshot WHERE entity=?');
+    const initialHash = snapshot.get(key.entity)?.hash;
+    expect(initialHash).toBeTruthy();
+    db.exec('DROP TABLE group_roster_snapshot');
+    await history.dispose();
+    const reopened = new ContactHistoryService(history.root);
+    opened.push(reopened);
+    await reopened.migration;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      await expect(reopened.latestGroupRoster('23456')).resolves.toEqual(roster);
+      expect(snapshot.get(key.entity)).toBeUndefined();
+    } finally {
+      db.exec('ROLLBACK');
+    }
+    await expect(reopened.latestGroupRoster('23456')).resolves.toEqual(roster);
+    expect(snapshot.get(key.entity)?.hash).toBe(initialHash);
+    db.exec("UPDATE group_roster_snapshot SET data=x'00'");
+    await expect(reopened.latestGroupRoster('23456')).resolves.toEqual(roster);
+    await reopened.observe({ ...key, value: [], at: 200 });
+    expect(snapshot.get(key.entity)?.hash).not.toBe(initialHash);
+    await expect(reopened.latestGroupRoster('23456')).resolves.toEqual([]);
+  } finally {
+    db.close();
+  }
+});
+
 it('群名片索引跨批读取已有分页，按 UID 和 QQ 号回读时保持群及版本隔离', async () => {
   const history = await open();
   const group = { entity: 'group:12345', source: 'local' as const };

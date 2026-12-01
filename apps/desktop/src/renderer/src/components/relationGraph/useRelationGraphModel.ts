@@ -35,7 +35,7 @@ export function useRelationGraphModel(
     if (!data) return null;
     const key = JSON.stringify([
       data.selfUin,
-      data.builtAt,
+      data.revision ?? data.builtAt,
       { ...settings, showAvatars: undefined, showValues: undefined },
     ]);
     const background =

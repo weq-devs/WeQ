@@ -4,13 +4,16 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { trpc, trpcClient } from '../src/renderer/src/trpc/client';
 import { useGroupMemberRefresh } from '../src/renderer/src/hooks/useGroupMemberRefresh';
+import { useRelationGraphData } from '../src/renderer/src/components/relationGraph/useRelationGraphData';
 
 const state = vi.hoisted(() => ({
   status: 'running',
   revision: 0,
+  graphRevision: 0,
   statusReads: 0,
   snapshotReads: 0,
   graphReads: 0,
+  summaryReads: 0,
 }));
 vi.mock('../src/renderer/src/state/view', () => ({
   useViewState: Object.assign((select) => select({ openedUin: '99999' }), {
@@ -45,9 +48,15 @@ vi.mock('../src/renderer/src/trpc/client', async () => {
             let data: unknown;
             if (op.path === 'account.getAccountConfig')
               data = { uin: '99999', configId: 'synthetic' };
-            else if (op.path === 'account.getRelationGraph') {
+            else if (op.path === 'account.getRelationGraphSummary') {
+              state.summaryReads++;
+              data = { revision: String(state.graphRevision), groups: 2, people: 1, pairs: 1 };
+            } else if (op.path === 'account.getRelationGraph') {
               state.graphReads++;
-              data = { builtAt: state.revision };
+              data =
+                (op.input as { revision: string }).revision === String(state.graphRevision)
+                  ? { builtAt: state.graphRevision }
+                  : null;
             } else if (
               op.path === 'account.contactMetrics.status' ||
               op.path === 'account.contactMetrics.snapshot'
@@ -74,16 +83,18 @@ beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   state.status = 'running';
   state.revision = 0;
+  state.graphRevision = 0;
   state.statusReads = 0;
   state.snapshotReads = 0;
   state.graphReads = 0;
+  state.summaryReads = 0;
 });
 afterEach(() => {
   for (const close of cleanup.splice(0)) close();
   vi.unstubAllGlobals();
 });
 
-function render() {
+function render(enteredInitially = true) {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: {
@@ -95,23 +106,25 @@ function render() {
       },
     },
   });
-  function Fixture() {
+  function Fixture({ entered }: { entered: boolean }) {
     const refresh = useGroupMemberRefresh();
-    const graph = trpc.account.getRelationGraph.useQuery(refresh.binding, {
-      enabled: refresh.ready,
-    });
-    return h('button', { disabled: refresh.refreshing }, String(graph.data?.builtAt ?? ''));
+    const graph = useRelationGraphData(refresh.binding, refresh.ready, entered);
+    return h(
+      'button',
+      { disabled: refresh.refreshing },
+      String(graph.data?.builtAt ?? (graph.stats ? '首页统计' : '等待统计')),
+    );
   }
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
-  const mount = (visible: boolean) =>
+  const mount = (visible: boolean, entered = enteredInitially) =>
     act(() =>
       root.render(
         h(
           trpc.Provider,
           { client: trpcClient, queryClient },
-          h(QueryClientProvider, { client: queryClient }, visible ? h(Fixture) : null),
+          h(QueryClientProvider, { client: queryClient }, visible ? h(Fixture, { entered }) : null),
         ),
       ),
     );
@@ -142,6 +155,7 @@ it('漏收完成通知后自动退出更新中，补读新图谱且终态停止�
   await until(() => expect(host.querySelector('button')?.disabled).toBe(true));
   state.status = 'completed';
   state.revision = 1;
+  state.graphRevision = 1;
   await until(() => {
     expect(host.querySelector('button')?.disabled).toBe(false);
     expect(host.textContent).toBe('1');
@@ -160,9 +174,35 @@ it('离开页面期间完成任务，回来不复用旧运行状态和旧图谱'
   mount(false);
   state.status = 'completed';
   state.revision = 1;
+  state.graphRevision = 1;
   mount(true);
   await until(() => {
     expect(host.querySelector('button')?.disabled).toBe(false);
     expect(host.textContent).toBe('1');
   });
+});
+
+it('首页只读统计，进入图谱才加载明细，重新进入复用同版本明细', async () => {
+  const { host, mount } = render(false);
+  await until(() => expect(host.textContent).toBe('首页统计'));
+  expect(state.graphReads).toBe(0);
+  mount(true, true);
+  await until(() => expect(host.textContent).toBe('0'));
+  expect(state.graphReads).toBe(1);
+  mount(false);
+  mount(true, true);
+  await until(() => {
+    expect(host.textContent).toBe('0');
+    expect(state.summaryReads).toBeGreaterThan(1);
+  });
+  expect(state.graphReads).toBe(1);
+});
+
+it('首页与图谱之间名册版本变化时补读统计并请求当前明细', async () => {
+  const { host, mount } = render(false);
+  await until(() => expect(host.textContent).toBe('首页统计'));
+  state.graphRevision = 1;
+  mount(true, true);
+  await until(() => expect(host.textContent).toBe('1'));
+  expect(state.graphReads).toBe(2);
 });

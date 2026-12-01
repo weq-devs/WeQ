@@ -44,7 +44,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
   trpc: {
     useUtils: () => ({
       account: {
-        getRelationGraph: { invalidate: state.invalidateGraph },
+        getRelationGraphSummary: { invalidate: state.invalidateGraph },
         contactMetrics: { status: { invalidate: state.invalidateSnapshot } },
       },
     }),

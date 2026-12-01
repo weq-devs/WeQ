@@ -10,9 +10,8 @@ export function contactHistoryWorker(
   ) as typeof import('node:worker_threads');
   const { DatabaseSync } = load('node:sqlite') as typeof import('node:sqlite');
   const { createHash } = load('node:crypto') as typeof import('node:crypto');
-  const { brotliCompressSync, brotliDecompressSync, constants } = load(
-    'node:zlib',
-  ) as typeof import('node:zlib');
+  const { brotliCompressSync, brotliDecompressSync, constants, deflateRawSync, inflateRawSync } =
+    load('node:zlib') as typeof import('node:zlib');
   const { mkdirSync, statSync } = load('node:fs') as typeof import('node:fs');
   const { dirname } = load('node:path') as typeof import('node:path');
   mkdirSync(dirname(workerData.path), { recursive: true });
@@ -57,6 +56,8 @@ export function contactHistoryWorker(
       ON group_member_history_latest(entity,uin,at DESC,version_id DESC);
     CREATE TABLE IF NOT EXISTS group_member_history_progress(
       entity TEXT PRIMARY KEY, version_id INTEGER NOT NULL, row_offset INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS group_roster_snapshot(
+      entity TEXT PRIMARY KEY, hash TEXT NOT NULL, data BLOB NOT NULL) WITHOUT ROWID;
   `);
   if (
     Number(
@@ -79,6 +80,16 @@ export function contactHistoryWorker(
   const latestVersion = db.prepare(
     "SELECT * FROM versions WHERE entity=? AND category=? AND source=? AND scope=? AND (?='' OR completeness=?) ORDER BY first_at DESC,id DESC LIMIT 1",
   );
+  const getRosterSnapshot = db.prepare(
+    'SELECT hash,data FROM group_roster_snapshot WHERE entity=?',
+  );
+  const putRosterSnapshot = db.prepare(
+    'INSERT OR REPLACE INTO group_roster_snapshot VALUES(?,?,?)',
+  );
+  const getRosterContents = db.prepare(
+    'SELECT codec,data FROM json_each(?) LEFT JOIN content ON content.hash=json_each.value ORDER BY json_each.key',
+  );
+  const rosterSources = ['local', 'online', 'legacy'];
   const recentRoots = new Map<string, string>();
   const knownLinks = new Map<string, string>();
   const hashOf = (text: string) => createHash('sha256').update(text).digest('hex');
@@ -124,11 +135,68 @@ export function contactHistoryWorker(
       return Object.fromEntries(Object.entries(node.o).map(([key, item]) => [key, unpack(item)]));
     return node.v;
   }
-  function readBlob(hash: string): unknown {
-    const row = getContent.get(hash);
-    if (!row) throw new Error('历史内容缺失');
+  function parseBlob(row: Record<string, unknown> | undefined): unknown {
+    if (!row?.data) throw new Error('历史内容缺失');
     const bytes = Buffer.from(row.data as Uint8Array);
     return JSON.parse((row.codec === 1 ? brotliDecompressSync(bytes) : bytes).toString('utf8'));
+  }
+  function readBlob(hash: string): unknown {
+    return parseBlob(getContent.get(hash));
+  }
+  function groupRosterCandidates(key: string) {
+    // 同一来源按首次观察时间选版本，跨来源比较最近观察时间。
+    return rosterSources
+      .map((source) => latestVersion.get(key, 'members', source, '', 'complete', 'complete'))
+      .filter((row) => row !== undefined)
+      .sort((a, b) => Number(b.last_at) - Number(a.last_at));
+  }
+  function versionContentHash(row: Record<string, unknown>) {
+    return String(row.effective_hash ?? row.hash);
+  }
+  function saveRosterSnapshot(key: string, hash: string, list: unknown[]) {
+    putRosterSnapshot.run(key, hash, deflateRawSync(JSON.stringify(list), { level: 1 }));
+  }
+  function saveObservedRoster(key: string, hash: string, list: unknown[]) {
+    if (getRosterSnapshot.get(key)?.hash === hash) return;
+    const newest = groupRosterCandidates(key)[0];
+    if (newest && versionContentHash(newest) === hash) saveRosterSnapshot(key, hash, list);
+  }
+  function latestGroupRoster(key: string) {
+    const cached = getRosterSnapshot.get(key);
+    for (const row of groupRosterCandidates(key)) {
+      const hash = versionContentHash(row);
+      if (cached?.hash === hash) {
+        try {
+          const value = JSON.parse(inflateRawSync(cached.data as Uint8Array).toString('utf8'));
+          if (Array.isArray(value)) return decode(value);
+        } catch {
+          // 快照可从历史版本重建。
+        }
+      }
+      let value: unknown, result: unknown;
+      try {
+        const root = readBlob(hash) as { a?: string[] };
+        value = Array.isArray(root?.a)
+          ? getRosterContents.all(JSON.stringify(root.a)).map((item) => unpack(parseBlob(item)))
+          : unpack(root);
+        result = decode(value);
+      } catch {
+        // 历史内容读不到时继续使用其余来源。
+        continue;
+      }
+      if (Array.isArray(value)) {
+        db.exec('PRAGMA busy_timeout=0');
+        try {
+          saveRosterSnapshot(key, hash, value);
+        } catch {
+          // 同库正在写入时先返回名册，下次读取可以再补快照。
+        } finally {
+          db.exec(defaultBusyTimeout);
+        }
+      }
+      return result;
+    }
+    return null;
   }
   function merge(previous: unknown, next: unknown): unknown {
     if (
@@ -203,6 +271,15 @@ export function contactHistoryWorker(
       recentRoots.set(rawHash, hash);
       if (recentRoots.size > 256) recentRoots.delete(recentRoots.keys().next().value!);
     }
+    const completeRoster =
+      category === 'members' &&
+      completeness === 'complete' &&
+      scope === '' &&
+      key.startsWith('group:') &&
+      (source === 'local' || source === 'online') &&
+      Array.isArray(input.value)
+        ? input.value
+        : undefined;
     const at = Number(input.at ?? Date.now());
     if (source === 'legacy') {
       const imported = db
@@ -228,11 +305,13 @@ export function contactHistoryWorker(
       (!avatarHash || avatarHash === previousAvatarHash)
     ) {
       db.prepare('UPDATE versions SET last_at=MAX(last_at,?) WHERE id=?').run(at, prev.id!);
+      if (completeRoster) saveObservedRoster(key, hash, completeRoster);
       return prev.id;
     }
-    const previousValue = prev ? unpack(readBlob(String(prev.effective_hash ?? prev.hash))) : null;
     let effective =
-      completeness === 'partial' && prev ? blob(pack(merge(previousValue, input.value))) : hash;
+      completeness === 'partial' && prev
+        ? blob(pack(merge(versionValue(prev), input.value)))
+        : hash;
     const id = Number(
       db
         .prepare(
@@ -262,6 +341,7 @@ export function contactHistoryWorker(
       }
       if (followingRows.length < 128) break;
     }
+    if (completeRoster) saveObservedRoster(key, hash, completeRoster);
     return id;
   }
   function version(id: number, key: string) {
@@ -270,7 +350,7 @@ export function contactHistoryWorker(
     return versionWithContent(row);
   }
   function versionValue(row: Record<string, unknown>) {
-    return unpack(readBlob(String(row.effective_hash ?? row.hash)));
+    return unpack(readBlob(versionContentHash(row)));
   }
   function versionWithContent(row: Record<string, unknown>) {
     return {
@@ -674,22 +754,8 @@ export function contactHistoryWorker(
       );
       return row ? versionWithContent(row) : null;
     }
-    if (method === 'latestGroupRoster') {
-      const group = entity(`group:${String(input.code)}`);
-      // 同一来源仍按首次观察时间选版本，跨来源比较最近观察时间。
-      const candidates = ['local', 'online', 'legacy']
-        .map((source) => latestVersion.get(group, 'members', source, '', 'complete', 'complete'))
-        .filter((row) => row !== undefined)
-        .sort((a, b) => Number(b.last_at) - Number(a.last_at));
-      for (const row of candidates) {
-        try {
-          return decode(versionValue(row));
-        } catch {
-          // 内容读不到时继续使用其余来源。
-        }
-      }
-      return null;
-    }
+    if (method === 'latestGroupRoster')
+      return latestGroupRoster(entity(`group:${String(input.code)}`));
     if (method === 'groups')
       return db
         .prepare(

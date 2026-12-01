@@ -2,6 +2,8 @@
  * GroupInfoService — fetch metadata related to groups (essence messages, members, etc.).
  */
 
+import { randomUUID } from 'node:crypto';
+import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 import type { AccountSession } from '@weq/account';
 import {
   groupPermission,
@@ -305,6 +307,47 @@ export interface RelationGraphData {
   groups: RelationGraphGroup[];
   scannedGroups: number;
   builtAt: number;
+  revision?: string;
+}
+
+export interface RelationGraphSummary {
+  revision: string;
+  groups: number;
+  people: number;
+  pairs: number;
+}
+
+interface RelationGraphSnapshot {
+  data: RelationGraphData & { revision: string };
+  summary?: Promise<RelationGraphSummary>;
+  details?: Promise<RelationGraphData>;
+}
+
+async function summarizeRelationGraph({
+  data,
+}: RelationGraphSnapshot): Promise<RelationGraphSummary> {
+  const groups = data.groups.length;
+  const groupIndex = new Map(data.groups.map((group, index) => [group.code, index]));
+  const pairs = new Set<number>();
+  const possiblePairs = (groups * (groups - 1)) / 2;
+  let processed = 0;
+  let deadline = performance.now() + 4;
+  for (const node of data.nodes) {
+    const indices = node.groupCodes.map((code) => groupIndex.get(code)!);
+    for (let i = 0; i < indices.length; i++) {
+      const a = indices[i]!;
+      for (let j = i + 1; j < indices.length; j++) {
+        const b = indices[j]!;
+        pairs.add(a < b ? a * groups + b : b * groups + a);
+        if ((++processed & 511) === 0 && performance.now() >= deadline) {
+          await yieldToEventLoop();
+          deadline = performance.now() + 4;
+        }
+      }
+    }
+    if (pairs.size === possiblePairs) break;
+  }
+  return { revision: data.revision, groups, people: data.nodes.length, pairs: pairs.size };
 }
 
 /** QQ 群管家 — a bot present in many groups; never a meaningful graph node. */
@@ -377,9 +420,9 @@ export class GroupInfoService {
   }
   private readonly groupNotifyService: GroupNotifyService;
   /** Per-session relation-graph cache (group membership is near-static). */
-  private relationGraphCache: RelationGraphData | null = null;
+  private relationGraphCache: RelationGraphSnapshot | null = null;
   /** In-flight build, so concurrent callers share one heavy scan. */
-  private relationGraphBuilding: Promise<RelationGraphData> | null = null;
+  private relationGraphBuilding: Promise<RelationGraphSnapshot> | null = null;
   private memberRosterRevision = 0;
   private memberRosterCache?: GroupMemberRosterCache;
   /** Optional Web query service for fetching essence message content. */
@@ -774,13 +817,30 @@ export class GroupInfoService {
     this.webQueryService = webQuery;
   }
 
-  /**
-   * Build (or return cached) the relation graph: everyone who shares ≥2 of my
-   * groups, enriched with profile intimacy / friend status. Heavy on first call
-   * (scans every group's membership once); cached for the session afterwards.
-   * Concurrent calls dedupe onto a single in-flight build.
-   */
   async getRelationGraph(opts?: { force?: boolean }): Promise<RelationGraphData> {
+    let snapshot = await this.relationGraphSnapshot(opts);
+    for (;;) {
+      const data = await this.relationGraphDetails(snapshot);
+      if (snapshot === this.relationGraphCache) return data;
+      snapshot = await this.relationGraphSnapshot();
+    }
+  }
+
+  async getRelationGraphSummary(opts?: { force?: boolean }): Promise<RelationGraphSummary> {
+    const snapshot = await this.relationGraphSnapshot(opts);
+    snapshot.summary ??= summarizeRelationGraph(snapshot);
+    return snapshot.summary;
+  }
+
+  async getRelationGraphForRevision(revision: string): Promise<RelationGraphData | null> {
+    const snapshot = await this.relationGraphSnapshot();
+    if (snapshot.data.revision !== revision) return null;
+    const data = await this.relationGraphDetails(snapshot);
+    return snapshot === this.relationGraphCache ? data : null;
+  }
+
+  /** 同一个账号数据源内，统计与明细共用一次名册扫描。 */
+  private async relationGraphSnapshot(opts?: { force?: boolean }): Promise<RelationGraphSnapshot> {
     if (!opts?.force && this.relationGraphCache) return this.relationGraphCache;
     if (this.relationGraphBuilding) return this.relationGraphBuilding;
     this.relationGraphBuilding = (async () => {
@@ -790,12 +850,28 @@ export class GroupInfoService {
         revision = this.memberRosterRevision;
         data = await withDatabaseWorkload('bulk', () => this.buildRelationGraph());
       } while (revision !== this.memberRosterRevision);
-      this.relationGraphCache = data;
-      return data;
+      const snapshot = { data: { ...data, revision: randomUUID() } };
+      this.relationGraphCache = snapshot;
+      return snapshot;
     })().finally(() => {
       this.relationGraphBuilding = null;
     });
     return this.relationGraphBuilding;
+  }
+
+  private relationGraphDetails(snapshot: RelationGraphSnapshot): Promise<RelationGraphData> {
+    snapshot.details ??= withDatabaseWorkload('bulk', () =>
+      this.addRelationGraphProfiles(snapshot.data),
+    )
+      .then((data) => {
+        snapshot.data = data;
+        return data;
+      })
+      .catch((error: unknown) => {
+        snapshot.details = undefined;
+        throw error;
+      });
+    return snapshot.details;
   }
 
   private async buildRelationGraph(): Promise<RelationGraphData> {
@@ -874,24 +950,7 @@ export class GroupInfoService {
     }
     nodes.sort((a, b) => b.groupCount - a.groupCount);
 
-    // 4) 分批补充亲密度和好友关系，给聊天等交互读取留出队列机会。
-    const profileBatchSize = 300;
-    for (let offset = 0; offset < nodes.length; offset += profileBatchSize) {
-      const batch = nodes.slice(offset, offset + profileBatchSize);
-      const profiles = await this.session.profileInfo.profilesByUids(batch.map((node) => node.uid));
-      const profileByUid = new Map(profiles.map((profile) => [profile.uid, profile]));
-      for (const node of batch) {
-        const profile = profileByUid.get(node.uid);
-        if (!profile) continue;
-        node.intimacy = profile.intimacy || 0;
-        node.isFriend = profile.isFriend;
-        node.remark = profile.remark || '';
-        if (profile.nick) node.nick = profile.nick;
-        if (!node.uin && profile.uin) node.uin = profile.uin.toString();
-      }
-    }
-
-    // 5) Group list with how many returned nodes each contains.
+    // 4) Group list with how many returned nodes each contains.
     const sharedByGroup = new Map<string, number>();
     for (const node of nodes) {
       for (const code of node.groupCodes) {
@@ -916,6 +975,30 @@ export class GroupInfoService {
       scannedGroups: groupCodes.length,
       builtAt: Date.now(),
     };
+  }
+
+  private async addRelationGraphProfiles(data: RelationGraphSnapshot['data']) {
+    // 明细才分批读取资料。新节点单独写入，失败重试时仍从原始关系结果出发。
+    const nodes = [...data.nodes];
+    const batchSize = 300;
+    for (let offset = 0; offset < nodes.length; offset += batchSize) {
+      const batch = nodes.slice(offset, offset + batchSize);
+      const profiles = await this.session.profileInfo.profilesByUids(batch.map((node) => node.uid));
+      const profileByUid = new Map(profiles.map((profile) => [profile.uid, profile]));
+      for (const [index, node] of batch.entries()) {
+        const profile = profileByUid.get(node.uid);
+        if (!profile) continue;
+        nodes[offset + index] = {
+          ...node,
+          intimacy: profile.intimacy || 0,
+          isFriend: profile.isFriend,
+          remark: profile.remark || '',
+          nick: profile.nick || node.nick,
+          uin: node.uin || (profile.uin ? profile.uin.toString() : ''),
+        };
+      }
+    }
+    return { ...data, nodes };
   }
 
   /**

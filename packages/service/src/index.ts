@@ -345,6 +345,7 @@ export * from './account/annual_report';
 export {
   GroupInfoService,
   type RelationGraphData,
+  type RelationGraphSummary,
   type RelationGraphNode,
   type RelationGraphGroup,
   type SelfGroupLevel,

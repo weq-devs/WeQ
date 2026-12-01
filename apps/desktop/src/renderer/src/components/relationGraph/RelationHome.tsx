@@ -8,15 +8,14 @@
  * 联系人不直接落在一张需要读完才能理解的力图上，而是先给人一个「要不要看」的选择。
  */
 
-import { useMemo } from 'react';
+import type { RelationGraphSummary } from '@weq/service';
 import { ArrowRight, ScanLine, Sparkles, Users, Waypoints } from 'lucide-react';
 import { CardBackdrop } from '../dressPieces';
 import { dressUrl } from '../../lib/resourceUrl';
 import { trpc } from '../../trpc/client';
-import type { RelationGraphData } from './types';
 
 export function RelationHome({
-  data,
+  stats,
   loading,
   refreshing = false,
   refreshReady = true,
@@ -24,7 +23,7 @@ export function RelationHome({
   onEnter,
   onRefresh,
 }: {
-  data: RelationGraphData | undefined;
+  stats: RelationGraphSummary | undefined;
   loading: boolean;
   refreshing?: boolean;
   refreshReady?: boolean;
@@ -38,29 +37,6 @@ export function RelationHome({
   const cardUrl = dressUrl(dress.data?.cardUrl ?? '');
   const cardVideoUrl = dressUrl(dress.data?.cardVideoUrl ?? '');
   const hasBackdrop = Boolean(cardUrl || cardVideoUrl);
-
-  const stats = useMemo(() => {
-    if (!data) return null;
-    let pairs = 0;
-    const seen = new Set<string>();
-    for (const node of data.nodes) {
-      for (let i = 0; i < node.groupCodes.length; i++) {
-        for (let j = i + 1; j < node.groupCodes.length; j++) {
-          const a = node.groupCodes[i] ?? '';
-          const b = node.groupCodes[j] ?? '';
-          const key = a < b ? `${a}|${b}` : `${b}|${a}`;
-          if (seen.has(key)) continue;
-          seen.add(key);
-          pairs += 1;
-        }
-      }
-    }
-    return {
-      groups: data.groups.length,
-      people: data.nodes.length,
-      pairs,
-    };
-  }, [data]);
 
   return (
     <section className={`weq-relhome${hasBackdrop ? ' is-onphoto' : ''}`}>
@@ -79,7 +55,7 @@ export function RelationHome({
         <div className="weq-relhome-actions">
           <button className="weq-relhome-cta" type="button" onClick={onEnter} disabled={loading}>
             {loading ? <span className="weq-relhome-cta-spinner" /> : <Sparkles size={15} />}
-            {loading ? '正在扫描群成员……' : data ? '查看群交集' : '计算群交集'}
+            {loading ? '正在扫描群成员……' : stats ? '查看群交集' : '计算群交集'}
             {loading ? null : <ArrowRight size={15} />}
           </button>
           <button

@@ -19,7 +19,7 @@ export function useGroupMemberRefresh() {
     const key = JSON.stringify([binding, graphRevision]);
     if (appliedGraph.current === key) return;
     appliedGraph.current = key;
-    void utils.account.getRelationGraph.invalidate(binding);
+    void utils.account.getRelationGraphSummary.invalidate(binding);
   }, [ready, binding, graphRevision, utils]);
   const rebuild = trpc.account.contactMetrics.rebuild.useMutation();
   const showError = useDialog((state) => state.showError);

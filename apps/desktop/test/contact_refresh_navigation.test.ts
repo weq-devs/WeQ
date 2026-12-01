@@ -57,7 +57,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
     useUtils: () => ({
       account: {
         contactMetrics: { status: { invalidate: vi.fn() } },
-        getRelationGraph: { invalidate: vi.fn() },
+        getRelationGraphSummary: { invalidate: vi.fn() },
       },
     }),
     account: {

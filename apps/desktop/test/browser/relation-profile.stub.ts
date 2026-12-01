@@ -47,6 +47,12 @@ if (sliderMode) {
   });
 }
 const noop = () => {};
+const relationSummary = {
+  revision: 'relation-fixture',
+  groups: relationData.groups.length,
+  people: relationData.nodes.length,
+  pairs: new Set(relationData.nodes.map((node) => [...node.groupCodes].sort().join(','))).size,
+};
 const statusMode = query.get('status');
 const onlineStatus =
   statusMode === 'online' || statusMode === 'custom'
@@ -67,9 +73,11 @@ function proxy(path = ''): unknown {
           data:
             path === 'account.getRelationGraph'
               ? relationData
-              : path === 'account.getOnlineStatus'
-                ? onlineStatus
-                : undefined,
+              : path === 'account.getRelationGraphSummary'
+                ? relationSummary
+                : path === 'account.getOnlineStatus'
+                  ? onlineStatus
+                  : undefined,
           isLoading: false,
           isFetching: false,
         });
