@@ -745,7 +745,7 @@ const decryptDbInput = z.object({
     .array(
       z.object({
         dbPath: z.string().min(1),
-        name: z.string().optional(),
+        name: z.string().trim().min(1, '克隆体名称不能为空').optional(),
       }),
     )
     .min(1),
@@ -2422,10 +2422,11 @@ export const accountRouter = router({
     }),
 
   renameAgentLabGroup: procedure
-    .input(z.object({ groupId: z.string().min(1), name: z.string().min(1) }))
+    .input(
+      z.object({ groupId: z.string().min(1), name: z.string().trim().min(1, '群聊名称不能为空') }),
+    )
     .mutation(({ input }) => {
-      requireServices().agentLab.renameGroup(input.groupId, input.name);
-      return true;
+      return requireServices().agentLab.renameGroup(input.groupId, input.name);
     }),
 
   deleteAgentLabGroup: procedure

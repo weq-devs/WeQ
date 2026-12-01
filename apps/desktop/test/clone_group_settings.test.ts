@@ -345,3 +345,32 @@ it('从成员设置进入独立弹窗，取消后沿用同一设置窗及位置�
     t.dispose();
   }
 });
+
+it('群聊管理页支持修改克隆群聊名称，空白或未修改时禁用保存', async () => {
+  const t = fixture();
+  try {
+    act(() => t.button('群设置').click());
+    act(() => t.button('群聊管理').click());
+    const pane = document.querySelector<HTMLElement>('.weq-conversation-settings-pane')!;
+    const input = pane.querySelector<HTMLInputElement>('input[placeholder="输入群聊名称"]')!;
+    const saveBtn = t.button('保存名称');
+    expect(input.value).toBe('合成群');
+    expect(saveBtn.disabled).toBe(true);
+
+    act(() => changeInput(input, '   '));
+    expect(saveBtn.disabled).toBe(true);
+
+    act(() => changeInput(input, '  新合成群  '));
+    expect(saveBtn.disabled).toBe(false);
+
+    await act(async () => saveBtn.click());
+    expect(f.mutate).toHaveBeenCalledOnce();
+    expect(f.mutate).toHaveBeenCalledWith('renameAgentLabGroup', {
+      groupId: 'g',
+      name: '新合成群',
+    });
+    expect(f.invalidate).toHaveBeenCalled();
+  } finally {
+    t.dispose();
+  }
+});

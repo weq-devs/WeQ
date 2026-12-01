@@ -849,6 +849,9 @@ export function AgentLabView({
           onSaved={() => {
             void utils.account.listAgentLabPersonas.invalidate();
             void utils.account.getAgentLabPersonaDetail.invalidate();
+            void utils.account.listAgentLabGroups.invalidate();
+            void utils.account.getAgentLabGroupDetail.invalidate();
+            void utils.account.generatedConversations.invalidate();
           }}
         />
       ) : null}

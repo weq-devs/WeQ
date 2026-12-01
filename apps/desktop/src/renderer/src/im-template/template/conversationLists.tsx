@@ -1349,6 +1349,18 @@ export function ConversationList({
                     },
                   ]
                 : []),
+              ...(directory?.onRenameGenerated &&
+              actionMenu.ids.length === 1 &&
+              actionMenu.conversation.generated &&
+              actionMenu.conversation.generated.kind !== 'assistant'
+                ? [
+                    {
+                      label: '重命名',
+                      icon: <PenLine size={16} />,
+                      action: () => directory.onRenameGenerated?.(actionMenu.conversation),
+                    },
+                  ]
+                : []),
               ...(batch.exportAvailable && !aggregateMenu
                 ? [
                     {

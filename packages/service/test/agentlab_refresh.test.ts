@@ -496,6 +496,22 @@ it('保存用户配置不改变画像训练时间，旧克隆首次编辑时固�
   expect(editedAgain?.trainedAt).toBe(f.persona.updatedAt);
 });
 
+it('克隆体更名同步更新群成员展示名，克隆群聊更名校验非空与存在性', () => {
+  const f = fixture();
+  const { group } = f.service.createGroup({ name: '原群名', personaIds: [f.persona.id] });
+  expect(() => f.service.updatePersona(f.persona.id, { name: '   ' })).toThrow(/不能为空/);
+  const updated = f.service.updatePersona(f.persona.id, { name: '  新克隆名  ' });
+  expect(updated?.name).toBe('新克隆名');
+  const members = f.service.getGroupDetail(group.id)?.members ?? [];
+  expect(members.find((m) => m.memberId === f.persona.id)?.displayName).toBe('新克隆名');
+
+  expect(() => f.service.renameGroup(group.id, '   ')).toThrow(/不能为空/);
+  expect(() => f.service.renameGroup('missing-group', '新群名')).toThrow(/不存在/);
+  const renamed = f.service.renameGroup(group.id, '  新群名  ');
+  expect(renamed.name).toBe('新群名');
+  expect(f.service.getGroupDetail(group.id)?.group.name).toBe('新群名');
+});
+
 it.each([
   { mode: 'private', autoName: false, limit: 1000 },
   { mode: 'outside', autoName: false },

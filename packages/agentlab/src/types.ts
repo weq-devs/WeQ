@@ -572,6 +572,7 @@ export interface AgentLabGroupStore {
   listMembers(groupId: string): AgentLabGroupMember[];
   addMember(member: AgentLabGroupMember): void;
   removeMember(groupId: string, memberId: string): void;
+  renameMember?(memberId: string, displayName: string): void;
 
   appendMessage(message: AgentLabGroupMessage): void;
   /** 取最近 limit 条（时间正序返回；省略 limit 取全部）。 */

@@ -221,3 +221,27 @@ it('保存期间允许继续编辑，关闭等候回执；对象不存在时不�
     t.dispose();
   }
 });
+
+it('人格与画像页支持修改克隆体名称，空白名称阻止自动保存', async () => {
+  const t = fixture();
+  try {
+    act(() => t.button('人格与画像').click());
+    const nameInput = t
+      .pane()
+      .querySelector<HTMLInputElement>('input[placeholder="给这个克隆体起个名字"]')!;
+    expect(nameInput.value).toBe('合成克隆');
+
+    t.change(nameInput, '   ');
+    await act(async () => vi.advanceTimersByTimeAsync(600));
+    expect(f.update).not.toHaveBeenCalled();
+    expect(t.pane().querySelector('[role="status"]')?.textContent).toBe('请检查配置值');
+
+    t.change(nameInput, '  新合成克隆  ');
+    await act(async () => vi.advanceTimersByTimeAsync(600));
+    expect(f.update).toHaveBeenCalledOnce();
+    expect(f.update).toHaveBeenCalledWith({ personaId: 'p', name: '新合成克隆' });
+    expect(t.saved).toHaveBeenCalledOnce();
+  } finally {
+    t.dispose();
+  }
+});

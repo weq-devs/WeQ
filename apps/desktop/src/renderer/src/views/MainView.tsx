@@ -382,6 +382,7 @@ import {
   AnnualReportView,
 } from '../components/lazyWorkspaces';
 import type { CloneCreationRequest } from './agentlab/CloneCreationDialog';
+import { RenameCloneDialog, type RenameCloneTarget } from './agentlab/RenameCloneDialog';
 import { useSettingsMaintenance } from '../hooks/useSettingsMaintenance';
 import { useConversationMessageRecords } from '../hooks/useConversationMessageRecords';
 import {
@@ -2122,6 +2123,7 @@ function MainWorkspace(): ReactElement {
     [messageScope],
   );
   const [remarkTarget, setRemarkTarget] = useState<RoamingTarget | null>(null);
+  const [renameCloneTarget, setRenameCloneTarget] = useState<RenameCloneTarget | null>(null);
   const [groupBugDialog, setGroupBugDialog] = useState<{
     groupCode: string;
     groupName: string;
@@ -12815,6 +12817,13 @@ function MainWorkspace(): ReactElement {
               onClose={() => setRemarkTarget(null)}
             />
           )}
+          {renameCloneTarget ? (
+            <RenameCloneDialog
+              key={`${renameCloneTarget.kind}:${renameCloneTarget.id}`}
+              target={renameCloneTarget}
+              onClose={() => setRenameCloneTarget(null)}
+            />
+          ) : null}
           {groupBugDialog ? (
             <GroupBugDialog
               groupId={groupBugDialog.groupCode}
@@ -13656,6 +13665,15 @@ function MainWorkspace(): ReactElement {
                               const target = conversationRoamingTarget(conversation);
                               if (target) setRemarkTarget(target);
                             },
+                            onRenameGenerated: (conversation) => {
+                              const target = conversation.generated;
+                              if (!target || target.kind === 'assistant') return;
+                              setRenameCloneTarget({
+                                kind: target.kind,
+                                id: target.ownerId,
+                                name: conversationRowName(conversation),
+                              });
+                            },
                             onAnalyzeMember: (conversation, member) => {
                               setAnalysisRequest((previous) => ({
                                 target: {
@@ -13707,6 +13725,7 @@ function MainWorkspace(): ReactElement {
                                   setSettingsOpen(false);
                                   setConvSettings(null);
                                   setRemarkTarget(null);
+                                  setRenameCloneTarget(null);
                                 }}
                               >
                                 <RendererRecoveryNotice

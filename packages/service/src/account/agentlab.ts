@@ -644,8 +644,13 @@ export class AgentLabService extends EventEmitter {
     return { group, members: this.groups.listMembers(groupId) };
   }
 
-  renameGroup(groupId: string, name: string): void {
-    this.groups.renameGroup(groupId, name.trim() || '未命名群聊', Date.now());
+  renameGroup(groupId: string, name: string): AgentLabGroup {
+    const trimmed = name.trim();
+    if (!trimmed) throw new Error('群聊名称不能为空');
+    const group = this.groups.getGroup(groupId);
+    if (!group) throw new Error('群聊已不存在');
+    this.groups.renameGroup(groupId, trimmed, Date.now());
+    return this.groups.getGroup(groupId) ?? { ...group, name: trimmed };
   }
 
   async deleteGroup(groupId: string): Promise<void> {
@@ -1637,7 +1642,15 @@ export class AgentLabService extends EventEmitter {
     }
     if (patch.generation)
       persona.generation = normalizeCloneGeneration({ ...persona.generation, ...patch.generation });
-    if (patch.name !== undefined) persona.name = patch.name.trim() || persona.name;
+    let nameChanged = false;
+    if (patch.name !== undefined) {
+      const nextName = patch.name.trim();
+      if (!nextName) throw new Error('克隆体名称不能为空');
+      if (nextName !== persona.name) {
+        persona.name = nextName;
+        nameChanged = true;
+      }
+    }
     if (patch.customPrompt !== undefined)
       persona.customPrompt = patch.customPrompt.trim() || undefined;
     if (patch.voiceCloneEnabled !== undefined) persona.voiceCloneEnabled = patch.voiceCloneEnabled;
@@ -1647,6 +1660,7 @@ export class AgentLabService extends EventEmitter {
     persona.trainedAt ??= persona.updatedAt;
     persona.updatedAt = Date.now();
     this.store.savePersona(record);
+    if (nameChanged) this.groups.renameMember(personaId, persona.name);
     return persona;
   }
 

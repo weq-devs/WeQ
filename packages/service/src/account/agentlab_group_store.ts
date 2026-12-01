@@ -129,6 +129,23 @@ export class JsonGroupStore implements AgentLabGroupStore {
     this.persist();
   }
 
+  renameMember(memberId: string, displayName: string): void {
+    let changed = false;
+    for (const list of Object.values(this.data.members)) {
+      for (const member of list) {
+        if (
+          member.kind === 'persona' &&
+          member.memberId === memberId &&
+          member.displayName !== displayName
+        ) {
+          member.displayName = displayName;
+          changed = true;
+        }
+      }
+    }
+    if (changed) this.persist();
+  }
+
   appendMessage(message: AgentLabGroupMessage, requireDurable = false): void {
     const cur = this.data.messages[message.groupId] ?? [];
     if (requireDurable) {

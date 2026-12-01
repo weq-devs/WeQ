@@ -96,6 +96,7 @@ export const ConversationDirectoryContext = createContext<{
   onPin?: (conversation: Conversation, pinned: boolean) => void;
   onMuteGenerated?: (conversation: Conversation, muted: boolean) => void;
   onEditRemark?: (conversation: Conversation) => void;
+  onRenameGenerated?: (conversation: Conversation) => void;
   loadingError?: string;
   onAnalyzeMember?: (conversation: Extract<Conversation, { type: 'group' }>, member: User) => void;
   onRoaming?: (targets: RoamingTarget[]) => void;

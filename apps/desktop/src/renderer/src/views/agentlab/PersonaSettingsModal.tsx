@@ -747,6 +747,23 @@ export function ExportTab({
   );
 }
 
+function ProfileName({ initial }: { initial: string }) {
+  const [name, setName] = useState(initial);
+  const trimmed = name.trim();
+  useCloneSettingsSection('name', trimmed, { name: trimmed }, trimmed.length > 0);
+  return (
+    <label className="weq-agentlab-field">
+      <span>克隆体名称</span>
+      <input
+        value={name}
+        maxLength={64}
+        onChange={(event) => setName(event.target.value)}
+        placeholder="给这个克隆体起个名字"
+      />
+    </label>
+  );
+}
+
 function ProfilePrompt({ initial }: { initial: string }) {
   const [prompt, setPrompt] = useState(initial);
   useCloneSettingsSection('prompt', prompt, { customPrompt: prompt });
@@ -862,6 +879,7 @@ function PersonaSettingsBody({
                           {persona.training?.mode === 'group' ? '私聊为主，群聊补充风格' : '仅私聊'}
                           。更新画像立即启动后台任务，使用已保存的模型配置。
                         </p>
+                        <ProfileName initial={persona.name} />
                         <ProfilePrompt initial={persona.customPrompt ?? ''} />
                         {persona.sourceKind === 'c2c' ? (
                           <CloneUpdateButton key={persona.id} persona={persona} />

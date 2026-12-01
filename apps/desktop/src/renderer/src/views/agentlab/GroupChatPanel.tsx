@@ -5,8 +5,8 @@
  */
 import { EmptyState } from '../../components/EmptyState';
 import { createPinyinMatcher } from '@weq/codec/pinyin-search';
-import { useCallback, useMemo, useRef, useState, type ReactElement } from 'react';
-import { Trash2, Users, UserMinus, UserPlus, Settings2, UsersRound } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { Save, Trash2, Users, UserMinus, UserPlus, Settings2, UsersRound } from 'lucide-react';
 import { ChatPane } from '../../im-template/template/chatPane';
 import { ChatRecordsModal } from '../../components/search/ChatRecordsModal';
 import type { MessageRenderer } from '../../im-template/template/messageRenderers';
@@ -87,6 +87,7 @@ export function GroupChatPanel({
   );
   const clear = trpc.account.clearAgentLabGroupConversation.useMutation();
   const del = trpc.account.deleteAgentLabGroup.useMutation();
+  const renameGroup = trpc.account.renameAgentLabGroup.useMutation();
   const addMember = trpc.account.addAgentLabGroupMember.useMutation();
   const removeMember = trpc.account.removeAgentLabGroupMember.useMutation();
 
@@ -122,6 +123,8 @@ export function GroupChatPanel({
   const addingMember = useRef(false);
   const removingMember = useRef(false);
   const [settingsSection, setSettingsSection] = useState<'members' | 'management'>('members');
+  const [nameDraft, setNameDraft] = useState('');
+  const [renameError, setRenameError] = useState('');
   const [searchState, setSearchState] = useState<'closed' | 'open' | 'suspended'>('closed');
   const [memberSearchKeyword, setMemberSearchKeyword] = useState('');
   const [jumpRequest, setJumpRequest] = useState(
@@ -171,7 +174,10 @@ export function GroupChatPanel({
     setJumpRequest(undefined);
     // 文本里出现 @某克隆体名 → 定向 @；一个都没有 → 全体应答（后端逻辑）。
     const mentions = personaMembers
-      .filter((m) => text.includes(`@${m.displayName}`))
+      .filter((m) => {
+        const currentName = personasById.get(m.memberId)?.name ?? m.displayName;
+        return text.includes(`@${currentName}`) || text.includes(`@${m.displayName}`);
+      })
       .map((m) => m.memberId);
     setInput('');
     await send(
@@ -293,6 +299,30 @@ export function GroupChatPanel({
   }
 
   const groupName = detail.data?.group.name ?? '群聊';
+  const actualGroupName = detail.data?.group.name;
+  useEffect(() => {
+    if (membersOpen && actualGroupName !== undefined) {
+      setNameDraft(actualGroupName);
+      setRenameError('');
+    }
+  }, [membersOpen, actualGroupName]);
+
+  async function onRenameGroup(): Promise<void> {
+    const trimmed = nameDraft.trim();
+    if (!trimmed || renameGroup.isLoading) return;
+    if (trimmed === actualGroupName?.trim()) return;
+    setRenameError('');
+    try {
+      await renameGroup.mutateAsync({ groupId, name: trimmed });
+      await Promise.all([
+        utils.account.getAgentLabGroupDetail.invalidate({ groupId }),
+        utils.account.listAgentLabGroups.invalidate(),
+        utils.account.generatedConversations.invalidate(),
+      ]);
+    } catch (error) {
+      setRenameError(error instanceof Error ? error.message : String(error));
+    }
+  }
   const chatConversation = useMemo(() => {
     const projected = cloneChatConversation({
       target: { kind: 'group', ownerId: groupId, sessionId: null },
@@ -566,13 +596,13 @@ export function GroupChatPanel({
                         <div key={m.memberId} className="weq-group-member">
                           <QqAvatar uin={meta.uin} size={34} />
                           <span className="weq-group-member-text">
-                            <strong>{m.displayName}</strong>
+                            <strong>{meta.name}</strong>
                           </span>
                           {onOpenPersonaSettings && personasById.has(m.memberId) ? (
                             <button
                               type="button"
                               className="weq-persona-memforget"
-                              title={`设置克隆体 ${m.displayName}`}
+                              title={`设置克隆体 ${meta.name}`}
                               onClick={() => onOpenPersonaSettings(m.memberId)}
                             >
                               <Settings2 size={14} />
@@ -595,6 +625,48 @@ export function GroupChatPanel({
               </div>
             ) : (
               <div className="weq-persona-form">
+                <form
+                  className="weq-persona-form"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void onRenameGroup();
+                  }}
+                >
+                  <label className="weq-agentlab-field">
+                    <span>群聊名称</span>
+                    <input
+                      value={nameDraft}
+                      maxLength={64}
+                      disabled={renameGroup.isLoading || actualGroupName === undefined}
+                      placeholder="输入群聊名称"
+                      onChange={(event) => {
+                        setNameDraft(event.target.value);
+                        if (renameError) setRenameError('');
+                      }}
+                    />
+                  </label>
+                  {renameError ? (
+                    <p className="weq-persona-note" role="alert">
+                      {renameError}
+                    </p>
+                  ) : null}
+                  <div className="weq-clone-actions">
+                    <button
+                      type="submit"
+                      className="weq-set-btn weq-set-btn-primary"
+                      disabled={
+                        renameGroup.isLoading ||
+                        actualGroupName === undefined ||
+                        !nameDraft.trim() ||
+                        nameDraft.trim() === actualGroupName.trim()
+                      }
+                    >
+                      <Save size={14} aria-hidden="true" />
+                      {renameGroup.isLoading ? '保存中…' : '保存名称'}
+                    </button>
+                  </div>
+                </form>
+                <div className="weq-persona-divider" />
                 <p className="weq-persona-note">
                   删除整个群及全部历史对话，不会删除成员对应的克隆体。
                 </p>
