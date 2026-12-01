@@ -7619,6 +7619,16 @@ function ChatPaneContent({
                         icon: <Copy size={16} />,
                         action: () => void copySelectedMessagesRich(),
                       },
+                      ...(messageImageAvailable()
+                        ? [
+                            {
+                              label: '复制为图片',
+                              icon: <ImageIcon size={16} />,
+                              disabled: messageImage.busy,
+                              action: () => void copySelectedMessagesImage(),
+                            },
+                          ]
+                        : []),
                       {
                         label: 'JSON',
                         icon: <ClipboardCopy size={16} />,
@@ -7631,16 +7641,6 @@ function ChatPaneContent({
                         icon: <Share2 size={16} />,
                         action: mergeForwardSelected,
                       },
-                      ...(messageImageAvailable()
-                        ? [
-                            {
-                              label: '复制为图片',
-                              icon: <ImageIcon size={16} />,
-                              disabled: messageImage.busy,
-                              action: () => void copySelectedMessagesImage(),
-                            },
-                          ]
-                        : []),
                       {
                         label: '逐条转发',
                         icon: <Forward size={16} />,
