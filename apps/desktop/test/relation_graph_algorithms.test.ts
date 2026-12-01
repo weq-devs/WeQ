@@ -204,7 +204,35 @@ describe('群交集模型与渲染索引', () => {
     expect(Math.min(...graph.nodes.map((node) => 2 * node.radius * scale))).toBeGreaterThan(24);
   });
 
-  it('备注与昵称分别保留，名称开关不影响群名且兼容无备注的旧数据', () => {
+  it.each([false, true])('密集群聊网络的圈子仍能分辨，等级决定拉力=%s', (groupLevelPull) => {
+    const groupsPerCommunity = 24;
+    const data = fixture(140, 99, groupsPerCommunity);
+    for (const [index, person] of data.nodes.entries()) {
+      const start = Math.floor(index / 35) * groupsPerCommunity;
+      person.groupCodes = data.groups.slice(start, start + groupsPerCommunity).map((g) => g.code);
+    }
+    for (const [index, group] of data.groups.entries()) {
+      group.sharedCount = index < 96 ? 35 : 0;
+      group.myLevel = index < 96 ? 50 : 0;
+    }
+    const graph = buildGraph(data, { ...settings, mode: 'groups', minCommon: 5, groupLevelPull });
+    createGraphSimulation(graph).stop().tick(300);
+    const { scale } = fitGraphView(graph.nodes, 390, 520, 80);
+    const connected = graph.nodes.slice(0, 96);
+    let gap = Infinity;
+    for (const [i, a] of connected.entries()) {
+      for (let j = i + 1; j < connected.length; j++) {
+        const b = connected[j]!;
+        if (a.community === b.community) continue;
+        gap = Math.min(gap, Math.hypot(a.x - b.x, a.y - b.y) - a.radius - b.radius);
+      }
+    }
+    expect(new Set(connected.map((group) => group.community)).size).toBe(4);
+    expect(graph.edges).toHaveLength(4 * ((24 * 23) / 2) + 99);
+    expect(gap * scale).toBeGreaterThan(20);
+  });
+
+  it('备注与原名分别保留，兼容无备注的旧数据', () => {
     const data = fixture(2, 4, 2);
     data.nodes[0].remark = ' 我的备注 ';
     const graph = buildGraph(data, settings);
@@ -213,7 +241,11 @@ describe('群交集模型与渲染索引', () => {
     expect(graphNodeLabel(person, true)).toBe('我的备注');
     expect(graphNodeLabel(person, false)).toBe(data.nodes[0].nick);
     expect(graphNodeLabel(graph.nodes[1], true)).toBe(data.nodes[1].nick);
-    expect(graphNodeLabel({ kind: 'group', label: '群名', remark: '不适用' }, true)).toBe('群名');
+    data.groups[0].remark = ' 我的群备注 ';
+    const { nodes: groups } = buildGraph(data, { ...settings, mode: 'groups' });
+    expect(graphNodeLabel(groups[0], true)).toBe('我的群备注');
+    expect(graphNodeLabel(groups[0], false)).toBe(data.groups[0].name);
+    expect(graphNodeLabel(groups[1], true)).toBe(data.groups[1].name);
   });
   it('大量未显示的群不展开全量群对，排序仍计入全部重合贡献', () => {
     const model = buildOverlapModel(fixture(16, 512, 512), settings);

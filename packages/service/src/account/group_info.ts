@@ -291,6 +291,7 @@ export interface RelationGraphNode {
 export interface RelationGraphGroup {
   code: string;
   name: string;
+  remark?: string;
   memberCount: number;
   /** How many of the returned nodes belong to this group. */
   sharedCount: number;
@@ -802,13 +803,14 @@ export class GroupInfoService {
     const excluded = new Set(EXCLUDED_UINS);
     if (selfUin) excluded.add(selfUin);
 
-    // 1) My groups (code → name / memberCount).
+    // 1) My groups (code → name / remark / memberCount).
     // SQLite LIMIT -1 读取全部记录；统计数据不跟随前端展示数量截断。
     const groupDetails = await this.session.groupDetail.listAll(-1, 0);
-    const groupMeta = new Map<string, { name: string; memberCount: number }>();
+    const groupMeta = new Map<string, { name: string; remark?: string; memberCount: number }>();
     for (const g of groupDetails) {
       groupMeta.set(g.groupCode.toString(), {
         name: g.groupName,
+        remark: g.remark,
         memberCount: g.memberCount,
       });
     }
@@ -900,6 +902,7 @@ export class GroupInfoService {
       .map(([code, sharedCount]) => ({
         code,
         name: groupMeta.get(code)?.name || code,
+        remark: groupMeta.get(code)?.remark,
         memberCount: groupMeta.get(code)?.memberCount ?? 0,
         sharedCount,
         myLevel: myLevelByGroup.get(code) ?? 0,

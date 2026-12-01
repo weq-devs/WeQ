@@ -22,7 +22,7 @@ export function graphNodeLabel(
   node: Pick<GNode, 'kind' | 'label' | 'remark'>,
   showRemarks: boolean,
 ): string {
-  return node.kind === 'person' && showRemarks ? node.remark?.trim() || node.label : node.label;
+  return node.kind !== 'self' && showRemarks ? node.remark?.trim() || node.label : node.label;
 }
 
 export { personWeight, SELF_ID } from './graphPeople';
@@ -93,6 +93,7 @@ function buildGroups(data: RelationGraphData, settings: GraphSettings): GraphMod
     id: g.code,
     kind: 'group',
     label: g.name || g.code,
+    remark: g.remark,
     avatarUrl: groupAvatar(g.code),
     community: 0,
     weight: g.sharedCount,
@@ -116,13 +117,18 @@ function buildGroups(data: RelationGraphData, settings: GraphSettings): GraphMod
   });
 
   const edges: GEdge[] = [];
+  const groupsWithOverlap = new Set<string>();
   forEachIntersection([...membersByGroup.values()], settings.minCommon, (i, j, weight) => {
-    edges.push({ source: top[i].code, target: top[j].code, weight, dist: 220 / Math.sqrt(weight) });
+    const source = top[i].code;
+    const target = top[j].code;
+    groupsWithOverlap.add(source);
+    groupsWithOverlap.add(target);
+    edges.push({ source, target, weight, dist: 220 / Math.sqrt(weight) });
   });
 
   const communityCount = detectCommunities(nodes, edges);
 
-  // 交集稀少的群主要靠「我」的连线收拢，限制弹簧长度并保留基础拉力，避免拖远整张图。
+  // 孤立群靠「我」的连线收拢；已有群间连线时减弱这股拉力，给圈子之间留出空间。
   const self = makeSelfNode(data.selfUin);
   self.avatarUrl = personAvatar(data.selfUin);
   for (const g of top) {
@@ -135,6 +141,7 @@ function buildGroups(data: RelationGraphData, settings: GraphSettings): GraphMod
     } else {
       dist = clamp(380 / Math.sqrt(g.sharedCount), 64, GROUP_HUB_MAX_DISTANCE);
     }
+    if (groupsWithOverlap.has(g.code)) strength *= 0.5;
     edges.push({ source: SELF_ID, target: g.code, weight: g.sharedCount, dist, strength });
   }
   nodes.push(self);

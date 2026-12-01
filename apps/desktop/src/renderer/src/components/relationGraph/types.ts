@@ -16,6 +16,7 @@ export interface RawNode {
 export interface RawGroup {
   code: string;
   name: string;
+  remark?: string;
   memberCount: number;
   sharedCount: number;
   /** My own member level in this group (0 when unknown). */

@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Storage } from 'happy-dom';
 import { PageSnapshots } from '../src/renderer/src/components/PageSnapshots';
+import { graphNodeLabel } from '../src/renderer/src/components/relationGraph/graphModel';
 import { RelationGraphView } from '../src/renderer/src/components/relationGraph/RelationGraphView';
 import { buildCompactPeopleGraph } from '../src/renderer/src/components/relationGraph/graphTopology';
 import type { GraphSimulationCommand } from '../src/renderer/src/components/relationGraph/graphSimulationProtocol';
@@ -49,7 +50,7 @@ vi.mock('../src/renderer/src/components/relationGraph/GraphCanvas', () => ({
             onClick: (event: React.MouseEvent<HTMLButtonElement>) =>
               onSelect(node, { x: 320, y: 240 }, event),
           },
-          showRemarks && node.kind === 'person' ? node.remark || node.label : node.label,
+          graphNodeLabel(node, showRemarks),
         ),
       ),
     );
@@ -144,8 +145,11 @@ it('节点滑动条使用平方根刻度，群友和群聊模式的计数和上�
   try {
     act(() => root.render(h(RelationGraphView)));
     act(() => host.querySelector<HTMLButtonElement>('.weq-relhome-cta')!.click());
-    expectCount(101, 1601);
-    expect(slider().valueAsNumber).toBeCloseTo(0.25);
+    expectCount(100, 1601);
+    expect(slider().valueAsNumber).toBeCloseTo(Math.sqrt(99 / 1600));
+    act(() => host.querySelector<HTMLButtonElement>('[title="群聊网络"]')!.click());
+    expectCount(100, 1602);
+    act(() => host.querySelector<HTMLButtonElement>('[title="群友圈子"]')!.click());
     moveThumb(0.125);
     expectCount(26, 1601);
     moveThumb(0.5);
@@ -211,7 +215,16 @@ it('显示备注名即时切换且不重建布局，选项按范围、显示与�
         isFriend: true,
       },
     ],
-    groups: [],
+    groups: [
+      {
+        code: 'g1',
+        name: '原群名',
+        remark: '我的群备注',
+        memberCount: 12,
+        sharedCount: 1,
+        myLevel: 0,
+      },
+    ],
     scannedGroups: 2,
     builtAt: 0,
   };
@@ -224,17 +237,18 @@ it('显示备注名即时切换且不重建布局，选项按范围、显示与�
         h(PageSnapshots, { scope: 'graph-account-source' }, visible ? h(RelationGraphView) : null),
       ),
     );
+  const remarkToggle = () =>
+    [...host.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find(
+      (button) => button.textContent === '显示备注名',
+    )!;
   try {
     render();
     act(() => host.querySelector<HTMLButtonElement>('.weq-relhome-cta')!.click());
     const graph = renderedGraphs.at(-1);
-    expect(host.querySelector('[data-kind="person"]')?.textContent).toBe('原昵称');
-    const toggle = [...host.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find(
-      (button) => button.textContent === '显示备注名',
-    )!;
-    act(() => toggle.click());
-    expect(toggle.getAttribute('aria-checked')).toBe('true');
+    expect(remarkToggle().getAttribute('aria-checked')).toBe('true');
     expect(host.querySelector('[data-kind="person"]')?.textContent).toBe('我的备注');
+    act(() => remarkToggle().click());
+    expect(host.querySelector('[data-kind="person"]')?.textContent).toBe('原昵称');
     expect(renderedGraphs.at(-1)).toBe(graph);
     expect(
       [...host.querySelectorAll('.weq-graph-controls .weq-graph-col-label')].map(
@@ -243,17 +257,19 @@ it('显示备注名即时切换且不重建布局，选项按范围、显示与�
     ).toEqual(['范围', '显示与权重', '筛选']);
     render(false);
     render();
-    expect(host.querySelector('[data-kind="person"]')?.textContent).toBe('我的备注');
-    expect(renderedGraphs.at(-1)).toBe(graph);
-    const restoredToggle = [...host.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find(
-      (button) => button.textContent === '显示备注名',
-    )!;
-    act(() => restoredToggle.click());
     expect(host.querySelector('[data-kind="person"]')?.textContent).toBe('原昵称');
     expect(renderedGraphs.at(-1)).toBe(graph);
     query.data = { ...query.data, builtAt: 1 };
     render();
     expect(renderedGraphs.at(-1)).not.toBe(graph);
+
+    act(() => host.querySelector<HTMLButtonElement>('[title="群聊网络"]')!.click());
+    const groups = renderedGraphs.at(-1);
+    expect(remarkToggle().getAttribute('aria-checked')).toBe('true');
+    expect(host.querySelector('[data-kind="group"]')?.textContent).toBe('我的群备注');
+    act(() => remarkToggle().click());
+    expect(host.querySelector('[data-kind="group"]')?.textContent).toBe('原群名');
+    expect(renderedGraphs.at(-1)).toBe(groups);
   } finally {
     act(() => root.unmount());
     host.remove();

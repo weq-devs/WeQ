@@ -124,7 +124,7 @@ const COMMON_THRESHOLD_RANGES: Record<
 
 const DEFAULT_SETTINGS: GraphSettings = {
   mode: 'people',
-  nodeLimit: 100,
+  nodeLimit: 99, // 含「我」默认显示 100 个节点。
   minCommon: 2,
   friendsOnly: false,
   intimacySize: true,
@@ -187,7 +187,16 @@ export function RelationGraphView({
     DEFAULT_SETTINGS,
     settingsSchema,
   );
-  const [showRemarks, setShowRemarks] = usePageState('show-remarks', false, pageValue.boolean);
+  const [showPeopleRemarks, setShowPeopleRemarks] = usePageState(
+    'show-remarks',
+    true,
+    pageValue.boolean,
+  );
+  const [showGroupRemarks, setShowGroupRemarks] = usePageState(
+    'show-group-remarks',
+    true,
+    pageValue.boolean,
+  );
   const [selectedId, setSelectedId] = usePageState('selected-node', null, pageValue.optionalString);
   const [groupCard, setGroupCard] = useState<{
     code: string;
@@ -278,6 +287,7 @@ export function RelationGraphView({
 
   const overlapMode = isOverlapMode(settings.mode);
   const mode = settings.mode;
+  const showRemarks = mode === 'groups' ? showGroupRemarks : showPeopleRemarks;
   const commonRange = overlapMode ? null : COMMON_THRESHOLD_RANGES[mode];
   const availableNodeCount = graph?.availableNodeCount ?? 0;
   // 页面快照保存群友或群聊的上限，滑块显示含「我」的节点总数。
@@ -565,36 +575,41 @@ export function RelationGraphView({
               ) : null}
             </div>
 
-            {mode === 'people' ? (
-              <div className="weq-graph-col">
-                <span className="weq-graph-col-label">显示与权重</span>
-                <Toggle label="显示备注名" checked={showRemarks} onChange={setShowRemarks} />
-                <Toggle
-                  label="亲密度决定大小"
-                  checked={settings.intimacySize}
-                  onChange={(value) => patch({ intimacySize: value })}
-                />
-                <Toggle
-                  label="亲密度决定拉力"
-                  checked={settings.intimacyPull}
-                  onChange={(value) => patch({ intimacyPull: value })}
-                />
-              </div>
-            ) : (
-              <div className="weq-graph-col">
-                <span className="weq-graph-col-label">显示与权重</span>
-                <Toggle
-                  label="等级决定大小"
-                  checked={settings.groupLevelSize}
-                  onChange={(value) => patch({ groupLevelSize: value })}
-                />
-                <Toggle
-                  label="等级决定拉力"
-                  checked={settings.groupLevelPull}
-                  onChange={(value) => patch({ groupLevelPull: value })}
-                />
-              </div>
-            )}
+            <div className="weq-graph-col">
+              <span className="weq-graph-col-label">显示与权重</span>
+              <Toggle
+                label="显示备注名"
+                checked={showRemarks}
+                onChange={mode === 'groups' ? setShowGroupRemarks : setShowPeopleRemarks}
+              />
+              {mode === 'people' ? (
+                <>
+                  <Toggle
+                    label="亲密度决定大小"
+                    checked={settings.intimacySize}
+                    onChange={(value) => patch({ intimacySize: value })}
+                  />
+                  <Toggle
+                    label="亲密度决定拉力"
+                    checked={settings.intimacyPull}
+                    onChange={(value) => patch({ intimacyPull: value })}
+                  />
+                </>
+              ) : (
+                <>
+                  <Toggle
+                    label="等级决定大小"
+                    checked={settings.groupLevelSize}
+                    onChange={(value) => patch({ groupLevelSize: value })}
+                  />
+                  <Toggle
+                    label="等级决定拉力"
+                    checked={settings.groupLevelPull}
+                    onChange={(value) => patch({ groupLevelPull: value })}
+                  />
+                </>
+              )}
+            </div>
 
             <div className="weq-graph-col weq-graph-col-filter">
               <span className="weq-graph-col-label">

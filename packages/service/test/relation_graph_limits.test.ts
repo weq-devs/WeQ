@@ -52,8 +52,8 @@ function fixture(groupCount: number, memberCount: number, profiles: GraphProfile
   return { service: new GroupInfoService(session), sql };
 }
 
-it('图谱分别返回真实昵称与备注，不把备注覆盖进昵称', async () => {
-  const { service } = fixture(2, 1, [
+it('图谱分别返回群友昵称、群名称及各自的备注', async () => {
+  const { service, sql } = fixture(2, 1, [
     {
       uid: 'u_member_1',
       uin: 100001n,
@@ -63,8 +63,13 @@ it('图谱分别返回真实昵称与备注，不把备注覆盖进昵称', asyn
       isFriend: true,
     },
   ]);
+  sql.exec(`UPDATE group_detail_info_ver1 SET "60026" = '我的群备注' WHERE "60001" = 1`);
   const data = await service.getRelationGraph();
   expect(data.nodes[0]).toMatchObject({ nick: '真实昵称', remark: '我的备注' });
+  expect(data.groups.find((group) => group.code === '1')).toMatchObject({
+    name: 'synthetic-group-1',
+    remark: '我的群备注',
+  });
 });
 
 it('扫描超过 2000 个群，末尾群参与交集统计', async () => {
