@@ -171,10 +171,20 @@ if (process.argv.includes('--gestures')) {
         await waitForOpenCard();
         await Promise.all([fade('out'), page.touchscreen.tap(388, 842)]);
         await card.waitFor({ state: 'hidden' });
+        const beforeBurst = await actions();
+        const burstBounds = await avatar.boundingBox();
+        for (let tap = 0; tap < 6; tap++)
+          await page.touchscreen.tap(
+            burstBounds.x + burstBounds.width / 2,
+            burstBounds.y + burstBounds.height / 2,
+          );
+        const afterBurst = [...beforeBurst, 'fixture.poke', 'fixture.poke', 'fixture.poke'];
+        assert.deepEqual(await actions(), afterBurst, 'each consecutive touch pair sends once');
+        assert.equal(await card.count(), 0);
         await page.setViewportSize({ width: 844, height: 390 });
         await tapAvatar(2);
         await card.waitFor({ state: 'hidden' });
-        assert.deepEqual(await actions(), ['fixture.poke', 'fixture.poke', 'fixture.chat']);
+        assert.deepEqual(await actions(), [...afterBurst, 'fixture.chat']);
         await cardVisual.first().waitFor({ state: 'detached' });
         await page.emulateMedia({ reducedMotion: 'reduce' });
         await tapAvatar(1);
