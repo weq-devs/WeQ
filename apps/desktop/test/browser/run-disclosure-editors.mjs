@@ -254,14 +254,14 @@ try {
       }
       await open('signature');
       assert.equal(await page.getByRole('button', { name: '写签名评论', exact: true }).count(), 0);
-      await page.getByRole('button', { name: '评论', exact: true }).click();
+      await page.getByRole('button', { name: /^评论\s*\d+$/ }).click();
       const editor = page.getByLabel('签名评论', { exact: true });
       assert(await editor.evaluate((node) => node === document.activeElement));
       assert.equal(await page.getByRole('dialog').count(), 0);
       await editor.fill('合成回复');
-      await page.getByRole('button', { name: '评论', exact: true }).click();
+      await page.getByRole('button', { name: /^评论\s*\d+$/ }).click();
       assert.equal(await editor.count(), 0);
-      await page.getByRole('button', { name: '评论', exact: true }).click();
+      await page.getByRole('button', { name: /^评论\s*\d+$/ }).click();
       assert.equal(await editor.inputValue(), '合成回复');
       const reply = page.getByRole('button', { name: '回复评论', exact: true }).first();
       await reply.click();
@@ -281,7 +281,7 @@ try {
       assert.equal(await editor.inputValue(), '合成回复');
       await editor.fill('LongCommentWithoutSpaces'.repeat(10));
       const overflow = await page
-        .locator('.weq-signature-interactions')
+        .locator('.weq-profile-interactions')
         .evaluate((node) =>
           [
             node,
@@ -304,7 +304,7 @@ try {
       assert.equal(await editor.inputValue(), '');
       assert.equal(await page.getByRole('dialog').count(), 0);
       assert.equal(
-        await page.getByRole('button', { name: '评论', exact: true }).getAttribute('aria-expanded'),
+        await page.getByRole('button', { name: /^评论\s*\d+$/ }).getAttribute('aria-expanded'),
         'true',
       );
       const sent = await page.evaluate(() => window.disclosureQa.calls.at(-1));

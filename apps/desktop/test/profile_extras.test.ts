@@ -17,6 +17,7 @@ const state = vi.hoisted(() => ({
   labels: vi.fn(),
   photos: vi.fn(),
   questions: vi.fn(),
+  questionDetail: vi.fn(),
   education: vi.fn(),
   next: vi.fn(),
 }));
@@ -37,6 +38,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
         personalityLabels: { useQuery: state.labels },
         personalityPhotos: { useInfiniteQuery: state.photos },
         anonymousQuestions: { useInfiniteQuery: state.questions },
+        anonymousDetail: { useQuery: state.questionDetail },
       },
     },
   },
@@ -100,6 +102,7 @@ beforeEach(() => {
   state.signatures.mockReturnValue({ ...result({ pages: [page] }), hasNextPage: true });
   state.labels.mockReturnValue(result({ targetUin: '10002', labels: [] }));
   state.photos.mockReturnValue(result());
+  state.questionDetail.mockReturnValue(result());
   state.questions.mockImplementation((input) => {
     state.filter = input.filter;
     return result({ pages: [{ ...page, items: [] }] });
@@ -187,7 +190,7 @@ it('签名互动复用空间操作栏和评论排版，点赞名单通过悬浮�
   );
   await render('signature');
   await click('历史签名');
-  expect(document.querySelector('.weq-signature-interactions .weq-qzn-actions')).not.toBeNull();
+  expect(document.querySelector('.weq-profile-interactions .weq-qzn-actions')).not.toBeNull();
   expect(document.querySelector('.weq-qzn-actions')?.textContent).toContain('评论');
   expect(document.body.textContent).not.toContain('点赞人');
   const like = document.querySelector<HTMLButtonElement>('[aria-label="点赞签名"]')!;
@@ -243,7 +246,7 @@ it('自己的问答可切筛选，他人固定已回答', async () => {
   await click('已回答');
   expect(state.filter).toBe('answered');
 });
-it('未返回互动数量的问答保留可辨认的展开入口', async () => {
+it('未返回互动数量的问答保留赞和评论入口，展开后才读取详情', async () => {
   state.questions.mockReturnValue(
     result({
       pages: [
@@ -266,9 +269,10 @@ it('未返回互动数量的问答保留可辨认的展开入口', async () => {
   );
   await render();
   await click('匿问我答');
-  const button = document.querySelector<HTMLButtonElement>('.weq-profile-question-open');
-  expect(button?.textContent).toContain('查看互动');
-  expect(button?.getAttribute('aria-label')).toBe('查看问答互动');
+  expect(document.querySelector('[title="查看点赞名单"]')?.textContent).toBe('赞?');
+  expect(state.questionDetail.mock.calls.at(-1)?.[1].enabled).toBe(false);
+  await click('评论');
+  expect(state.questionDetail.mock.calls.at(-1)?.[1].enabled).toBe(true);
 });
 it('扩展资料不再保留全部标签的聚合入口', async () => {
   state.energy.mockReturnValue({ ...result(), error: new Error('暂不可用') });

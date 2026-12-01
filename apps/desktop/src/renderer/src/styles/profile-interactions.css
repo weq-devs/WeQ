@@ -1,16 +1,10 @@
-.weq-profile-interactions {
-  margin-top: 10px;
-  font-size: 13px;
-}
 .weq-profile-interaction-bar,
-.weq-profile-comment-tools,
 .weq-profile-reply-target {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
-.weq-profile-interactions button:not(:where(.weq-set-btn)),
 .weq-profile-photo-upload button:not(:where(.weq-set-btn)) {
   display: inline-flex;
   align-items: center;
@@ -25,20 +19,14 @@
   font: inherit;
   cursor: pointer;
 }
-.weq-profile-interactions button:not(:where(.weq-set-btn)):hover,
 .weq-profile-photo-upload button:not(:where(.weq-set-btn)):hover {
   color: var(--weq-accent-effective);
   background: color-mix(in srgb, var(--weq-accent-effective) 8%, transparent);
 }
-.weq-profile-interactions button:not(:where(.weq-set-btn)):disabled,
 .weq-profile-photo-upload button:not(:where(.weq-set-btn)):disabled {
   opacity: 0.5;
   cursor: default;
 }
-.weq-profile-interactions button[aria-pressed='true'] {
-  color: var(--weq-accent-effective);
-}
-.weq-profile-interactions button:focus-visible,
 .weq-profile-photo-upload button:focus-visible,
 .weq-profile-comment-form textarea:focus-visible {
   outline: 2px solid var(--weq-accent-effective);
@@ -85,31 +73,6 @@
   color: var(--weq-fg-secondary);
   white-space: nowrap;
 }
-.weq-profile-comments {
-  list-style: none;
-  padding: 0;
-  margin: 8px 0;
-}
-.weq-profile-comments li {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 8px;
-  padding-block: 6px;
-  border-bottom: 1px solid var(--weq-border-subtle);
-}
-.weq-profile-comments li > div:first-child {
-  min-width: 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.weq-profile-comments strong {
-  font-weight: 500;
-  color: var(--weq-fg-primary);
-}
-.weq-profile-comment-tools {
-  flex-shrink: 0;
-}
 .weq-profile-reply-target {
   margin-top: 8px;
   color: var(--weq-fg-secondary);
@@ -132,12 +95,6 @@
   border: 1px solid var(--weq-border-strong);
   border-radius: 4px;
   padding: 8px;
-}
-.weq-profile-interactions .weq-profile-delete-comment {
-  font-size: 12px;
-  margin: 2px 6px 2px 0;
-  max-width: 100%;
-  overflow-wrap: anywhere;
 }
 .weq-profile-photo-upload {
   padding-block: 12px;
@@ -176,7 +133,6 @@ html[data-theme='dark'] .weq-profile-comment-form textarea {
   color: var(--weq-fg-primary);
 }
 @media (max-width: 480px) {
-  .weq-profile-interactions button,
   .weq-profile-photo-upload button {
     min-height: 36px;
   }

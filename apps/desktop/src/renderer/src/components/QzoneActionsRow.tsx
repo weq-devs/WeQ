@@ -43,7 +43,7 @@ export function QzoneCommentToggle({
   onToggle,
 }: {
   expanded: boolean;
-  count: number | null;
+  count: number | string | null;
   onToggle: () => void;
 }) {
   return (

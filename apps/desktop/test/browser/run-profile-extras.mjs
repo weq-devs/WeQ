@@ -104,7 +104,7 @@ async function run() {
       await firstSignature.getByRole('button', { name: '点赞签名', exact: true }).click();
       await firstSignature.getByRole('button', { name: '取消签名点赞', exact: true }).waitFor();
       await firstSignature.getByRole('button', { name: '取消签名点赞', exact: true }).click();
-      await firstSignature.getByRole('button', { name: '评论', exact: true }).click();
+      await firstSignature.getByRole('button', { name: /^评论\s*\d+$/ }).click();
       assert.equal(await firstSignature.getByLabel('签名评论').count(), 1);
       assert.equal(
         await firstSignature.getByRole('button', { name: '写签名评论', exact: true }).count(),
@@ -132,7 +132,7 @@ async function run() {
       assert.equal(await firstSignature.getByLabel('签名评论').inputValue(), '');
       assert.equal(
         await firstSignature
-          .getByRole('button', { name: '评论', exact: true })
+          .getByRole('button', { name: /^评论\s*\d+$/ })
           .getAttribute('aria-expanded'),
         'true',
       );
@@ -191,7 +191,7 @@ async function run() {
             const overflow = await page.evaluate(() =>
               [
                 ...document.querySelectorAll(
-                  '.weq-signature-interactions, .weq-qzn-actions, .weq-qzn-comment, .weq-qzn-like-popover, .weq-profile-comment-form',
+                  '.weq-profile-interactions, .weq-qzn-actions, .weq-qzn-comment, .weq-qzn-like-popover, .weq-profile-comment-form',
                 ),
               ]
                 .filter((node) => node.scrollWidth > node.clientWidth + 2)
@@ -367,7 +367,12 @@ async function run() {
           }
       await page.evaluate(() => window.profileExtrasQa.mode('ready'));
       await page.getByRole('button', { name: '匿问我答', exact: true }).click();
-      await page.locator('.weq-profile-question-open').click();
+      const question = page.locator('.weq-extras-list > article').first();
+      const questionLikes = question.getByTitle('查看点赞名单', { exact: true });
+      await questionLikes.click();
+      await page.getByRole('region', { name: '点赞列表' }).getByText('合成昵称').waitFor();
+      await questionLikes.click();
+      await question.getByRole('button', { name: '评论 2', exact: true }).click();
       await page.getByRole('button', { name: '加载更多评论', exact: true }).click();
       await page.getByText('末页评论', { exact: false }).waitFor();
       assert.equal(
@@ -382,9 +387,7 @@ async function run() {
           }, theme);
           const overflow = await page.evaluate(() =>
             [
-              ...document.querySelectorAll(
-                '.weq-profile-interactions, .weq-profile-comments li, .weq-profile-interaction-bar',
-              ),
+              ...document.querySelectorAll('.weq-profile-interactions, .weq-profile-comments li'),
             ].some((el) => el.scrollWidth > el.clientWidth + 2),
           );
           assert.equal(overflow, false);

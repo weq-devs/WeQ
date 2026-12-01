@@ -4,7 +4,6 @@ import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowDown,
   ImagePlus,
-  MessageCircle,
   Reply,
   RefreshCw,
   Send,
@@ -26,7 +25,7 @@ import { useDialog } from './Dialog.shared';
 import { QqAvatar } from './QqAvatar';
 import { ProfileAvatar } from './ProfileAvatar';
 import { QzoneLikesPopover } from './QzoneLikesPopover';
-import { QzoneActionsRow } from './QzoneActionsRow';
+import { QzoneActionsRow, QzoneCommentToggle } from './QzoneActionsRow';
 import { ConversationDirectoryContext } from '../lib/conversationDirectory';
 import { chooseBrowserFiles, stageAccountFile } from '../lib/accountFilePicker';
 import { profileLikeSummary } from '../lib/profileInteractionPresentation';
@@ -120,13 +119,45 @@ export function ProfileLabelLikes({
     </div>
   );
 }
+function ProfileLikeList({ users, total }: { users: ProfileLikeUser[]; total?: string | null }) {
+  const name = useNames();
+  return (
+    <>
+      <div className="weq-qzn-like-users">
+        {users.map((user) => {
+          const displayName = name(user.uin, user.name);
+          return (
+            <span key={user.id}>
+              <ProfileAvatar
+                className="weq-identity-link"
+                target={{ identity: user.uin, name: displayName }}
+              >
+                <QqAvatar uin={user.uin} size={20} />
+                <span>{displayName}</span>
+              </ProfileAvatar>
+            </span>
+          );
+        })}
+      </div>
+      <ProfileLikeSummary users={users} total={total} />
+    </>
+  );
+}
+function ProfileLikeAction({ count, liked = false }: { count?: string | null; liked?: boolean }) {
+  return (
+    <>
+      <ThumbsUp size={16} fill={liked ? 'currentColor' : 'none'} aria-hidden />
+      <span className="weq-qzn-action-label">赞</span>
+      <span className="weq-number">{count ?? '?'}</span>
+    </>
+  );
+}
 function CommentRows({
   items,
   reply,
   remove,
   canRemove,
   renderReply,
-  qzone = false,
   disabled = false,
 }: {
   items: ProfileComment[];
@@ -134,79 +165,66 @@ function CommentRows({
   remove?: (item: ProfileComment) => void;
   canRemove?: (item: ProfileComment) => boolean;
   renderReply?: (item: ProfileComment) => ReactNode;
-  qzone?: boolean;
   disabled?: boolean;
 }) {
   const name = useNames();
   return (
-    <ul className={qzone ? 'weq-signature-comments' : 'weq-profile-comments'}>
+    <ul className="weq-profile-comments">
       {items.map((item) => {
-        const tools =
-          qzone || reply || remove ? (
-            <div className={qzone ? 'weq-qzn-comment-meta' : 'weq-profile-comment-tools'}>
-              {qzone && item.time ? (
-                <time>
-                  {
-                    <span className="weq-number weq-number-inherit">
-                      {eventTimeFormatter.format(new Date(item.time * 1000))}
-                    </span>
-                  }
-                </time>
-              ) : null}
-              {reply ? (
-                <button
-                  type="button"
-                  title="回复评论"
-                  aria-label="回复评论"
-                  disabled={disabled}
-                  onClick={() => reply(item)}
-                >
-                  <Reply size={14} />
-                </button>
-              ) : null}
-              {remove && canRemove?.(item) ? (
-                <button
-                  data-danger="outline"
-                  type="button"
-                  title="删除评论"
-                  aria-label={`删除评论：${item.text}`}
-                  disabled={disabled}
-                  onClick={() => remove(item)}
-                >
-                  <Trash2 size={14} />
-                </button>
-              ) : null}
-            </div>
-          ) : null;
+        const fromName = name(item.fromUin, item.fromName);
         return (
-          <li
-            key={item.id}
-            className={qzone ? `weq-qzn-comment${item.replyId ? ' is-reply' : ''}` : undefined}
-          >
+          <li key={item.id} className={`weq-qzn-comment${item.replyId ? ' is-reply' : ''}`}>
             <div>
               <ProfileAvatar
                 className="weq-identity-link"
-                target={{ identity: item.fromUin, name: name(item.fromUin, item.fromName) }}
+                target={{ identity: item.fromUin, name: fromName }}
               >
-                {qzone ? <QqAvatar uin={item.fromUin} size={26} /> : null}
-                <strong className={qzone ? 'weq-qzn-person' : undefined}>
-                  {name(item.fromUin, item.fromName)}
-                </strong>
+                <QqAvatar uin={item.fromUin} size={26} />
+                <strong className="weq-qzn-person">{fromName}</strong>
               </ProfileAvatar>
               {item.replyId && item.toUin ? (
                 <>
                   {' '}
-                  回复{' '}
-                  <strong className={qzone ? 'weq-qzn-person' : undefined}>
-                    {name(item.toUin, item.toName)}
-                  </strong>
+                  回复 <strong className="weq-qzn-person">{name(item.toUin, item.toName)}</strong>
                 </>
               ) : null}
-              {qzone ? <p>{item.text}</p> : <span>：{item.text}</span>}
-              {qzone ? tools : null}
+              <p>{item.text}</p>
+              <div className="weq-qzn-comment-meta">
+                {item.time ? (
+                  <time>
+                    {
+                      <span className="weq-number weq-number-inherit">
+                        {eventTimeFormatter.format(new Date(item.time * 1000))}
+                      </span>
+                    }
+                  </time>
+                ) : null}
+                {reply ? (
+                  <button
+                    type="button"
+                    title="回复评论"
+                    aria-label="回复评论"
+                    disabled={disabled}
+                    onClick={() => reply(item)}
+                  >
+                    <Reply size={14} />
+                  </button>
+                ) : null}
+                {remove && canRemove?.(item) ? (
+                  <button
+                    data-danger="outline"
+                    type="button"
+                    title="删除评论"
+                    aria-label={`删除评论：${item.text}`}
+                    disabled={disabled}
+                    onClick={() => remove(item)}
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                ) : null}
+              </div>
               {renderReply?.(item)}
             </div>
-            {!qzone ? tools : null}
           </li>
         );
       })}
@@ -335,7 +353,7 @@ export function SignatureInteractions({
     </div>
   ) : null;
   return (
-    <div className="weq-signature-interactions">
+    <div className="weq-profile-interactions">
       <QzoneActionsRow>
         <QzoneLikesPopover
           contextMenu={false}
@@ -356,27 +374,12 @@ export function SignatureInteractions({
                 })
               }
             >
-              <ThumbsUp size={16} fill={liked ? 'currentColor' : 'none'} aria-hidden />
-              <span className="weq-qzn-action-label">赞</span>
-              <span className="weq-number">{item.likes ?? '?'}</span>
+              <ProfileLikeAction count={item.likes} liked={liked} />
             </button>
           }
         >
           <div className="weq-qzn-interaction">
-            <div className="weq-qzn-like-users">
-              {likeUsers.map((user) => (
-                <span key={user.id}>
-                  <ProfileAvatar
-                    className="weq-identity-link"
-                    target={{ identity: user.uin, name: name(user.uin, user.name) }}
-                  >
-                    <QqAvatar uin={user.uin} size={20} />
-                    <span>{name(user.uin, user.name)}</span>
-                  </ProfileAvatar>
-                </span>
-              ))}
-            </div>
-            <ProfileLikeSummary users={likeUsers} total={item.likes} />
+            <ProfileLikeList users={likeUsers} total={item.likes} />
             {!likes.data && !likeUsers.length && likes.isFetching ? (
               <p className="weq-profile-like-summary" role="status">
                 读取中…
@@ -405,22 +408,16 @@ export function SignatureInteractions({
             ) : null}
           </div>
         </QzoneLikesPopover>
-        <button
-          type="button"
-          title="评论"
-          aria-label="评论"
-          aria-expanded={expanded}
-          onClick={() => setExpanded(!expanded)}
-        >
-          <MessageCircle size={16} />
-          <span className="weq-qzn-action-label">评论</span>
-        </button>
+        <QzoneCommentToggle
+          expanded={expanded}
+          count={item.commentItems || comments.length ? comments.length : null}
+          onToggle={() => setExpanded(!expanded)}
+        />
       </QzoneActionsRow>
       {expanded ? (
         <div className="weq-qzn-interaction">
           {!reply ? composer : null}
           <CommentRows
-            qzone
             items={comments}
             disabled={op.pending}
             reply={online ? (comment) => setReplyId(comment.id) : undefined}
@@ -468,68 +465,97 @@ export function QuestionInteractions({
   online: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const counts = [
-    item.likes === null ? null : `赞 ${item.likes}`,
-    item.comments === null ? null : `评论 ${item.comments}`,
-  ]
-    .filter(Boolean)
-    .join(' · ');
+  const [showLikes, setShowLikes] = useState(false);
+  const detail = trpc.account.profileExtras.anonymousDetail.useQuery(
+    { ...input, questionId: item.id, askedAt: item.askedAt ?? 0 },
+    { ...options, enabled: online && (expanded || showLikes) },
+  );
+  const first = detail.data;
+  const likeCount = first?.likes ?? item.likes;
+  const status = detail.error ? (
+    <button
+      className="weq-set-btn weq-set-btn-soft weq-retry-button"
+      type="button"
+      disabled={!online || detail.isFetching}
+      onClick={() => void detail.refetch()}
+    >
+      <RefreshCw size={14} aria-hidden />
+      重试读取互动
+    </button>
+  ) : !first && detail.isFetching ? (
+    <p className="weq-profile-like-summary" role="status">
+      读取中…
+    </p>
+  ) : !online && !first ? (
+    <p className="weq-profile-like-summary" role="status">
+      暂不可在线读取
+    </p>
+  ) : null;
   return (
     <div className="weq-profile-interactions">
-      <button
-        type="button"
-        className="weq-profile-question-open"
-        aria-label="查看问答互动"
-        aria-expanded={expanded}
-        onClick={() => setExpanded(!expanded)}
-      >
-        <MessageCircle size={15} />
-        <span>
-          <NumericText>{counts || '查看互动'}</NumericText>
-        </span>
-      </button>
-      {expanded ? <QuestionDetail input={input} item={item} online={online} /> : null}
+      <QzoneActionsRow>
+        <QzoneLikesPopover
+          clickOnly
+          contextMenu={false}
+          trigger={(open) => (
+            <button
+              type="button"
+              title="查看点赞名单"
+              aria-expanded={open}
+              onClick={() => setShowLikes(true)}
+            >
+              <ProfileLikeAction count={likeCount} />
+            </button>
+          )}
+        >
+          <div className="weq-qzn-interaction">
+            <ProfileLikeList users={first?.likeUsers ?? []} total={likeCount} />
+            {status}
+          </div>
+        </QzoneLikesPopover>
+        <QzoneCommentToggle
+          expanded={expanded}
+          count={first?.comments ?? item.comments}
+          onToggle={() => setExpanded(!expanded)}
+        />
+      </QzoneActionsRow>
+      {expanded ? (
+        <div className="weq-qzn-interaction">
+          {first ? (
+            <QuestionComments input={input} item={item} online={online} first={first} />
+          ) : null}
+          {status}
+        </div>
+      ) : null}
     </div>
   );
 }
-function QuestionDetail({
+function QuestionComments({
   input,
   item,
   online,
+  first,
 }: {
   input: Target;
   item: AnonymousQuestion;
   online: boolean;
+  first: { items: ProfileComment[]; hasMore: boolean; nextCursor: string | null };
 }) {
-  const detail = trpc.account.profileExtras.anonymousDetail.useQuery(
-    { ...input, questionId: item.id, askedAt: item.askedAt ?? 0 },
-    { ...options, enabled: online },
-  );
-  const first = detail.data;
   const more = trpc.account.profileExtras.anonymousComments.useInfiniteQuery(
     { ...input, questionId: item.id },
     {
       ...options,
-      enabled: online && Boolean(first?.hasMore && first.nextCursor),
-      initialCursor: first?.nextCursor ?? undefined,
+      enabled: online && Boolean(first.hasMore && first.nextCursor),
+      initialCursor: first.nextCursor ?? undefined,
       getNextPageParam: nextExtrasCursor,
     },
   );
-  const items = mergeExtrasPages([...(first ? [first] : []), ...(more.data?.pages ?? [])]);
+  const items = mergeExtrasPages([first, ...(more.data?.pages ?? [])]);
   return (
     <>
-      {first ? <ProfileLikeSummary users={first.likeUsers} total={first.likes} /> : null}
       <CommentRows items={items} />
-      {!first && detail.isFetching ? <p role="status">读取中…</p> : null}
-      {detail.error ? (
-        <button
-          className="weq-set-btn weq-set-btn-soft weq-retry-button"
-          type="button"
-          onClick={() => void detail.refetch()}
-        >
-          <RefreshCw size={14} aria-hidden />
-          重试读取评论
-        </button>
+      {!items.length && !first.hasMore ? (
+        <p className="weq-profile-like-summary">暂无评论</p>
       ) : null}
       {more.error || more.hasNextPage ? (
         <button

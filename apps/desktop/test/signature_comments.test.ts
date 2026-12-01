@@ -70,7 +70,9 @@ async function render(online = true, signature = item) {
   });
 }
 function button(label: string) {
-  const found = host.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`);
+  const found = host.querySelector<HTMLButtonElement>(
+    label === '评论' ? 'button[title="评论"]' : `[aria-label="${label}"]`,
+  );
   expect(found, label).not.toBeNull();
   return found!;
 }
@@ -144,6 +146,7 @@ it('回复框跟随目标评论移动，取消回复回到顶部，共用同一�
 
 it('发送普通评论后保持展开，显示新增评论并清空正文', async () => {
   await render();
+  expect(button('评论').textContent).toBe('评论 2');
   await click('评论');
   await fill(' 新的评论 ');
   await click('发送评论');
@@ -154,7 +157,13 @@ it('发送普通评论后保持展开，显示新增评论并清空正文', asyn
     text: '新的评论',
     replyId: undefined,
   });
-  expect(host.querySelector('.weq-signature-comments')?.textContent).toContain('新的评论');
+  expect(host.querySelector('.weq-profile-comments')?.textContent).toContain('新的评论');
+  expect(button('评论').textContent).toBe('评论 3');
+  await render(true, {
+    ...item,
+    commentItems: [...item.commentItems!, { ...comment, id: 'new-comment' }],
+  });
+  expect(button('评论').textContent).toBe('评论 3');
   expect(editor().value).toBe('');
   expect(button('评论').getAttribute('aria-expanded')).toBe('true');
   expect(rpc.refresh).toHaveBeenCalledOnce();
@@ -180,7 +189,7 @@ it('发送失败保留回复目标和正文，重试成功后回到普通评论�
   expect(editor().closest('li')).toBeNull();
   expect(editor().value).toBe('');
   expect(host.querySelector('[role="alert"]')).toBeNull();
-  expect(host.querySelector('.weq-signature-comments')?.textContent).toContain('回复正文');
+  expect(host.querySelector('.weq-profile-comments')?.textContent).toContain('回复正文');
 });
 
 it('提交中禁用发送和目标切换，重复提交只发送一次，收起不丢失结果', async () => {
@@ -201,7 +210,7 @@ it('提交中禁用发送和目标切换，重复提交只发送一次，收起�
   expect(editor()).toBeNull();
   await click('评论');
   expect(editor().value).toBe('');
-  expect(host.querySelector('.weq-signature-comments')?.textContent).toContain('在途正文');
+  expect(host.querySelector('.weq-profile-comments')?.textContent).toContain('在途正文');
 });
 
 it('删除正在回复的本人评论后回到普通输入，保留未发送正文', async () => {
@@ -219,7 +228,8 @@ it('删除正在回复的本人评论后回到普通输入，保留未发送正�
     createdAt: item.createdAt,
     commentId: comment.id,
   });
-  expect(host.querySelector('.weq-signature-comments li')).toBeNull();
+  expect(host.querySelector('.weq-profile-comments li')).toBeNull();
+  expect(button('评论').textContent).toBe('评论 0');
   expect(editor().closest('li')).toBeNull();
   expect(editor().value).toBe('未发送正文');
 });
@@ -248,7 +258,7 @@ it('无评论可直接写入；离线仍可展开现有评论，但不出现发�
   expect(host.textContent).toContain('暂无评论');
   expect(editor()).not.toBeNull();
   await render(false);
-  expect(host.querySelectorAll('.weq-signature-comments li')).toHaveLength(2);
+  expect(host.querySelectorAll('.weq-profile-comments li')).toHaveLength(2);
   expect(editor()).toBeNull();
   expect(host.querySelector('[aria-label="回复评论"]')).toBeNull();
   expect(host.querySelector('[aria-label="发送评论"]')).toBeNull();

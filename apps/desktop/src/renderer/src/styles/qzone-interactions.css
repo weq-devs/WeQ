@@ -1,8 +1,8 @@
-.weq-signature-interactions {
+.weq-profile-interactions {
   margin-top: 10px;
   font-size: 13px;
 }
-.weq-signature-interactions button {
+.weq-profile-interactions button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -16,23 +16,23 @@
   font-size: 13px;
   cursor: pointer;
 }
-.weq-signature-interactions button:hover {
+.weq-profile-interactions button:hover {
   background: var(--muted);
 }
-.weq-signature-interactions button:disabled {
+.weq-profile-interactions button:disabled {
   opacity: 0.5;
   cursor: default;
 }
-.weq-signature-interactions button:focus-visible {
+.weq-profile-interactions button:focus-visible {
   outline: 2px solid var(--weq-accent-effective);
   outline-offset: 2px;
 }
-.weq-signature-interactions button[aria-pressed='true'],
-.weq-signature-interactions button[aria-expanded='true'],
-.weq-signature-interactions .weq-qzn-person {
+.weq-profile-interactions button[aria-pressed='true'],
+.weq-profile-interactions button[aria-expanded='true'],
+.weq-profile-interactions .weq-qzn-person {
   color: var(--weq-accent-ink, var(--weq-accent-effective));
 }
-.weq-signature-comments {
+.weq-profile-comments {
   margin: 0;
   padding: 0;
   list-style: none;
@@ -103,11 +103,11 @@
   padding: 0;
   font-size: 11px;
 }
-.weq-signature-interactions .weq-qzn-person {
+.weq-profile-interactions .weq-qzn-person {
   overflow-wrap: anywhere;
   font-weight: 500;
 }
-.weq-signature-interactions .weq-qzn-comment-composer .weq-set-iconbtn {
+.weq-profile-interactions .weq-qzn-comment-composer .weq-set-iconbtn {
   flex: 0 0 40px;
   width: 40px;
   height: 40px;
@@ -116,11 +116,11 @@
   background: var(--weq-bg-surface);
   color: var(--weq-fg-primary);
 }
-.weq-signature-interactions .weq-qzn-comment-composer .weq-set-iconbtn:not(:disabled):hover {
+.weq-profile-interactions .weq-qzn-comment-composer .weq-set-iconbtn:not(:disabled):hover {
   background: var(--muted);
   border-color: var(--weq-accent-ink, var(--weq-accent-effective));
 }
-.weq-signature-interactions .weq-profile-comment-form {
+.weq-profile-interactions .weq-profile-comment-form {
   grid-template-columns: minmax(0, 1fr) 40px;
 }
 .weq-signature-comment-editor {
