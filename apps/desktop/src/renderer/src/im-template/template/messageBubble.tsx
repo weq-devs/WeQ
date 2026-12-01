@@ -310,6 +310,7 @@ function MessageBubbleBody({
     x: number;
     y: number;
     moving: boolean;
+    unlockScroll?: () => void;
   } | null>(null);
   const lineRef = useRef<HTMLDivElement | null>(null);
   const bubbleRef = useRef<HTMLDivElement | null>(null);
@@ -468,6 +469,17 @@ function MessageBubbleBody({
         resetSwipeReply();
       } else if (!swipe.moving && dx > swipeReplySlop) {
         swipe.moving = true;
+        // 锁定横滑后在本次触摸期间拦截纵向滚动，避免手势稍有上下偏移触发 pointercancel 弹回。
+        const view = line.ownerDocument.defaultView;
+        if (view) {
+          const preventVerticalScroll = (touchEvent: TouchEvent) => {
+            if (touchEvent.cancelable) touchEvent.preventDefault();
+          };
+          view.addEventListener('touchmove', preventVerticalScroll, { passive: false });
+          swipe.unlockScroll = () => {
+            view.removeEventListener('touchmove', preventVerticalScroll);
+          };
+        }
         // 用未移动的外层定位箭头，快速连续滑动时也不会受上一轮回弹影响。
         const viewport = line.closest('.message-scroll');
         const row = line.parentElement;
@@ -488,7 +500,7 @@ function MessageBubbleBody({
         );
         // 只移动当前消息行，不触发 React 重绘或移动同组消息。
         line.setAttribute('data-swipe-dragging', '');
-        line.toggleAttribute('data-swipe-ready', dx >= swipeReplyDistance && dx >= dy * 1.5);
+        line.toggleAttribute('data-swipe-ready', dx >= swipeReplyDistance);
         line.style.setProperty('--swipe-reply-x', `${-offset}px`);
       }
     }
@@ -502,6 +514,7 @@ function MessageBubbleBody({
   }
 
   function resetSwipeReply() {
+    swipeReply.current?.unlockScroll?.();
     if (swipeReply.current?.moving) {
       const line = lineRef.current;
       line?.removeAttribute('data-swipe-dragging');
@@ -523,7 +536,6 @@ function MessageBubbleBody({
     const dx = swipe.x - event.clientX;
     if (
       dx >= swipeReplyDistance &&
-      dx >= Math.abs(event.clientY - swipe.y) * 1.5 &&
       event.currentTarget.ownerDocument.getSelection()?.isCollapsed !== false
     )
       onSwipeReply?.(message);
@@ -563,6 +575,8 @@ function MessageBubbleBody({
   // clearLongPress 当依赖。
   useEffect(
     () => () => {
+      swipeReply.current?.unlockScroll?.();
+      swipeReply.current = null;
       if (longPressTimerRef.current !== null) {
         window.clearTimeout(longPressTimerRef.current);
         longPressTimerRef.current = null;
@@ -720,7 +734,10 @@ function MessageBubbleBody({
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={cancelTouch}
-      onPointerLeave={cancelTouch}
+      onPointerLeave={(event) => {
+        if (swipeReply.current?.moving && swipeReply.current.id === event.pointerId) return;
+        cancelTouch();
+      }}
       onLostPointerCapture={(event) => {
         if (event.target === event.currentTarget) cancelTouch();
       }}

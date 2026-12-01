@@ -826,6 +826,38 @@ async function checkScroll(page) {
     assert.match(await editor.textContent(), /引用后直接输入/);
     await quote.getByRole('button', { name: '取消引用' }).click();
     await quote.waitFor({ state: 'detached' });
+    // 横滑锁定后手指顺势上下微偏，不应被纵向滚动接管导致滑到一半弹回。
+    const scrollBeforeDrift = await scroll.evaluate((element) => {
+      element.scrollTop = 300;
+      return element.scrollTop;
+    });
+    const driftTarget = page.locator('[data-message-id="row-1006"]');
+    await driftTarget.scrollIntoViewIfNeeded();
+    const driftBounds = await driftTarget.boundingBox();
+    const driftX = driftBounds.x + driftBounds.width / 2;
+    const driftY = driftBounds.y + driftBounds.height / 2;
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x: driftX, y: driftY }],
+    });
+    for (const [offsetX, offsetY] of [
+      [-15, 0],
+      [-15, 16],
+      [-35, 22],
+      [-55, 24],
+      [-75, 26],
+    ]) {
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ x: driftX + offsetX, y: driftY + offsetY }],
+      });
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await quote.waitFor({ timeout: 3000 });
+    assert.match(await quote.textContent(), /合成消息 1006/);
+    assert.equal(await scroll.evaluate((element) => element.scrollTop), scrollBeforeDrift);
+    await quote.getByRole('button', { name: '取消引用' }).click();
+    await quote.waitFor({ state: 'detached' });
     await quotePreview.tap();
     await page.waitForSelector('[data-message-id="row-1001"].weq-reply-target-flash');
     assert.equal(await quote.count(), 0);
