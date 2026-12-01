@@ -9,7 +9,7 @@ import { forEachIntersection } from './intersections';
 import type { PackedLinkEdges } from './graphLinkForce';
 import type { CompactPeopleGraph, GraphSettings, GraphTopology } from './types';
 
-export const COMPACT_PEOPLE_NODE_THRESHOLD = 1000;
+export const COMPACT_PEOPLE_NODE_THRESHOLD = 400;
 
 function indexIncidences(nodeCount: number, endpoints: Uint32Array) {
   const offsets = new Uint32Array(nodeCount + 1);

@@ -17,7 +17,15 @@ import { profileTargetUser } from '../../lib/profileNavigation';
 import { NumericText } from '../NumericText';
 import { EmptyState } from '../EmptyState';
 import { createPortal } from 'react-dom';
-import { type KeyboardEvent, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type KeyboardEvent,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { z } from 'zod/v3';
 import { SnapshotContext, usePageState } from '../PageSnapshots.shared';
 import { pageValue } from '../../lib/pageSnapshots';
@@ -39,7 +47,8 @@ import {
 } from 'lucide-react';
 import { trpc } from '../../trpc/client';
 import { useGroupMemberRefresh } from '../../hooks/useGroupMemberRefresh';
-import { GraphCanvas, type GraphCanvasHandle } from './GraphCanvas';
+import { createGraphNodeSource } from './graphNodeCountPreview';
+import { GraphCanvas, type GraphCanvasHandle, type GraphNodeCountControl } from './GraphCanvas';
 import { GraphSearch } from './GraphSearch';
 import { OverlayLayer } from '../OverlayLayer';
 import { WindowedList } from '../WindowedList';
@@ -230,6 +239,46 @@ export function RelationGraphView({
     error: graphError,
     retry,
   } = useRelationGraphModel(entered ? data : undefined, settings, cacheScope);
+  const nodeCountControl = useRef<GraphNodeCountControl>(null);
+  const previewStat = useRef<HTMLSpanElement>(null);
+  const settledStat = useRef<HTMLSpanElement>(null);
+  const showPreviewCount = useCallback((count: number | null) => {
+    if (!previewStat.current || !settledStat.current) return;
+    if (count !== null) previewStat.current.textContent = `${count} 节点 · 预览`;
+    previewStat.current.hidden = count === null;
+    settledStat.current.hidden = count !== null;
+  }, []);
+  const {
+    mode: nodeMode,
+    groupFilterMode,
+    groupFilter,
+    friendsOnly,
+    intimacySize,
+    groupLevelSize,
+  } = settings;
+  const previewNodeAt = useMemo(
+    () =>
+      entered && data && !isOverlapMode(nodeMode)
+        ? createGraphNodeSource(data, {
+            mode: nodeMode,
+            groupFilterMode,
+            groupFilter,
+            friendsOnly,
+            intimacySize,
+            groupLevelSize,
+          })
+        : undefined,
+    [
+      data,
+      entered,
+      nodeMode,
+      groupFilterMode,
+      groupFilter,
+      friendsOnly,
+      intimacySize,
+      groupLevelSize,
+    ],
+  );
   const graph = model?.graph;
   const overlap = model?.overlap;
   const selectedGroup = data?.groups.find((group) => group.code === groupCardId);
@@ -335,15 +384,20 @@ export function RelationGraphView({
             ) : null}
           </div>
           <span className="weq-graph-overlay-stat">
-            {overlapMode && overlap ? (
-              <NumericText>{`${overlap.groups.length} 个群 · ${overlap.totalPeople} 位群友 · ${overlap.pairs.filter((item) => item.weight > 0).length} 对群有交集`}</NumericText>
-            ) : preparing ? (
-              <span role="status">正在生成群友圈子…</span>
-            ) : graph ? (
-              <NumericText>{`${graph.nodes.length} 节点 · ${graphEdgeCount(graph)} 连线 · ${graph.communityCount} 圈子`}</NumericText>
-            ) : (
-              '暂无数据'
-            )}
+            <span ref={previewStat} className="weq-number weq-number-inherit" hidden />
+            <span ref={settledStat}>
+              {overlapMode && overlap ? (
+                <NumericText>{`${overlap.groups.length} 个群 · ${overlap.totalPeople} 位群友 · ${overlap.pairs.filter((item) => item.weight > 0).length} 对群有交集`}</NumericText>
+              ) : preparing ? (
+                <span role="status">
+                  {mode === 'groups' ? '正在生成群聊网络…' : '正在生成群友圈子…'}
+                </span>
+              ) : graph ? (
+                <NumericText>{`${graph.nodes.length} 节点 · ${graphEdgeCount(graph)} 连线 · ${graph.communityCount} 圈子`}</NumericText>
+              ) : (
+                '暂无数据'
+              )}
+            </span>
           </span>
           {refreshDetails}
         </div>
@@ -360,7 +414,9 @@ export function RelationGraphView({
           </div>
         ) : graphError ? (
           <div className="weq-graph-state" role="alert">
-            <span>群友圈子生成失败：{graphError}</span>
+            <span>
+              {mode === 'groups' ? '群聊网络' : '群友圈子'}生成失败：{graphError}
+            </span>
             <button
               type="button"
               className="weq-graph-icon-btn"
@@ -402,7 +458,11 @@ export function RelationGraphView({
           <GraphCanvas
             ref={canvasRef}
             graph={graph}
+            nodeCountControl={nodeCountControl}
+            onPreviewCount={showPreviewCount}
+            previewNodeAt={previewNodeAt}
             layout={model?.layout}
+            deferredAvatars={model?.deferredAvatars}
             takeWorker={model?.takeWorker}
             showRemarks={showRemarks}
             selectedId={selectedId}
@@ -571,7 +631,18 @@ export function RelationGraphView({
                 min={graph ? 1 : 0}
                 max={maxNodes}
                 squareRoot
-                onCommit={(value) => patch({ nodeLimit: value - 1 })}
+                onPreview={(value) => nodeCountControl.current?.preview(value)}
+                onCommit={(value) => {
+                  const save = () => {
+                    setSettings((current) =>
+                      current.nodeLimit === value - 1
+                        ? current
+                        : { ...current, nodeLimit: value - 1 },
+                    );
+                  };
+                  if (nodeCountControl.current) nodeCountControl.current.commit(save);
+                  else save();
+                }}
                 label="节点数量"
               />
               {commonRange ? (
@@ -821,6 +892,7 @@ function RangeControl({
   step = 1,
   squareRoot = false,
   onCommit,
+  onPreview,
   label,
   unit,
 }: {
@@ -830,24 +902,47 @@ function RangeControl({
   step?: number;
   squareRoot?: boolean;
   onCommit: (value: number) => void;
+  onPreview?: (value: number) => void;
   label: string;
   unit?: string;
 }) {
   const [local, setLocal] = useState(value);
+  const pending = useRef<number | null>(null);
+  const pointer = useRef<number | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    setLocal(value);
-    return () => {
-      if (timer.current) clearTimeout(timer.current);
-    };
+    if (pointer.current === null && pending.current === null) setLocal(value);
   }, [value, min, max]);
+
+  useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current);
+    },
+    [],
+  );
+
+  function commit() {
+    if (timer.current) clearTimeout(timer.current);
+    const next = pending.current;
+    pending.current = null;
+    if (next !== null && (onPreview || next !== value)) onCommit(clampNumber(next, min, max));
+  }
+
+  function endDrag(pointerId?: number) {
+    if (pointer.current === null || (pointerId !== undefined && pointer.current !== pointerId))
+      return;
+    pointer.current = null;
+    commit();
+  }
 
   function change(next: number) {
     const clamped = clampNumber(next, min, max);
     setLocal(clamped);
     if (timer.current) clearTimeout(timer.current);
-    if (clamped !== value) timer.current = setTimeout(() => onCommit(clamped), 140);
+    pending.current = clamped;
+    onPreview?.(clamped);
+    if (pointer.current === null) timer.current = setTimeout(commit, 140);
   }
 
   const clampedLocal = clampNumber(local, min, max);
@@ -887,6 +982,17 @@ function RangeControl({
         aria-label={squareRoot ? label : undefined}
         aria-valuetext={squareRoot ? `${clampedLocal} 个节点，最多 ${max} 个` : undefined}
         onKeyDown={useSquareRootScale ? stepNodeCount : undefined}
+        onPointerDown={
+          onPreview
+            ? (event) => {
+                if (event.isPrimary && event.button === 0) pointer.current = event.pointerId;
+              }
+            : undefined
+        }
+        onPointerUp={onPreview ? (event) => endDrag(event.pointerId) : undefined}
+        onPointerCancel={onPreview ? (event) => endDrag(event.pointerId) : undefined}
+        onLostPointerCapture={onPreview ? (event) => endDrag(event.pointerId) : undefined}
+        onBlur={onPreview ? () => endDrag() : undefined}
         onChange={(event) => {
           const position = event.currentTarget.valueAsNumber;
           change(useSquareRootScale ? Math.round(min + span * position ** 2) : position);

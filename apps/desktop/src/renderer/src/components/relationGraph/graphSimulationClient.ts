@@ -1,3 +1,4 @@
+import type { GroupGraphInput } from './graphGroups';
 import type { GraphPosition } from './graphLayout';
 import { PACKED_LINK_EDGE_THRESHOLD, packLinkEdges } from './graphLinkForce';
 import {
@@ -6,7 +7,7 @@ import {
   type GraphSimulationEvent,
 } from './graphSimulationProtocol';
 import type { PeopleGraphInput } from './graphPeople';
-import type { CompactPeopleGraph, GraphSettings, RenderableGraph } from './types';
+import type { BuiltGraph, CompactPeopleGraph, GraphSettings, RenderableGraph } from './types';
 
 export interface GraphSimulationWorker {
   onmessage: ((event: MessageEvent<GraphSimulationEvent>) => void) | null;
@@ -22,13 +23,51 @@ function createGraphWorker(): GraphSimulationWorker {
 
 export type TakeGraphWorker = () => GraphSimulationWorker | undefined;
 
-/** 构图结果交给画布后，同一 Worker 接着布局。切换设置时可取消未交接的工作。 */
 export function buildPeopleGraphInWorker(
   data: PeopleGraphInput,
   settings: GraphSettings,
   onBuilt: (graph: CompactPeopleGraph, takeWorker: TakeGraphWorker) => void,
   onError: (message: string) => void,
   factory = createGraphWorker,
+): () => void {
+  return buildGraphInWorker(
+    { type: 'build', data, settings },
+    (event, takeWorker) => {
+      if (event.type === 'built') onBuilt(event.graph, takeWorker);
+    },
+    onError,
+    factory,
+  );
+}
+
+export function buildGroupsInWorker(
+  data: GroupGraphInput,
+  settings: GraphSettings,
+  onBuilt: (
+    graph: BuiltGraph & { availableNodeCount: number },
+    takeWorker: TakeGraphWorker,
+  ) => void,
+  onError: (message: string) => void,
+): () => void {
+  return buildGraphInWorker(
+    { type: 'build-groups', data, settings },
+    (event, takeWorker) => {
+      if (event.type === 'built-groups') onBuilt(event.graph, takeWorker);
+    },
+    onError,
+    createGraphWorker,
+  );
+}
+
+/** 构图结果交给画布后，同一 Worker 接着布局。切换设置时可取消未交接的工作。 */
+function buildGraphInWorker(
+  command: Extract<GraphSimulationCommand, { type: 'build' | 'build-groups' }>,
+  onBuilt: (
+    event: Extract<GraphSimulationEvent, { type: 'built' | 'built-groups' }>,
+    takeWorker: TakeGraphWorker,
+  ) => void,
+  onError: (message: string) => void,
+  factory: () => GraphSimulationWorker,
 ): () => void {
   let worker: GraphSimulationWorker | undefined;
   function takeWorker() {
@@ -51,14 +90,14 @@ export function buildPeopleGraphInWorker(
     worker.onmessage = ({ data: event }) => {
       if (!worker) return;
       if (event.type === 'error') fail(event.message);
-      if (event.type === 'built') onBuilt(event.graph, takeWorker);
+      if (event.type === 'built' || event.type === 'built-groups') onBuilt(event, takeWorker);
     };
     worker.onerror = (event) => {
       event.preventDefault();
-      fail(event.message || '群友圈子生成失败');
+      fail(event.message || '群交集生成失败');
     };
-    worker.onmessageerror = () => fail('群友圈子数据读取失败');
-    worker.postMessage({ type: 'build', data, settings }, []);
+    worker.onmessageerror = () => fail('群交集数据读取失败');
+    worker.postMessage(command, []);
   } catch (error) {
     fail(error instanceof Error ? error.message : String(error));
   }

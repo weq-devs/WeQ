@@ -2,7 +2,11 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { PageDataCache } from '../../lib/pageDataCache';
 import type { GraphCanvasLayout } from './GraphCanvas';
 import { buildGraph, buildOverlapModel } from './graphModel';
-import { buildPeopleGraphInWorker, type TakeGraphWorker } from './graphSimulationClient';
+import {
+  buildGroupsInWorker,
+  buildPeopleGraphInWorker,
+  type TakeGraphWorker,
+} from './graphSimulationClient';
 import { COMPACT_PEOPLE_NODE_THRESHOLD } from './graphTopology';
 import type { GraphSettings, RelationGraphData, RenderableGraph } from './types';
 
@@ -12,8 +16,12 @@ interface RelationGraphModel {
   overlap: ReturnType<typeof buildOverlapModel> | null;
   layout: GraphCanvasLayout;
   takeWorker?: TakeGraphWorker;
+  deferredAvatars?: boolean;
 }
 type ModelScope = PageDataCache | undefined;
+
+const BACKGROUND_GROUP_COUNT = 200;
+const BACKGROUND_GROUP_MEMBER_COUNT = 10_000;
 
 // 每个账号及数据源的工作区各保留最近一次已完成的图和视角。
 const recentModel = new WeakMap<PageDataCache, RelationGraphModel>();
@@ -31,8 +39,11 @@ export function useRelationGraphModel(
       { ...settings, showAvatars: undefined, showValues: undefined },
     ]);
     const background =
-      settings.mode === 'people' &&
-      Math.min(settings.nodeLimit, data.nodes.length) >= COMPACT_PEOPLE_NODE_THRESHOLD;
+      settings.mode === 'people'
+        ? Math.min(settings.nodeLimit, data.nodes.length) >= COMPACT_PEOPLE_NODE_THRESHOLD
+        : settings.mode === 'groups' &&
+          (Math.min(settings.nodeLimit, data.groups.length) >= BACKGROUND_GROUP_COUNT ||
+            (settings.nodeLimit > 1 && data.nodes.length >= BACKGROUND_GROUP_MEMBER_COUNT));
     return { data, settings, scope, key, background };
   }, [data, settings, scope]);
 
@@ -73,7 +84,8 @@ export function useRelationGraphModel(
   const previous = last.current;
   const keepPrevious =
     preparing &&
-    previous?.mode === 'people' &&
+    previous !== undefined &&
+    previous.mode === request?.settings.mode &&
     previous.scope === scope &&
     (previous.data === data || (scope && previous.data.selfUin === data?.selfUin));
 
@@ -98,23 +110,37 @@ export function useRelationGraphModel(
     )
       return;
     const { data, settings, key } = request;
-    return buildPeopleGraphInWorker(
-      { selfUin: data.selfUin, nodes: data.nodes },
-      settings,
-      (graph, takeWorker) =>
-        setResult({
-          request,
-          attempt,
-          model: {
-            key,
-            graph,
-            overlap: null,
-            layout: { positioned: false, settled: false },
-            takeWorker,
+    const built = (graph: NonNullable<RelationGraphModel['graph']>, takeWorker: TakeGraphWorker) =>
+      setResult({
+        request,
+        attempt,
+        model: {
+          key,
+          graph,
+          overlap: null,
+          layout: { positioned: false, settled: false },
+          takeWorker,
+          deferredAvatars: settings.mode === 'groups',
+        },
+      });
+    const fail = (error: string) => setResult({ request, attempt, error });
+    return settings.mode === 'groups'
+      ? buildGroupsInWorker(
+          {
+            selfUin: data.selfUin,
+            groups: data.groups,
+            nodes: data.nodes.map(({ groupCodes }) => ({ groupCodes })),
           },
-        }),
-      (error) => setResult({ request, attempt, error }),
-    );
+          settings,
+          built,
+          fail,
+        )
+      : buildPeopleGraphInWorker(
+          { selfUin: data.selfUin, nodes: data.nodes },
+          settings,
+          built,
+          fail,
+        );
   }, [request, attempt, scope]);
 
   return {

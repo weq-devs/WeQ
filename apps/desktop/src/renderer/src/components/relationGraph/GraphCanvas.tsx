@@ -6,13 +6,27 @@ import { usePrivacyStore } from '../../state/privacy';
 import { drawPersonGlyph } from '../../lib/canvasAvatar';
 import { isForceClick } from '../../lib/forceClick';
 import { graphAvatarImage, observeGraphAvatarLoads } from './graphAvatarImages';
-import { communityColor, graphNodeLabel, personAvatar } from './graphModel';
+import { communityColor, graphNodeLabel, groupAvatar, personAvatar } from './graphModel';
 import { type GNode, graphEdgeCount, type RenderableGraph } from './types';
 import { fitGraphView, type GraphView } from './graphLayout';
 import { createGraphSimulationClient, type TakeGraphWorker } from './graphSimulationClient';
 import { graphLabelVisible, indexGraphHit, indexGraphRender, type RenderEdge } from './graphRender';
-import { createGraphEdgeGpu, graphEdgePixelRatio } from './graphEdgeGpu';
+import { createGraphEdgeGpu, GPU_EDGE_THRESHOLD, graphEdgePixelRatio } from './graphEdgeGpu';
+import {
+  advanceGraphNodeCountPreview,
+  type GraphNodeCountPreview,
+  type GraphNodeSource,
+  setGraphNodeCountTarget,
+  startGraphNodeCountPreview,
+} from './graphNodeCountPreview';
 import type { ProfilePoint } from '../../lib/profileCardMotion';
+
+const DETAILED_PREVIEW_NODE_LIMIT = 600;
+
+export interface GraphNodeCountControl {
+  preview: (count: number) => void;
+  commit: (save: () => void) => void;
+}
 
 export interface GraphCanvasLayout {
   positioned: boolean;
@@ -40,6 +54,10 @@ export function GraphCanvas({
   onSelect,
   showRemarks = false,
   takeWorker,
+  nodeCountControl,
+  previewNodeAt,
+  onPreviewCount,
+  deferredAvatars,
 }: {
   ref?: Ref<GraphCanvasHandle>;
   graph: RenderableGraph;
@@ -52,6 +70,10 @@ export function GraphCanvas({
     event: React.MouseEvent<HTMLDivElement>,
   ) => void;
   showRemarks?: boolean;
+  nodeCountControl?: Ref<GraphNodeCountControl>;
+  previewNodeAt?: GraphNodeSource;
+  onPreviewCount?: (count: number | null) => void;
+  deferredAvatars?: boolean;
 }) {
   const privacy = usePrivacyStore((state) => state.effective);
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -63,6 +85,7 @@ export function GraphCanvas({
   const positionedRef = useRef(false);
   const settledRef = useRef(false);
   const previousGraphRef = useRef<RenderableGraph | null>(null);
+  const positionSeedsRef = useRef<GNode[] | undefined>(undefined);
 
   const viewRef = useRef<GraphView>({ scale: 1, x: 0, y: 0 });
   const sizeRef = useRef({ w: 0, h: 0, dpr: 1 });
@@ -75,6 +98,8 @@ export function GraphCanvas({
   const hitIndexRef = useRef<ReturnType<typeof indexGraphHit> | null>(null);
   const displayedPositionsRef = useRef<Float64Array | null>(null);
   const edgeGpuRef = useRef<ReturnType<typeof createGraphEdgeGpu>>(null);
+  const previewRef = useRef<GraphNodeCountPreview | null>(null);
+  const previewFrameRef = useRef<() => boolean>(() => false);
 
   const hoverRef = useRef<GNode | null>(null);
   const clickedNode = useRef<GNode | null | undefined>(undefined);
@@ -108,7 +133,9 @@ export function GraphCanvas({
       drawRafRef.current = 0;
       const shouldFit = fitRequestedRef.current && autoFitRef.current;
       fitRequestedRef.current = false;
-      if (shouldFit) fitViewRef.current();
+      if (previewRef.current) {
+        if (previewFrameRef.current()) scheduleDraw(false);
+      } else if (shouldFit) fitViewRef.current();
       else drawRef.current();
     });
   }, []);
@@ -127,6 +154,78 @@ export function GraphCanvas({
     [scheduleDraw],
   );
 
+  const clearPreview = useCallback(() => {
+    if (!previewRef.current) return;
+    previewRef.current = null;
+    hitIndexRef.current = null;
+    displayedPositionsRef.current = null;
+    if (edgeGpuRef.current) edgeGpuRef.current.canvas.hidden = false;
+    onPreviewCount?.(null);
+  }, [onPreviewCount]);
+
+  useImperativeHandle(
+    nodeCountControl,
+    () => ({
+      preview(count) {
+        if (!previewNodeAt) return;
+        if (!previewRef.current) {
+          if (count === graph.nodes.length) return;
+          previewRef.current = startGraphNodeCountPreview(
+            graph,
+            previewNodeAt,
+            { view: viewRef.current, ...sizeRef.current },
+            positionedRef.current ? undefined : (positionSeedsRef.current ?? []),
+          );
+          hoverRef.current = null;
+          setHoverNode(null);
+        }
+        setGraphNodeCountTarget(previewRef.current, count);
+        scheduleDraw(false);
+      },
+      commit(save) {
+        const preview = previewRef.current;
+        if (!preview) {
+          save();
+          return;
+        }
+        preview.commit = save;
+        scheduleDraw(false);
+      },
+    }),
+    [graph, previewNodeAt, scheduleDraw],
+  );
+
+  previewFrameRef.current = () => {
+    const preview = previewRef.current;
+    if (!preview) return false;
+    if (preview.nodes.length !== preview.target) {
+      const reducedMotion =
+        canvasRef.current?.ownerDocument.defaultView?.matchMedia('(prefers-reduced-motion: reduce)')
+          .matches ?? false;
+      advanceGraphNodeCountPreview(
+        preview,
+        { view: viewRef.current, ...sizeRef.current },
+        reducedMotion,
+      );
+    }
+    drawRef.current();
+    onPreviewCount?.(preview.nodes.length);
+    if (preview.nodes.length !== preview.target) return true;
+    const commit = preview.commit;
+    if (commit) {
+      preview.commit = undefined;
+      preview.committed = true;
+      if (preview.target === graph.nodes.length) {
+        clearPreview();
+        scheduleDraw();
+      }
+      commit();
+    }
+    return false;
+  };
+
+  useEffect(() => clearPreview, [clearPreview]);
+
   useEffect(() => {
     const doc = canvasRef.current?.ownerDocument;
     if (!doc) return;
@@ -144,7 +243,8 @@ export function GraphCanvas({
 
   function fitView(): void {
     const { w, h } = sizeRef.current;
-    viewRef.current = fitGraphView(currentNodes(), w, h, graphToolbarInset(wrapRef.current));
+    const nodes = previewRef.current?.nodes ?? currentNodes();
+    viewRef.current = fitGraphView(nodes, w, h, graphToolbarInset(wrapRef.current));
     drawRef.current();
   }
   fitViewRef.current = fitView;
@@ -161,7 +261,7 @@ export function GraphCanvas({
 
   function nodeAt(sx: number, sy: number): GNode | null {
     const { x, y } = screenToWorld(sx, sy);
-    const nodes = currentNodes();
+    const nodes = previewRef.current?.nodes ?? currentNodes();
     if (!nodes.length) return null;
     const positions = displayedPositionsRef.current;
     if (positions && positions.length !== nodes.length * 2) return null;
@@ -172,12 +272,23 @@ export function GraphCanvas({
   useEffect(() => {
     const prevSim = simulationRef.current;
     const previousGraph = previousGraphRef.current;
-    const priorNodes = positionedRef.current ? previousGraph?.nodes : prevSim?.nodes();
+    const preview = previewRef.current;
+    const sameSource = preview?.source === previewNodeAt;
+    const priorNodes =
+      sameSource && preview
+        ? preview.nodes
+        : positionedRef.current
+          ? previousGraph?.nodes
+          : prevSim?.nodes();
+    if (preview && (!sameSource || (preview.committed && preview.target === graph.nodes.length))) {
+      clearPreview();
+    }
     prevSim?.stop();
     simulationRef.current = null;
     previousGraphRef.current = graph;
     searchFocusRef.current = null;
     positionedRef.current = layout?.positioned ?? false;
+    positionSeedsRef.current = positionedRef.current ? undefined : priorNodes;
     settledRef.current = layout?.settled ?? false;
     if (!previousGraph && layout?.view) {
       const { w, h } = sizeRef.current;
@@ -211,9 +322,10 @@ export function GraphCanvas({
         previous?.map(({ id, x, y, vx, vy }) => ({ id, x, y, vx, vy })) ?? [],
         (ended) => {
           positionedRef.current = true;
+          positionSeedsRef.current = undefined;
           settledRef.current = ended;
           hitIndexRef.current = null;
-          scheduleDraw();
+          if (!previewRef.current) scheduleDraw();
         },
         setSimulationError,
         undefined,
@@ -221,7 +333,7 @@ export function GraphCanvas({
       );
     };
     if (!settledRef.current) startSimulationRef.current();
-    if (positionedRef.current) scheduleDraw();
+    if (positionedRef.current || previewRef.current) scheduleDraw();
 
     return () => {
       if (layout && positionedRef.current) {
@@ -241,7 +353,7 @@ export function GraphCanvas({
       }
       fitRequestedRef.current = false;
     };
-  }, [graph, layout, attempt, scheduleDraw, takeWorker]);
+  }, [graph, layout, attempt, scheduleDraw, takeWorker, previewNodeAt, clearPreview]);
 
   useEffect(() => {
     const wrap = wrapRef.current;
@@ -283,8 +395,11 @@ export function GraphCanvas({
 
     const { w, h, dpr } = sizeRef.current;
     const v = viewRef.current;
-    const nodes = currentNodes();
-    const searchFocus = searchFocusRef.current;
+    const preview = previewRef.current;
+    const baseNodes = preview?.original ?? currentNodes();
+    const nodes = preview?.nodes ?? baseNodes;
+    const simpleNodes = preview && nodes.length > DETAILED_PREVIEW_NODE_LIMIT;
+    const searchFocus = preview ? null : searchFocusRef.current;
     // 布局线程首帧尚未返回时保留定位请求，随后随目标移动，直到用户接管视角。
     if (searchFocus && nodes.length) {
       const { node, top } = searchFocus;
@@ -307,7 +422,9 @@ export function GraphCanvas({
 
     const topology = renderIndexRef.current;
     if (!nodes.length || !topology) return;
-    const focus = searchFocus?.node.id ?? hoverRef.current?.id ?? selectedRef.current ?? null;
+    const activeId = searchFocus?.node.id ?? hoverRef.current?.id ?? selectedRef.current ?? null;
+    const focus =
+      preview && activeId && !nodes.some((node) => node.id === activeId) ? null : activeId;
     const focusNeighbours = topology.adjacent.get(focus) ?? new Set<string>();
     const left = -v.x / v.scale;
     const right = (w - v.x) / v.scale;
@@ -316,12 +433,23 @@ export function GraphCanvas({
     const loadAvatars = canvas.ownerDocument.visibilityState !== 'hidden';
 
     const endpoints = 'topology' in graph ? graph.topology.endpoints : null;
+    const edgeCount = graphEdgeCount(graph);
+    const skipEdges = preview && (preview.graph !== graph || edgeCount >= GPU_EDGE_THRESHOLD);
+    const visibleIds =
+      preview && !skipEdges && preview.nodes.length < baseNodes.length
+        ? new Set(nodes.map((node) => node.id))
+        : null;
     function strokeEdges(edges: RenderEdge[] | Uint32Array, excludeFocus = false) {
       ctx.beginPath();
       let count = 0;
       for (const edge of edges) {
-        const s = typeof edge === 'number' ? nodes[endpoints[2 * edge]] : edge.source;
-        const t = typeof edge === 'number' ? nodes[endpoints[2 * edge + 1]] : edge.target;
+        let s = typeof edge === 'number' ? baseNodes[endpoints[2 * edge]] : edge.source;
+        let t = typeof edge === 'number' ? baseNodes[endpoints[2 * edge + 1]] : edge.target;
+        if (visibleIds && (!visibleIds.has(s.id) || !visibleIds.has(t.id))) continue;
+        if (preview && typeof edge !== 'number') {
+          s = preview.originalById.get(s.id);
+          t = preview.originalById.get(t.id);
+        }
         if (excludeFocus && (s.id === focus || t.id === focus)) continue;
         // 两端在视口同侧的线段不可能可见；保留穿过画布的线段。
         if (
@@ -342,14 +470,15 @@ export function GraphCanvas({
       if (count % 2048) ctx.stroke();
     }
     const gpu = edgeGpuRef.current;
-    const edgeDpr = graphEdgePixelRatio(graphEdgeCount(graph), v.scale, dpr);
-    const gpuDrawn = gpu?.draw(v, w, h, edgeDpr, focus) ?? false;
-    for (const batch of gpuDrawn ? [] : topology.batches) {
+    if (gpu && skipEdges) gpu.canvas.hidden = true;
+    const edgeDpr = graphEdgePixelRatio(edgeCount, v.scale, dpr);
+    const gpuDrawn = !skipEdges && (gpu?.draw(v, w, h, edgeDpr, focus) ?? false);
+    for (const batch of skipEdges || gpuDrawn ? [] : topology.batches) {
       ctx.strokeStyle = batch.self ? 'rgba(120,140,165,0.07)' : 'rgba(120,140,165,0.18)';
       ctx.lineWidth = batch.width;
       strokeEdges(batch.edges, Boolean(focus));
     }
-    if (focus && !gpuDrawn) {
+    if (focus && !skipEdges && !gpuDrawn) {
       const active = new Map<number, RenderEdge[]>();
       for (const edge of topology.incident.get(focus) ?? []) {
         const width = Math.min(1 + edge.weight * 0.5, 4);
@@ -395,6 +524,19 @@ export function GraphCanvas({
 
       ctx.globalAlpha = dim ? 0.35 : 1;
 
+      if (simpleNodes && !isSelfNode && n.id !== focus) {
+        ctx.fillStyle = color;
+        const marker = Math.max(1 / v.scale, r * 0.7);
+        if (marker * v.scale < 2.5)
+          ctx.fillRect(n.x - marker, n.y - marker, marker * 2, marker * 2);
+        else {
+          ctx.beginPath();
+          ctx.arc(n.x, n.y, marker, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        continue;
+      }
+
       ctx.beginPath();
       ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
       ctx.fillStyle = color;
@@ -406,9 +548,13 @@ export function GraphCanvas({
         !privacy && avatarVisible
           ? n.avatarUrl
             ? graphAvatarImage(imgCache.current, n.avatarUrl, loadAvatars)
-            : endpoints && n.uin && n.uin !== '0'
-              ? graphAvatarImage(imgCache.current, n.uin, loadAvatars, personAvatar)
-              : null
+            : n.kind === 'group' && (preview || deferredAvatars)
+              ? graphAvatarImage(imgCache.current, `group:${n.id}`, loadAvatars, () =>
+                  groupAvatar(n.id),
+                )
+              : (endpoints || preview || deferredAvatars) && n.uin && n.uin !== '0'
+                ? graphAvatarImage(imgCache.current, n.uin, loadAvatars, personAvatar)
+                : null
           : null;
       if (img) {
         ctx.save();

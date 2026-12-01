@@ -1,3 +1,4 @@
+const query = new URLSearchParams(location.search);
 export const relationData = {
   selfUin: '10001',
   nodes: [
@@ -17,8 +18,36 @@ export const relationData = {
   scannedGroups: 2,
   builtAt: 0,
 };
+const sliderMode = query.get('node-range');
+if (sliderMode) {
+  const dense = sliderMode === 'dense';
+  const people = dense ? 512 : 160;
+  const groups = dense ? 230 : 150;
+  const codes = Array.from({ length: groups }, (_, index) => String(30000 + index));
+  Object.assign(relationData, {
+    selfUin: '',
+    scannedGroups: groups,
+    groups: codes.map((code, index) => ({
+      code,
+      name: `合成群聊 ${index}`,
+      memberCount: dense ? people : 4,
+      sharedCount: dense ? people : 4,
+      myLevel: 3,
+    })),
+    nodes: Array.from({ length: people }, (_, index) => ({
+      uid: `u_range_${index}`,
+      uin: '',
+      nick: `合成群友 ${index}`,
+      card: '',
+      groupCount: dense ? codes.length : 2,
+      groupCodes: dense ? codes : [codes[index % groups]!, codes[(index + 1) % groups]!],
+      intimacy: 0,
+      isFriend: true,
+    })),
+  });
+}
 const noop = () => {};
-const statusMode = new URLSearchParams(location.search).get('status');
+const statusMode = query.get('status');
 const onlineStatus =
   statusMode === 'online' || statusMode === 'custom'
     ? {

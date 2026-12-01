@@ -1,0 +1,138 @@
+import { makeGroupNode, rankGroups } from './graphGroups';
+import type { GraphView } from './graphLayout';
+import { makePersonNode, rankPeople } from './graphPeople';
+import type { GNode, GraphSettings, RelationGraphData, RenderableGraph } from './types';
+
+const PREVIEW_BATCH_FRAMES = 8;
+const NODE_PREPARATION_BUDGET_MS = 4;
+
+type GraphNodeSettings = Pick<
+  GraphSettings,
+  'mode' | 'groupFilterMode' | 'groupFilter' | 'friendsOnly' | 'intimacySize' | 'groupLevelSize'
+>;
+
+export type GraphNodeSource = (index: number) => GNode | undefined;
+
+/** 仅在拖到原图之外时准备排序。节点元数据也按实际显示数量创建。 */
+export function createGraphNodeSource(
+  data: RelationGraphData,
+  settings: GraphNodeSettings,
+): GraphNodeSource {
+  if (settings.mode === 'groups') {
+    let ranked: ReturnType<typeof rankGroups> | undefined;
+    return (index) => {
+      ranked ??= rankGroups(data, settings);
+      const group = ranked[index];
+      return group && makeGroupNode(group, settings.groupLevelSize);
+    };
+  }
+  let ranked: ReturnType<typeof rankPeople> | undefined;
+  return (index) => {
+    ranked ??= rankPeople(data, settings);
+    const person = ranked[index];
+    return person && makePersonNode(person.raw, person.groups.length, settings.intimacySize);
+  };
+}
+
+export interface GraphNodeCountPreview {
+  graph: RenderableGraph;
+  source: GraphNodeSource;
+  nodes: GNode[];
+  original: GNode[];
+  originalById: Map<string, GNode>;
+  extra: GNode[];
+  target: number;
+  batch: number;
+  commit?: () => void;
+  committed: boolean;
+}
+
+interface PreviewViewport {
+  view: GraphView;
+  w: number;
+  h: number;
+}
+
+function positionNewNode(node: GNode, index: number, { view, w, h }: PreviewViewport) {
+  // 以现有视口为范围放置新节点，手动缩放时也能看见增量。
+  const angle = index * Math.PI * (3 - Math.sqrt(5));
+  const distance = Math.sqrt((index * 0.61803398875 + 0.3) % 1);
+  node.x = (w * (0.5 + 0.4 * distance * Math.cos(angle)) - view.x) / view.scale;
+  node.y = (h * (0.55 + 0.38 * distance * Math.sin(angle)) - view.y) / view.scale;
+}
+
+export function startGraphNodeCountPreview(
+  graph: RenderableGraph,
+  source: GraphNodeSource,
+  viewport: PreviewViewport,
+  priorNodes?: GNode[],
+): GraphNodeCountPreview {
+  const priorById = priorNodes && new Map(priorNodes.map((node) => [node.id, node]));
+  const original = graph.nodes.map((node, index) => {
+    const copy = { ...node };
+    if (priorById) {
+      const prior = priorById.get(node.id);
+      if (prior) ({ x: copy.x, y: copy.y, vx: copy.vx, vy: copy.vy } = prior);
+      else if (node.kind !== 'self') positionNewNode(copy, index, viewport);
+      else {
+        const { view, w, h } = viewport;
+        copy.x = (w * 0.5 - view.x) / view.scale;
+        copy.y = (h * 0.5 - view.y) / view.scale;
+      }
+    }
+    return copy;
+  });
+  return {
+    graph,
+    source,
+    original,
+    originalById: new Map(original.map((node) => [node.id, node])),
+    nodes: [original[original.length - 1]!, ...original.slice(0, -1)],
+    extra: [],
+    target: original.length,
+    batch: 1,
+    committed: false,
+  };
+}
+
+export function setGraphNodeCountTarget(preview: GraphNodeCountPreview, target: number) {
+  preview.target = target;
+  preview.batch = Math.max(
+    1,
+    Math.ceil(Math.abs(target - preview.nodes.length) / PREVIEW_BATCH_FRAMES),
+  );
+  preview.committed = false;
+  preview.commit = undefined;
+}
+
+export function advanceGraphNodeCountPreview(
+  preview: GraphNodeCountPreview,
+  viewport: PreviewViewport,
+  reducedMotion: boolean,
+) {
+  const { nodes, original, extra } = preview;
+  const direction = Math.sign(preview.target - nodes.length);
+  const batch = reducedMotion ? Infinity : preview.batch;
+  const next = nodes.length + direction * Math.min(batch, Math.abs(preview.target - nodes.length));
+  if (next < nodes.length) {
+    nodes.length = next;
+    return;
+  }
+  const deadline = performance.now() + NODE_PREPARATION_BUDGET_MS;
+  while (nodes.length < next) {
+    const index = nodes.length - 1;
+    const offset = index - original.length + 1;
+    let node = offset < 0 ? original[index] : extra[offset];
+    if (!node) {
+      node = preview.source(index);
+      if (!node) {
+        preview.target = nodes.length;
+        return;
+      }
+      positionNewNode(node, index, viewport);
+      extra[offset] = node;
+    }
+    nodes.push(node);
+    if (nodes.length % 64 === 0 && performance.now() >= deadline) break;
+  }
+}

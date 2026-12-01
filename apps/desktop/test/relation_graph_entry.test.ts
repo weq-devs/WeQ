@@ -5,6 +5,7 @@ import { Storage } from 'happy-dom';
 import { PageSnapshots } from '../src/renderer/src/components/PageSnapshots';
 import { graphNodeLabel } from '../src/renderer/src/components/relationGraph/graphModel';
 import { RelationGraphView } from '../src/renderer/src/components/relationGraph/RelationGraphView';
+import { buildGroups } from '../src/renderer/src/components/relationGraph/graphGroups';
 import { buildCompactPeopleGraph } from '../src/renderer/src/components/relationGraph/graphTopology';
 import type { GraphSimulationCommand } from '../src/renderer/src/components/relationGraph/graphSimulationProtocol';
 import type {
@@ -82,16 +83,22 @@ it('节点滑动条使用平方根刻度，群友和群聊模式的计数和上�
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   class BuildWorker {
     onmessage: ((event: { data: unknown }) => void) | null = null;
-    command: Extract<GraphSimulationCommand, { type: 'build' }> | undefined;
+    command: Extract<GraphSimulationCommand, { type: 'build' | 'build-groups' }> | undefined;
     terminate = vi.fn();
     postMessage(command: GraphSimulationCommand) {
-      if (command.type !== 'build') throw new Error('预期后台建图');
+      if (command.type !== 'build' && command.type !== 'build-groups')
+        throw new Error('预期后台建图');
       this.command = command;
       pending.push(this);
     }
     complete() {
-      const { data, settings } = this.command!;
-      this.onmessage?.({ data: { type: 'built', graph: buildCompactPeopleGraph(data, settings) } });
+      const command = this.command!;
+      this.onmessage?.({
+        data:
+          command.type === 'build'
+            ? { type: 'built', graph: buildCompactPeopleGraph(command.data, command.settings) }
+            : { type: 'built-groups', graph: buildGroups(command.data, command.settings) },
+      });
     }
   }
   const pending: BuildWorker[] = [];
@@ -153,11 +160,12 @@ it('节点滑动条使用平方根刻度，群友和群聊模式的计数和上�
     moveThumb(0.125);
     expectCount(26, 1601);
     moveThumb(0.5);
+    act(() => pending.at(-1)!.complete());
     expectCount(401, 1601);
     moveThumb(1);
     expect(host.querySelector('[role="status"]')?.textContent).toBe('正在生成群友圈子…');
     expect(renderedGraphs.at(-1)!.nodes).toHaveLength(401);
-    act(() => pending[0]!.complete());
+    act(() => pending.at(-1)!.complete());
     expectCount(1601, 1601);
     expect(renderedGraphs.at(-1)).toHaveProperty('topology');
     moveThumb(0);
@@ -165,8 +173,8 @@ it('节点滑动条使用平方根刻度，群友和群聊模式的计数和上�
     expect(renderedGraphs.at(-1)!.nodes[0].kind).toBe('self');
     moveThumb(1);
     moveThumb(0);
-    expect(pending[1]!.terminate).toHaveBeenCalledOnce();
-    act(() => pending[1]!.complete());
+    expect(pending.at(-1)!.terminate).toHaveBeenCalledOnce();
+    act(() => pending.at(-1)!.complete());
     expectCount(1, 1601);
     act(() =>
       slider().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })),
@@ -180,11 +188,14 @@ it('节点滑动条使用平方根刻度，群友和群聊模式的计数和上�
     act(() => friendsOnly.click());
     expectCount(2, 401);
     moveThumb(1);
+    act(() => pending.at(-1)!.complete());
     expectCount(401, 401);
     expect(renderedGraphs.at(-1)!.nodes.every((node) => node.isFriend)).toBe(true);
 
     act(() => host.querySelector<HTMLButtonElement>('[title="群聊网络"]')!.click());
+    act(() => pending.at(-1)!.complete());
     moveThumb(1);
+    act(() => pending.at(-1)!.complete());
     expectCount(1602, 1602);
     moveThumb(0);
     expectCount(1, 1602);

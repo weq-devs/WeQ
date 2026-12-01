@@ -3,14 +3,14 @@
 // data and the current control-panel settings. Pure, no React / canvas.
 
 import { cachedAvatarUrl } from '../../lib/avatarCache';
+import { detectCommunities } from './graphCommunities';
+import { buildGroups } from './graphGroups';
 import {
   allowedGroupPredicate,
-  clamp,
   makeSelfNode,
   peopleLinkDistance,
   peopleSelfLink,
   preparePeople,
-  radiusBySqrt,
   SELF_ID,
 } from './graphPeople';
 import { forEachIntersection } from './intersections';
@@ -26,8 +26,6 @@ export function graphNodeLabel(
 }
 
 export { personWeight, SELF_ID } from './graphPeople';
-const GROUP_HUB_MAX_DISTANCE = 165;
-const GROUP_HUB_BASE_STRENGTH = 0.12;
 
 // Avatars are routed through the `weq-avatar://` protocol (disk-cached in the
 // main process) instead of hitting the QQ CDN directly on every render. The
@@ -41,18 +39,6 @@ export function personAvatar(uin: string): string | null {
 
 export function groupAvatar(code: string): string | null {
   return code ? cachedAvatarUrl(`https://p.qlogo.cn/gh/${code}/${code}/100`) : null;
-}
-
-/**
- * Group-node radius from my member level — same saturating shape as
- * {@link radiusByIntimacy} (group levels run in the tens, so a smaller scale).
- */
-function radiusByLevel(level: number): number {
-  const MIN_R = 17;
-  const MAX_R = 31;
-  const SCALE = 60;
-  const t = 1 - Math.exp(-Math.max(level, 0) / SCALE);
-  return MIN_R + t * (MAX_R - MIN_R);
 }
 
 function buildPeople(data: RelationGraphData, settings: GraphSettings): GraphModel {
@@ -81,74 +67,17 @@ function buildPeople(data: RelationGraphData, settings: GraphSettings): GraphMod
   return { nodes, edges, communityCount, availableNodeCount };
 }
 
-/** Group mode: one node per group, edges = members shared between two groups. */
-function buildGroups(data: RelationGraphData, settings: GraphSettings): GraphModel {
-  const allow = allowedGroupPredicate(settings);
-  const groups = data.groups.filter((g) => allow(g.code));
-  groups.sort((a, b) => b.sharedCount - a.sharedCount);
-  const top = groups.slice(0, settings.nodeLimit);
-  const membersByGroup = new Map(top.map((g) => [g.code, [] as number[]]));
-
-  const nodes: GNode[] = top.map((g) => ({
-    id: g.code,
-    kind: 'group',
-    label: g.name || g.code,
-    remark: g.remark,
-    avatarUrl: groupAvatar(g.code),
-    community: 0,
-    weight: g.sharedCount,
-    radius: settings.groupLevelSize
-      ? radiusByLevel(g.myLevel)
-      : radiusBySqrt(g.sharedCount, 8, 17, 29),
-    code: g.code,
-    memberCount: g.memberCount,
-    sharedCount: g.sharedCount,
-    myLevel: g.myLevel,
-    x: 0,
-    y: 0,
-    vx: 0,
-    vy: 0,
-    fx: null,
-    fy: null,
-  }));
-
-  data.nodes.forEach((person, i) => {
-    for (const code of person.groupCodes) membersByGroup.get(code)?.push(i);
-  });
-
-  const edges: GEdge[] = [];
-  const groupsWithOverlap = new Set<string>();
-  forEachIntersection([...membersByGroup.values()], settings.minCommon, (i, j, weight) => {
-    const source = top[i].code;
-    const target = top[j].code;
-    groupsWithOverlap.add(source);
-    groupsWithOverlap.add(target);
-    edges.push({ source, target, weight, dist: 220 / Math.sqrt(weight) });
-  });
-
-  const communityCount = detectCommunities(nodes, edges);
-
-  // 孤立群靠「我」的连线收拢；已有群间连线时减弱这股拉力，给圈子之间留出空间。
-  const self = makeSelfNode(data.selfUin);
-  self.avatarUrl = personAvatar(data.selfUin);
-  for (const g of top) {
-    const dist = clamp(380 / Math.sqrt(g.sharedCount), 64, GROUP_HUB_MAX_DISTANCE);
-    const strength = groupsWithOverlap.has(g.code)
-      ? GROUP_HUB_BASE_STRENGTH * 0.5
-      : GROUP_HUB_BASE_STRENGTH;
-    edges.push({ source: SELF_ID, target: g.code, weight: g.sharedCount, dist, strength });
-  }
-  nodes.push(self);
-
-  return { nodes, edges, communityCount, availableNodeCount: groups.length };
-}
-
 export function buildGraph(
   data: RelationGraphData | undefined,
   settings: GraphSettings,
 ): GraphModel {
   if (!data) return { nodes: [], edges: [], communityCount: 0, availableNodeCount: 0 };
-  return settings.mode === 'groups' ? buildGroups(data, settings) : buildPeople(data, settings);
+  if (settings.mode !== 'groups') return buildPeople(data, settings);
+  const graph = buildGroups(data, settings);
+  for (const node of graph.nodes) {
+    node.avatarUrl = node.kind === 'self' ? personAvatar(data.selfUin) : groupAvatar(node.id);
+  }
+  return graph;
 }
 
 /* ──────────────────────────────────────────────────────────────────────
@@ -291,61 +220,6 @@ export function buildOverlapModel(
   }
 
   return { groups, pairs, maxWeight, totalPeople };
-}
-
-/**
- * Weighted label-propagation community detection — assigns each node a
- * community id (0..k-1) by repeatedly adopting the strongest neighbour label.
- * Cheap and good enough for coloured clustering of a few hundred nodes.
- */
-function detectCommunities(nodes: GNode[], edges: GEdge[]): number {
-  if (nodes.length === 0) return 0;
-  const adj = new Map<string, Array<{ id: string; w: number }>>();
-  for (const n of nodes) adj.set(n.id, []);
-  for (const e of edges) {
-    adj.get(e.source)?.push({ id: e.target, w: e.weight });
-    adj.get(e.target)?.push({ id: e.source, w: e.weight });
-  }
-
-  const label = new Map<string, number>();
-  nodes.forEach((n, i) => {
-    label.set(n.id, i);
-  });
-
-  for (let iter = 0; iter < 10; iter++) {
-    let changed = false;
-    for (const n of nodes) {
-      const neighbours = adj.get(n.id);
-      if (!neighbours || neighbours.length === 0) continue;
-      const score = new Map<number, number>();
-      for (const nb of neighbours) {
-        const l = label.get(nb.id)!;
-        score.set(l, (score.get(l) ?? 0) + nb.w);
-      }
-      let best = label.get(n.id)!;
-      let bestScore = -1;
-      for (const [l, s] of score) {
-        if (s > bestScore || (s === bestScore && l < best)) {
-          best = l;
-          bestScore = s;
-        }
-      }
-      if (best !== label.get(n.id)) {
-        label.set(n.id, best);
-        changed = true;
-      }
-    }
-    if (!changed) break;
-  }
-
-  const remap = new Map<number, number>();
-  let k = 0;
-  for (const n of nodes) {
-    const l = label.get(n.id)!;
-    if (!remap.has(l)) remap.set(l, k++);
-    n.community = remap.get(l)!;
-  }
-  return k;
 }
 
 /** A pleasant categorical palette for communities (cycled if exceeded). */

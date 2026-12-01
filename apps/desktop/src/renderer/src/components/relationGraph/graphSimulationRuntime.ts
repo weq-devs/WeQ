@@ -3,7 +3,8 @@ import {
   type GraphPosition,
   type GraphSimulationGraph,
 } from './graphLayout';
-import { prepareLinkTraversal } from './graphLinkForce';
+import { buildGroups } from './graphGroups';
+import { PACKED_LINK_EDGE_THRESHOLD, packLinkEdges, prepareLinkTraversal } from './graphLinkForce';
 import { buildCompactPeopleGraph, packCompactPeopleLinks } from './graphTopology';
 import type { GNode } from './types';
 import {
@@ -110,6 +111,13 @@ export function createGraphSimulationRuntime(
           { type: 'built', graph },
           Object.values(graph.topology).map((array) => array.buffer),
         );
+      } else if (command.type === 'build-groups') {
+        const graph = buildGroups(command.data, command.settings);
+        prepared =
+          graph.edges.length < PACKED_LINK_EDGE_THRESHOLD
+            ? graph
+            : { ...graph, edges: packLinkEdges(graph.nodes, graph.edges) };
+        send({ type: 'built-groups', graph }, []);
       } else if (command.type === 'start-built') {
         if (!prepared) throw new Error('群友圈子尚未构建');
         const graph = prepared;

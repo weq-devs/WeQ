@@ -39,7 +39,9 @@ export function radiusBySqrt(value: number, divisor: number, min: number, max: n
 }
 
 /** Which group codes are allowed under the current white/black-list filter. */
-export function allowedGroupPredicate(settings: GraphSettings): (code: string) => boolean {
+export function allowedGroupPredicate(
+  settings: Pick<GraphSettings, 'groupFilterMode' | 'groupFilter'>,
+): (code: string) => boolean {
   if (settings.groupFilterMode === 'all' || settings.groupFilter.length === 0) {
     return () => true;
   }
@@ -69,47 +71,56 @@ export function makeSelfNode(selfUin: string): GNode {
   };
 }
 
-export function preparePeople(data: PeopleGraphInput, settings: GraphSettings) {
+export function rankPeople(
+  data: PeopleGraphInput,
+  settings: Pick<GraphSettings, 'friendsOnly' | 'groupFilterMode' | 'groupFilter'>,
+) {
+  const filtering = settings.groupFilterMode !== 'all' && settings.groupFilter.length > 0;
   const allow = allowedGroupPredicate(settings);
 
   const prepared: Array<{ raw: RawNode; groups: string[] }> = [];
   for (const raw of data.nodes) {
     if (settings.friendsOnly && !raw.isFriend) continue;
-    const groups = raw.groupCodes.filter(allow);
+    const groups = filtering ? raw.groupCodes.filter(allow) : raw.groupCodes;
     if (groups.length === 0) continue;
     prepared.push({ raw, groups });
   }
-
   prepared.sort((a, b) => b.groups.length - a.groups.length);
-  const top = prepared.slice(0, settings.nodeLimit);
+  return prepared;
+}
 
-  const nodes: GNode[] = top.map((p) => {
-    const intimacyWeight = personWeight(p.raw);
-    return {
-      id: p.raw.uid,
-      kind: 'person',
-      label: p.raw.nick || p.raw.card || p.raw.uin || p.raw.uid,
-      remark: p.raw.remark,
-      avatarUrl: null,
-      community: 0,
-      weight: intimacyWeight,
-      radius: settings.intimacySize
-        ? radiusByIntimacy(intimacyWeight)
-        : radiusBySqrt(p.groups.length, 6, 9, 18),
-      uin: p.raw.uin,
-      isFriend: p.raw.isFriend,
-      intimacy: p.raw.intimacy,
-      groupCount: p.raw.groupCount,
-      x: 0,
-      y: 0,
-      vx: 0,
-      vy: 0,
-      fx: null,
-      fy: null,
-    };
-  });
+export function makePersonNode(raw: RawNode, groupCount: number, intimacySize: boolean): GNode {
+  const intimacyWeight = personWeight(raw);
+  return {
+    id: raw.uid,
+    kind: 'person',
+    label: raw.nick || raw.card || raw.uin || raw.uid,
+    remark: raw.remark,
+    avatarUrl: null,
+    community: 0,
+    weight: intimacyWeight,
+    radius: intimacySize ? radiusByIntimacy(intimacyWeight) : radiusBySqrt(groupCount, 6, 9, 18),
+    uin: raw.uin,
+    isFriend: raw.isFriend,
+    intimacy: raw.intimacy,
+    groupCount: raw.groupCount,
+    x: 0,
+    y: 0,
+    vx: 0,
+    vy: 0,
+    fx: null,
+    fy: null,
+  };
+}
 
-  return { nodes, groups: top.map((person) => person.groups), availableNodeCount: prepared.length };
+export function preparePeople(data: PeopleGraphInput, settings: GraphSettings) {
+  const ranked = rankPeople(data, settings);
+  const top = ranked.slice(0, settings.nodeLimit);
+  return {
+    nodes: top.map(({ raw, groups }) => makePersonNode(raw, groups.length, settings.intimacySize)),
+    groups: top.map(({ groups }) => groups),
+    availableNodeCount: ranked.length,
+  };
 }
 
 export function peopleSelfLink(shared: number) {

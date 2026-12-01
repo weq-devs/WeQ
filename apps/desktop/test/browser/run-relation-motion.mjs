@@ -101,7 +101,115 @@ try {
   const output = process.env.WEQ_RELATION_ARTIFACTS;
   if (output) await mkdir(output, { recursive: true });
   const report = [];
-  if (process.env.WEQ_RELATION_DRAG) {
+  if (process.env.WEQ_RELATION_SLIDER) {
+    for (const density of ['sparse', 'dense']) {
+      const maxima = density === 'dense' ? [513, 231] : [161, 151];
+      for (const [index, mode] of ['群友圈子', '群聊网络'].entries()) {
+        await page.goto(
+          `http://127.0.0.1:${server.httpServer.address().port}/test/browser/relation-profile.html?node-range=${density}`,
+        );
+        await page.getByRole('button', { name: /查看群交集|计算群交集/ }).click();
+        const max = maxima[index];
+        const slider = page.getByRole('slider', { name: '节点数量' });
+        const statistic = page.locator('.weq-graph-overlay-stat > span:visible');
+        const text = () => statistic.textContent();
+        async function expectStat(pattern) {
+          await page
+            .waitForFunction(
+              ({ source }) => {
+                const span = document.querySelector('.weq-graph-overlay-stat > span:not([hidden])');
+                return new RegExp(source).test(span?.textContent ?? '');
+              },
+              { source: pattern.source },
+              { timeout: 5000 },
+            )
+            .catch(async (error) => {
+              throw new Error(`${density} ${mode}: expected ${pattern}, received ${await text()}`, {
+                cause: error,
+              });
+            });
+        }
+        await page.getByRole('button', { name: mode, exact: true }).click();
+        await expectStat(/^100 节点 ·/);
+        const firstFrame = await page.evaluate(() => window.motionQa.frames);
+        await page.waitForFunction((previous) => window.motionQa.frames > previous, firstFrame);
+        await slider.press('ArrowRight');
+        await expectStat(/^101 节点 · 预览$/);
+        await expectStat(/^101 节点 · [0-9,]+ 连线/);
+
+        // 实际拖动输入，在按住期间来回跨过大范围，比普通提交防抖时间长。
+        const box = await slider.boundingBox();
+        const start = box.x + 8 + (box.width - 16) * Math.sqrt(100 / (max - 1));
+        const y = box.y + box.height / 2;
+        await page.evaluate(() => {
+          const stat = document.querySelector('.weq-graph-overlay-stat');
+          window.motionQa.previewSamples = [];
+          const samples = window.motionQa.previewSamples;
+          const observer = new MutationObserver(() => {
+            const span = stat.querySelector(':scope > span:not([hidden])');
+            const value = /^([0-9]+) 节点 · 预览$/.exec(span?.textContent ?? '');
+            if (value) samples.push({ count: Number(value[1]), at: performance.now() });
+          });
+          observer.observe(stat, { subtree: true, childList: true, attributes: true });
+        });
+        await page.mouse.move(start, y);
+        await page.mouse.down();
+        const inputAt = await page.evaluate(() => performance.now());
+        await page.mouse.move(box.x + box.width - 1, y);
+        await expectStat(new RegExp(`^${max} 节点 · 预览$`));
+        await page.waitForTimeout(170);
+        assert.equal(await text(), `${max} 节点 · 预览`, '保持按住时只更新预览');
+        await page.mouse.move(box.x + 1, y);
+        await expectStat(/^1 节点 · 预览$/);
+        await page.mouse.up();
+        await expectStat(/^1 节点 · 0 连线 · 0 圈子$/);
+        assert.match((await slider.getAttribute('aria-valuetext')) ?? '', /^1 个节点/);
+        const samples = await page.evaluate(() => window.motionQa.previewSamples);
+        assert(
+          samples.some(({ count }) => count > 101 && count < max),
+          '快拖需绘制中间节点数',
+        );
+        assert(
+          samples.some(({ count }) => count > 1 && count < 101),
+          '反向需绘制中间节点数',
+        );
+        const first = samples.find(({ count, at }) => count > 101 && at >= inputAt);
+        assert(first, '快拖需要响应到画面');
+
+        // 从最小值快速点到最大值并松手，Worker 回填完整边和圈子。
+        await page.mouse.click(box.x + box.width - 1, y);
+        const edges =
+          density === 'dense' ? (max * (max - 1)) / 2 : max - 1 + (index === 0 ? 10 : 0);
+        await expectStat(new RegExp(`^${max} 节点 · ${edges} 连线 ·`));
+        if (output)
+          await page.screenshot({ path: resolve(output, `slider-${density}-${index}.png`) });
+        if (density === 'dense') {
+          const gpu = page.locator('.weq-graph-edge-canvas');
+          await gpu.waitFor({ state: 'visible' });
+          await page.emulateMedia({ reducedMotion: 'reduce' });
+          await page.evaluate(() => (window.motionQa.previewSamples.length = 0));
+          await page.mouse.move(box.x + box.width - 8, y);
+          await page.mouse.down();
+          await page.mouse.move(box.x + 1, y);
+          await expectStat(/^1 节点 · 预览$/);
+          assert.equal(await gpu.isVisible(), false, '密集边层在拖动预览期间隐藏');
+          const reducedSamples = await page.evaluate(() => window.motionQa.previewSamples);
+          assert(
+            reducedSamples.every(({ count }) => count === 1),
+            '减少动态效果时跳过逐批退场',
+          );
+          if (output)
+            await page.screenshot({ path: resolve(output, `slider-reduced-${index}.png`) });
+          // 在控件外松手也提交当前值。
+          await page.mouse.move(box.x + 1, y - 70);
+          await page.mouse.up();
+          await expectStat(/^1 节点 · 0 连线 · 0 圈子$/);
+          await page.emulateMedia({ reducedMotion: 'no-preference' });
+        }
+        report.push({ density, mode, max, edges, firstPreviewMs: Math.round(first.at - inputAt) });
+      }
+    }
+  } else if (process.env.WEQ_RELATION_DRAG) {
     for (const width of [390, 1180]) {
       for (const mode of ['people', 'groups']) {
         await page.setViewportSize({ width, height: 760 });
