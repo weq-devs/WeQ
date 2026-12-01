@@ -6,13 +6,19 @@ import type { GeneratedContentIdentity } from '../../../../shared/content_select
 import type { AiImageRef } from '@weq/agentlab';
 
 /** 只投影数据，不定义另一套聊天页面或伪造 QQ 消息序号。 */
-export function cloneChatUser(id: string, name: string, uin?: string, clone = false): User {
+export function cloneChatUser(
+  id: string,
+  name: string,
+  uin?: string,
+  clone = false,
+): User & { nick: string } {
   return {
     id: `virtual:${id}`,
     identityLabel: clone ? '克隆体' : '',
     identityValue: clone ? `virtual:${id}` : uin || `virtual:${id}`,
     username: name,
     displayName: name,
+    nick: name,
     avatarUrl: uin ? qqAvatarUrl(uin) : null,
     clone,
   };
@@ -87,10 +93,49 @@ export function cloneChatMessages(
 
 /** 普通输入框的结构化文本、表情和提及转换为克隆后端当前接受的文本。 */
 export function cloneChatInput(body: string, faceNames: ReadonlyMap<string, number>): string {
+  return parseCloneChatInput(body, faceNames).text;
+}
+
+/** 提及 token 的目标 ID 不随改名变化，纯文字 @ 只匹配完整名称。 */
+export function cloneGroupChatInput(
+  body: string,
+  faceNames: ReadonlyMap<string, number>,
+  members: readonly { memberId: string; displayName: string }[],
+): { text: string; mentions: string[] } {
+  return parseCloneChatInput(body, faceNames, members);
+}
+
+function parseCloneChatInput(
+  body: string,
+  faceNames: ReadonlyMap<string, number>,
+  members?: readonly { memberId: string; displayName: string }[],
+): { text: string; mentions: string[] } {
   const names = new Map([...faceNames].map(([name, id]) => [String(id), name]));
-  return parseMessageParts(body)
+  const byId = new Map(members?.map((member) => [`virtual:${member.memberId}`, member]));
+  const mentions = new Set<string>();
+  const byName = new Map<string, string[]>();
+  for (const member of members ?? []) {
+    const ids = byName.get(member.displayName) ?? [];
+    ids.push(member.memberId);
+    byName.set(member.displayName, ids);
+  }
+  const alternatives = [...byName.keys()]
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length)
+    .map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const plainMention = alternatives.length
+    ? new RegExp(`(^|[\\s\\p{P}])@(${alternatives.join('|')})(?=$|[\\s\\p{P}])`, 'gu')
+    : null;
+  const text = parseMessageParts(body)
     .map((part) => {
-      if (part.type === 'text') return part.value;
+      if (part.type === 'text') {
+        if (plainMention) {
+          for (const match of part.value.matchAll(plainMention)) {
+            for (const id of byName.get(match[2]!) ?? []) mentions.add(id);
+          }
+        }
+        return part.value;
+      }
       if (part.type === 'emoji' && part.item.kind === 'system' && !part.item.large)
         return `/${names.get(part.item.id) || part.item.name}`;
       if (part.type === 'emoji' && part.item.kind === 'unicode')
@@ -104,10 +149,20 @@ export function cloneChatInput(body: string, faceNames: ReadonlyMap<string, numb
           element.kind === 'at' &&
           'textContent' in element &&
           typeof element.textContent === 'string'
-        )
+        ) {
+          if (members) {
+            const target = 'atTargetUid' in element ? element.atTargetUid : undefined;
+            const member = typeof target === 'string' ? byId.get(target) : undefined;
+            if (member) {
+              mentions.add(member.memberId);
+              return `@${member.displayName}`;
+            }
+          }
           return element.textContent;
+        }
       }
       throw new Error('克隆会话暂不支持这种消息内容，请使用文字或系统表情。');
     })
     .join('');
+  return { text, mentions: [...mentions] };
 }

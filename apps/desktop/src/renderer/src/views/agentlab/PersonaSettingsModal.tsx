@@ -747,20 +747,71 @@ export function ExportTab({
   );
 }
 
-function ProfileName({ initial }: { initial: string }) {
+function ProfileName({
+  personaId,
+  initial,
+  onSaved,
+}: {
+  personaId: string;
+  initial: string;
+  onSaved: () => void;
+}) {
+  const update = trpc.account.updateAgentLabPersona.useMutation();
   const [name, setName] = useState(initial);
+  const [savedName, setSavedName] = useState(initial.trim());
+  const [error, setError] = useState('');
   const trimmed = name.trim();
-  useCloneSettingsSection('name', trimmed, { name: trimmed }, trimmed.length > 0);
+  const draft = useDraftProtection(trimmed, update.isLoading);
+  async function save() {
+    if (!trimmed || trimmed === savedName || update.isLoading) return;
+    setError('');
+    try {
+      const result = await update.mutateAsync({ personaId, name: trimmed });
+      if (!result) throw new Error('克隆体已不存在');
+      setSavedName(trimmed);
+      draft.reset(trimmed);
+      onSaved();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    }
+  }
   return (
-    <label className="weq-agentlab-field">
-      <span>克隆体名称</span>
-      <input
-        value={name}
-        maxLength={64}
-        onChange={(event) => setName(event.target.value)}
-        placeholder="给这个克隆体起个名字"
-      />
-    </label>
+    <form
+      className="weq-persona-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void save();
+      }}
+    >
+      <label className="weq-agentlab-field">
+        <span>克隆体名称</span>
+        <input
+          value={name}
+          maxLength={64}
+          disabled={update.isLoading}
+          onChange={(event) => {
+            setName(event.target.value);
+            setError('');
+          }}
+          placeholder="给这个克隆体起个名字"
+        />
+      </label>
+      {error ? (
+        <p className="weq-persona-note" role="alert">
+          {error}
+        </p>
+      ) : null}
+      <div className="weq-clone-actions">
+        <button
+          type="submit"
+          className="weq-set-btn weq-set-btn-primary"
+          disabled={update.isLoading || !trimmed || trimmed === savedName}
+        >
+          <Save size={14} aria-hidden="true" />
+          {update.isLoading ? '保存中…' : '保存名称'}
+        </button>
+      </div>
+    </form>
   );
 }
 
@@ -879,7 +930,11 @@ function PersonaSettingsBody({
                           {persona.training?.mode === 'group' ? '私聊为主，群聊补充风格' : '仅私聊'}
                           。更新画像立即启动后台任务，使用已保存的模型配置。
                         </p>
-                        <ProfileName initial={persona.name} />
+                        <ProfileName
+                          personaId={persona.id}
+                          initial={persona.name}
+                          onSaved={onSaved}
+                        />
                         <ProfilePrompt initial={persona.customPrompt ?? ''} />
                         {persona.sourceKind === 'c2c' ? (
                           <CloneUpdateButton key={persona.id} persona={persona} />

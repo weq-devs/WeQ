@@ -222,7 +222,7 @@ it('保存期间允许继续编辑，关闭等候回执；对象不存在时不�
   }
 });
 
-it('人格与画像页支持修改克隆体名称，空白名称阻止自动保存', async () => {
+it('克隆体名称只在手动保存时提交，其他配置自动保存不带入名称草稿', async () => {
   const t = fixture();
   try {
     act(() => t.button('人格与画像').click());
@@ -230,17 +230,33 @@ it('人格与画像页支持修改克隆体名称，空白名称阻止自动保�
       .pane()
       .querySelector<HTMLInputElement>('input[placeholder="给这个克隆体起个名字"]')!;
     expect(nameInput.value).toBe('合成克隆');
+    expect(t.button('保存名称').disabled).toBe(true);
 
     t.change(nameInput, '   ');
     await act(async () => vi.advanceTimersByTimeAsync(600));
     expect(f.update).not.toHaveBeenCalled();
-    expect(t.pane().querySelector('[role="status"]')?.textContent).toBe('请检查配置值');
+    expect(t.button('保存名称').disabled).toBe(true);
 
     t.change(nameInput, '  新合成克隆  ');
     await act(async () => vi.advanceTimersByTimeAsync(600));
+    expect(f.update).not.toHaveBeenCalled();
+    t.change(t.pane().querySelector('textarea')!, '新提示');
+    await act(async () => vi.advanceTimersByTimeAsync(600));
     expect(f.update).toHaveBeenCalledOnce();
-    expect(f.update).toHaveBeenCalledWith({ personaId: 'p', name: '新合成克隆' });
-    expect(t.saved).toHaveBeenCalledOnce();
+    expect(f.update).toHaveBeenLastCalledWith({ personaId: 'p', customPrompt: '新提示' });
+
+    f.update.mockRejectedValueOnce(new Error('写入失败'));
+    await act(async () => t.button('保存名称').click());
+    expect(t.pane().querySelector('[role="alert"]')?.textContent).toBe('写入失败');
+    expect(nameInput.value).toBe('  新合成克隆  ');
+    expect(t.button('保存名称').disabled).toBe(false);
+    await act(async () => t.button('保存名称').click());
+    expect(f.update).toHaveBeenLastCalledWith({ personaId: 'p', name: '新合成克隆' });
+    expect(t.saved).toHaveBeenCalledTimes(2);
+    expect(t.button('保存名称').disabled).toBe(true);
+    await act(async () => t.pane().querySelector<HTMLButtonElement>('.weq-cvs-close')!.click());
+    expect(f.confirm).not.toHaveBeenCalled();
+    expect(t.close).toHaveBeenCalledOnce();
   } finally {
     t.dispose();
   }

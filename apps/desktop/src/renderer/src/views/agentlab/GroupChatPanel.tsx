@@ -1,7 +1,7 @@
 /**
  * 克隆群聊的数据源与设置适配：聊天页面唯一实现为普通 ChatPane。
  *
- * @ 选择：输入 @ 弹出成员浮层，选中插入 @名字；发送时按文本里出现的 @名字 推出 mentions。
+ * @ 选择保留成员身份，发送时使用最新名称。
  */
 import { EmptyState } from '../../components/EmptyState';
 import { createPinyinMatcher } from '@weq/codec/pinyin-search';
@@ -25,7 +25,7 @@ import {
   cloneChatUser,
   cloneChatConversation,
   cloneChatMessages,
-  cloneChatInput,
+  cloneGroupChatInput,
 } from './cloneChatAdapter';
 import { AddGroupMembersModal, type AddGroupMembersResult } from './AddGroupMembersModal';
 import type { AgentLabGroupMessage } from '@weq/agentlab';
@@ -167,18 +167,20 @@ export function GroupChatPanel({
 
   async function onSend(body: string): Promise<void> {
     if (apiBlockedReason || legacy || !ready || imageUploading) return;
-    const text = cloneChatInput(body, faceDescToId).trim();
+    const parsed = cloneGroupChatInput(
+      body,
+      faceDescToId,
+      personaMembers.map((member) => ({
+        memberId: member.memberId,
+        displayName: personasById.get(member.memberId)?.name ?? member.displayName,
+      })),
+    );
+    const text = parsed.text.trim();
     const images = parseAiImageDraft(input).images;
     if (!text && !images.length) return;
     const clearSubmittedDraft = sharedDraft.prepareSubmitted(input);
     setJumpRequest(undefined);
-    // 文本里出现 @某克隆体名 → 定向 @；一个都没有 → 全体应答（后端逻辑）。
-    const mentions = personaMembers
-      .filter((m) => {
-        const currentName = personasById.get(m.memberId)?.name ?? m.displayName;
-        return text.includes(`@${currentName}`) || text.includes(`@${m.displayName}`);
-      })
-      .map((m) => m.memberId);
+    const mentions = parsed.mentions;
     setInput('');
     await send(
       text,

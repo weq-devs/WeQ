@@ -9,7 +9,9 @@ import {
   cloneChatConversation,
   cloneChatMessages,
   cloneChatInput,
+  cloneGroupChatInput,
 } from '../src/renderer/src/views/agentlab/cloneChatAdapter';
+import { mentionText } from '../src/renderer/src/im-template/template/mentions';
 import {
   conversationExportSelection,
   conversationAnalysisTarget,
@@ -158,6 +160,50 @@ it('普通编辑器的系统表情和成员提及经适配传入原有克隆文�
   expect(() =>
     cloneChatInput(elementToToken({ kind: 'pic', filePath: '/private/fixture' }), new Map()),
   ).toThrow('暂不支持');
+});
+
+it('改名前插入的提及按身份发送并显示新名，同名成员不误触发', () => {
+  const member = cloneChatUser('a', '旧名字', undefined, true);
+  // 复用头像菜单和候选列表的提及文字与 token 格式。
+  expect(mentionText(member)).toBe('@旧名字');
+  const at = elementToToken({
+    kind: 'at',
+    textContent: mentionText(member),
+    atTargetUid: member.id,
+  });
+  const members = [
+    { memberId: 'a', displayName: '新名字' },
+    { memberId: 'b', displayName: '旧名字' },
+    { memberId: 'c', displayName: '新名字' },
+  ];
+  expect(
+    cloneGroupChatInput(`${at} 你好[[chat:face:14]]`, new Map([['微笑', 14]]), members),
+  ).toEqual({
+    text: '@新名字 你好/微笑',
+    mentions: ['a'],
+  });
+  const legacyAt = elementToToken({
+    kind: 'at',
+    textContent: '@virtual:a',
+    atTargetUid: member.id,
+  });
+  expect(cloneGroupChatInput(legacyAt, new Map(), members)).toEqual({
+    text: '@新名字',
+    mentions: ['a'],
+  });
+});
+
+it('手输提及只匹配完整当前名称，不误认名称前缀或已改掉的旧名', () => {
+  const members = [
+    { memberId: 'a', displayName: '小明' },
+    { memberId: 'b', displayName: '小明同学' },
+    { memberId: 'c', displayName: '新名字' },
+  ];
+  expect(cloneGroupChatInput('@小明同学 你好，@新名字！', new Map(), members).mentions).toEqual([
+    'b',
+    'c',
+  ]);
+  expect(cloneGroupChatInput('@旧名字 @小明同学的朋友', new Map(), members).mentions).toEqual([]);
 });
 
 it('来源元数据独立阻止原生分析和漫游，不仅依赖 virtual 前缀约定', () => {
