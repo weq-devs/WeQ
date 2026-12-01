@@ -1040,8 +1040,21 @@ jobs:
             NATIVE_LINE=""
           fi
 
+          UPGRADE_NOTICE=$(node --input-type=module <<'JS'
+          import { existsSync, readFileSync } from 'node:fs';
+          const path = `resources/release-notices/${process.env.GITHUB_REF_NAME.slice(1)}.json`;
+          if (existsSync(path)) {
+            const notices = JSON.parse(readFileSync(path, 'utf8'));
+            process.stdout.write(notices.map(({ title, body }) => `## ${title}\n\n${body}`).join('\n\n'));
+          }
+          JS
+          )
+          if [ -n "$UPGRADE_NOTICE" ]; then
+            UPGRADE_NOTICE="${UPGRADE_NOTICE}"$'\n\n'
+          fi
+
           NOTES=$(cat <<EOF
-          ${SUBTITLE}## 下载 WeQ ${TAG}
+          ${UPGRADE_NOTICE}${SUBTITLE}## 下载 WeQ ${TAG}
 
           | 平台 | 桌面版 | 独立 Web 版 |
           | --- | --- | --- |
@@ -1098,6 +1111,13 @@ jobs:
           RELEASE_ID: ${{ needs.prepare.outputs.id }}
           RELEASE_NEEDS: ${{ toJSON(needs) }}
         run: node scripts/release-control.mjs publish
+      - name: Publish release announcements before update discovery
+        if: needs.gate.outputs.prerelease == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WEQ_RELEASE_SIGNING_KEY: ${{ secrets.WEQ_RELEASE_SIGNING_KEY }}
+          WEQ_ANNOUNCEMENT_BACKUP_DIR: ${{ runner.temp }}/announcement-backup
+        run: node scripts/publish-announcements.mjs publish-release
       - name: Publish signed update index
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

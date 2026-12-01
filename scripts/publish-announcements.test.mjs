@@ -196,6 +196,42 @@ test('正式版只追加对应 CHANGELOG 章节，保留既有条目；重跑不
   assert.equal((await publishReleaseAnnouncement(readOnly)).published, false);
 });
 
+test('升级提示保留平台与版本范围，补发和重跑均不重复公告', async () => {
+  const notice = {
+    id: 'macos-upgrade',
+    title: '升级提示',
+    body: '升级说明',
+    level: 'normal',
+    platforms: ['macos'],
+    versionRange: '2.7.5',
+  };
+  let origin = existingFeed([{ ...entry, releaseVersion: '2.8.0' }]);
+  const options = {
+    tag: stableTag,
+    release: publicRelease,
+    changelog,
+    notices: [notice],
+    publicKeys: [keys.publicKey],
+    read: async () => origin,
+    signingKey: () => keys.privateKey,
+    backup: async () => '/fixture/previous.json',
+    upload: async (signed) => {
+      origin = signed;
+    },
+  };
+  assert.equal((await publishReleaseAnnouncement(options)).published, true);
+  let verified = verifyAnnouncementFeed(origin, options.publicKeys);
+  assert.equal(verified.entries.length, 2);
+  assert.deepEqual(verified.entries[1], { ...notice, publishedAt: publicRelease.published_at });
+  assert.equal((await publishReleaseAnnouncement(options)).published, false);
+
+  origin = existingFeed([entry]);
+  await publishReleaseAnnouncement(options);
+  verified = verifyAnnouncementFeed(origin, options.publicKeys);
+  assert.equal(verified.entries.length, 3);
+  assert.deepEqual(verified.entries[2], { ...notice, publishedAt: publicRelease.published_at });
+});
+
 test('预发布、草稿、未识别的标签和缺失当版正文均不写入公告', async () => {
   const options = {
     tag: stableTag,

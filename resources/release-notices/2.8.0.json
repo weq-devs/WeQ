@@ -1,0 +1,11 @@
+[
+  {
+    "id": "macos-275-upgrade-to-280",
+    "title": "macOS 升级到 2.8.0 提示",
+    "body": "从 2.7.5 升级到 2.8.0，通常可直接使用应用内更新。\n\n如果更新时出现 `ENOTEMPTY: directory not empty`，请退出 WeQ，下载对应安装包，将 DMG 中的 `weQ.app` 拖入「应用程序」，选择「替换」。原有聊天数据和设置会保留。\n\n- [Apple 芯片 Mac 下载](https://github.com/weq-devs/WeQ/releases/download/v2.8.0/weQ-2.8.0-mac-arm64.dmg)\n- [Intel 芯片 Mac 下载](https://github.com/weq-devs/WeQ/releases/download/v2.8.0/weQ-2.8.0-mac-x64.dmg)",
+    "level": "important",
+    "remindUntil": "2026-12-31T16:00:00Z",
+    "platforms": ["macos"],
+    "versionRange": "2.7.5"
+  }
+]

@@ -48,7 +48,13 @@ export async function publishAnnouncements({ entries, permission, ...transport }
   return result.feed;
 }
 
-export async function publishReleaseAnnouncement({ tag, release, changelog, ...transport }) {
+export async function publishReleaseAnnouncement({
+  tag,
+  release,
+  changelog,
+  notices = [],
+  ...transport
+}) {
   const version = versionInput(tag);
   if (
     !version ||
@@ -67,7 +73,11 @@ export async function publishReleaseAnnouncement({ tag, release, changelog, ...t
     ...transport,
     compose: (previous, revision) => {
       const entries = previous?.entries ?? [];
-      if (entries.some((entry) => entry.id === id || entry.releaseVersion === version)) return null;
+      const additions = notices
+        .filter((notice) => !entries.some((entry) => entry.id === notice.id))
+        .map((notice) => ({ ...notice, publishedAt: release.published_at }));
+      if (entries.some((entry) => entry.id === id || entry.releaseVersion === version))
+        return additions.length ? feed([...entries, ...additions], revision) : null;
       const body = extractSection(changelog, tag);
       if (!body.trim()) throw new Error(`CHANGELOG.md 里没有 ${version} 的公告正文`);
       const entry = withReleaseLink({
@@ -78,7 +88,7 @@ export async function publishReleaseAnnouncement({ tag, release, changelog, ...t
         level: 'normal',
         releaseVersion: version,
       });
-      return feed([...entries, entry], revision);
+      return feed([...entries, entry, ...additions], revision);
     },
   });
 }
@@ -198,10 +208,20 @@ async function main() {
     const release = JSON.parse(
       gh('api', `repos/${repository}/releases/tags/${encodeURIComponent(tag)}`),
     );
+    const notices = await readFile(
+      new URL(`../resources/release-notices/${versionInput(tag)}.json`, import.meta.url),
+      'utf8',
+    )
+      .then(JSON.parse)
+      .catch((error) => {
+        if (error.code === 'ENOENT') return [];
+        throw error;
+      });
     const outcome = await publishReleaseAnnouncement({
       ...transport,
       tag,
       release,
+      notices,
       changelog: await readFile(new URL('../CHANGELOG.md', import.meta.url), 'utf8'),
     });
     if (!outcome.published) {
