@@ -139,6 +139,41 @@ describe('群交集 Worker 物理核心', () => {
     runtime.stop();
   });
 
+  it('斥力调整唤醒已停止的布局，并在下一帧使用最新数值', () => {
+    let tick: (() => void) | undefined;
+    const frames: GraphSimulationEvent[] = [];
+    const runtime = createGraphSimulationRuntime((event) => frames.push(event), {
+      now: () => 0,
+      schedule(callback) {
+        tick = callback;
+        return () => {};
+      },
+    });
+    runtime.receive({ type: 'init', graph: fixture(), previous: [] });
+    const sim = simulation();
+    sim.alpha(0);
+    tick!();
+    const initial = frames[0];
+    if (initial?.type !== 'frame') throw new Error('缺少初始帧');
+    runtime.receive({ type: 'recycle', buffer: initial.buffer });
+    const settled = frames[1];
+    expect(settled).toMatchObject({ type: 'frame', ended: true });
+    if (settled?.type !== 'frame') throw new Error('缺少结束帧');
+    const before = coordinates({ nodes: sim.nodes(), edges: [], communityCount: 0 });
+    const setRepulsion = vi.spyOn(sim, 'setRepulsion');
+    runtime.receive({ type: 'set-repulsion', value: 25, revision: 1 });
+    runtime.receive({ type: 'set-repulsion', value: 250, revision: 2 });
+    runtime.receive({ type: 'recycle', buffer: settled.buffer });
+    tick!();
+    expect(setRepulsion.mock.calls).toEqual([[250]]);
+    expect(createGraphSimulation).toHaveBeenCalledOnce();
+    const updated = frames[2];
+    expect(updated).toMatchObject({ type: 'frame', ended: false, revision: 2 });
+    if (updated?.type !== 'frame') throw new Error('缺少更新后的坐标帧');
+    expect([...new Float64Array(updated.buffer)]).not.toEqual(before);
+    runtime.stop();
+  });
+
   it('按原参数加热拖动与释放，并把命令版本带回坐标帧', () => {
     const frames: GraphSimulationEvent[] = [];
     const runtime = createGraphSimulationRuntime((event) => frames.push(event));
@@ -257,10 +292,11 @@ describe('群交集 Worker 渲染桥接', () => {
         throw new Error('应复用原 Worker');
       },
       takeWorker,
+      150,
     );
     cancel();
     expect(worker.terminate).not.toHaveBeenCalled();
-    expect(worker.commands[1]).toEqual({ type: 'start-built', previous });
+    expect(worker.commands[1]).toMatchObject({ type: 'start-built', previous, repulsion: 150 });
     runtime.receive(worker.commands[1]!);
     worker.emit(events.shift()!);
     expect(client.nodes()[0]).toMatchObject(previous[0]);

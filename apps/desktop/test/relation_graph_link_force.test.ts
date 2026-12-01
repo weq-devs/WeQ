@@ -107,13 +107,15 @@ it.each([-300, -100])(
       node.vy = 0;
     }
     const other = structuredClone(nodes);
+    const preparedCharge = preparedChargeForce(strength);
+    const referenceCharge = forceManyBody<GNode>().strength(strength);
     const actual = forceSimulation(nodes)
       .stop()
-      .force('charge', preparedChargeForce(strength))
+      .force('charge', preparedCharge)
       .force('collide', preparedCollisionForce());
     const reference = forceSimulation(other)
       .stop()
-      .force('charge', forceManyBody<GNode>().strength(strength))
+      .force('charge', referenceCharge)
       .force(
         'collide',
         forceCollide<GNode>()
@@ -122,6 +124,10 @@ it.each([-300, -100])(
       );
     const positions = (input: GNode[]) => input.map(({ x, y, vx, vy }) => [x, y, vx, vy]);
     for (let i = 0; i < 80; i++) {
+      if (i === 40) {
+        preparedCharge.setStrength(strength * 2.5);
+        referenceCharge.strength(strength * 2.5);
+      }
       for (const sim of [actual, reference]) {
         const target = sim.nodes()[27]!;
         target.fx = i >= 20 && i < 50 ? i * 2 : null;

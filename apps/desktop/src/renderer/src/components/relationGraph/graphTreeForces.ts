@@ -262,10 +262,7 @@ function collideFlat(b: TreeBuffers, count: number, length: number, random: () =
   }
 }
 
-export function preparedChargeForce(
-  strength: number,
-  buffers = createTreeBuffers(),
-): Force<GNode, undefined> {
+export function preparedChargeForce(strength: number, buffers = createTreeBuffers()) {
   let nodes: SimNode[] = [];
   let random = Math.random;
 
@@ -314,7 +311,11 @@ export function preparedChargeForce(
     random = randomSource;
     initializeBuffers(buffers, next);
   };
-  return force;
+  return Object.assign(force, {
+    setStrength(value: number) {
+      strength = value;
+    },
+  });
 }
 
 export function preparedCollisionForce(buffers = createTreeBuffers()): Force<GNode, undefined> {

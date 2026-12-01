@@ -8,7 +8,7 @@ import { isForceClick } from '../../lib/forceClick';
 import { graphAvatarImage, observeGraphAvatarLoads } from './graphAvatarImages';
 import { communityColor, graphNodeLabel, groupAvatar, personAvatar } from './graphModel';
 import { type GNode, graphEdgeCount, type RenderableGraph } from './types';
-import { fitGraphView, type GraphView } from './graphLayout';
+import { fitGraphView, GRAPH_REPULSION, type GraphView } from './graphLayout';
 import { createGraphSimulationClient, type TakeGraphWorker } from './graphSimulationClient';
 import { graphLabelVisible, indexGraphHit, indexGraphRender, type RenderEdge } from './graphRender';
 import { createGraphEdgeGpu, GPU_EDGE_THRESHOLD, graphEdgePixelRatio } from './graphEdgeGpu';
@@ -31,12 +31,14 @@ export interface GraphNodeCountControl {
 export interface GraphCanvasLayout {
   positioned: boolean;
   settled: boolean;
+  repulsion?: number;
   /** 手动视口相对画布中心的偏移。 */
   view?: GraphView;
 }
 
 export interface GraphCanvasHandle {
   focusNode: (node: GNode) => void;
+  pauseAutoFit: () => void;
 }
 
 function graphToolbarInset(wrap: HTMLDivElement | null): number {
@@ -59,6 +61,7 @@ export function GraphCanvas({
   previewNodeAt,
   onPreviewCount,
   deferredAvatars,
+  repulsion = GRAPH_REPULSION.defaultValue,
 }: {
   ref?: Ref<GraphCanvasHandle>;
   graph: RenderableGraph;
@@ -76,6 +79,7 @@ export function GraphCanvas({
   previewNodeAt?: GraphNodeSource;
   onPreviewCount?: (count: number | null) => void;
   deferredAvatars?: boolean;
+  repulsion?: number;
 }) {
   const privacy = usePrivacyStore((state) => state.effective);
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -86,6 +90,9 @@ export function GraphCanvas({
   const startSimulationRef = useRef<() => void>(() => {});
   const positionedRef = useRef(false);
   const settledRef = useRef(false);
+  const repulsionRef = useRef(repulsion);
+  repulsionRef.current = repulsion;
+  const appliedRepulsionRef = useRef(repulsion);
   const previousGraphRef = useRef<RenderableGraph | null>(null);
   const positionSeedsRef = useRef<GNode[] | undefined>(undefined);
 
@@ -153,6 +160,9 @@ export function GraphCanvas({
         hoverRef.current = null;
         setHoverNode(null);
         scheduleDraw(false);
+      },
+      pauseAutoFit() {
+        if (positionedRef.current) autoFitRef.current = false;
       },
     }),
     [scheduleDraw],
@@ -302,7 +312,11 @@ export function GraphCanvas({
     searchFocusRef.current = null;
     positionedRef.current = layout?.positioned ?? false;
     positionSeedsRef.current = positionedRef.current ? undefined : priorNodes;
-    settledRef.current = layout?.settled ?? false;
+    settledRef.current = Boolean(
+      layout?.settled &&
+        (layout.repulsion ?? GRAPH_REPULSION.defaultValue) === repulsionRef.current,
+    );
+    appliedRepulsionRef.current = repulsionRef.current;
     if (!previousGraph && layout?.view) {
       const { w, h } = sizeRef.current;
       const { scale, x, y } = layout.view;
@@ -330,6 +344,7 @@ export function GraphCanvas({
       if (simulationRef.current) return;
       const previous = positionedRef.current ? graph.nodes : priorNodes;
       settledRef.current = false;
+      appliedRepulsionRef.current = repulsionRef.current;
       simulationRef.current = createGraphSimulationClient(
         graph,
         previous?.map(({ id, x, y, vx, vy }) => ({ id, x, y, vx, vy })) ?? [],
@@ -343,6 +358,7 @@ export function GraphCanvas({
         setSimulationError,
         undefined,
         takeWorker,
+        appliedRepulsionRef.current,
       );
     };
     if (!settledRef.current) startSimulationRef.current();
@@ -354,6 +370,7 @@ export function GraphCanvas({
         const { scale, x, y } = viewRef.current;
         layout.positioned = true;
         layout.settled = settledRef.current;
+        layout.repulsion = appliedRepulsionRef.current;
         layout.view = autoFitRef.current ? undefined : { scale, x: x - w / 2, y: y - h / 2 };
       }
       simulationRef.current?.stop();
@@ -367,6 +384,17 @@ export function GraphCanvas({
       fitRequestedRef.current = false;
     };
   }, [graph, layout, attempt, scheduleDraw, takeWorker, previewNodeAt, clearPreview]);
+
+  useEffect(() => {
+    if (appliedRepulsionRef.current === repulsion) return;
+    if (!simulationRef.current) {
+      startSimulationRef.current();
+      return;
+    }
+    appliedRepulsionRef.current = repulsion;
+    settledRef.current = false;
+    simulationRef.current.setRepulsion(repulsion);
+  }, [repulsion]);
 
   useEffect(() => {
     const wrap = wrapRef.current;

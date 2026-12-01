@@ -48,6 +48,7 @@ import {
 import { trpc } from '../../trpc/client';
 import { useGroupMemberRefresh } from '../../hooks/useGroupMemberRefresh';
 import { createGraphNodeSource } from './graphNodeCountPreview';
+import { GRAPH_REPULSION } from './graphLayout';
 import { GraphCanvas, type GraphCanvasHandle, type GraphNodeCountControl } from './GraphCanvas';
 import { GraphSearch } from './GraphSearch';
 import { OverlayLayer } from '../OverlayLayer';
@@ -164,6 +165,9 @@ const settingsSchema = z.object({
   showAvatars: pageValue.boolean,
   showValues: pageValue.boolean,
 });
+const repulsionSchema = z.number().int().min(GRAPH_REPULSION.min);
+const peopleRepulsionSchema = repulsionSchema.max(GRAPH_REPULSION.peopleMax);
+const groupRepulsionSchema = repulsionSchema.max(GRAPH_REPULSION.groupsMax);
 const pairSchema = z
   .object({
     a: z.string(),
@@ -203,6 +207,17 @@ export function RelationGraphView({
     true,
     pageValue.boolean,
   );
+  const [peopleRepulsion, setPeopleRepulsion] = usePageState(
+    'people-repulsion',
+    GRAPH_REPULSION.defaultValue,
+    peopleRepulsionSchema,
+  );
+  const [groupRepulsion, setGroupRepulsion] = usePageState(
+    'group-repulsion',
+    GRAPH_REPULSION.defaultValue,
+    groupRepulsionSchema,
+  );
+  const [repulsionPreview, setRepulsionPreview] = useState<number | null>(null);
   const [selectedId, setSelectedId] = usePageState('selected-node', null, pageValue.optionalString);
   const [groupCard, setGroupCard] = useState<{
     code: string;
@@ -302,6 +317,7 @@ export function RelationGraphView({
       setSelectedId(null);
       setGroupCard(null);
       setPair(null);
+      setRepulsionPreview(null);
       if (!isOverlapMode(settings.mode) && !isOverlapMode(next.mode)) {
         next = {
           ...next,
@@ -334,6 +350,7 @@ export function RelationGraphView({
 
   const overlapMode = isOverlapMode(settings.mode);
   const mode = settings.mode;
+  const repulsion = mode === 'groups' ? groupRepulsion : peopleRepulsion;
   const showRemarks = mode === 'groups' ? showGroupRemarks : showPeopleRemarks;
   const commonRange = overlapMode ? null : COMMON_THRESHOLD_RANGES[mode];
   const availableNodeCount = graph?.availableNodeCount ?? 0;
@@ -461,6 +478,7 @@ export function RelationGraphView({
             preparing={preparing}
             nodeCountControl={nodeCountControl}
             onPreviewCount={showPreviewCount}
+            repulsion={repulsionPreview ?? repulsion}
             previewNodeAt={previewNodeAt}
             layout={model?.layout}
             deferredAvatars={model?.deferredAvatars}
@@ -661,6 +679,25 @@ export function RelationGraphView({
 
             <div className="weq-graph-col">
               <span className="weq-graph-col-label">显示与权重</span>
+              <RangeControl
+                key={mode}
+                value={repulsion}
+                min={GRAPH_REPULSION.min}
+                max={mode === 'groups' ? GRAPH_REPULSION.groupsMax : GRAPH_REPULSION.peopleMax}
+                step={5}
+                disabled={!graph || graph.nodes.length < 2}
+                onPreview={(value) => {
+                  canvasRef.current?.pauseAutoFit();
+                  setRepulsionPreview(value);
+                }}
+                onCommit={(value) => {
+                  const save = mode === 'groups' ? setGroupRepulsion : setPeopleRepulsion;
+                  save(value);
+                  setRepulsionPreview(null);
+                }}
+                label="斥力强度"
+                suffix="%"
+              />
               <Toggle
                 label="显示备注名"
                 checked={showRemarks}
@@ -892,20 +929,24 @@ function RangeControl({
   max,
   step = 1,
   squareRoot = false,
+  disabled = false,
   onCommit,
   onPreview,
   label,
   unit,
+  suffix,
 }: {
   value: number;
   min: number;
   max: number;
   step?: number;
   squareRoot?: boolean;
+  disabled?: boolean;
   onCommit: (value: number) => void;
   onPreview?: (value: number) => void;
   label: string;
   unit?: string;
+  suffix?: string;
 }) {
   const [local, setLocal] = useState(value);
   const pending = useRef<number | null>(null);
@@ -970,6 +1011,7 @@ function RangeControl({
           {unit ? `${unit} ` : ''}
           <span className="weq-number weq-number-inherit">
             {squareRoot ? `${clampedLocal} / ${max}` : clampedLocal}
+            {suffix}
           </span>
         </span>
       </span>
@@ -979,9 +1021,15 @@ function RangeControl({
         max={useSquareRootScale ? 1 : max}
         step={useSquareRootScale ? 'any' : step}
         value={useSquareRootScale ? Math.sqrt((clampedLocal - min) / span) : clampedLocal}
-        disabled={squareRoot && span <= 0}
-        aria-label={squareRoot ? label : undefined}
-        aria-valuetext={squareRoot ? `${clampedLocal} 个节点，最多 ${max} 个` : undefined}
+        disabled={disabled || (squareRoot && span <= 0)}
+        aria-label={squareRoot || suffix ? label : undefined}
+        aria-valuetext={
+          squareRoot
+            ? `${clampedLocal} 个节点，最多 ${max} 个`
+            : suffix
+              ? `${clampedLocal}${suffix}`
+              : undefined
+        }
         onKeyDown={useSquareRootScale ? stepNodeCount : undefined}
         onPointerDown={
           onPreview

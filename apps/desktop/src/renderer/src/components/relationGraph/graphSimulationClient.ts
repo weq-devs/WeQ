@@ -111,6 +111,7 @@ export function createGraphSimulationClient(
   onError: (message: string) => void,
   factory = createGraphWorker,
   takeWorker?: TakeGraphWorker,
+  repulsion?: number,
 ) {
   let worker: GraphSimulationWorker | undefined;
   let stopped = false;
@@ -181,7 +182,7 @@ export function createGraphSimulationClient(
       fail(event.message || '布局线程启动失败');
     };
     worker.onmessageerror = () => fail('布局线程消息读取失败');
-    if (prepared) send({ type: 'start-built', previous });
+    if (prepared) send({ type: 'start-built', previous, repulsion });
     else if ('topology' in graph) {
       const { endpoints, weights, offsets } = graph.topology;
       // 重新进入已缓存的图时，渲染继续持有缓冲，只复制布局需要的端点、权重和度数。
@@ -189,6 +190,7 @@ export function createGraphSimulationClient(
         type: 'init-compact',
         graph: { ...graph, topology: { endpoints, weights, offsets } },
         previous,
+        repulsion,
       });
     } else if (graph.edges.length >= PACKED_LINK_EDGE_THRESHOLD) {
       // 只转移模拟所需的数据；渲染仍持有原始图和完整边集。
@@ -198,16 +200,20 @@ export function createGraphSimulationClient(
           type: 'init',
           graph: { nodes: graph.nodes, edges, communityCount: graph.communityCount },
           previous,
+          repulsion,
         },
         Object.values(edges).map((array) => array.buffer),
       );
-    } else send({ type: 'init', graph, previous });
+    } else send({ type: 'init', graph, previous, repulsion });
   } catch (error) {
     fail(error instanceof Error ? error.message : String(error));
   }
 
   return {
     nodes: () => (ready ? graph.nodes : []),
+    setRepulsion(value: number) {
+      send({ type: 'set-repulsion', value, revision: ++revision });
+    },
     pin(id: string, x: number, y: number) {
       const node = nodes.get(id);
       if (!node || stopped) return;

@@ -40,6 +40,7 @@ export function createGraphSimulationRuntime(
   let dirty = false;
   let cancelTick: (() => void) | undefined;
   let stepMs = 0;
+  let pendingRepulsion: number | undefined;
 
   function onTick() {
     dirty = true;
@@ -56,6 +57,11 @@ export function createGraphSimulationRuntime(
   function step() {
     cancelTick = undefined;
     if (!simulation) return;
+    if (pendingRepulsion !== undefined) {
+      simulation.setRepulsion(pendingRepulsion);
+      simulation.alpha(Math.max(simulation.alpha(), 0.3));
+      pendingRepulsion = undefined;
+    }
     const start = scheduler.now();
     simulation.tick();
     stepMs = scheduler.now() - start;
@@ -80,15 +86,16 @@ export function createGraphSimulationRuntime(
     send({ type: 'frame', buffer: outgoing, revision, ended, stepMs }, [outgoing]);
   }
 
-  function init(graph: GraphSimulationGraph, previous: GraphPosition[]) {
+  function init(graph: GraphSimulationGraph, previous: GraphPosition[], repulsion?: number) {
     cancelTick?.();
     cancelTick = undefined;
     simulation?.stop();
     revision = 0;
     ended = false;
+    pendingRepulsion = undefined;
     stepMs = 0;
     if (!Array.isArray(graph.edges)) prepareLinkTraversal(graph.edges, graph.nodes.length);
-    simulation = createGraphSimulation(graph, previous).stop();
+    simulation = createGraphSimulation(graph, previous, repulsion).stop();
     nodes = new Map(simulation.nodes().map((node) => [node.id, node]));
     buffer = new ArrayBuffer(simulation.nodes().length * GRAPH_POSITION_STRIDE * 8);
     simulation.on('tick', onTick);
@@ -122,18 +129,25 @@ export function createGraphSimulationRuntime(
         if (!prepared) throw new Error('群友圈子尚未构建');
         const graph = prepared;
         prepared = undefined;
-        init(graph, command.previous);
+        init(graph, command.previous, command.repulsion);
       } else if (command.type === 'init-compact') {
         const { nodes, communityCount } = command.graph;
         init(
           { nodes, communityCount, edges: packCompactPeopleLinks(command.graph) },
           command.previous,
+          command.repulsion,
         );
       } else if (command.type === 'init') {
-        init(command.graph, command.previous);
+        init(command.graph, command.previous, command.repulsion);
       } else if (command.type === 'recycle') {
         buffer = command.buffer;
         publish();
+      } else if (command.type === 'set-repulsion') {
+        if (!simulation) return;
+        pendingRepulsion = command.value;
+        revision = command.revision;
+        ended = false;
+        enqueue(0);
       } else {
         const node = nodes.get(command.id);
         if (!node || !simulation) return;

@@ -4,12 +4,15 @@ import type { PeopleGraphInput } from './graphPeople';
 import type { CompactPeopleSimulation } from './graphTopology';
 import type { BuiltGraph, CompactPeopleGraph, GraphSettings } from './types';
 
+type SimulationStart = { previous: GraphPosition[]; repulsion?: number };
+
 export type GraphSimulationCommand =
   | { type: 'build'; data: PeopleGraphInput; settings: GraphSettings }
   | { type: 'build-groups'; data: GroupGraphInput; settings: GraphSettings }
-  | { type: 'start-built'; previous: GraphPosition[] }
-  | { type: 'init-compact'; graph: CompactPeopleSimulation; previous: GraphPosition[] }
-  | { type: 'init'; graph: GraphSimulationGraph; previous: GraphPosition[] }
+  | ({ type: 'start-built' } & SimulationStart)
+  | ({ type: 'init-compact'; graph: CompactPeopleSimulation } & SimulationStart)
+  | ({ type: 'init'; graph: GraphSimulationGraph } & SimulationStart)
+  | { type: 'set-repulsion'; value: number; revision: number }
   | { type: 'pin'; id: string; x: number; y: number; revision: number }
   | { type: 'release'; id: string; revision: number }
   | { type: 'recycle'; buffer: ArrayBuffer };

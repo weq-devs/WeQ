@@ -22,9 +22,14 @@ export type GraphPosition = Pick<GNode, 'id' | 'x' | 'y' | 'vx' | 'vy'>;
 export type GraphSimulationGraph = Omit<BuiltGraph, 'edges'> & { edges: GEdge[] | PackedLinkEdges };
 const PREPARED_TREE_NODE_THRESHOLD = 1000;
 const GROUP_CHARGE_STRENGTH = -100;
+export const GRAPH_REPULSION = { min: 25, peopleMax: 250, groupsMax: 1200, defaultValue: 100 };
 
 /** 先按圈子紧凑占位，再用 D3 模拟连续受力。 */
-export function createGraphSimulation(graph: GraphSimulationGraph, previous: GraphPosition[] = []) {
+export function createGraphSimulation(
+  graph: GraphSimulationGraph,
+  previous: GraphPosition[] = [],
+  repulsion = GRAPH_REPULSION.defaultValue,
+) {
   const clusters = new Map<string, GNode[]>();
   for (const node of graph.nodes) {
     const key = node.kind === 'self' ? 'self' : `community-${node.community}`;
@@ -67,10 +72,12 @@ export function createGraphSimulation(graph: GraphSimulationGraph, previous: Gra
   const chargeStrength = graph.nodes.some((node) => node.kind === 'group')
     ? GROUP_CHARGE_STRENGTH
     : GRAPH_CHARGE_STRENGTH;
+  const initialCharge = (chargeStrength * repulsion) / 100;
   const treeForces =
     graph.nodes.length >= PREPARED_TREE_NODE_THRESHOLD
-      ? createPreparedTreeForces(chargeStrength)
+      ? createPreparedTreeForces(initialCharge)
       : undefined;
+  const charge = treeForces?.charge ?? d3.forceManyBody<GNode>().strength(initialCharge);
   const degree = new Map<string, number>();
   for (const edge of smallEdges ?? []) {
     for (const endpoint of [edge.source, edge.target]) {
@@ -78,7 +85,7 @@ export function createGraphSimulation(graph: GraphSimulationGraph, previous: Gra
       degree.set(key, (degree.get(key) ?? 0) + 1);
     }
   }
-  return d3
+  const simulation = d3
     .forceSimulation(graph.nodes)
     .force(
       'link',
@@ -94,7 +101,7 @@ export function createGraphSimulation(graph: GraphSimulationGraph, previous: Gra
             )
         : packedLinkForce(graph.edges),
     )
-    .force('charge', treeForces?.charge ?? d3.forceManyBody<GNode>().strength(chargeStrength))
+    .force('charge', charge)
     .force(
       'collide',
       treeForces?.collide ??
@@ -104,6 +111,13 @@ export function createGraphSimulation(graph: GraphSimulationGraph, previous: Gra
           .iterations(GRAPH_COLLISION_ITERATIONS),
     )
     .force('center', d3.forceCenter<GNode>(0, 0));
+  return Object.assign(simulation, {
+    setRepulsion(value: number) {
+      const strength = (chargeStrength * value) / 100;
+      if ('setStrength' in charge) charge.setStrength(strength);
+      else charge.strength(strength);
+    },
+  });
 }
 
 /** 预留顶部工具栏、底部操作钮及头像下方的标签，不依赖图形恰好在画布中心。 */
