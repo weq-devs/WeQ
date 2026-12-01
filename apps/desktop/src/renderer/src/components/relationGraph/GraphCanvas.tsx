@@ -910,7 +910,7 @@ export function GraphCanvas({
       >
         {hoverNode ? (
           <>
-            <strong data-privacy-sensitive>{hoverNode.label}</strong>
+            <strong data-privacy-sensitive>{graphNodeLabel(hoverNode)}</strong>
             {hoverNode.kind === 'person' ? (
               <span>
                 {hoverNode.isFriend ? '好友' : '群友'} · 共{' '}
