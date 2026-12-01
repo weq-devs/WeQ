@@ -337,19 +337,29 @@ describe('群交集持续自适应', () => {
     expect(fit).toHaveBeenCalledTimes(2);
   });
 
-  it('拖动节点时持续跟随，松手后不误打开名片', () => {
+  it('拖动节点时保持在指针下，松手后恢复自动适应且不误开名片', () => {
     const node = graph.nodes[0];
+    const other = graph.nodes[1];
     const x = node.x * view.scale + view.x;
     const y = node.y * view.scale + view.y;
     touch('pointerdown', 1, x, y);
-    touch('pointermove', 1, x + 60, y);
-    expect(node.fx).not.toBeNull();
-    tick(0.5);
-    expect(fit).toHaveBeenCalledOnce();
-    touch('pointerup', 1, x + 60, y);
-    tick(0.1);
+    tick(0.9);
+    const otherX = other.x;
+    for (const dx of [60, 100]) {
+      touch('pointermove', 1, x + dx, y + 20);
+      simulation().tick();
+      tick(0.5);
+      expect(node.x * view.scale + view.x).toBeCloseTo(x + dx);
+      expect(node.y * view.scale + view.y).toBeCloseTo(y + 20);
+    }
+    expect(other.x).not.toBe(otherX);
     expect(fitEnabled()).toBe(true);
-    expect(fit).toHaveBeenCalledTimes(2);
+    expect(fit).not.toHaveBeenCalled();
+    touch('pointerup', 1, x + 100, y + 20);
+    tick(0.1);
+    expect(node.fx).toBeNull();
+    expect(fitEnabled()).toBe(true);
+    expect(fit).toHaveBeenCalledOnce();
     expect(onSelect).not.toHaveBeenCalled();
   });
 

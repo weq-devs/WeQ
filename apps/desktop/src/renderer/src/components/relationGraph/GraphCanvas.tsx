@@ -279,7 +279,8 @@ export function GraphCanvas({
   }, [scheduleDraw]);
 
   function fitView(): void {
-    if (!searchFocusRef.current) {
+    // 按住节点时保留视角，否则布局更新会把固定的节点移离指针。
+    if (!dragNodeRef.current && !searchFocusRef.current) {
       const { w, h } = sizeRef.current;
       const nodes = previewRef.current?.displayed ?? currentNodes();
       viewRef.current = fitGraphView(nodes, w, h, graphToolbarInset(wrapRef.current));
@@ -456,7 +457,7 @@ export function GraphCanvas({
       canvas.style.height = `${rect.height}px`;
 
       if (searchFocusRef.current) searchFocusRef.current.top = graphToolbarInset(wrap);
-      if (autoFitRef.current) fitViewRef.current();
+      if (autoFitRef.current || dragNodeRef.current) fitViewRef.current();
       else {
         viewRef.current.x += (rect.width - previous.w) / 2;
         viewRef.current.y += (rect.height - previous.h) / 2;
@@ -484,7 +485,7 @@ export function GraphCanvas({
     const simpleNodes = preview && nodes.length > DETAILED_PREVIEW_NODE_LIMIT;
     const searchFocus = preview ? null : searchFocusRef.current;
     // 布局线程首帧尚未返回时保留定位请求，随后随目标移动，直到用户接管视角。
-    if (searchFocus && nodes.length) {
+    if (searchFocus && nodes.length && !dragNodeRef.current) {
       const { node, top } = searchFocus;
       const scale = Math.max(v.scale, Math.min(4, Math.max(1.7, 24 / node.radius)));
       const bottom = h - 40;
@@ -828,8 +829,8 @@ export function GraphCanvas({
       hoverRef.current = null;
       setHoverNode(null);
       clickedNode.current = node;
-      scheduleDraw();
     }
+    if (node || clicked) scheduleDraw();
   }
 
   function onWheel(e: React.WheelEvent<HTMLDivElement>) {
