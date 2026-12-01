@@ -2,6 +2,23 @@ import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { processIsAlive, readCache } from './dev-prepare.mjs';
 
+let controlClient;
+
+async function loadCallControl() {
+  controlClient ??= (async () => {
+    const { tsImport } = await import('tsx/esm/api');
+    const { callControl } = await tsImport(
+      '../apps/desktop/src/main/desktop_services/control.ts',
+      import.meta.url,
+    );
+    return callControl;
+  })().catch((error) => {
+    controlClient = undefined;
+    throw error;
+  });
+  return controlClient;
+}
+
 export async function openRunningDevelopmentWindow(lock, { pid, windowSession }, log) {
   if (windowSession === null)
     throw new Error('WeQ 正在准备开发环境。准备完成后，请再次运行启动脚本。');
@@ -12,7 +29,6 @@ export async function openRunningDevelopmentWindow(lock, { pid, windowSession },
   const endpointPath = join(lock, `window-${windowSession}.json`);
   const deadline = Date.now() + 20 * 60_000;
   let reportedWaiting = false;
-  let callControl;
   while (Date.now() < deadline) {
     const owner = await readCache(ownerPath);
     if (owner?.pid !== pid || owner.windowSession !== windowSession || !processIsAlive(pid))
@@ -20,13 +36,7 @@ export async function openRunningDevelopmentWindow(lock, { pid, windowSession },
 
     const endpoint = await readCache(endpointPath);
     if (endpoint) {
-      if (!callControl) {
-        const { tsImport } = await import('tsx/esm/api');
-        ({ callControl } = await tsImport(
-          '../apps/desktop/src/main/desktop_services/control.ts',
-          import.meta.url,
-        ));
-      }
+      const callControl = await loadCallControl();
       try {
         if ((await callControl(endpoint, 'new-window')) === true) {
           log('已打开新的 WeQ 账号选择窗口');

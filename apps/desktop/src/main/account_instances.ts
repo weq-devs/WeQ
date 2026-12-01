@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { type AccountConfig, type AutoEnterTarget, writeFileAtomicSync } from '@weq/service';
+import type { AccountConfig, AutoEnterTarget } from '@weq/service';
+import { writeFileAtomicSync } from '@weq/service/atomic-write';
 import type { AccountInstanceScope } from './account_instance_scope';
 
 const ACCOUNT_ARG = '--weq-account-instance=';

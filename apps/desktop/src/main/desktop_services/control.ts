@@ -3,7 +3,7 @@ import { mkdir, readFile, readdir, unlink } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
-import { writeFileAtomic } from '@weq/service';
+import { writeFileAtomic } from '@weq/service/atomic-write';
 import { z } from 'zod/v3';
 import { lockOwnerFile } from '../account_instances';
 
