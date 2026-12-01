@@ -1,4 +1,5 @@
 import { resourceUrl } from '../lib/resourceUrl';
+import { NumericText } from './NumericText';
 import '../styles/qq-level.css';
 
 const units = [
@@ -26,17 +27,25 @@ function qqLevelIconNames(level: number): string[] {
 export function QQLevel({
   level,
   showLabel = false,
+  showValue = false,
   tooltipDetail,
 }: {
   level: number;
   showLabel?: boolean;
+  showValue?: boolean;
   tooltipDetail?: string;
 }) {
-  const label = `QQ 等级 ${level.toLocaleString('zh-CN')} 级`;
+  const value = level.toLocaleString('zh-CN');
+  const label = `QQ 等级 ${value} 级`;
   return (
     <span className="weq-qq-level" title={tooltipDetail ? `${label}\n${tooltipDetail}` : label}>
       {showLabel ? <span aria-hidden="true">QQ 等级</span> : null}
-      <span className="weq-qq-level-icons" role="img" aria-label={label}>
+      {showValue ? <NumericText>{value}</NumericText> : null}
+      <span
+        className="weq-qq-level-icons"
+        role={showValue ? undefined : 'img'}
+        aria-label={showValue ? undefined : label}
+      >
         {qqLevelIconNames(level).map((name, index) => (
           <img
             // biome-ignore lint/suspicious/noArrayIndexKey: 同名图标按位置排列

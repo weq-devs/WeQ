@@ -473,7 +473,7 @@ function ContactStats({
   if (field === 'level')
     return (
       <ContactRow label={label}>
-        <QQLevel level={value} />
+        <QQLevel level={value} showValue />
       </ContactRow>
     );
   const readout = <NumericText>{value.toLocaleString('zh-CN')}</NumericText>;

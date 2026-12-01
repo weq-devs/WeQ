@@ -408,7 +408,7 @@ try {
       .filter({ has: page.getByText('QQ 等级', { exact: true }) });
     assert.equal(await levelSection.locator('h3').innerText(), 'QQ 账号');
     const level = levelSection.locator('.weq-qq-level');
-    assert.equal(await level.innerText(), '');
+    assert.equal(await level.innerText(), '32');
     assert.equal(await level.getAttribute('title'), 'QQ 等级 32 级');
     await page.waitForFunction(() => {
       const images = Array.from(document.querySelectorAll('.weq-contact-card .weq-qq-level img'));
@@ -732,7 +732,7 @@ try {
     await page.getByRole('button', { name: '关闭标签相册', exact: true }).click();
     await card.getByRole('button', { name: '打开完整资料页', exact: true }).press('Enter');
     const workspace = page.locator('.weq-contact-workspace-v2');
-    assert.equal(await workspace.locator('.weq-qq-level').innerText(), '');
+    assert.equal(await workspace.locator('.weq-qq-level').innerText(), '32');
     assert.equal(await workspace.locator('.weq-qq-level').getAttribute('title'), 'QQ 等级 32 级');
     await page.getByRole('button', { name: '在线资料', exact: true }).click();
     const online = page.getByRole('dialog', { name: '在线 QQ 资料', exact: true });
