@@ -22,7 +22,7 @@ export type GraphPosition = Pick<GNode, 'id' | 'x' | 'y' | 'vx' | 'vy'>;
 export type GraphSimulationGraph = Omit<BuiltGraph, 'edges'> & { edges: GEdge[] | PackedLinkEdges };
 const PREPARED_TREE_NODE_THRESHOLD = 1000;
 const GROUP_CHARGE_STRENGTH = -100;
-export const GRAPH_REPULSION = { min: 25, peopleMax: 250, groupsMax: 1200, defaultValue: 100 };
+export const GRAPH_REPULSION = { min: 25, max: 250, step: 5, defaultValue: 100 };
 
 /** 先按圈子紧凑占位，再用 D3 模拟连续受力。 */
 export function createGraphSimulation(

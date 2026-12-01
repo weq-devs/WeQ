@@ -12,6 +12,7 @@ import type {
   RenderableGraph,
   RelationGraphData,
 } from '../src/renderer/src/components/relationGraph/types';
+import { pageSnapshots } from '../src/renderer/src/lib/pageSnapshots';
 
 const renderedGraphs = vi.hoisted(() => [] as RenderableGraph[]);
 
@@ -37,11 +38,11 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
 
 // 布局引擎不参与入口判断，避免在 DOM 单测中启动动画或读取画布。
 vi.mock('../src/renderer/src/components/relationGraph/GraphCanvas', () => ({
-  GraphCanvas: ({ graph, onSelect, showRemarks }) => {
+  GraphCanvas: ({ graph, onSelect, repulsion, showRemarks }) => {
     renderedGraphs.push(graph);
     return h(
       'div',
-      { 'data-testid': 'graph-canvas' },
+      { 'data-testid': 'graph-canvas', 'data-repulsion': repulsion },
       graph.nodes.map((node) =>
         h(
           'button',
@@ -77,6 +78,72 @@ afterEach(() => {
   memberRefresh.refreshing = false;
   memberRefresh.refresh.mockClear();
   renderedGraphs.length = 0;
+});
+
+it('两张图共用斥力滑块范围，群聊网络保留已保存的实际斥力', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('localStorage', new Storage());
+  vi.useFakeTimers();
+  query.isLoading = false;
+  query.data = {
+    selfUin: '',
+    nodes: [],
+    groups: [{ code: 'g1', name: '合成群聊', memberCount: 12, sharedCount: 0, myLevel: 0 }],
+    scannedGroups: 1,
+    builtAt: 0,
+  };
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const scope = 'graph-repulsion';
+  const render = (visible = true) =>
+    act(() => root.render(h(PageSnapshots, { scope }, visible ? h(RelationGraphView) : null)));
+  const click = (selector: string) =>
+    act(() => host.querySelector<HTMLButtonElement>(selector)!.click());
+  const slider = () => host.querySelector<HTMLInputElement>('input[aria-label="斥力强度"]')!;
+  const actual = () =>
+    Number(host.querySelector('[data-testid="graph-canvas"]')?.getAttribute('data-repulsion'));
+  try {
+    render();
+    click('.weq-relhome-cta');
+    expect([slider().min, slider().max, slider().step, slider().value]).toEqual([
+      '25',
+      '250',
+      '5',
+      '100',
+    ]);
+    click('[title="群聊网络"]');
+    expect([slider().min, slider().max, slider().step, slider().value]).toEqual([
+      '25',
+      '250',
+      '5',
+      '100',
+    ]);
+    expect(actual()).toBe(156);
+    act(() => {
+      const input = slider();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '250');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(actual()).toBe(1200);
+    act(() => vi.advanceTimersByTime(140));
+    pageSnapshots.flush();
+    render(false);
+    render();
+    expect(slider().value).toBe('250');
+    expect(actual()).toBe(1200);
+
+    render(false);
+    pageSnapshots.write(JSON.stringify([scope, 'group-repulsion']), 900);
+    render();
+    expect(slider().value).toBe('220');
+    expect(actual()).toBe(900);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    pageSnapshots.flush();
+    vi.useRealTimers();
+  }
 });
 
 it('节点滑动条使用平方根刻度，群友和群聊模式的计数和上限都包含自己', () => {

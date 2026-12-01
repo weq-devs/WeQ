@@ -165,9 +165,24 @@ const settingsSchema = z.object({
   showAvatars: pageValue.boolean,
   showValues: pageValue.boolean,
 });
+const GROUP_REPULSION_MAX = 1200;
 const repulsionSchema = z.number().int().min(GRAPH_REPULSION.min);
-const peopleRepulsionSchema = repulsionSchema.max(GRAPH_REPULSION.peopleMax);
-const groupRepulsionSchema = repulsionSchema.max(GRAPH_REPULSION.groupsMax);
+const peopleRepulsionSchema = repulsionSchema.max(GRAPH_REPULSION.max);
+const groupRepulsionSchema = repulsionSchema.max(GROUP_REPULSION_MAX);
+
+// 群聊网络用平方曲线保留完整受力范围，低档更细；页面快照仍保存实际系数。
+function groupRepulsionFromPercent(percent: number) {
+  const { min, max } = GRAPH_REPULSION;
+  const fraction = (percent - min) / (max - min);
+  return Math.round(min + (GROUP_REPULSION_MAX - min) * fraction ** 2);
+}
+
+function groupRepulsionToPercent(strength: number) {
+  const { min, max, step } = GRAPH_REPULSION;
+  const fraction = Math.sqrt((strength - min) / (GROUP_REPULSION_MAX - min));
+  return min + Math.round((fraction * (max - min)) / step) * step;
+}
+
 const pairSchema = z
   .object({
     a: z.string(),
@@ -214,7 +229,7 @@ export function RelationGraphView({
   );
   const [groupRepulsion, setGroupRepulsion] = usePageState(
     'group-repulsion',
-    GRAPH_REPULSION.defaultValue,
+    groupRepulsionFromPercent(GRAPH_REPULSION.defaultValue),
     groupRepulsionSchema,
   );
   const [repulsionPreview, setRepulsionPreview] = useState<number | null>(null);
@@ -360,6 +375,7 @@ export function RelationGraphView({
   const overlapMode = isOverlapMode(settings.mode);
   const mode = settings.mode;
   const repulsion = mode === 'groups' ? groupRepulsion : peopleRepulsion;
+  const repulsionPercent = mode === 'groups' ? groupRepulsionToPercent(repulsion) : repulsion;
   const showRemarks = mode === 'groups' ? showGroupRemarks : showPeopleRemarks;
   const commonRange = overlapMode ? null : COMMON_THRESHOLD_RANGES[mode];
   const availableNodeCount = graph?.availableNodeCount ?? 0;
@@ -692,15 +708,17 @@ export function RelationGraphView({
               <span className="weq-graph-col-label">显示与权重</span>
               <RangeControl
                 key={mode}
-                value={repulsion}
+                value={repulsionPercent}
                 min={GRAPH_REPULSION.min}
-                max={mode === 'groups' ? GRAPH_REPULSION.groupsMax : GRAPH_REPULSION.peopleMax}
-                step={5}
+                max={GRAPH_REPULSION.max}
+                step={GRAPH_REPULSION.step}
                 disabled={!graph || graph.nodes.length < 2}
-                onPreview={setRepulsionPreview}
+                onPreview={(value) =>
+                  setRepulsionPreview(mode === 'groups' ? groupRepulsionFromPercent(value) : value)
+                }
                 onCommit={(value) => {
-                  const save = mode === 'groups' ? setGroupRepulsion : setPeopleRepulsion;
-                  save(value);
+                  if (mode === 'groups') setGroupRepulsion(groupRepulsionFromPercent(value));
+                  else setPeopleRepulsion(value);
                   setRepulsionPreview(null);
                 }}
                 label="斥力强度"
