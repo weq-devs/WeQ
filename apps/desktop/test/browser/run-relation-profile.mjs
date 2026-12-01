@@ -117,7 +117,6 @@ try {
       ]) {
         if (mode === 'groups') {
           await page.getByRole('button', { name: '群聊网络', exact: true }).click();
-          // 上一轮拖动已关闭自动取景；切模式后由真实按钮恢复，保留产品的镜头约定。
           await page.getByRole('button', { name: '适应全部', exact: true }).click();
         }
         const canvas = page.locator('canvas');

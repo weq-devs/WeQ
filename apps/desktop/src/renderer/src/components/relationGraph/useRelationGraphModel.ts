@@ -23,7 +23,7 @@ type ModelScope = PageDataCache | undefined;
 const BACKGROUND_GROUP_COUNT = 200;
 const BACKGROUND_GROUP_MEMBER_COUNT = 10_000;
 
-// 每个账号及数据源的工作区各保留最近一次已完成的图和视角。
+// 每个账号及数据源的工作区各保留最近一次已完成的图和布局。
 const recentModel = new WeakMap<PageDataCache, RelationGraphModel>();
 
 export function useRelationGraphModel(
@@ -93,7 +93,7 @@ export function useRelationGraphModel(
     if (!request || !completed) return;
     last.current = { scope, data: request.data, mode: request.settings.mode, model: completed };
     if (scope && recentModel.get(scope)?.key !== completed.key) {
-      // 缓存数据与视角，Worker 的生命周期仍由画布负责。
+      // 缓存数据与布局，Worker 的生命周期仍由画布负责。
       const { takeWorker: _takeWorker, ...cache } = completed;
       recentModel.set(scope, cache);
     }

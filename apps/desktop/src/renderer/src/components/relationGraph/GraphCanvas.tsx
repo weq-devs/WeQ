@@ -40,13 +40,10 @@ export interface GraphCanvasLayout {
   positioned: boolean;
   settled: boolean;
   repulsion?: number;
-  /** 手动视口相对画布中心的偏移。 */
-  view?: GraphView;
 }
 
 export interface GraphCanvasHandle {
   focusNode: (node: GNode) => void;
-  pauseAutoFit: () => void;
 }
 
 function graphToolbarInset(wrap: HTMLDivElement | null): number {
@@ -136,6 +133,7 @@ export function GraphCanvas({
   } | null>(null);
   const movedRef = useRef(0);
 
+  const [autoFitEnabled, setAutoFit] = useState(true);
   const [hoverNode, setHoverNode] = useState<GNode | null>(null);
   const [simulationError, setSimulationError] = useState<string | null>(null);
   const [previewingNodeCount, setPreviewingNodeCount] = useState(false);
@@ -145,6 +143,12 @@ export function GraphCanvas({
   // 动画与 ResizeObserver 通过 ref 使用最新渲染，不反复重建模拟。
   const drawRef = useRef<() => void>(() => {});
   const fitViewRef = useRef<() => void>(() => {});
+
+  function setAutoFitEnabled(enabled: boolean) {
+    if (autoFitRef.current === enabled) return;
+    autoFitRef.current = enabled;
+    setAutoFit(enabled);
+  }
 
   // 同一帧合并布局、操作和头像更新。头像补齐时沿用当前视角。
   const scheduleDraw = useCallback((fit = true): void => {
@@ -164,14 +168,10 @@ export function GraphCanvas({
     ref,
     () => ({
       focusNode(node) {
-        autoFitRef.current = false;
         searchFocusRef.current = { node, top: graphToolbarInset(wrapRef.current) };
         hoverRef.current = null;
         setHoverNode(null);
         scheduleDraw(false);
-      },
-      pauseAutoFit() {
-        if (positionedRef.current) autoFitRef.current = false;
       },
     }),
     [scheduleDraw],
@@ -194,6 +194,7 @@ export function GraphCanvas({
         if (!previewNodeAt) return;
         if (!previewRef.current) {
           if (count === graph.nodes.length) return;
+          searchFocusRef.current = null;
           previewRef.current = startGraphNodeCountPreview(
             graph,
             previewNodeAt,
@@ -278,9 +279,11 @@ export function GraphCanvas({
   }, [scheduleDraw]);
 
   function fitView(): void {
-    const { w, h } = sizeRef.current;
-    const nodes = previewRef.current?.displayed ?? currentNodes();
-    viewRef.current = fitGraphView(nodes, w, h, graphToolbarInset(wrapRef.current));
+    if (!searchFocusRef.current) {
+      const { w, h } = sizeRef.current;
+      const nodes = previewRef.current?.displayed ?? currentNodes();
+      viewRef.current = fitGraphView(nodes, w, h, graphToolbarInset(wrapRef.current));
+    }
     drawRef.current();
   }
   fitViewRef.current = fitView;
@@ -342,12 +345,6 @@ export function GraphCanvas({
         (layout.repulsion ?? GRAPH_REPULSION.defaultValue) === repulsionRef.current,
     );
     appliedRepulsionRef.current = repulsionRef.current;
-    if (!previousGraph && layout?.view) {
-      const { w, h } = sizeRef.current;
-      const { scale, x, y } = layout.view;
-      viewRef.current = { scale, x: x + w / 2, y: y + h / 2 };
-      autoFitRef.current = false;
-    }
     dragNodeRef.current = null;
     panRef.current = null;
     pointersRef.current.clear();
@@ -413,12 +410,9 @@ export function GraphCanvas({
 
     return () => {
       if (layout && positionedRef.current) {
-        const { w, h } = sizeRef.current;
-        const { scale, x, y } = viewRef.current;
         layout.positioned = true;
         layout.settled = settledRef.current;
         layout.repulsion = appliedRepulsionRef.current;
-        layout.view = autoFitRef.current ? undefined : { scale, x: x - w / 2, y: y - h / 2 };
       }
       simulationRef.current?.stop();
       startSimulationRef.current = () => {};
@@ -434,6 +428,7 @@ export function GraphCanvas({
 
   useEffect(() => {
     if (appliedRepulsionRef.current === repulsion) return;
+    searchFocusRef.current = null;
     if (!simulationRef.current) {
       startSimulationRef.current();
       return;
@@ -460,9 +455,9 @@ export function GraphCanvas({
       canvas.style.width = `${rect.width}px`;
       canvas.style.height = `${rect.height}px`;
 
+      if (searchFocusRef.current) searchFocusRef.current.top = graphToolbarInset(wrap);
       if (autoFitRef.current) fitViewRef.current();
       else {
-        if (searchFocusRef.current) searchFocusRef.current.top = graphToolbarInset(wrap);
         viewRef.current.x += (rect.width - previous.w) / 2;
         viewRef.current.y += (rect.height - previous.h) / 2;
         drawRef.current();
@@ -688,7 +683,12 @@ export function GraphCanvas({
 
   useEffect(() => {
     drawRef.current();
-  }, [privacy, selectedId, showRemarks]);
+  }, [privacy, selectedId]);
+
+  useEffect(() => {
+    searchFocusRef.current = null;
+    scheduleDraw();
+  }, [showRemarks, scheduleDraw]);
 
   function pointerPair() {
     const [a, b] = [...pointersRef.current.values()];
@@ -716,8 +716,6 @@ export function GraphCanvas({
       panRef.current = null;
       pinchRef.current = { ...pair, view: { ...viewRef.current } };
       movedRef.current = Infinity;
-      autoFitRef.current = false;
-      searchFocusRef.current = null;
       hoverRef.current = null;
       setHoverNode(null);
       scheduleDraw();
@@ -753,15 +751,17 @@ export function GraphCanvas({
         pinchRef.current = { ...pair, view: { ...viewRef.current } };
         return;
       }
-      const scale = Math.min(
-        Math.max((pinch.view.scale * pair.distance) / pinch.distance, 0.02),
-        4,
-      );
-      const ratio = scale / pinch.view.scale;
       const view = viewRef.current;
-      view.scale = scale;
-      view.x = pair.x - (pinch.x - pinch.view.x) * ratio;
-      view.y = pair.y - (pinch.y - pinch.view.y) * ratio;
+      const base = autoFitRef.current || searchFocusRef.current ? view : pinch.view;
+      const scale = Math.min(Math.max((base.scale * pair.distance) / pinch.distance, 0.02), 4);
+      const ratio = scale / base.scale;
+      const x = pair.x - (pinch.x - base.x) * ratio;
+      const y = pair.y - (pinch.y - base.y) * ratio;
+      if (scale === view.scale && x === view.x && y === view.y) return;
+      if (base === view) pinch.view = { ...view };
+      setAutoFitEnabled(false);
+      searchFocusRef.current = null;
+      Object.assign(view, { scale, x, y });
       scheduleDraw();
       return;
     }
@@ -769,7 +769,6 @@ export function GraphCanvas({
     if (previous && dragNodeRef.current) {
       movedRef.current += Math.abs(sx - previous.x) + Math.abs(sy - previous.y);
       if (movedRef.current < 4) return;
-      autoFitRef.current = false;
       searchFocusRef.current = null;
       const w = screenToWorld(sx, sy);
       startSimulationRef.current();
@@ -781,7 +780,7 @@ export function GraphCanvas({
     if (previous && panRef.current) {
       movedRef.current += Math.abs(sx - previous.x) + Math.abs(sy - previous.y);
       if (movedRef.current < 4) return;
-      autoFitRef.current = false;
+      setAutoFitEnabled(false);
       searchFocusRef.current = null;
       viewRef.current.x += sx - panRef.current.x;
       viewRef.current.y += sy - panRef.current.y;
@@ -834,14 +833,16 @@ export function GraphCanvas({
   }
 
   function onWheel(e: React.WheelEvent<HTMLDivElement>) {
-    autoFitRef.current = false;
+    if (!e.deltaY) return;
+    const v = viewRef.current;
+    const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+    const next = Math.min(Math.max(v.scale * factor, 0.02), 4);
+    if (next === v.scale) return;
+    setAutoFitEnabled(false);
     searchFocusRef.current = null;
     const rect = wrapRef.current!.getBoundingClientRect();
     const mx = e.clientX - rect.left;
     const my = e.clientY - rect.top;
-    const v = viewRef.current;
-    const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
-    const next = Math.min(Math.max(v.scale * factor, 0.02), 4);
     const wx = (mx - v.x) / v.scale;
     const wy = (my - v.y) / v.scale;
     v.scale = next;
@@ -950,6 +951,7 @@ export function GraphCanvas({
           aria-label="重新生成"
           disabled={preparing || previewingNodeCount}
           onClick={() => {
+            setAutoFitEnabled(true);
             regenerateRequestedRef.current = true;
             setAttempt((value) => value + 1);
           }}
@@ -960,8 +962,9 @@ export function GraphCanvas({
           type="button"
           title="适应全部"
           aria-label="适应全部"
+          aria-pressed={autoFitEnabled}
           onClick={() => {
-            autoFitRef.current = true;
+            setAutoFitEnabled(true);
             searchFocusRef.current = null;
             fitView();
           }}

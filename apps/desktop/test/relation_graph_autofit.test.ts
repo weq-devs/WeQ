@@ -1,9 +1,10 @@
-import { act, createElement as h } from 'react';
+import { act, createElement as h, createRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { Simulation } from 'd3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   GraphCanvas,
+  type GraphCanvasHandle,
   type GraphCanvasLayout,
 } from '../src/renderer/src/components/relationGraph/GraphCanvas';
 import {
@@ -39,6 +40,7 @@ vi.mock('../src/renderer/src/components/relationGraph/graphSimulationClient', ()
     return {
       nodes: () => sim.nodes(),
       stop: () => sim.stop(),
+      setRepulsion: () => {},
       pin(id: string, x: number, y: number) {
         const node = graph.nodes.find((item) => item.id === id)!;
         node.fx = x;
@@ -60,11 +62,19 @@ let animationFrame: FrameRequestCallback | undefined;
 let graph: BuiltGraph;
 let view: GraphView;
 const onSelect = vi.fn();
+const canvasHandle = createRef<GraphCanvasHandle>();
 const fit = vi.mocked(fitGraphView);
 const simulation = () =>
   vi.mocked(createGraphSimulation).mock.results.at(-1)!.value as Simulation<GNode, undefined>;
-const render = (layout?: GraphCanvasLayout) =>
-  act(() => root.render(h(GraphCanvas, { graph, selectedId: null, onSelect, layout })));
+const render = (
+  layout?: GraphCanvasLayout,
+  options?: { repulsion?: number; showRemarks?: boolean },
+) =>
+  act(() =>
+    root.render(
+      h(GraphCanvas, { graph, selectedId: null, onSelect, layout, ref: canvasHandle, ...options }),
+    ),
+  );
 const tick = (alpha: number) =>
   act(() => {
     const sim = simulation().alpha(alpha);
@@ -96,8 +106,10 @@ function touch(type: string, pointerId: number, x: number, y = 200) {
   });
   act(() => host.querySelector('.weq-graph-canvas-wrap')!.dispatchEvent(event));
 }
-const enable = () =>
-  act(() => host.querySelector<HTMLButtonElement>('button[aria-label="适应全部"]')!.click());
+const action = (label: string) =>
+  host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+const fitEnabled = () => action('适应全部').getAttribute('aria-pressed') === 'true';
+const enable = () => act(() => action('适应全部').click());
 
 beforeEach(() => {
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
@@ -174,7 +186,9 @@ describe('群交集触屏手势', () => {
     const before = { ...view };
     touch('pointerdown', 1, 100);
     touch('pointerdown', 2, 200);
+    expect(fitEnabled()).toBe(true);
     touch('pointermove', 2, 300);
+    expect(fitEnabled()).toBe(false);
     expect(view.scale).toBeCloseTo(before.scale * 2);
     expect(view.x).toBeCloseTo(200 - (150 - before.x) * 2);
     expect(view.y).toBeCloseTo(200 - (200 - before.y) * 2);
@@ -242,7 +256,7 @@ describe('群交集触屏手势', () => {
   );
 });
 
-it.each([false, true])('卸载后沿用上次的节点和视口，布局已稳定=%s', (settled) => {
+it.each([false, true])('重新进入时开启自适应并复用节点，布局已稳定=%s', (settled) => {
   const layout: GraphCanvasLayout = { positioned: false, settled: false };
   render(layout);
   const sim = simulation();
@@ -250,15 +264,16 @@ it.each([false, true])('卸载后沿用上次的节点和视口，布局已稳�
   touch('pointerdown', 1, 100);
   touch('pointermove', 1, 130, 220);
   touch('pointerup', 1, 130, 220);
+  expect(fitEnabled()).toBe(false);
   const previous = graph.nodes.map(({ id, x, y, vx, vy }) => ({ id, x, y, vx, vy }));
   act(() => root.render(null));
   expect(layout.positioned).toBe(true);
   expect(layout.settled).toBe(settled);
-  expect(layout.view).toBeDefined();
   const calls = vi.mocked(createGraphSimulation).mock.calls.length;
   fit.mockClear();
   render(layout);
-  expect(fit).not.toHaveBeenCalled();
+  expect(fitEnabled()).toBe(true);
+  expect(fit).toHaveBeenCalled();
   expect(vi.mocked(createGraphSimulation)).toHaveBeenCalledTimes(calls + (settled ? 0 : 1));
   if (!settled) expect(vi.mocked(createGraphSimulation).mock.lastCall?.[1]).toEqual(previous);
 });
@@ -286,6 +301,7 @@ describe('群交集持续自适应', () => {
     expect(fit).toHaveBeenCalledOnce();
   });
   it('初始开启，在布局的每一帧及结束时跟随，不只在冷却后校准一次', () => {
+    expect(fitEnabled()).toBe(true);
     for (const alpha of [0.9, 0.5, 0.17, 0.1]) tick(alpha);
     expect(fit).toHaveBeenCalledTimes(4);
     act(() => {
@@ -321,42 +337,57 @@ describe('群交集持续自适应', () => {
     expect(fit).toHaveBeenCalledTimes(2);
   });
 
-  it.each(['画布', '节点'])(
-    '拖动%s后退出，重算和结束不擅自恢复，点击按钮才重新持续跟随',
-    (target) => {
-      if (target === '节点') {
-        // 将节点放到当前视角的指针下，真实走命中检测。
-        enable();
-        const view = fit.mock.results.at(-1)!.value;
-        graph.nodes[0].x = (20 - view.x) / view.scale;
-        graph.nodes[0].y = (20 - view.y) / view.scale;
-      }
-      fit.mockClear();
-      pointer('pointerdown');
-      pointer('pointermove', 30, 10);
-      if (target === '节点') expect(graph.nodes[0].fx).not.toBeNull();
-      pointer('pointerup', 30);
-      pointer('click', 30);
-      expect(onSelect).not.toHaveBeenCalled();
-      tick(0.1);
-      expect(fit).not.toHaveBeenCalled();
-      graph = { ...graph, nodes: graph.nodes.slice(0, 1) };
-      render();
-      tick(0.01);
-      act(() => {
-        simulation().on('end')!.call(simulation());
-        const frame = animationFrame;
-        animationFrame = undefined;
-        frame?.(0);
-      });
-      expect(fit).not.toHaveBeenCalled();
-      enable();
-      expect(fit).toHaveBeenCalledTimes(1);
-      tick(0.9);
-      tick(0.5);
-      expect(fit).toHaveBeenCalledTimes(3);
-    },
-  );
+  it('拖动节点时持续跟随，松手后不误打开名片', () => {
+    const node = graph.nodes[0];
+    const x = node.x * view.scale + view.x;
+    const y = node.y * view.scale + view.y;
+    touch('pointerdown', 1, x, y);
+    touch('pointermove', 1, x + 60, y);
+    expect(node.fx).not.toBeNull();
+    tick(0.5);
+    expect(fit).toHaveBeenCalledOnce();
+    touch('pointerup', 1, x + 60, y);
+    tick(0.1);
+    expect(fitEnabled()).toBe(true);
+    expect(fit).toHaveBeenCalledTimes(2);
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it('切换显示、权重及图谱结果后继续跟随，搜索定位只暂时放大', () => {
+    act(() => canvasHandle.current?.focusNode(graph.nodes[0]));
+    tick(0.9);
+    expect(fitEnabled()).toBe(true);
+    expect(fit).not.toHaveBeenCalled();
+    render(undefined, { showRemarks: true });
+    tick(0.5);
+    expect(fit).toHaveBeenCalledTimes(1);
+    render(undefined, { showRemarks: true, repulsion: 150 });
+    tick(0.4);
+    expect(fit).toHaveBeenCalledTimes(2);
+    graph = { ...graph, nodes: graph.nodes.slice(0, 1) };
+    render(undefined, { showRemarks: true, repulsion: 150 });
+    tick(0.3);
+    expect(fit).toHaveBeenLastCalledWith(graph.nodes, 800, 600, 96);
+    expect(fitEnabled()).toBe(true);
+  });
+
+  it('拖动画布后退出跟随，筛选后保留手动视角，重新生成恢复跟随', () => {
+    pointer('pointerdown');
+    pointer('pointermove', 30, 10);
+    pointer('pointerup', 30);
+    expect(fitEnabled()).toBe(false);
+    tick(0.1);
+    graph = { ...graph, nodes: graph.nodes.slice(0, 1) };
+    render();
+    tick(0.01);
+    expect(fit).not.toHaveBeenCalled();
+    expect(fitEnabled()).toBe(false);
+    act(() => action('重新生成').click());
+    expect(fitEnabled()).toBe(true);
+    expect(vi.mocked(createGraphSimulation).mock.lastCall?.[1]).toEqual([]);
+    tick(0.9);
+    expect(fit).toHaveBeenCalledOnce();
+  });
 
   it('缩放后停止跟随，恢复自适应后继续响应布局和尺寸变化', () => {
     act(() =>
@@ -367,8 +398,10 @@ describe('群交集持续自适应', () => {
         ),
     );
     tick(0.1);
+    expect(fitEnabled()).toBe(false);
     expect(fit).not.toHaveBeenCalled();
     enable();
+    expect(fitEnabled()).toBe(true);
     tick(0.9);
     tick(0.5);
     vi.stubGlobal('devicePixelRatio', 2);

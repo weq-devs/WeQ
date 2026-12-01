@@ -697,10 +697,7 @@ export function RelationGraphView({
                 max={mode === 'groups' ? GRAPH_REPULSION.groupsMax : GRAPH_REPULSION.peopleMax}
                 step={5}
                 disabled={!graph || graph.nodes.length < 2}
-                onPreview={(value) => {
-                  canvasRef.current?.pauseAutoFit();
-                  setRepulsionPreview(value);
-                }}
+                onPreview={setRepulsionPreview}
                 onCommit={(value) => {
                   const save = mode === 'groups' ? setGroupRepulsion : setPeopleRepulsion;
                   save(value);

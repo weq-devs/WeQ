@@ -84,9 +84,14 @@
   cursor: pointer;
 }
 
-.weq-graph-canvas-actions > button:is(:hover, [aria-expanded='true']):not(:disabled) {
+.weq-graph-canvas-actions
+  > button:is(:hover, [aria-expanded='true'], [aria-pressed='true']):not(:disabled) {
   color: var(--weq-accent-effective);
   border-color: var(--weq-accent-effective);
+}
+
+.weq-graph-canvas-actions > button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--weq-accent-effective) 12%, var(--weq-bg-surface));
 }
 
 .weq-graph-canvas-actions > button:focus-visible {
