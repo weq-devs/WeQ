@@ -1,5 +1,5 @@
 import './support/development-features.stub';
-import { act, createElement as h, createRef, type ReactNode } from 'react';
+import { act, createElement as h, createRef, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Storage } from 'happy-dom';
@@ -30,6 +30,11 @@ import { GroupActions, GroupTodos } from '../src/renderer/src/components/qq-acti
 import { ProfileLikeAction } from '../src/renderer/src/components/qq-actions/ProfileLikeAction';
 import { PROFILE_LIKE_MAX_PER_REQUEST } from '@weqbot/protocol';
 import { GroupAnnouncementsDialog } from '../src/renderer/src/components/GroupAnnouncementsDialog';
+import { QqArk } from '../src/renderer/src/components/ark/QqArk';
+import {
+  GroupNoticeCardNavigationContext,
+  type GroupNoticeCardTarget,
+} from '../src/renderer/src/lib/groupNoticeNavigation';
 import { GroupInfoPanel } from '../src/renderer/src/im-template/template/groupInfoPanel';
 import { createTemplateDemoData } from './support/templateDemoData';
 import { GroupSignDialog } from '../src/renderer/src/components/GroupSignDialog';
@@ -58,6 +63,7 @@ const state = vi.hoisted(() => ({
   verifyJoinAnswer: vi.fn(async (_input: unknown) => false),
   refreshAdvanced: vi.fn(async () => {}),
   refreshPeerStats: vi.fn(async () => {}),
+  lookupNotice: vi.fn(),
   data: {} as Record<string, unknown>,
 }));
 vi.mock('../src/renderer/src/components/Dialog', () => ({
@@ -148,6 +154,7 @@ vi.mock('../src/renderer/src/trpc/client', () => {
         getGroupMembersByUins: { query: async () => [] },
         getProfilesByUids: { query: async () => [] },
         getProfileByUin: { query: async () => null },
+        searchTargets: { group: { query: state.lookupNotice } },
         listGroupAlbumMedia: { query: async () => [] },
         pickSendFile: { mutate: state.picker },
         sendFile: {
@@ -339,6 +346,7 @@ beforeEach(() => {
   state.verifyJoinAnswer.mockReset().mockResolvedValue(false);
   state.refreshAdvanced.mockClear();
   state.refreshPeerStats.mockClear();
+  state.lookupNotice.mockReset();
   state.data = {
     typingStatus: { mode: 'off', hidden: [] },
     groupPermissions: { canManage: true, role: 'admin', selfUin: '10001' },
@@ -1500,6 +1508,66 @@ describe('QQ 主动操作的实际界面', () => {
     currentAnnouncement = undefined;
     f.update();
     expect(f.host.textContent).toContain(empty);
+  });
+  it('群公告卡片按群号和 ID 查找历史公告，延迟返回后才滚动到目标', async () => {
+    state.data.groupPermissions = { canManage: false };
+    const sameText = {
+      fid: 'another-notice',
+      publisherUid: 'uid-a',
+      textContent: '相同公告正文',
+      ctime: '',
+      msgTime: '',
+    };
+    const oldNotice = { ...sameText, fid: 'older-notice' };
+    const pending = Promise.withResolvers<unknown>();
+    state.lookupNotice.mockReturnValue(pending.promise);
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(() => {});
+    function AnnouncementCard() {
+      const [target, setTarget] = useState<GroupNoticeCardTarget | null>(null);
+      return h(
+        GroupNoticeCardNavigationContext.Provider,
+        { value: (next) => setTarget(next) },
+        h(QqArk, {
+          arkData: {
+            app: 'com.tencent.mannounce',
+            meta: { mannounce: { gc: '23456', fid: oldNotice.fid, text: sameText.textContent } },
+          },
+        }),
+        target &&
+          h(GroupAnnouncementsDialog, {
+            groupCode: target.groupCode,
+            groupName: '合成群',
+            bulletins: [sameText],
+            initialNoticeId: target.noticeId,
+            onClose: () => setTarget(null),
+          }),
+      );
+    }
+    try {
+      const { host } = fixture(() => h(AnnouncementCard));
+      act(() => textButton(host, '群公告相同公告正文').click());
+      expect(state.lookupNotice).toHaveBeenCalledWith({
+        expectedAccountUin: '10001',
+        expectedAccountConfigId: 'source-a',
+        kind: 'groupBulletin',
+        groupCode: '23456',
+        id: oldNotice.fid,
+      });
+      expect(host.querySelector('[role="status"]')?.textContent).toContain('正在查找这条公告');
+      expect(scroll).not.toHaveBeenCalled();
+      pending.resolve({ kind: 'bulletin', name: '合成群', bulletin: oldNotice });
+      await vi.waitFor(async () => {
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        });
+        expect(host.querySelectorAll('article')).toHaveLength(2);
+      });
+      const exact = host.querySelector('[data-notice-key="notice:older-notice"]');
+      expect(host.querySelector('.weq-search-target')).toBe(exact);
+      expect(scroll.mock.contexts).toEqual([exact]);
+    } finally {
+      scroll.mockRestore();
+    }
   });
   it('公告按 ID 在正文旁提供菜单，不重复渲染管理清单，删除保持原目标', async () => {
     state.data.notices = [

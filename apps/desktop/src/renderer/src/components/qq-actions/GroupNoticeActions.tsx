@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { z } from 'zod/v3';
 import { Loader2, MoreHorizontal, Plus, Send, Trash2, X } from 'lucide-react';
 import { client, trpc } from '../../trpc/client';
@@ -40,11 +41,12 @@ const noticeDraftSchema = z.object({
 });
 const NOTICE_PUBLISHED_EVENT = 'weq:group-notice-published';
 type NoticePublishedReceipt = { key: string; draft: z.infer<typeof noticeDraftSchema> };
+const emptyBulletins: GroupBulletinWire[] = [];
 function GroupNoticeActionsBody({
   groupId,
   groupName = '',
   currentAnnouncement,
-  bulletins = [],
+  bulletins = emptyBulletins,
   bulletinsStatus,
   initialNoticeId,
   preserveDraft = false,
@@ -78,7 +80,7 @@ function GroupNoticeActionsBody({
   const liveDraft = useRef(draft);
   liveDraft.current = draft;
   const [editor, setEditor] = useState(
-    () => preserveDraft && JSON.stringify(draft) !== JSON.stringify(emptyDraft),
+    () => preserveDraft && !initialNoticeId && JSON.stringify(draft) !== JSON.stringify(emptyDraft),
   );
   const revision = useRef(0);
   const mounted = useRef(true);
@@ -138,16 +140,41 @@ function GroupNoticeActionsBody({
     !preserveDraft && busy,
   );
   const notices = trpc.account.qqActions.notices.useQuery({ ...a.binding!, groupId }, autoRefresh);
-  const mergedEntries = useMemo(
-    () => mergeGroupNotices(bulletins, canManage ? notices.data : undefined),
-    [bulletins, canManage, notices.data],
-  );
-  const entries = useGroupNoticePublishers(String(groupId), mergedEntries);
-  const hasContent = entries.length > 0 || Boolean(currentAnnouncement?.trim());
+  const onlineNotices = canManage ? notices.data : undefined;
   const loadingHistory = bulletinsStatus === 'loading';
   const loadingOnline =
     (permissions.isFetching && !permissions.data) ||
     (canManage && notices.isFetching && !notices.data);
+  const needsTarget = Boolean(
+    initialNoticeId &&
+      !bulletins.some((item) => item.fid === initialNoticeId) &&
+      !onlineNotices?.some((item) => item.noticeId === initialNoticeId),
+  );
+  const lookup =
+    needsTarget && !loadingHistory && a.binding && initialNoticeId
+      ? {
+          ...a.binding,
+          kind: 'groupBulletin' as const,
+          groupCode: String(groupId),
+          id: initialNoticeId,
+        }
+      : null;
+  const target = useQuery({
+    queryKey: ['group-notice-target', lookup],
+    queryFn: () => (lookup ? client.account.searchTargets.group.query(lookup) : null),
+    enabled: Boolean(lookup),
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  const located =
+    needsTarget && target.data?.kind === 'bulletin' ? target.data.bulletin : undefined;
+  const targetUnavailable = needsTarget && !located && target.isError && !loadingOnline;
+  const mergedEntries = useMemo(
+    () => mergeGroupNotices(located ? [...bulletins, located] : bulletins, onlineNotices),
+    [bulletins, located, onlineNotices],
+  );
+  const entries = useGroupNoticePublishers(String(groupId), mergedEntries);
+  const hasContent = entries.length > 0 || Boolean(currentAnnouncement?.trim());
   const historyFailed = bulletinsStatus === 'error';
   const onlineError = canManage ? notices.error : null;
   async function refresh() {
@@ -248,11 +275,21 @@ function GroupNoticeActionsBody({
           </div>
         )}
       </div>
-      {!hasContent && (loadingHistory || loadingOnline) && (
+      {needsTarget && !located ? (
+        targetUnavailable ? (
+          <p role="alert" className="weq-content-error">
+            这条公告已移除或暂时无法读取。
+          </p>
+        ) : (
+          <p role="status" className="weq-content-status">
+            正在查找这条公告…
+          </p>
+        )
+      ) : !hasContent && (loadingHistory || loadingOnline) ? (
         <p role="status" className="weq-content-status">
           正在读取公告…
         </p>
-      )}
+      ) : null}
       {historyFailed && (
         <p role="alert" className="weq-content-error">
           历史公告读取失败
@@ -382,11 +419,16 @@ function GroupNoticeActionsBody({
           setMenu({ x: event.clientX, y: event.clientY, entry });
         }}
       />
-      {!hasContent && !loadingHistory && !loadingOnline && !historyFailed && !onlineError && (
-        <ContactEmptyState>
-          还没有可显示的群公告。有权限的成员发布后会出现在这里。
-        </ContactEmptyState>
-      )}
+      {!initialNoticeId &&
+        !hasContent &&
+        !loadingHistory &&
+        !loadingOnline &&
+        !historyFailed &&
+        !onlineError && (
+          <ContactEmptyState>
+            还没有可显示的群公告。有权限的成员发布后会出现在这里。
+          </ContactEmptyState>
+        )}
       {menu && canManage && (
         <ConversationActionsMenu
           x={menu.x}

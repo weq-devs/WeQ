@@ -78,6 +78,9 @@
 .weq-group-feature-layer :is(.group-bulletin-item, .group-essence-item):first-child {
   padding-top: 0;
 }
+.weq-group-feature-layer .group-bulletin-item {
+  scroll-margin-top: 40px;
+}
 .weq-group-feature-layer :is(.group-bulletin-item, .group-essence-item):last-child {
   border-bottom: 0;
   padding-bottom: 0;

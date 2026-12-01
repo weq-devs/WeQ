@@ -22,7 +22,13 @@ export function GroupBulletinList({
   initialNoticeId?: string;
 }) {
   const root = useRef<HTMLDivElement>(null);
-  useSearchTargetFocus(root, 'data-notice-id', initialNoticeId, entries.length > 0);
+  const targetKey = initialNoticeId ? `notice:${initialNoticeId}` : undefined;
+  useSearchTargetFocus(
+    root,
+    'data-notice-key',
+    targetKey,
+    entries.some((entry) => entry.key === targetKey),
+  );
   return (
     <div ref={root} className="group-bulletins-list">
       {entries.map((entry) => (

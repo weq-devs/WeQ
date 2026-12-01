@@ -32,6 +32,7 @@ import {
 } from 'react';
 import { QzoneCardNavigationContext, qzoneCardTarget } from '../../lib/qzoneNavigation';
 import { MailCardNavigationContext, mailCardId } from '../../lib/mailNavigation';
+import { GroupNoticeCardNavigationContext } from '../../lib/groupNoticeNavigation';
 import {
   GroupAlbumCardNavigationContext,
   inspectGroupAlbumArk,
@@ -836,24 +837,45 @@ function ArkActivity({ p }: { p: ArkPayload }): ReactElement {
 // ---- 群公告 (com.tencent.mannounce) --------------------------------------
 
 /**
- * 群公告卡。payload 里 title/text 为 base64 (encode=1)、无图片素材，不复用通用引擎。
- * title 实为头部标签（如「群公告」），text 才是正文（保留换行）。卡片不可点击。
+ * 群公告卡通过 gc 和 fid 定位，title/text 在 encode=1 时是 base64。
  */
 function ArkGroupAnnounce({ p }: { p: ArkPayload }): ReactElement {
+  const open = useContext(GroupNoticeCardNavigationContext);
+  const groupCode =
+    typeof p.gc === 'number' && Number.isSafeInteger(p.gc) ? String(p.gc) : s(p, 'gc');
+  const noticeId = s(p, 'fid').trim();
   const encoded = p.encode === 1 || p.encode === '1';
   const decode = (raw: string): string => (encoded ? decodeBase64Utf8(raw) : raw);
   const title = decode(s(p, 'title')).trim() || '群公告';
   const text = decode(s(p, 'text')).trim();
+  const content = (
+    <span className="weq-ark-content">
+      <span className="weq-ark-header">
+        <Megaphone className="weq-ark-announce-icon" size={14} strokeWidth={2.2} />
+        <span>{title}</span>
+      </span>
+      {text ? <span className="weq-ark-announce-text">{text}</span> : null}
+    </span>
+  );
+  if (
+    !open ||
+    !/^[1-9]\d*$/.test(groupCode) ||
+    !Number.isSafeInteger(Number(groupCode)) ||
+    !noticeId
+  )
+    return <div className="weq-ark-container weq-ark-announce">{content}</div>;
   return (
-    <div className="weq-ark-container weq-ark-announce">
-      <div className="weq-ark-content">
-        <div className="weq-ark-header">
-          <Megaphone className="weq-ark-announce-icon" size={14} strokeWidth={2.2} />
-          <span>{title}</span>
-        </div>
-        {text ? <div className="weq-ark-announce-text">{text}</div> : null}
-      </div>
-    </div>
+    <button
+      type="button"
+      className="weq-ark-container weq-ark-announce"
+      title="查看对应群公告"
+      onClick={(event) => {
+        event.stopPropagation();
+        open({ groupCode, noticeId }, event.currentTarget);
+      }}
+    >
+      {content}
+    </button>
   );
 }
 
@@ -1032,7 +1054,7 @@ function ArkCardBody({ data }: { data: ArkData | null }): ReactElement | null {
   const prompt = typeof data.prompt === 'string' ? data.prompt : '';
 
   // 特例1：群公告。
-  if (app === 'com.tencent.mannounce') return <ArkGroupAnnounce p={p} />;
+  if (app === 'com.tencent.mannounce') return <ArkGroupAnnounce p={data.meta?.mannounce ?? p} />;
 
   // 特例2：群报名/活动。
   if (app === 'com.tencent.activity.md') return <ArkActivity p={p} />;

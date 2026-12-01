@@ -425,6 +425,10 @@ import {
 } from '../components/lazyMainPanels';
 import { GroupAlbumCardNavigationProvider } from '../components/GroupAlbumCardNavigation';
 import type { GroupBulletinWire } from '../components/GroupAnnouncementsDialog';
+import {
+  GroupNoticeCardNavigationContext,
+  type GroupNoticeCardTarget,
+} from '../lib/groupNoticeNavigation';
 import { useDbRepairWindow } from '../state/dbRepairWindow';
 import { useCaptureWindow } from '../state/captureWindow';
 import { useDatabaseBrowserWindow } from '../state/databaseBrowserWindow';
@@ -2042,8 +2046,10 @@ function MainWorkspace(): ReactElement {
     kind: GroupSidebarFeature;
     groupCode: string;
     groupName: string;
+    conversationId: string;
     anchor: HTMLElement;
     ownerKey: string;
+    noticeId?: string;
   } | null>(null);
   const toggleGroupSidebarPopover = useCallback(
     (
@@ -2060,6 +2066,7 @@ function MainWorkspace(): ReactElement {
               kind,
               groupCode: conversation.id,
               groupName: conversation.group.name,
+              conversationId: conversation.id,
               anchor,
               ownerKey: messageScope,
             },
@@ -3437,6 +3444,24 @@ function MainWorkspace(): ReactElement {
   const selectedUidRef = useRef(selectedUid);
   selectedUidRef.current = selectedUid;
   const messagesTabActive = shell.view === 'messages' && !arkFeedState && !specialChat;
+  const openGroupNoticeCard = useStableCallback(
+    ({ groupCode, noticeId }: GroupNoticeCardTarget, anchor: HTMLElement) => {
+      if (!messagesTabActive || !selectedUid || !messageScope) return;
+      const groupName =
+        selectedConversation?.type === 'group' && selectedConversation.id === groupCode
+          ? selectedConversation.group.name
+          : groupNameByCode.get(groupCode) || groupCode;
+      setGroupSidebarPopover({
+        kind: 'announcements',
+        groupCode,
+        groupName,
+        conversationId: selectedUid,
+        anchor,
+        ownerKey: messageScope,
+        noticeId,
+      });
+    },
+  );
   useEffect(() => {
     if (!messagesTabActive || (deletedConv && deletedConv.id !== selectedUid)) deletions.close();
     if (!messagesTabActive || (recalledConv && recalledConv.id !== selectedUid))
@@ -3445,19 +3470,22 @@ function MainWorkspace(): ReactElement {
   useEffect(() => {
     setGroupSidebarPopover((current) =>
       current &&
-      (current.groupCode !== selectedUid || current.ownerKey !== messageScope || !messagesTabActive)
+      (current.conversationId !== selectedUid ||
+        current.ownerKey !== messageScope ||
+        !messagesTabActive)
         ? null
         : current,
     );
   }, [selectedUid, messageScope, messagesTabActive]);
   const activeGroupSidebarPopover =
-    groupSidebarPopover?.groupCode === selectedUid &&
+    groupSidebarPopover?.conversationId === selectedUid &&
     groupSidebarPopover.ownerKey === messageScope &&
     messagesTabActive
       ? groupSidebarPopover
       : null;
   const announcementsDialog =
     activeGroupSidebarPopover?.kind === 'announcements' ? activeGroupSidebarPopover : null;
+  const announcementsInCurrentGroup = announcementsDialog?.groupCode === selectedUid;
   const groupSignDialog =
     activeGroupSidebarPopover?.kind === 'sign' ? activeGroupSidebarPopover : null;
   const essenceDialog =
@@ -4585,8 +4613,13 @@ function MainWorkspace(): ReactElement {
   );
   const groupBulletins = trpc.account.listGroupBulletins.useQuery(
     { groupCode: selectedUid, limit: 10, offset: 0 },
-    { enabled: groupExtrasReady },
+    { enabled: groupExtrasReady || announcementsInCurrentGroup },
   );
+  const groupBulletinsStatus = groupBulletins.isLoading
+    ? 'loading'
+    : groupBulletins.isError
+      ? 'error'
+      : undefined;
   // 打开群聊时把该群全部精华 msgSeq 拉下来（只查本地 group_essence 表，不联网），
   // 供聊天窗口给对应消息打「精华」角标。
   const groupEssenceSeqs = trpc.account.listGroupEssenceSeqs.useQuery(
@@ -12465,7 +12498,11 @@ function MainWorkspace(): ReactElement {
                             onOpenGroupAlbums={handleOpenGroupAlbums}
                             onOpenGroupFiles={handleOpenGroupFiles}
                             onOpenGroupAnnouncements={handleOpenGroupAnnouncements}
-                            groupSidebarFeature={activeGroupSidebarPopover?.kind}
+                            groupSidebarFeature={
+                              activeGroupSidebarPopover?.groupCode === selectedUid
+                                ? activeGroupSidebarPopover.kind
+                                : undefined
+                            }
                             groupTodos={
                               selectedConversation?.type === 'group' ? (
                                 <GroupTodos
@@ -12725,17 +12762,15 @@ function MainWorkspace(): ReactElement {
               anchor={announcementsDialog.anchor}
               groupCode={announcementsDialog.groupCode}
               groupName={announcementsDialog.groupName}
+              initialNoticeId={announcementsDialog.noticeId}
               currentAnnouncement={
-                selectedConversation?.type === 'group' &&
-                selectedConversation.id === announcementsDialog.groupCode
+                announcementsInCurrentGroup && selectedConversation?.type === 'group'
                   ? selectedConversation.group?.announcement
                   : null
               }
-              bulletinsStatus={
-                groupBulletins.isLoading ? 'loading' : groupBulletins.isError ? 'error' : undefined
-              }
-              bulletins={((groupBulletins.data ?? []) as GroupBulletinWire[]).map(
-                (bulletin, _index) => {
+              bulletinsStatus={announcementsInCurrentGroup ? groupBulletinsStatus : undefined}
+              bulletins={(announcementsInCurrentGroup ? groupBulletins.data : undefined)?.map(
+                (bulletin) => {
                   // publisherUid 可能是 UID（数据库）或 UIN（Web API），尝试两者匹配
                   const publisher = currentGroupMembers.find(
                     (m) =>
@@ -13863,7 +13898,11 @@ function MainWorkspace(): ReactElement {
       <GrayTipNamesContext.Provider value={previewDisplayNames}>
         <FileTransferTipScopeContext.Provider value={fileTransferTipScope}>
           <GroupHistoryNavigationContext.Provider value={openGroupHistoryMessage}>
-            {workspace}
+            <GroupNoticeCardNavigationContext.Provider
+              value={messagesTabActive && selectedUid && messageScope ? openGroupNoticeCard : null}
+            >
+              {workspace}
+            </GroupNoticeCardNavigationContext.Provider>
           </GroupHistoryNavigationContext.Provider>
         </FileTransferTipScopeContext.Provider>
       </GrayTipNamesContext.Provider>

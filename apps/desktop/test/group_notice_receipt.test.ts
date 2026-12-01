@@ -1,5 +1,6 @@
 import { act, createElement as h, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Storage } from 'happy-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { GroupAnnouncementsDialog } from '../src/renderer/src/components/GroupAnnouncementsDialog';
@@ -130,9 +131,11 @@ function mount(element: ReactNode) {
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
-  act(() => root.render(element));
+  const query = new QueryClient();
+  act(() => root.render(h(QueryClientProvider, { client: query }, element)));
   cleanups.push(() => {
     act(() => root.unmount());
+    query.clear();
     host.remove();
   });
   return host;
