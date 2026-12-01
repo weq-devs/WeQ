@@ -131,8 +131,7 @@ export function createGraphSimulation(
   });
 }
 
-/** 预留顶部工具栏、底部操作钮及头像下方的标签，不依赖图形恰好在画布中心。 */
-export function fitGraphView(nodes: GNode[], width: number, height: number, top = 96): GraphView {
+function measureGraphBounds(nodes: GNode[]) {
   let left = Infinity;
   let right = -Infinity;
   let bottom = -Infinity;
@@ -144,14 +143,28 @@ export function fitGraphView(nodes: GNode[], width: number, height: number, top 
     bottom = Math.max(bottom, node.y + node.radius + 24);
     upper = Math.min(upper, node.y - node.radius);
   }
-  if (!Number.isFinite(left) || width <= 0 || height <= 0) return { scale: 1, x: 0, y: 0 };
+  return { left, right, upper, bottom };
+}
+
+/** 计算能完整容纳当前图谱的缩放比例，作为“适应全部”与缩小下限的统一口径。 */
+export function fitGraphScale(nodes: GNode[], width: number, height: number, top = 96): number {
+  const { left, right, upper, bottom } = measureGraphBounds(nodes);
+  if (!Number.isFinite(left) || width <= 0 || height <= 0) return 1;
   const availableWidth = Math.max(1, width - 32);
   const availableHeight = Math.max(1, height - top - 40);
-  const scale = Math.min(
+  return Math.min(
     1.4,
     availableWidth / Math.max(1, right - left),
     availableHeight / Math.max(1, bottom - upper),
   );
+}
+
+/** 预留顶部工具栏、底部操作钮及头像下方的标签，不依赖图形恰好在画布中心。 */
+export function fitGraphView(nodes: GNode[], width: number, height: number, top = 96): GraphView {
+  const { left, right, upper, bottom } = measureGraphBounds(nodes);
+  if (!Number.isFinite(left) || width <= 0 || height <= 0) return { scale: 1, x: 0, y: 0 };
+  const availableHeight = Math.max(1, height - top - 40);
+  const scale = fitGraphScale(nodes, width, height, top);
   return {
     scale,
     x: width / 2 - ((left + right) / 2) * scale,

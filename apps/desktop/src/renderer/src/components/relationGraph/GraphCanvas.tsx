@@ -16,7 +16,7 @@ import { isForceClick } from '../../lib/forceClick';
 import { graphAvatarImage, observeGraphAvatarLoads } from './graphAvatarImages';
 import { communityColor, graphNodeLabel, groupAvatar, personAvatar } from './graphModel';
 import { type GNode, graphEdgeCount, type RenderableGraph } from './types';
-import { fitGraphView, GRAPH_REPULSION, type GraphView } from './graphLayout';
+import { fitGraphScale, fitGraphView, GRAPH_REPULSION, type GraphView } from './graphLayout';
 import { createGraphSimulationClient, type TakeGraphWorker } from './graphSimulationClient';
 import { graphLabelVisible, indexGraphHit, indexGraphRender, type RenderEdge } from './graphRender';
 import { createGraphEdgeGpu, GPU_EDGE_THRESHOLD, graphEdgePixelRatio } from './graphEdgeGpu';
@@ -312,6 +312,16 @@ export function GraphCanvas({
   function screenToWorld(sx: number, sy: number): { x: number; y: number } {
     const v = viewRef.current;
     return { x: (sx - v.x) / v.scale, y: (sy - v.y) / v.scale };
+  }
+
+  function clampZoomScale(rawScale: number, baseScale: number): number {
+    if (!Number.isFinite(rawScale) || rawScale <= 0) return baseScale;
+    if (rawScale >= baseScale) return rawScale;
+    const { w, h } = sizeRef.current;
+    const nodes = previewRef.current?.displayed ?? currentNodes();
+    if (!nodes.length || w <= 0 || h <= 0) return baseScale;
+    const fitScale = fitGraphScale(nodes, w, h, graphToolbarInset(wrapRef.current));
+    return Math.max(rawScale, Math.min(fitScale, baseScale));
   }
 
   function currentNodes() {
@@ -787,11 +797,16 @@ export function GraphCanvas({
       }
       const view = viewRef.current;
       const base = autoFitRef.current || searchFocusRef.current ? view : pinch.view;
-      const scale = Math.min(Math.max((base.scale * pair.distance) / pinch.distance, 0.02), 4);
+      const scale = clampZoomScale((base.scale * pair.distance) / pinch.distance, base.scale);
       const ratio = scale / base.scale;
       const x = pair.x - (pinch.x - base.x) * ratio;
       const y = pair.y - (pinch.y - base.y) * ratio;
-      if (scale === view.scale && x === view.x && y === view.y) return;
+      if (
+        !Number.isFinite(x) ||
+        !Number.isFinite(y) ||
+        (scale === view.scale && x === view.x && y === view.y)
+      )
+        return;
       if (base === view) pinch.view = { ...view };
       setAutoFitEnabled(false);
       searchFocusRef.current = null;
@@ -870,18 +885,21 @@ export function GraphCanvas({
     if (!e.deltaY) return;
     const v = viewRef.current;
     const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
-    const next = Math.min(Math.max(v.scale * factor, 0.02), 4);
+    const next = clampZoomScale(v.scale * factor, v.scale);
     if (next === v.scale) return;
-    setAutoFitEnabled(false);
-    searchFocusRef.current = null;
     const rect = wrapRef.current!.getBoundingClientRect();
     const mx = e.clientX - rect.left;
     const my = e.clientY - rect.top;
     const wx = (mx - v.x) / v.scale;
     const wy = (my - v.y) / v.scale;
+    const x = mx - wx * next;
+    const y = my - wy * next;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    setAutoFitEnabled(false);
+    searchFocusRef.current = null;
     v.scale = next;
-    v.x = mx - wx * next;
-    v.y = my - wy * next;
+    v.x = x;
+    v.y = y;
     scheduleDraw();
   }
 

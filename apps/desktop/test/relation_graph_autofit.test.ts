@@ -9,6 +9,7 @@ import {
 } from '../src/renderer/src/components/relationGraph/GraphCanvas';
 import {
   createGraphSimulation,
+  fitGraphScale,
   fitGraphView,
   type GraphView,
 } from '../src/renderer/src/components/relationGraph/graphLayout';
@@ -103,6 +104,14 @@ function touch(type: string, pointerId: number, x: number, y = 200) {
   Object.defineProperties(event, {
     movementX: { value: 0 },
     movementY: { value: 0 },
+  });
+  act(() => host.querySelector('.weq-graph-canvas-wrap')!.dispatchEvent(event));
+}
+function wheel(deltaY: number, x = 400, y = 300) {
+  const event = new WheelEvent('wheel', { bubbles: true, deltaY, clientX: x, clientY: y });
+  Object.defineProperties(event, {
+    clientX: { value: x },
+    clientY: { value: y },
   });
   act(() => host.querySelector('.weq-graph-canvas-wrap')!.dispatchEvent(event));
 }
@@ -201,6 +210,50 @@ describe('群交集触屏手势', () => {
     expect(onSelect).not.toHaveBeenCalled();
     tick(0.5);
     expect(fit).not.toHaveBeenCalled();
+  });
+
+  it('滚轮和双指放大不受 4 倍上限限制，缩小停在适应全部比例', () => {
+    const fitScale = fitGraphScale(graph.nodes, 800, 600, 96);
+    expect(view.scale).toBeCloseTo(fitScale);
+
+    // 滚轮连续放大超过 4 倍
+    for (let i = 0; i < 25; i++) wheel(-120);
+    expect(view.scale).toBeGreaterThan(20);
+
+    // 滚轮连续缩小，最终停在适应全部比例，不会继续缩得更小
+    for (let i = 0; i < 40; i++) wheel(120);
+    expect(view.scale).toBeCloseTo(fitScale);
+
+    // 双指放大超过 4 倍，再双指缩小停在适应全部比例
+    touch('pointerdown', 1, 100);
+    touch('pointerdown', 2, 110);
+    touch('pointermove', 2, 700);
+    expect(view.scale).toBeGreaterThan(20);
+    touch('pointermove', 2, 101);
+    expect(view.scale).toBeCloseTo(fitScale);
+    touch('pointerup', 2, 101);
+    touch('pointerup', 1, 100);
+  });
+
+  it('超大范围图谱的适应全部比例低于 0.02 时，缩小仍能缩到适应全部为止', () => {
+    graph.nodes[0].x = -50000;
+    graph.nodes[1].x = 50000;
+    const fitScale = fitGraphScale(graph.nodes, 800, 600, 96);
+    expect(fitScale).toBeLessThan(0.02);
+
+    // 从初始比例（1.4）通过滚轮缩小到 fitScale
+    for (let i = 0; i < 60; i++) wheel(120);
+    expect(view.scale).toBeCloseTo(fitScale);
+
+    // 放大后再用双指缩小到 fitScale
+    touch('pointerdown', 1, 100);
+    touch('pointerdown', 2, 150);
+    touch('pointermove', 2, 400);
+    expect(view.scale).toBeGreaterThan(fitScale * 2);
+    touch('pointermove', 2, 101);
+    expect(view.scale).toBeCloseTo(fitScale);
+    touch('pointerup', 2, 101);
+    touch('pointerup', 1, 100);
   });
 
   it('双指同向拖动只平移，第三指加入和离开不产生镜头跳动', () => {
@@ -400,13 +453,7 @@ describe('群交集持续自适应', () => {
   });
 
   it('缩放后停止跟随，恢复自适应后继续响应布局和尺寸变化', () => {
-    act(() =>
-      host
-        .querySelector('.weq-graph-canvas-wrap')!
-        .dispatchEvent(
-          new WheelEvent('wheel', { bubbles: true, deltaY: -120, clientX: 20, clientY: 20 }),
-        ),
-    );
+    wheel(-120, 20, 20);
     tick(0.1);
     expect(fitEnabled()).toBe(false);
     expect(fit).not.toHaveBeenCalled();
