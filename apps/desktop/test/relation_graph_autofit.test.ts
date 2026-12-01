@@ -96,7 +96,8 @@ function touch(type: string, pointerId: number, x: number, y = 200) {
   });
   act(() => host.querySelector('.weq-graph-canvas-wrap')!.dispatchEvent(event));
 }
-const enable = () => act(() => host.querySelector<HTMLButtonElement>('.weq-graph-fit')!.click());
+const enable = () =>
+  act(() => host.querySelector<HTMLButtonElement>('button[aria-label="适应全部"]')!.click());
 
 beforeEach(() => {
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {

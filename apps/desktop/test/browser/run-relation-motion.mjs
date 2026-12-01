@@ -157,8 +157,20 @@ try {
         const inputAt = await page.evaluate(() => performance.now());
         await page.mouse.move(box.x + box.width - 1, y);
         await expectStat(new RegExp(`^${max} 节点 · 预览$`));
+        const held = await snapshot();
+        await page.waitForFunction(({ frames, positions }) => {
+          const motion = window.motionQa;
+          return (
+            motion.frames > frames &&
+            motion.circles.length > 1 &&
+            motion.circles.some((circle, index) => {
+              const old = positions[index];
+              return old && Math.hypot(circle.worldX - old[0], circle.worldY - old[1]) > 0.05;
+            })
+          );
+        }, held);
         await page.waitForTimeout(170);
-        assert.equal(await text(), `${max} 节点 · 预览`, '保持按住时只更新预览');
+        assert.equal(await text(), `${max} 节点 · 预览`, '保持按住时新节点已参与力布局');
         await page.mouse.move(box.x + 1, y);
         await expectStat(/^1 节点 · 预览$/);
         await page.mouse.up();
@@ -205,6 +217,16 @@ try {
           await page.mouse.up();
           await expectStat(/^1 节点 · 0 连线 · 0 圈子$/);
           await page.emulateMedia({ reducedMotion: 'no-preference' });
+        }
+        if (density === 'sparse' && index === 0) {
+          await page.mouse.move(box.x + box.width - 8, y);
+          await page.mouse.down();
+          await page.mouse.move(box.x + 1, y);
+          await expectStat(/^1 节点 · 预览$/);
+          await page.mouse.move(box.x + box.width - 1, y);
+          await expectStat(new RegExp(`^${max} 节点 · 预览$`));
+          await page.mouse.up();
+          await expectStat(new RegExp(`^${max} 节点 · ${edges} 连线 ·`));
         }
         report.push({ density, mode, max, edges, firstPreviewMs: Math.round(first.at - inputAt) });
       }

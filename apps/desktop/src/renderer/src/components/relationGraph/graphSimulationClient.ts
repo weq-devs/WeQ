@@ -6,8 +6,15 @@ import {
   type GraphSimulationCommand,
   type GraphSimulationEvent,
 } from './graphSimulationProtocol';
+import type { GraphRangeInput, GraphRangeMode } from './graphRangeLinks';
 import type { PeopleGraphInput } from './graphPeople';
-import type { BuiltGraph, CompactPeopleGraph, GraphSettings, RenderableGraph } from './types';
+import type {
+  BuiltGraph,
+  CompactPeopleGraph,
+  GNode,
+  GraphSettings,
+  RenderableGraph,
+} from './types';
 
 export interface GraphSimulationWorker {
   onmessage: ((event: MessageEvent<GraphSimulationEvent>) => void) | null;
@@ -112,18 +119,22 @@ export function createGraphSimulationClient(
   factory = createGraphWorker,
   takeWorker?: TakeGraphWorker,
   repulsion?: number,
+  onRangeFrame?: (nodes: GNode[], alpha: number) => void,
+  alpha?: number,
 ) {
   let worker: GraphSimulationWorker | undefined;
   let stopped = false;
   let ready = false;
   let revision = 0;
+  let range: { id: number; nodes: GNode[] } | undefined;
+  let sentRangeInput = false;
   const nodes = new Map(graph.nodes.map((node) => [node.id, node]));
   const releasedAt = new Map<string, number>();
 
   function stop() {
     if (stopped) return;
     stopped = true;
-    for (const node of graph.nodes) {
+    for (const node of range?.nodes ?? graph.nodes) {
       node.fx = null;
       node.fy = null;
     }
@@ -157,12 +168,17 @@ export function createGraphSimulationClient(
         return;
       }
       if (data.type !== 'frame') return;
-      if (data.buffer.byteLength !== graph.nodes.length * GRAPH_POSITION_STRIDE * 8) {
+      if (data.range?.id !== range?.id) {
+        send({ type: 'recycle', buffer: data.buffer }, [data.buffer]);
+        return;
+      }
+      const active = range?.nodes ?? graph.nodes;
+      if (data.buffer.byteLength !== active.length * GRAPH_POSITION_STRIDE * 8) {
         fail('布局坐标数量不匹配');
         return;
       }
       const positions = new Float64Array(data.buffer);
-      graph.nodes.forEach((node, i) => {
+      active.forEach((node, i) => {
         // 释放前的拖动帧不回写该节点；其他节点继续运动，不因输入较快而整图停帧。
         const release = releasedAt.get(node.id);
         if (release !== undefined && data.revision < release) return;
@@ -174,7 +190,8 @@ export function createGraphSimulationClient(
         node.vy = positions[offset + 3]!;
       });
       ready = true;
-      onFrame(data.ended && data.revision === revision);
+      if (data.range) onRangeFrame?.(active, data.range.alpha);
+      else onFrame(data.ended && data.revision === revision);
       send({ type: 'recycle', buffer: data.buffer }, [data.buffer]);
     };
     worker.onerror = (event) => {
@@ -182,7 +199,7 @@ export function createGraphSimulationClient(
       fail(event.message || '布局线程启动失败');
     };
     worker.onmessageerror = () => fail('布局线程消息读取失败');
-    if (prepared) send({ type: 'start-built', previous, repulsion });
+    if (prepared) send({ type: 'start-built', previous, repulsion, alpha });
     else if ('topology' in graph) {
       const { endpoints, weights, offsets } = graph.topology;
       // 重新进入已缓存的图时，渲染继续持有缓冲，只复制布局需要的端点、权重和度数。
@@ -191,6 +208,7 @@ export function createGraphSimulationClient(
         graph: { ...graph, topology: { endpoints, weights, offsets } },
         previous,
         repulsion,
+        alpha,
       });
     } else if (graph.edges.length >= PACKED_LINK_EDGE_THRESHOLD) {
       // 只转移模拟所需的数据；渲染仍持有原始图和完整边集。
@@ -201,21 +219,39 @@ export function createGraphSimulationClient(
           graph: { nodes: graph.nodes, edges, communityCount: graph.communityCount },
           previous,
           repulsion,
+          alpha,
         },
         Object.values(edges).map((array) => array.buffer),
       );
-    } else send({ type: 'init', graph, previous, repulsion });
+    } else send({ type: 'init', graph, previous, repulsion, alpha });
   } catch (error) {
     fail(error instanceof Error ? error.message : String(error));
   }
 
   return {
     nodes: () => (ready ? graph.nodes : []),
+    resizeRange(next: GNode[], mode: GraphRangeMode, getInput: () => GraphRangeInput) {
+      if (stopped) return false;
+      const previousCount = range?.nodes.length ?? graph.nodes.length;
+      const id = (range?.id ?? 0) + 1;
+      const input = !sentRangeInput && next.length > graph.nodes.length ? getInput() : undefined;
+      sentRangeInput ||= Boolean(input);
+      range = { id, nodes: next };
+      send({
+        type: 'resize-range',
+        id,
+        count: next.length,
+        mode,
+        added: next.slice(previousCount),
+        input,
+      });
+      return !stopped;
+    },
     setRepulsion(value: number) {
       send({ type: 'set-repulsion', value, revision: ++revision });
     },
     pin(id: string, x: number, y: number) {
-      const node = nodes.get(id);
+      const node = range ? range.nodes.find((node) => node.id === id) : nodes.get(id);
       if (!node || stopped) return;
       node.fx = x;
       node.fy = y;
@@ -224,7 +260,7 @@ export function createGraphSimulationClient(
       send({ type: 'pin', id, x, y, revision: ++revision });
     },
     release(id: string) {
-      const node = nodes.get(id);
+      const node = range ? range.nodes.find((node) => node.id === id) : nodes.get(id);
       if (!node || stopped) return;
       node.fx = null;
       node.fy = null;

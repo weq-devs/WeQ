@@ -71,14 +71,14 @@ export function makeSelfNode(selfUin: string): GNode {
   };
 }
 
-export function rankPeople(
-  data: PeopleGraphInput,
+export function rankPeople<Person extends Pick<RawNode, 'isFriend' | 'groupCodes'>>(
+  data: { nodes: readonly Person[] },
   settings: Pick<GraphSettings, 'friendsOnly' | 'groupFilterMode' | 'groupFilter'>,
 ) {
   const filtering = settings.groupFilterMode !== 'all' && settings.groupFilter.length > 0;
   const allow = allowedGroupPredicate(settings);
 
-  const prepared: Array<{ raw: RawNode; groups: string[] }> = [];
+  const prepared: Array<{ raw: Person; groups: string[] }> = [];
   for (const raw of data.nodes) {
     if (settings.friendsOnly && !raw.isFriend) continue;
     const groups = filtering ? raw.groupCodes.filter(allow) : raw.groupCodes;

@@ -69,9 +69,10 @@ export function createGraphSimulation(
       ? graph.edges
       : null;
   // 群聊交集较少时，过强的斥力会把节点推远，导致自适应取景把头像缩得很小。
-  const chargeStrength = graph.nodes.some((node) => node.kind === 'group')
+  let chargeStrength = graph.nodes.some((node) => node.kind === 'group')
     ? GROUP_CHARGE_STRENGTH
     : GRAPH_CHARGE_STRENGTH;
+  let currentRepulsion = repulsion;
   const initialCharge = (chargeStrength * repulsion) / 100;
   const treeForces =
     graph.nodes.length >= PREPARED_TREE_NODE_THRESHOLD
@@ -111,11 +112,19 @@ export function createGraphSimulation(
           .iterations(GRAPH_COLLISION_ITERATIONS),
     )
     .force('center', d3.forceCenter<GNode>(0, 0));
+  function updateCharge() {
+    const strength = (chargeStrength * currentRepulsion) / 100;
+    if ('setStrength' in charge) charge.setStrength(strength);
+    else charge.strength(strength);
+  }
   return Object.assign(simulation, {
     setRepulsion(value: number) {
-      const strength = (chargeStrength * value) / 100;
-      if ('setStrength' in charge) charge.setStrength(strength);
-      else charge.strength(strength);
+      currentRepulsion = value;
+      updateCharge();
+    },
+    setGroupMode(groupMode: boolean) {
+      chargeStrength = groupMode ? GROUP_CHARGE_STRENGTH : GRAPH_CHARGE_STRENGTH;
+      updateCharge();
     },
   });
 }

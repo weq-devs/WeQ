@@ -259,9 +259,15 @@ export function RelationGraphView({
   const settledStat = useRef<HTMLSpanElement>(null);
   const showPreviewCount = useCallback((count: number | null) => {
     if (!previewStat.current || !settledStat.current) return;
-    if (count !== null) previewStat.current.textContent = `${count} 节点 · 预览`;
-    previewStat.current.hidden = count === null;
-    settledStat.current.hidden = count !== null;
+    if (count !== null) {
+      const label = `${count} 节点 · 预览`;
+      if (previewStat.current.textContent !== label) previewStat.current.textContent = label;
+    }
+    const previewVisible = count !== null;
+    if (previewStat.current.hidden === previewVisible) {
+      previewStat.current.hidden = !previewVisible;
+      settledStat.current.hidden = previewVisible;
+    }
   }, []);
   const {
     mode: nodeMode,
@@ -270,6 +276,7 @@ export function RelationGraphView({
     friendsOnly,
     intimacySize,
     groupLevelSize,
+    minCommon,
   } = settings;
   const previewNodeAt = useMemo(
     () =>
@@ -281,6 +288,7 @@ export function RelationGraphView({
             friendsOnly,
             intimacySize,
             groupLevelSize,
+            minCommon,
           })
         : undefined,
     [
@@ -292,6 +300,7 @@ export function RelationGraphView({
       friendsOnly,
       intimacySize,
       groupLevelSize,
+      minCommon,
     ],
   );
   const graph = model?.graph;

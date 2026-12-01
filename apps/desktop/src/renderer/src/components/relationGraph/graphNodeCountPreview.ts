@@ -1,5 +1,6 @@
 import { makeGroupNode, rankGroups } from './graphGroups';
 import type { GraphView } from './graphLayout';
+import type { GraphRangeInput, GraphRangeMode } from './graphRangeLinks';
 import { makePersonNode, rankPeople } from './graphPeople';
 import type { GNode, GraphSettings, RelationGraphData, RenderableGraph } from './types';
 
@@ -8,29 +9,52 @@ const NODE_PREPARATION_BUDGET_MS = 4;
 
 type GraphNodeSettings = Pick<
   GraphSettings,
-  'mode' | 'groupFilterMode' | 'groupFilter' | 'friendsOnly' | 'intimacySize' | 'groupLevelSize'
->;
+  | 'groupFilterMode'
+  | 'groupFilter'
+  | 'friendsOnly'
+  | 'intimacySize'
+  | 'groupLevelSize'
+  | 'minCommon'
+> & {
+  mode: GraphRangeMode;
+};
 
-export type GraphNodeSource = (index: number) => GNode | undefined;
+export interface GraphNodeSource {
+  nodeAt: (index: number) => GNode | undefined;
+  mode: GraphRangeMode;
+  getInput: () => GraphRangeInput;
+}
 
 /** 仅在拖到原图之外时准备排序。节点元数据也按实际显示数量创建。 */
 export function createGraphNodeSource(
   data: RelationGraphData,
   settings: GraphNodeSettings,
 ): GraphNodeSource {
-  if (settings.mode === 'groups') {
-    let ranked: ReturnType<typeof rankGroups> | undefined;
-    return (index) => {
-      ranked ??= rankGroups(data, settings);
-      const group = ranked[index];
-      return group && makeGroupNode(group, settings.groupLevelSize);
-    };
-  }
-  let ranked: ReturnType<typeof rankPeople> | undefined;
-  return (index) => {
-    ranked ??= rankPeople(data, settings);
-    const person = ranked[index];
-    return person && makePersonNode(person.raw, person.groups.length, settings.intimacySize);
+  let groups: ReturnType<typeof rankGroups> | undefined;
+  let people: ReturnType<typeof rankPeople<RelationGraphData['nodes'][number]>> | undefined;
+  let input: GraphRangeInput | undefined;
+  return {
+    mode: settings.mode,
+    getInput() {
+      input ??= {
+        data: {
+          groups: settings.mode === 'groups' ? data.groups : [],
+          nodes: data.nodes.map(({ groupCodes, isFriend }) => ({ groupCodes, isFriend })),
+        },
+        settings,
+      };
+      return input;
+    },
+    nodeAt(index) {
+      if (settings.mode === 'groups') {
+        groups ??= rankGroups(data, settings);
+        const group = groups[index];
+        return group && makeGroupNode(group, settings.groupLevelSize);
+      }
+      people ??= rankPeople(data, settings);
+      const person = people[index];
+      return person && makePersonNode(person.raw, person.groups.length, settings.intimacySize);
+    },
   };
 }
 
@@ -38,6 +62,9 @@ export interface GraphNodeCountPreview {
   graph: RenderableGraph;
   source: GraphNodeSource;
   nodes: GNode[];
+  displayed: GNode[];
+  waiting: boolean;
+  alpha?: number;
   original: GNode[];
   originalById: Map<string, GNode>;
   extra: GNode[];
@@ -82,12 +109,15 @@ export function startGraphNodeCountPreview(
     }
     return copy;
   });
+  const nodes = [original[original.length - 1]!, ...original.slice(0, -1)];
   return {
     graph,
     source,
     original,
     originalById: new Map(original.map((node) => [node.id, node])),
-    nodes: [original[original.length - 1]!, ...original.slice(0, -1)],
+    nodes,
+    displayed: nodes,
+    waiting: false,
     extra: [],
     target: original.length,
     batch: 1,
@@ -110,7 +140,9 @@ export function advanceGraphNodeCountPreview(
   viewport: PreviewViewport,
   reducedMotion: boolean,
 ) {
-  const { nodes, original, extra } = preview;
+  const { original, extra } = preview;
+  const nodes = preview.nodes.slice();
+  preview.nodes = nodes;
   const direction = Math.sign(preview.target - nodes.length);
   const batch = reducedMotion ? Infinity : preview.batch;
   const next = nodes.length + direction * Math.min(batch, Math.abs(preview.target - nodes.length));
@@ -124,7 +156,7 @@ export function advanceGraphNodeCountPreview(
     const offset = index - original.length + 1;
     let node = offset < 0 ? original[index] : extra[offset];
     if (!node) {
-      node = preview.source(index);
+      node = preview.source.nodeAt(index);
       if (!node) {
         preview.target = nodes.length;
         return;

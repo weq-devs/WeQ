@@ -55,27 +55,40 @@ export function makeGroupNode(g: RawGroup, groupLevelSize: boolean): GNode {
   };
 }
 
-/** Group mode: one node per group, edges = members shared between two groups. */
-export function buildGroups(data: GroupGraphInput, settings: GraphSettings) {
-  const groups = rankGroups(data, settings);
-  const top = groups.slice(0, settings.nodeLimit);
-  const membersByGroup = new Map(top.map((g) => [g.code, [] as number[]]));
+export function groupSelfLink(sharedCount: number, hasOverlap: boolean) {
+  return {
+    dist: clamp(380 / Math.sqrt(sharedCount), 64, GROUP_HUB_MAX_DISTANCE),
+    strength: hasOverlap ? GROUP_HUB_BASE_STRENGTH * 0.5 : GROUP_HUB_BASE_STRENGTH,
+  };
+}
 
-  const nodes = top.map((group) => makeGroupNode(group, settings.groupLevelSize));
-  if (top.length > 1) {
+export function groupLinkDistance(weight: number) {
+  return 220 / Math.sqrt(weight);
+}
+
+export function groupMemberRows(data: Pick<GroupGraphInput, 'nodes'>, groups: RawGroup[]) {
+  const membersByGroup = new Map(groups.map((group) => [group.code, [] as number[]]));
+  if (groups.length > 1) {
     data.nodes.forEach((person, i) => {
       for (const code of person.groupCodes) membersByGroup.get(code)?.push(i);
     });
   }
+  return [...membersByGroup.values()];
+}
 
+/** Group mode: one node per group, edges = members shared between two groups. */
+export function buildGroups(data: GroupGraphInput, settings: GraphSettings) {
+  const groups = rankGroups(data, settings);
+  const top = groups.slice(0, settings.nodeLimit);
+  const nodes = top.map((group) => makeGroupNode(group, settings.groupLevelSize));
   const edges: GEdge[] = [];
   const groupsWithOverlap = new Set<string>();
-  forEachIntersection([...membersByGroup.values()], settings.minCommon, (i, j, weight) => {
+  forEachIntersection(groupMemberRows(data, top), settings.minCommon, (i, j, weight) => {
     const source = top[i]!.code;
     const target = top[j]!.code;
     groupsWithOverlap.add(source);
     groupsWithOverlap.add(target);
-    edges.push({ source, target, weight, dist: 220 / Math.sqrt(weight) });
+    edges.push({ source, target, weight, dist: groupLinkDistance(weight) });
   });
 
   const communityCount = detectCommunities(nodes, edges);
@@ -83,11 +96,12 @@ export function buildGroups(data: GroupGraphInput, settings: GraphSettings) {
   // 孤立群靠「我」的连线收拢；已有群间连线时减弱这股拉力，给圈子之间留出空间。
   const self = makeSelfNode(data.selfUin);
   for (const g of top) {
-    const dist = clamp(380 / Math.sqrt(g.sharedCount), 64, GROUP_HUB_MAX_DISTANCE);
-    const strength = groupsWithOverlap.has(g.code)
-      ? GROUP_HUB_BASE_STRENGTH * 0.5
-      : GROUP_HUB_BASE_STRENGTH;
-    edges.push({ source: SELF_ID, target: g.code, weight: g.sharedCount, dist, strength });
+    edges.push({
+      source: SELF_ID,
+      target: g.code,
+      weight: g.sharedCount,
+      ...groupSelfLink(g.sharedCount, groupsWithOverlap.has(g.code)),
+    });
   }
   nodes.push(self);
 

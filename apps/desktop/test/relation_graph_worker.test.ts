@@ -1,6 +1,11 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PACKED_LINK_EDGE_THRESHOLD } from '../src/renderer/src/components/relationGraph/graphLinkForce';
+import { buildGraph } from '../src/renderer/src/components/relationGraph/graphModel';
+import {
+  createGraphRangeLinks,
+  type GraphRangeInput,
+} from '../src/renderer/src/components/relationGraph/graphRangeLinks';
 import { createGraphSimulation } from '../src/renderer/src/components/relationGraph/graphLayout';
 import {
   buildPeopleGraphInWorker,
@@ -204,6 +209,98 @@ describe('群交集 Worker 物理核心', () => {
     runtime.receive({ type: 'release', id: 'node-0', revision: 2 });
     expect(graph.nodes[0]).toMatchObject({ x: 120, y: 80, vx: 0, vy: 0, fx: null, fy: null });
     runtime.stop();
+  });
+
+  it.each(['people', 'groups'] as const)('拖动中同步更新 %s 的力学节点和精确弹簧', (mode) => {
+    const data = {
+      selfUin: '',
+      scannedGroups: 3,
+      builtAt: 0,
+      nodes: ['a', 'b', 'c'].map((uid, index) => ({
+        uid,
+        uin: '',
+        nick: uid,
+        card: '',
+        groupCount: index < 2 ? 2 : 1,
+        groupCodes: index < 2 ? ['g0', 'g1'] : ['g2'],
+        intimacy: 0,
+        isFriend: false,
+      })),
+      groups: [2, 2, 1].map((sharedCount, index) => ({
+        code: `g${index}`,
+        name: `群 ${index}`,
+        memberCount: sharedCount,
+        sharedCount,
+        myLevel: 0,
+      })),
+    };
+    const settings = {
+      mode,
+      nodeLimit: 1,
+      minCommon: 2,
+      friendsOnly: false,
+      intimacySize: false,
+      groupLevelSize: false,
+      groupFilterMode: 'all',
+      groupFilter: [],
+      overlapGroupLimit: 6,
+      overlapThreshold: 2,
+      overlapDirection: 'large',
+      overlapSort: 'overlap',
+      showAvatars: false,
+      showValues: true,
+    } satisfies GraphSettings;
+    const input: GraphRangeInput = { data, settings };
+    const graph = buildGraph(data, settings);
+    const exact = buildGraph(data, { ...settings, nodeLimit: 2 });
+    const [existing, join, self] = exact.nodes;
+    const links = createGraphRangeLinks(graph, mode);
+    links.setNodes([self!, existing!, join!], input);
+    expect([...links.packed.distances].sort()).toEqual(exact.edges.map((edge) => edge.dist).sort());
+    expect(links.packed.source).toHaveLength(3);
+    if (mode === 'groups') expect(links.packed.strengths[0]).toBe(0.06);
+    links.setNodes([self!, existing!]);
+    expect(links.packed.source).toHaveLength(1);
+    expect(links.packed.strengths[0]).toBe(graph.edges[0]!.strength);
+    links.setNodes([self!, existing!, join!], input);
+    expect(links.packed.source).toHaveLength(3);
+
+    const events: GraphSimulationEvent[] = [];
+    const runtime = createGraphSimulationRuntime((event) => events.push(event));
+    try {
+      runtime.receive({ type: 'init', graph, previous: [] });
+      const base = events.shift()!;
+      if (base.type !== 'frame') throw new Error('缺少初始帧');
+      const sim = simulation();
+      const tick = sim.tick.bind(sim);
+      const stepped = vi.spyOn(sim, 'tick').mockImplementation((iterations) => {
+        expect(simulation()).toBe(sim);
+        expect(sim.nodes().map((node) => node.id)).toEqual(activeIds);
+        return tick(iterations);
+      });
+      const added = { ...join!, x: 34, y: 120 };
+      const activeIds = [self!.id, existing!.id, join!.id];
+      runtime.receive({ type: 'resize-range', id: 1, count: 3, mode, added: [added], input });
+      expect(stepped).toHaveBeenCalledOnce();
+      expect(events).toHaveLength(0);
+      runtime.receive({ type: 'recycle', buffer: base.buffer });
+      const joined = events.shift();
+      if (joined?.type !== 'frame') throw new Error('缺少入场帧');
+      expect(joined.range?.id).toBe(1);
+      expect(joined.buffer.byteLength).toBe(3 * GRAPH_POSITION_STRIDE * 8);
+      expect(new Float64Array(joined.buffer)[2 * GRAPH_POSITION_STRIDE]).not.toBe(34);
+
+      activeIds.pop();
+      runtime.receive({ type: 'resize-range', id: 2, count: 2, mode, added: [] });
+      expect(stepped).toHaveBeenCalledTimes(2);
+      runtime.receive({ type: 'recycle', buffer: joined.buffer });
+      const left = events.shift();
+      if (left?.type !== 'frame') throw new Error('缺少退场帧');
+      expect(left.range?.id).toBe(2);
+      expect(left.buffer.byteLength).toBe(2 * GRAPH_POSITION_STRIDE * 8);
+    } finally {
+      runtime.stop();
+    }
   });
 
   it('Worker 下一步只等待剩余帧预算，重负载仍让出事件循环且停止时撤销定时器', () => {

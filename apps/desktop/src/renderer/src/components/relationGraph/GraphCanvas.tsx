@@ -118,7 +118,7 @@ export function GraphCanvas({
   const displayedPositionsRef = useRef<Float64Array | null>(null);
   const edgeGpuRef = useRef<ReturnType<typeof createGraphEdgeGpu>>(null);
   const previewRef = useRef<GraphNodeCountPreview | null>(null);
-  const previewFrameRef = useRef<() => boolean>(() => false);
+  const previewFrameRef = useRef<() => void>(() => {});
 
   const hoverRef = useRef<GNode | null>(null);
   const clickedNode = useRef<GNode | null | undefined>(undefined);
@@ -154,9 +154,8 @@ export function GraphCanvas({
       drawRafRef.current = 0;
       const shouldFit = fitRequestedRef.current && autoFitRef.current;
       fitRequestedRef.current = false;
-      if (previewRef.current) {
-        if (previewFrameRef.current()) scheduleDraw(false);
-      } else if (shouldFit) fitViewRef.current();
+      if (previewRef.current) previewFrameRef.current();
+      else if (shouldFit) fitViewRef.current();
       else drawRef.current();
     });
   }, []);
@@ -223,8 +222,14 @@ export function GraphCanvas({
 
   previewFrameRef.current = () => {
     const preview = previewRef.current;
-    if (!preview) return false;
-    if (preview.nodes.length !== preview.target) {
+    if (!preview) return;
+    if (preview.alpha !== undefined) {
+      if (autoFitRef.current) fitViewRef.current();
+      else drawRef.current();
+      onPreviewCount?.(preview.displayed.length);
+    }
+    if (preview.waiting) return;
+    if (preview.nodes.length !== preview.target || preview.alpha === undefined) {
       const reducedMotion =
         canvasRef.current?.ownerDocument.defaultView?.matchMedia('(prefers-reduced-motion: reduce)')
           .matches ?? false;
@@ -233,21 +238,26 @@ export function GraphCanvas({
         { view: viewRef.current, ...sizeRef.current },
         reducedMotion,
       );
-    }
-    drawRef.current();
-    onPreviewCount?.(preview.nodes.length);
-    if (preview.nodes.length !== preview.target) return true;
-    const commit = preview.commit;
-    if (commit) {
-      preview.commit = undefined;
-      preview.committed = true;
-      if (preview.target === graph.nodes.length) {
+      startSimulationRef.current();
+      preview.waiting =
+        simulationRef.current?.resizeRange(
+          preview.nodes,
+          preview.source.mode,
+          preview.source.getInput,
+        ) ?? false;
+      if (!preview.waiting) {
+        const commit = preview.commit;
         clearPreview();
-        scheduleDraw();
+        commit?.();
       }
-      commit();
+      return;
     }
-    return false;
+    const commit = preview.commit;
+    if (!commit) return;
+    preview.commit = undefined;
+    preview.committed = true;
+    if (preview.target === graph.nodes.length) setAttempt((value) => value + 1);
+    commit();
   };
 
   useEffect(() => clearPreview, [clearPreview]);
@@ -269,7 +279,7 @@ export function GraphCanvas({
 
   function fitView(): void {
     const { w, h } = sizeRef.current;
-    const nodes = previewRef.current?.nodes ?? currentNodes();
+    const nodes = previewRef.current?.displayed ?? currentNodes();
     viewRef.current = fitGraphView(nodes, w, h, graphToolbarInset(wrapRef.current));
     drawRef.current();
   }
@@ -287,7 +297,7 @@ export function GraphCanvas({
 
   function nodeAt(sx: number, sy: number): GNode | null {
     const { x, y } = screenToWorld(sx, sy);
-    const nodes = previewRef.current?.nodes ?? currentNodes();
+    const nodes = previewRef.current?.displayed ?? currentNodes();
     if (!nodes.length) return null;
     const positions = displayedPositionsRef.current;
     if (positions && positions.length !== nodes.length * 2) return null;
@@ -309,21 +319,26 @@ export function GraphCanvas({
     const priorNodes = regenerate
       ? undefined
       : sameSource && preview
-        ? preview.nodes
+        ? preview.displayed
         : positionedRef.current
           ? previousGraph?.nodes
           : prevSim?.nodes();
-    if (preview && (!sameSource || (preview.committed && preview.target === graph.nodes.length))) {
-      clearPreview();
+    const finishedRange = sameSource && preview?.committed && preview.target === graph.nodes.length;
+    const alpha = finishedRange ? preview.alpha : undefined;
+    if (preview && (!sameSource || finishedRange)) clearPreview();
+    else if (preview) {
+      preview.waiting = false;
+      preview.alpha = undefined;
     }
     prevSim?.stop();
     simulationRef.current = null;
     previousGraphRef.current = graph;
     searchFocusRef.current = null;
-    positionedRef.current = layout?.positioned ?? false;
+    positionedRef.current = !finishedRange && (layout?.positioned ?? false);
     positionSeedsRef.current = positionedRef.current ? undefined : priorNodes;
     settledRef.current = Boolean(
-      layout?.settled &&
+      !finishedRange &&
+        layout?.settled &&
         (layout.repulsion ?? GRAPH_REPULSION.defaultValue) === repulsionRef.current,
     );
     appliedRepulsionRef.current = repulsionRef.current;
@@ -365,10 +380,32 @@ export function GraphCanvas({
           hitIndexRef.current = null;
           if (!previewRef.current) scheduleDraw();
         },
-        setSimulationError,
+        (error) => {
+          const rejected = previewRef.current?.commit;
+          clearPreview();
+          setSimulationError(error);
+          rejected?.();
+        },
         undefined,
         takeWorker,
         appliedRepulsionRef.current,
+        (nodes, alpha) => {
+          const active = previewRef.current;
+          if (!active) return;
+          active.alpha = alpha;
+          active.waiting = false;
+          // 反向拖动时，已发出的旧工作可用于下一批，但不呈现越过最新目标的节点数。
+          const delta = active.target - active.displayed.length;
+          const movement = nodes.length - active.displayed.length;
+          if (
+            movement === 0 ||
+            (Math.sign(movement) === Math.sign(delta) && Math.abs(movement) <= Math.abs(delta))
+          ) {
+            active.displayed = nodes;
+          }
+          scheduleDraw(false);
+        },
+        alpha,
       );
     };
     if (!settledRef.current) startSimulationRef.current();
@@ -448,7 +485,7 @@ export function GraphCanvas({
     const v = viewRef.current;
     const preview = previewRef.current;
     const baseNodes = preview?.original ?? currentNodes();
-    const nodes = preview?.nodes ?? baseNodes;
+    const nodes = preview?.displayed ?? baseNodes;
     const simpleNodes = preview && nodes.length > DETAILED_PREVIEW_NODE_LIMIT;
     const searchFocus = preview ? null : searchFocusRef.current;
     // 布局线程首帧尚未返回时保留定位请求，随后随目标移动，直到用户接管视角。
@@ -487,7 +524,7 @@ export function GraphCanvas({
     const edgeCount = graphEdgeCount(graph);
     const skipEdges = preview && (preview.graph !== graph || edgeCount >= GPU_EDGE_THRESHOLD);
     const visibleIds =
-      preview && !skipEdges && preview.nodes.length < baseNodes.length
+      preview && !skipEdges && preview.displayed.length < baseNodes.length
         ? new Set(nodes.map((node) => node.id))
         : null;
     function strokeEdges(edges: RenderEdge[] | Uint32Array, excludeFocus = false) {

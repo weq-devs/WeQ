@@ -3,6 +3,7 @@ export function forEachIntersection<T>(
   rows: readonly (readonly T[])[],
   minimum: number,
   visit: (a: number, b: number, weight: number) => void,
+  firstTarget = 0,
 ): void {
   const postings = new Map<T, number[]>();
   const unique = rows.map((row) => [...new Set(row)]);
@@ -31,7 +32,7 @@ export function forEachIntersection<T>(
     }
     for (let i = 0; i < rows.length; i++) {
       if (unique[i]!.length < minimum) continue;
-      for (let j = i + 1; j < rows.length; j++) {
+      for (let j = Math.max(i + 1, firstTarget); j < rows.length; j++) {
         if (unique[j]!.length < minimum) continue;
         let weight = 0;
         for (let w = 0; w < words; w++) {
@@ -78,9 +79,10 @@ export function forEachIntersection<T>(
       const sets: Array<Set<T> | undefined> = [];
       for (let i = 0; i < rows.length; i++) {
         const candidates: number[] = [];
+        const first = Math.max(i + 1, firstTarget);
         for (const value of prefixes[i]!) {
           for (const j of prefixIndex.get(value)!) {
-            if (j <= i || seen[j] === i) continue;
+            if (j < first || seen[j] === i) continue;
             seen[j] = i;
             candidates.push(j);
           }
@@ -104,6 +106,7 @@ export function forEachIntersection<T>(
   for (let i = 0; i < unique.length; i++) {
     if (unique[i]!.length < minimum) continue;
     let count = 0;
+    const first = Math.max(i + 1, firstTarget);
     for (const value of unique[i]!) {
       const list = postings.get(value)!;
       // 倒排表按行号递增，仅枚举后面的行，避免重复计数。
@@ -111,7 +114,7 @@ export function forEachIntersection<T>(
       let high = list.length;
       while (low < high) {
         const mid = (low + high) >>> 1;
-        if (list[mid]! <= i) low = mid + 1;
+        if (list[mid]! < first) low = mid + 1;
         else high = mid;
       }
       for (let k = low; k < list.length; k++) {
