@@ -212,13 +212,13 @@ export function RelationGraphView({
     DEFAULT_SETTINGS,
     settingsSchema,
   );
-  const [showPeopleRemarks, setShowPeopleRemarks] = usePageState(
-    'show-remarks',
+  const [showPeopleHoverSummary, setShowPeopleHoverSummary] = usePageState(
+    'people-hover-summary',
     true,
     pageValue.boolean,
   );
-  const [showGroupRemarks, setShowGroupRemarks] = usePageState(
-    'show-group-remarks',
+  const [showGroupHoverSummary, setShowGroupHoverSummary] = usePageState(
+    'group-hover-summary',
     true,
     pageValue.boolean,
   );
@@ -376,7 +376,7 @@ export function RelationGraphView({
   const mode = settings.mode;
   const repulsion = mode === 'groups' ? groupRepulsion : peopleRepulsion;
   const repulsionPercent = mode === 'groups' ? groupRepulsionToPercent(repulsion) : repulsion;
-  const showRemarks = mode === 'groups' ? showGroupRemarks : showPeopleRemarks;
+  const showHoverSummary = mode === 'groups' ? showGroupHoverSummary : showPeopleHoverSummary;
   const commonRange = overlapMode ? null : COMMON_THRESHOLD_RANGES[mode];
   const availableNodeCount = graph?.availableNodeCount ?? 0;
   // 页面快照保存群友或群聊的上限，滑块显示含「我」的节点总数。
@@ -494,7 +494,6 @@ export function RelationGraphView({
                   key={mode}
                   mode={mode}
                   nodes={graph.nodes}
-                  showRemarks={showRemarks}
                   onLocate={(node) => {
                     setGroupCard(null);
                     setSelectedId(null);
@@ -510,7 +509,7 @@ export function RelationGraphView({
             layout={model?.layout}
             deferredAvatars={model?.deferredAvatars}
             takeWorker={model?.takeWorker}
-            showRemarks={showRemarks}
+            showHoverSummary={showHoverSummary}
             selectedId={selectedId}
             onSelect={(node, anchor, event) => {
               const show = () => {
@@ -725,9 +724,9 @@ export function RelationGraphView({
                 suffix="%"
               />
               <Toggle
-                label="显示备注名"
-                checked={showRemarks}
-                onChange={mode === 'groups' ? setShowGroupRemarks : setShowPeopleRemarks}
+                label="悬停显示简介"
+                checked={showHoverSummary}
+                onChange={mode === 'groups' ? setShowGroupHoverSummary : setShowPeopleHoverSummary}
               />
               {mode === 'people' ? (
                 <Toggle

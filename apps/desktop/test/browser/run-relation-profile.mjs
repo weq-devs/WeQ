@@ -80,29 +80,8 @@ try {
         );
       }, theme);
       await page.locator('.weq-relhome-cta').click();
-      const remarkSwitch = page.getByRole('switch', { name: '显示备注名', exact: true });
-      assert.equal(await remarkSwitch.getAttribute('aria-checked'), 'true');
-      await remarkSwitch.click();
-      await page.waitForFunction(
-        () => window.relationLastDraw && performance.now() - window.relationLastDraw > 600,
-      );
-      assert(
-        await page.evaluate(() => window.relationDrawnTexts.includes('合成群友')),
-        '夹具中的固定昵称应已显示',
-      );
-      await remarkSwitch.click();
-      assert.equal(await remarkSwitch.getAttribute('aria-checked'), 'true');
-      await page.waitForTimeout(100);
-      const texts = await page.evaluate(() => window.relationDrawnTexts);
-      assert(texts.includes('备注示例'), '固定昵称应直接替换为备注名');
-      assert(!texts.includes('合成群友'), '固定标签开启备注后不应仍绘制昵称');
-      const redrawnAt = await page.evaluate(() => window.relationLastDraw);
-      await page.waitForTimeout(500);
-      assert.equal(
-        await page.evaluate(() => window.relationLastDraw),
-        redrawnAt,
-        '切换名称不重启布局',
-      );
+      await page.waitForFunction(() => window.relationDrawnTexts?.includes('备注示例'));
+      const hoverSwitch = page.getByRole('switch', { name: '悬停显示简介', exact: true });
       assert(
         await page
           .locator('.weq-graph-controls')
@@ -254,6 +233,17 @@ try {
         );
         // 释放节点会重新参与拉力模拟，重新命中实际绘制位置，不沿用拖动结束坐标。
         target = await findTarget();
+        if (width === 1180 && theme === 'light') {
+          const tooltip = page.locator('.weq-graph-tooltip');
+          await tooltip.waitFor();
+          assert.equal(await hoverSwitch.getAttribute('aria-checked'), 'true');
+          await hoverSwitch.press('Space');
+          assert.equal(await hoverSwitch.getAttribute('aria-checked'), 'false');
+          await tooltip.waitFor({ state: 'hidden' });
+          await hoverSwitch.press('Space');
+          await tooltip.waitFor();
+          await hoverSwitch.press('Space');
+        }
         await page.mouse.click(target.x, target.y);
         const card = page.getByRole('dialog', { name: title, exact: true });
         await card.waitFor();
@@ -276,6 +266,7 @@ try {
         await page.keyboard.press('Escape');
         await card.waitFor({ state: 'detached' });
         if (width === 1180 && theme === 'light') {
+          await hoverSwitch.press('Space');
           target = await findTarget();
           await page.mouse.dblclick(target.x, target.y);
           assert.equal(

@@ -13,12 +13,10 @@ const normalize = (value: string) => value.normalize('NFKC').trim().toLowerCase(
 export function GraphSearch({
   nodes,
   mode,
-  showRemarks,
   onLocate,
 }: {
   nodes: readonly GNode[] | undefined;
   mode: 'people' | 'groups';
-  showRemarks: boolean;
   onLocate: (node: GNode) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -119,7 +117,7 @@ export function GraphSearch({
               itemKey={nodeKey}
               label="搜索结果"
               renderItem={(node) => {
-                const name = graphNodeLabel(node, showRemarks);
+                const name = graphNodeLabel(node);
                 const number = nodeNumber(node);
                 const detail = [name !== node.label ? node.label : '', number === '0' ? '' : number]
                   .filter(Boolean)

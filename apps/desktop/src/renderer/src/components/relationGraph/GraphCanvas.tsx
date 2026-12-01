@@ -59,7 +59,7 @@ export function GraphCanvas({
   layout,
   selectedId,
   onSelect,
-  showRemarks = false,
+  showHoverSummary = true,
   preparing = false,
   searchControl,
   takeWorker,
@@ -79,7 +79,7 @@ export function GraphCanvas({
     anchor: ProfilePoint,
     event: React.MouseEvent<HTMLDivElement>,
   ) => void;
-  showRemarks?: boolean;
+  showHoverSummary?: boolean;
   preparing?: boolean;
   searchControl?: ReactNode;
   nodeCountControl?: Ref<GraphNodeCountControl>;
@@ -134,7 +134,7 @@ export function GraphCanvas({
   const movedRef = useRef(0);
 
   const [autoFitEnabled, setAutoFit] = useState(true);
-  const [hoverNode, setHoverNode] = useState<GNode | null>(null);
+  const [hoveredNode, setHoverNode] = useState<GNode | null>(null);
   const [simulationError, setSimulationError] = useState<string | null>(null);
   const [previewingNodeCount, setPreviewingNodeCount] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -667,7 +667,7 @@ export function GraphCanvas({
         ctx.globalAlpha = 1;
         const fontPx = Math.max(10, 11 / v.scale);
         setFont(`500 ${fontPx}px var(--font-sans, sans-serif)`);
-        const name = graphNodeLabel(n, showRemarks);
+        const name = graphNodeLabel(n);
         const label = name.length > 12 ? `${name.slice(0, 12)}…` : name;
         ctx.lineWidth = 3 / v.scale;
         ctx.strokeStyle = labelHalo;
@@ -685,11 +685,6 @@ export function GraphCanvas({
   useEffect(() => {
     drawRef.current();
   }, [privacy, selectedId]);
-
-  useEffect(() => {
-    searchFocusRef.current = null;
-    scheduleDraw();
-  }, [showRemarks, scheduleDraw]);
 
   function pointerPair() {
     const [a, b] = [...pointersRef.current.values()];
@@ -852,6 +847,7 @@ export function GraphCanvas({
     scheduleDraw();
   }
 
+  const hoverNode = showHoverSummary ? hoveredNode : null;
   const canvas = (
     <div
       ref={wrapRef}

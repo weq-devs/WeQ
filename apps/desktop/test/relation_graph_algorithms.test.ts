@@ -241,14 +241,13 @@ describe('群交集模型与渲染索引', () => {
     const graph = buildGraph(data, settings);
     const person = graph.nodes[0];
     expect(person.label).toBe(data.nodes[0].nick);
-    expect(graphNodeLabel(person, true)).toBe('我的备注');
-    expect(graphNodeLabel(person, false)).toBe(data.nodes[0].nick);
-    expect(graphNodeLabel(graph.nodes[1], true)).toBe(data.nodes[1].nick);
+    expect(graphNodeLabel(person)).toBe('我的备注');
+    expect(graphNodeLabel(graph.nodes[1])).toBe(data.nodes[1].nick);
     data.groups[0].remark = ' 我的群备注 ';
     const { nodes: groups } = buildGraph(data, { ...settings, mode: 'groups' });
-    expect(graphNodeLabel(groups[0], true)).toBe('我的群备注');
-    expect(graphNodeLabel(groups[0], false)).toBe(data.groups[0].name);
-    expect(graphNodeLabel(groups[1], true)).toBe(data.groups[1].name);
+    expect(groups[0].label).toBe(data.groups[0].name);
+    expect(graphNodeLabel(groups[0])).toBe('我的群备注');
+    expect(graphNodeLabel(groups[1])).toBe(data.groups[1].name);
   });
   it('大量未显示的群不展开全量群对，排序仍计入全部重合贡献', () => {
     const model = buildOverlapModel(fixture(16, 512, 512), settings);

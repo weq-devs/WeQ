@@ -68,7 +68,7 @@ const simulation = () =>
   vi.mocked(createGraphSimulation).mock.results.at(-1)!.value as Simulation<GNode, undefined>;
 const render = (
   layout?: GraphCanvasLayout,
-  options?: { repulsion?: number; showRemarks?: boolean },
+  options?: { repulsion?: number; showHoverSummary?: boolean },
 ) =>
   act(() =>
     root.render(
@@ -363,19 +363,19 @@ describe('群交集持续自适应', () => {
     expect(onSelect).not.toHaveBeenCalled();
   });
 
-  it('切换显示、权重及图谱结果后继续跟随，搜索定位只暂时放大', () => {
+  it('关闭悬停简介保留搜索视角，调整斥力及图谱结果后恢复跟随', () => {
     act(() => canvasHandle.current?.focusNode(graph.nodes[0]));
     tick(0.9);
     expect(fitEnabled()).toBe(true);
     expect(fit).not.toHaveBeenCalled();
-    render(undefined, { showRemarks: true });
+    render(undefined, { showHoverSummary: false });
     tick(0.5);
-    expect(fit).toHaveBeenCalledTimes(1);
-    render(undefined, { showRemarks: true, repulsion: 150 });
+    expect(fit).not.toHaveBeenCalled();
+    render(undefined, { showHoverSummary: false, repulsion: 150 });
     tick(0.4);
-    expect(fit).toHaveBeenCalledTimes(2);
+    expect(fit).toHaveBeenCalledOnce();
     graph = { ...graph, nodes: graph.nodes.slice(0, 1) };
-    render(undefined, { showRemarks: true, repulsion: 150 });
+    render(undefined, { showHoverSummary: false, repulsion: 150 });
     tick(0.3);
     expect(fit).toHaveBeenLastCalledWith(graph.nodes, 800, 600, 96);
     expect(fitEnabled()).toBe(true);

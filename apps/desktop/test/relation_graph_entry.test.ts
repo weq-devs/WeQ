@@ -38,7 +38,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
 
 // 布局引擎不参与入口判断，避免在 DOM 单测中启动动画或读取画布。
 vi.mock('../src/renderer/src/components/relationGraph/GraphCanvas', () => ({
-  GraphCanvas: ({ graph, onSelect, repulsion, showRemarks }) => {
+  GraphCanvas: ({ graph, onSelect, repulsion }) => {
     renderedGraphs.push(graph);
     return h(
       'div',
@@ -52,7 +52,7 @@ vi.mock('../src/renderer/src/components/relationGraph/GraphCanvas', () => ({
             onClick: (event: React.MouseEvent<HTMLButtonElement>) =>
               onSelect(node, { x: 320, y: 240 }, event),
           },
-          graphNodeLabel(node, showRemarks),
+          graphNodeLabel(node),
         ),
       ),
     );
@@ -274,7 +274,7 @@ it('节点滑动条使用平方根刻度，群友和群聊模式的计数和上�
   }
 });
 
-it('显示备注名即时切换且不重建布局，选项按范围、显示与权重、筛选分组', () => {
+it('两张图各自记住悬停简介开关，切换时保留图谱和备注名', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('localStorage', new Storage());
   query.isLoading = false;
@@ -309,33 +309,34 @@ it('显示备注名即时切换且不重建布局，选项按范围、显示与�
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
+  const scope = 'graph-account-source';
+  pageSnapshots.write(JSON.stringify([scope, 'show-remarks']), false);
+  pageSnapshots.write(JSON.stringify([scope, 'show-group-remarks']), false);
   const render = (visible = true) =>
-    act(() =>
-      root.render(
-        h(PageSnapshots, { scope: 'graph-account-source' }, visible ? h(RelationGraphView) : null),
-      ),
-    );
-  const remarkToggle = () =>
+    act(() => root.render(h(PageSnapshots, { scope }, visible ? h(RelationGraphView) : null)));
+  const hoverToggle = () =>
     [...host.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find(
-      (button) => button.textContent === '显示备注名',
+      (button) => button.textContent === '悬停显示简介',
     )!;
   try {
     render();
     act(() => host.querySelector<HTMLButtonElement>('.weq-relhome-cta')!.click());
     const graph = renderedGraphs.at(-1);
-    expect(remarkToggle().getAttribute('aria-checked')).toBe('true');
+    expect(hoverToggle().getAttribute('aria-checked')).toBe('true');
     expect(host.querySelector('[data-kind="person"]')?.textContent).toBe('我的备注');
-    act(() => remarkToggle().click());
-    expect(host.querySelector('[data-kind="person"]')?.textContent).toBe('原昵称');
+    act(() => hoverToggle().click());
+    expect(hoverToggle().getAttribute('aria-checked')).toBe('false');
+    expect(host.querySelector('[data-kind="person"]')?.textContent).toBe('我的备注');
     expect(renderedGraphs.at(-1)).toBe(graph);
     expect(
       [...host.querySelectorAll('.weq-graph-controls .weq-graph-col-label')].map(
         (node) => node.textContent,
       ),
     ).toEqual(['范围', '显示与权重', '筛选']);
+    pageSnapshots.flush();
     render(false);
     render();
-    expect(host.querySelector('[data-kind="person"]')?.textContent).toBe('原昵称');
+    expect(hoverToggle().getAttribute('aria-checked')).toBe('false');
     expect(renderedGraphs.at(-1)).toBe(graph);
     query.data = { ...query.data, builtAt: 1 };
     render();
@@ -343,14 +344,16 @@ it('显示备注名即时切换且不重建布局，选项按范围、显示与�
 
     act(() => host.querySelector<HTMLButtonElement>('[title="群聊网络"]')!.click());
     const groups = renderedGraphs.at(-1);
-    expect(remarkToggle().getAttribute('aria-checked')).toBe('true');
+    expect(hoverToggle().getAttribute('aria-checked')).toBe('true');
     expect(host.querySelector('[data-kind="group"]')?.textContent).toBe('我的群备注');
-    act(() => remarkToggle().click());
-    expect(host.querySelector('[data-kind="group"]')?.textContent).toBe('原群名');
+    act(() => hoverToggle().click());
+    expect(hoverToggle().getAttribute('aria-checked')).toBe('false');
+    expect(host.querySelector('[data-kind="group"]')?.textContent).toBe('我的群备注');
     expect(renderedGraphs.at(-1)).toBe(groups);
   } finally {
     act(() => root.unmount());
     host.remove();
+    pageSnapshots.flush();
   }
 });
 

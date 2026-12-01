@@ -18,11 +18,8 @@ import type { BuiltGraph, GEdge, GNode, GraphSettings, RelationGraphData } from 
 
 type GraphModel = BuiltGraph & { availableNodeCount: number };
 
-export function graphNodeLabel(
-  node: Pick<GNode, 'kind' | 'label' | 'remark'>,
-  showRemarks: boolean,
-): string {
-  return node.kind !== 'self' && showRemarks ? node.remark?.trim() || node.label : node.label;
+export function graphNodeLabel(node: Pick<GNode, 'kind' | 'label' | 'remark'>): string {
+  return node.kind === 'self' ? node.label : node.remark?.trim() || node.label;
 }
 
 export { personWeight, SELF_ID } from './graphPeople';
