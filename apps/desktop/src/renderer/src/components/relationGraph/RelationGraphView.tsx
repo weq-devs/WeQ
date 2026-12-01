@@ -703,7 +703,7 @@ export function RelationGraphView({
                         : { ...current, nodeLimit: value - 1 },
                     );
                   };
-                  if (nodeCountControl.current) nodeCountControl.current.commit(save);
+                  if (nodeCountControl.current) nodeCountControl.current.commit(value, save);
                   else save();
                 }}
                 label="节点数量"

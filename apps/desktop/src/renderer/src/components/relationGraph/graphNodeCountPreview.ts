@@ -4,7 +4,9 @@ import type { GraphRangeInput, GraphRangeMode } from './graphRangeLinks';
 import { makePersonNode, rankPeople } from './graphPeople';
 import type { GNode, GraphSettings, RelationGraphData, RenderableGraph } from './types';
 
-const PREVIEW_BATCH_FRAMES = 8;
+const PREVIEW_TRANSITION_MS = 120;
+const MIN_BATCH_INTERVAL_MS = 40;
+const MAX_BATCH_INTERVAL_MS = 120;
 const NODE_PREPARATION_BUDGET_MS = 4;
 
 type GraphNodeSettings = Pick<
@@ -63,15 +65,20 @@ export interface GraphNodeCountPreview {
   source: GraphNodeSource;
   nodes: GNode[];
   displayed: GNode[];
-  waiting: boolean;
   alpha?: number;
   original: GNode[];
   originalById: Map<string, GNode>;
   extra: GNode[];
-  target: number;
-  batch: number;
-  commit?: () => void;
-  committed: boolean;
+  batchStartedAt?: number;
+  batchInterval: number;
+  nextBatchAt: number;
+  committedCount?: number;
+}
+
+export interface GraphNodeCountTarget {
+  source: GraphNodeSource;
+  count: number;
+  changedAt: number;
 }
 
 interface PreviewViewport {
@@ -117,35 +124,41 @@ export function startGraphNodeCountPreview(
     originalById: new Map(original.map((node) => [node.id, node])),
     nodes,
     displayed: nodes,
-    waiting: false,
     extra: [],
-    target: original.length,
-    batch: 1,
-    committed: false,
+    batchInterval: MIN_BATCH_INTERVAL_MS,
+    nextBatchAt: 0,
   };
 }
 
-export function setGraphNodeCountTarget(preview: GraphNodeCountPreview, target: number) {
-  preview.target = target;
-  preview.batch = Math.max(
-    1,
-    Math.ceil(Math.abs(target - preview.nodes.length) / PREVIEW_BATCH_FRAMES),
+export function finishGraphNodeCountBatch(preview: GraphNodeCountPreview, now: number) {
+  const started = preview.batchStartedAt;
+  if (started === undefined) return;
+  preview.batchStartedAt = undefined;
+  preview.batchInterval = Math.min(
+    MAX_BATCH_INTERVAL_MS,
+    Math.max(MIN_BATCH_INTERVAL_MS, 2 * (now - started)),
   );
-  preview.committed = false;
-  preview.commit = undefined;
+  preview.nextBatchAt = started + preview.batchInterval;
 }
 
 export function advanceGraphNodeCountPreview(
   preview: GraphNodeCountPreview,
+  target: GraphNodeCountTarget,
   viewport: PreviewViewport,
   reducedMotion: boolean,
+  now: number,
 ) {
   const { original, extra } = preview;
   const nodes = preview.nodes.slice();
   preview.nodes = nodes;
-  const direction = Math.sign(preview.target - nodes.length);
-  const batch = reducedMotion ? Infinity : preview.batch;
-  const next = nodes.length + direction * Math.min(batch, Math.abs(preview.target - nodes.length));
+  const remaining = target.count - nodes.length;
+  const batches = reducedMotion
+    ? 1
+    : Math.max(
+        1,
+        Math.ceil((target.changedAt + PREVIEW_TRANSITION_MS - now) / preview.batchInterval),
+      );
+  const next = nodes.length + Math.sign(remaining) * Math.ceil(Math.abs(remaining) / batches);
   if (next < nodes.length) {
     nodes.length = next;
     return;
@@ -158,7 +171,7 @@ export function advanceGraphNodeCountPreview(
     if (!node) {
       node = preview.source.nodeAt(index);
       if (!node) {
-        preview.target = nodes.length;
+        target.count = nodes.length;
         return;
       }
       positionNewNode(node, index, viewport);

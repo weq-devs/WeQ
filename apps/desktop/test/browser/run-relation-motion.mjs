@@ -171,6 +171,7 @@ try {
         }, held);
         await page.waitForTimeout(170);
         assert.equal(await text(), `${max} 节点 · 预览`, '保持按住时新节点已参与力布局');
+        const reversalStart = await page.evaluate(() => window.motionQa.previewSamples.length);
         await page.mouse.move(box.x + 1, y);
         await expectStat(/^1 节点 · 预览$/);
         await page.mouse.up();
@@ -182,7 +183,7 @@ try {
           '快拖需绘制中间节点数',
         );
         assert(
-          samples.some(({ count }) => count > 1 && count < 101),
+          samples.slice(reversalStart).some(({ count }) => count > 1 && count < max),
           '反向需绘制中间节点数',
         );
         const first = samples.find(({ count, at }) => count > 101 && at >= inputAt);
@@ -225,6 +226,25 @@ try {
           await expectStat(/^1 节点 · 预览$/);
           await page.mouse.move(box.x + box.width - 1, y);
           await expectStat(new RegExp(`^${max} 节点 · 预览$`));
+          await page.mouse.up();
+          await expectStat(new RegExp(`^${max} 节点 · ${edges} 连线 ·`));
+        }
+        if (density === 'dense' && index === 0) {
+          // 预览 Worker 尚未确认上一批时，松手仍立即开始构建完整图。
+          await page.evaluate(() => {
+            const post = Worker.prototype.postMessage;
+            Worker.prototype.postMessage = function (command, ...args) {
+              if (command.type === 'resize-range') {
+                window.motionQa.previewInFlight = true;
+                return;
+              }
+              return post.call(this, command, ...args);
+            };
+          });
+          await page.mouse.move(box.x + 1, y);
+          await page.mouse.down();
+          await page.mouse.move(box.x + box.width - 1, y, { steps: 3 });
+          await page.waitForFunction(() => window.motionQa.previewInFlight);
           await page.mouse.up();
           await expectStat(new RegExp(`^${max} 节点 · ${edges} 连线 ·`));
         }
