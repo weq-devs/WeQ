@@ -3064,6 +3064,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           mail.credentialsAvailable();
           startAccountOneBot(this, session);
         },
+        () => accountEventBus.emit('groupJoinEffectsChanged'),
       );
       state.accountMonitor.start();
 
@@ -4016,6 +4017,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           accountEventBus.emit('onlineCredentialsReady', { at: Date.now() });
           mail.credentialsAvailable();
         },
+        () => accountEventBus.emit('groupJoinEffectsChanged'),
       );
       state.accountMonitor.start();
 

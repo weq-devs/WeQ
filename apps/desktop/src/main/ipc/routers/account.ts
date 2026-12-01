@@ -1527,6 +1527,32 @@ const noticeRead = createNoticeReadSync((input) => {
 export const accountRouter = router({
   outgoing: outgoingRouter,
   transfers: transferProgressRouter,
+  groupJoinEffect: procedure
+    .input(
+      exportAccountBindingInput.required().extend({ groupId: z.string().regex(/^[1-9]\d{0,19}$/) }),
+    )
+    .subscription(({ input }) => {
+      const services = requireExpectedAccount(
+        input.expectedAccountUin,
+        input.expectedAccountConfigId,
+      );
+      return observable<number | null>((emit) => {
+        let lastEffectId: number | null | undefined;
+        const publish = () => {
+          if (getAppContext().services !== services) return;
+          const effect = services.accountConfig
+            .getRecord()
+            ?.groupJoinEffects?.groups.find((row) => row.groupId === input.groupId);
+          const effectId = effect?.enabled && effect.effectId > 0 ? effect.effectId : null;
+          if (lastEffectId === effectId) return;
+          lastEffectId = effectId;
+          emit.next(effectId);
+        };
+        accountEventBus.on('groupJoinEffectsChanged', publish);
+        publish();
+        return () => accountEventBus.off('groupJoinEffectsChanged', publish);
+      });
+    }),
   interactionBadges: router({
     changed: procedure.input(exportAccountBindingInput.required()).subscription(({ input }) => {
       const { interactionBadges } = requireExpectedAccount(

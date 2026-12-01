@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AccountSession } from '@weq/account';
 import type { Platform, QqSigningMode } from '@weq/platform';
-import type { AccountConfigService } from '../src/account/user_config';
+import type { AccountConfig, AccountConfigService } from '../src/account/user_config';
 import { createCachedAttachHook, type AttachHook } from '../src/bootstrap/attach';
 import { AccountMonitorService } from '../src/account/monitor';
 import {
@@ -36,6 +36,7 @@ function fixture(stored = false, onCredentialsReady?: () => void) {
     session: stored ? { ...material, pid: 42 } : null,
     rkeys: [] as Array<{ type: number; expiresAt: number }>,
     clientKey: null as null | { expiresAt: number },
+    groupJoinEffects: undefined as AccountConfig['groupJoinEffects'],
   };
   const nt = {
     resetPacketSequence: vi.fn(() => 1),
@@ -69,6 +70,9 @@ function fixture(stored = false, onCredentialsReady?: () => void) {
       record.clientKey = value;
     }),
     setHomeDress: vi.fn(),
+    setGroupJoinEffects: vi.fn((value: NonNullable<AccountConfig['groupJoinEffects']>) => {
+      record.groupJoinEffects = value;
+    }),
   };
   const hook = {
     attach: vi.fn<AttachHook['attach']>(async () => ({ ...material })),
@@ -121,6 +125,39 @@ afterEach(() => {
 });
 
 describe('account monitor authorization and SSO readiness', () => {
+  it('仅在入群特效过期时重新查询，空列表也可缓存', async () => {
+    const f = fixture();
+    const sendPacket = vi
+      .fn<Platform['native']['ntHelper']['sendPacket']>()
+      .mockResolvedValueOnce(Buffer.from('08001a0e220c0a0608011007180112020807', 'hex'))
+      .mockResolvedValueOnce(Buffer.from('08001a00', 'hex'));
+    Object.assign(f.nt, { sendPacket });
+    f.monitor.start();
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sendPacket).toHaveBeenCalledOnce();
+      expect(sendPacket.mock.calls[0]?.slice(0, 3)).toEqual([
+        42,
+        'Groupeffect.commop',
+        Buffer.from('080210b960186d3200', 'hex'),
+      ]);
+      expect(f.record.groupJoinEffects?.groups).toEqual([
+        { groupId: '1', effectId: 7, enabled: true, effectName: '' },
+      ]);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(sendPacket).toHaveBeenCalledOnce();
+
+      vi.setSystemTime(Date.now() + 24 * 60 * 60 * 1000);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(sendPacket).toHaveBeenCalledTimes(2);
+      expect(f.record.groupJoinEffects?.groups).toEqual([]);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(sendPacket).toHaveBeenCalledTimes(2);
+    } finally {
+      f.monitor.stop();
+    }
+  });
+
   it.each([true, false])('重复检查已登记的凭据不重复记录复用日志：stored=%s', async (stored) => {
     const logger = getLogger().child({});
     const info = vi.spyOn(logger, 'info');

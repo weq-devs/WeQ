@@ -19,6 +19,7 @@ import { join } from 'node:path';
 import type { AccountSession } from '@weq/account';
 import type { AnnualReportPreferences } from './annual_report/types';
 import type { DatabaseAlgorithms } from '@weq/native';
+import type { GroupJoinEffect } from '@weqbot/protocol';
 import { getLogger, logErrorContext } from '../common/logger';
 import { writeFileAtomicSync } from '../common/atomic_write';
 import { normalizeGroupKeywordRules, type GroupKeywordRules } from './group_keyword';
@@ -214,6 +215,8 @@ export interface AccountConfig {
    * 旧资料会把徽标又顶回来。有这个字段就以它的结论为准。
    */
   vipCheckedAt?: number;
+  /** 当前账号在各群的入群特效及最近一次在线同步时间。 */
+  groupJoinEffects?: { fetchedAt: number; groups: GroupJoinEffect[] };
   /** 首页个性装扮快照（挂件/名片/浮屏/个性标签 + 气泡/字体 id），在线注入后写入。 */
   homeDress?: {
     widgetUrl: string;
@@ -529,6 +532,10 @@ export class AccountConfigService {
   setHomeDress(homeDress: AccountConfig['homeDress']): void {
     this.patch({ homeDress });
     this.logger.info('stored home dress snapshot', { event: 'set-home-dress' });
+  }
+
+  setGroupJoinEffects(groupJoinEffects: NonNullable<AccountConfig['groupJoinEffects']>): void {
+    this.patch({ groupJoinEffects });
   }
 
   /**

@@ -126,6 +126,7 @@ export function snapshotWeqAccount(config: AccountConfig): AccountConfig {
     rkeyUpdatedAt: _rkeyAt,
     clientKey: _clientKey,
     loginPskey: _pskey,
+    groupJoinEffects: _groupJoinEffects,
     mailNotifications: _mailNotifications,
     mailShowUnread: _mailShowUnread,
     mailPollIntervalMinutes: _mailPollIntervalMinutes,

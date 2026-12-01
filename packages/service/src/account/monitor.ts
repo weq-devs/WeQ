@@ -25,7 +25,8 @@ import { createHash } from 'node:crypto';
 import type { AccountSession } from '@weq/account';
 import type { SessionMaterial } from '@weq/native';
 import type { Platform } from '@weq/platform';
-import type { AccountConfigService, DownloadRkey } from './user_config';
+import { getGroupJoinEffects } from '@weqbot/protocol';
+import type { AccountConfig, AccountConfigService, DownloadRkey } from './user_config';
 import { rkeyExpiryMs, clientKeyExpiryMs } from './user_config';
 import { createDirectAttachHook, type AttachHook } from '../bootstrap/attach';
 import { registerSsoSessionInTurn, resolveSsoClientSnapshot } from './sso_session';
@@ -56,6 +57,8 @@ const RKEY_REFRESH_SKEW_MS = 5 * 60 * 1000;
 const CLIENTKEY_REFRESH_SKEW_MS = 5 * 60 * 1000;
 const HARVEST_RETRY_MS = 30_000;
 const HARVEST_MAX_RETRY_MS = 5 * 60 * 1000;
+const GROUP_JOIN_EFFECTS_TTL_MS = 24 * 60 * 60 * 1000;
+const GROUP_JOIN_EFFECTS_RETRY_MS = 5 * 60 * 1000;
 /**
  * 身份暂缺时仅退避重查配置及离线设备身份，不读内存、不请求密码。
  * 与用户明确取消授权区分，避免身份稍晚就绪后永远无法自动恢复。
@@ -100,6 +103,8 @@ export class AccountMonitorService {
   private missingPidPolls = 0;
   /** onHomeDress 已经调过了 —— 每个会话只同步一次装扮,见构造参数说明。 */
   private homeDressSynced = false;
+  private groupJoinEffectsPending = false;
+  private groupJoinEffectsRetry: { generation: number; at: number } | undefined;
   private harvestRetry: {
     pid: number;
     failures: number;
@@ -135,6 +140,7 @@ export class AccountMonitorService {
     private readonly attachHook: AttachHook = createDirectAttachHook(platform.native.ntHelper),
     private readonly onHomeDress?: (dress: HomeDressSnapshot) => Promise<void>,
     private readonly onCredentialsReady?: () => void,
+    private readonly onGroupJoinEffectsChanged?: () => void,
   ) {
     this.logger = getLogger().child({
       scope: 'account-monitor',
@@ -681,6 +687,7 @@ export class AccountMonitorService {
       this.assertCurrent(generation, pid);
       credentialsReady = true;
       this.credentialIssueState = null;
+      void this.refreshGroupJoinEffects(pid, generation, this.accountConfig.getRecord());
       const rkeys = imageRkeys(await fetchDownloadRkeys(this.nt, pid, undefined, this.uin));
       this.assertCurrent(generation, pid);
       if (rkeys.length > 0) this.accountConfig.setRkeys(rkeys);
@@ -743,6 +750,46 @@ export class AccountMonitorService {
         });
         /* Preserve existing credentials; retry after the bounded backoff. */
       }
+    }
+  }
+
+  private async refreshGroupJoinEffects(
+    pid: number,
+    generation: number,
+    record: AccountConfig | null,
+  ): Promise<void> {
+    const now = Date.now();
+    const fetchedAt = record?.groupJoinEffects?.fetchedAt ?? 0;
+    const retry = this.groupJoinEffectsRetry;
+    if (
+      !record ||
+      this.groupJoinEffectsPending ||
+      (fetchedAt > 0 && fetchedAt <= now && now - fetchedAt < GROUP_JOIN_EFFECTS_TTL_MS) ||
+      (retry?.generation === generation && retry.at > now)
+    )
+      return;
+    const owner = this.ssoOwners.get(pid);
+    if (!owner || this.ssoState(pid).owner !== owner) return;
+    this.groupJoinEffectsPending = true;
+    try {
+      const groups = await getGroupJoinEffects(this.nt, { sessionId: pid, uin: this.uin });
+      if (
+        !this.isCurrent(generation, pid) ||
+        !this.shouldAutoAttach() ||
+        this.ssoState(pid).owner !== owner
+      )
+        return;
+      this.accountConfig.setGroupJoinEffects({ fetchedAt: Date.now(), groups });
+      this.groupJoinEffectsRetry = undefined;
+      this.onGroupJoinEffectsChanged?.();
+    } catch (error) {
+      this.groupJoinEffectsRetry = { generation, at: Date.now() + GROUP_JOIN_EFFECTS_RETRY_MS };
+      this.logger.warn('group join effects fetch failed (non-fatal)', {
+        event: 'group-join-effects-fetch-failed',
+        ...logErrorContext(error),
+      });
+    } finally {
+      this.groupJoinEffectsPending = false;
     }
   }
 
@@ -817,6 +864,7 @@ export class AccountMonitorService {
       if (this.isCurrent(generation, pid)) this.deferHarvest(pid, error);
       return;
     }
+    void this.refreshGroupJoinEffects(pid, generation, rec);
     const now = Date.now();
     const rkeys = rec?.rkeys ?? [];
     const rkeyStale =
