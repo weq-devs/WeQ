@@ -58,7 +58,7 @@ import type {
   GroupTodo,
   BrowseCursor,
 } from '@weq/db';
-import { isSenderUid } from '@weq/db';
+import { isSenderUid, withDatabaseWorkload } from '@weq/db';
 import type { Element } from '@weq/codec';
 import { MsgType } from '@weq/codec/proto/msg/40900';
 import { toRenderElements, type RenderElement } from './msg_view';
@@ -787,7 +787,7 @@ export class GroupInfoService {
       let data: RelationGraphData;
       do {
         revision = this.memberRosterRevision;
-        data = await this.buildRelationGraph();
+        data = await withDatabaseWorkload('bulk', () => this.buildRelationGraph());
       } while (revision !== this.memberRosterRevision);
       this.relationGraphCache = data;
       return data;
@@ -872,17 +872,21 @@ export class GroupInfoService {
     }
     nodes.sort((a, b) => b.groupCount - a.groupCount);
 
-    // 4) Enrich with profile intimacy / friend flag (one batched query).
-    const profiles = await this.session.profileInfo.profilesByUids(nodes.map((n) => n.uid));
-    const profileByUid = new Map(profiles.map((p) => [p.uid, p]));
-    for (const node of nodes) {
-      const profile = profileByUid.get(node.uid);
-      if (!profile) continue;
-      node.intimacy = profile.intimacy || 0;
-      node.isFriend = profile.isFriend;
-      node.remark = profile.remark || '';
-      if (profile.nick) node.nick = profile.nick;
-      if (!node.uin && profile.uin) node.uin = profile.uin.toString();
+    // 4) 分批补充亲密度和好友关系，给聊天等交互读取留出队列机会。
+    const profileBatchSize = 300;
+    for (let offset = 0; offset < nodes.length; offset += profileBatchSize) {
+      const batch = nodes.slice(offset, offset + profileBatchSize);
+      const profiles = await this.session.profileInfo.profilesByUids(batch.map((node) => node.uid));
+      const profileByUid = new Map(profiles.map((profile) => [profile.uid, profile]));
+      for (const node of batch) {
+        const profile = profileByUid.get(node.uid);
+        if (!profile) continue;
+        node.intimacy = profile.intimacy || 0;
+        node.isFriend = profile.isFriend;
+        node.remark = profile.remark || '';
+        if (profile.nick) node.nick = profile.nick;
+        if (!node.uin && profile.uin) node.uin = profile.uin.toString();
+      }
     }
 
     // 5) Group list with how many returned nodes each contains.

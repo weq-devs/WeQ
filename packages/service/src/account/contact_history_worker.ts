@@ -3,6 +3,7 @@ export function contactHistoryWorker(
   encode: (value: unknown) => unknown,
   load: NodeRequire,
   projectFields: typeof import('./contact_field_history').projectContactHistoryFields,
+  decode: typeof import('./contact_history').decodeContactValue,
 ) {
   const { parentPort, workerData } = load(
     'node:worker_threads',
@@ -75,6 +76,9 @@ export function contactHistoryWorker(
     db.exec('ALTER TABLE versions ADD COLUMN effective_hash TEXT REFERENCES content(hash)');
   const putContent = db.prepare('INSERT OR IGNORE INTO content VALUES(?,?,?)');
   const getContent = db.prepare('SELECT codec,data FROM content WHERE hash=?');
+  const latestVersion = db.prepare(
+    "SELECT * FROM versions WHERE entity=? AND category=? AND source=? AND scope=? AND (?='' OR completeness=?) ORDER BY first_at DESC,id DESC LIMIT 1",
+  );
   const recentRoots = new Map<string, string>();
   const knownLinks = new Map<string, string>();
   const hashOf = (text: string) => createHash('sha256').update(text).digest('hex');
@@ -263,9 +267,15 @@ export function contactHistoryWorker(
   function version(id: number, key: string) {
     const row = db.prepare('SELECT * FROM versions WHERE id=? AND entity=?').get(id, entity(key));
     if (!row) throw new Error('历史版本不存在或不属于该对象');
+    return versionWithContent(row);
+  }
+  function versionValue(row: Record<string, unknown>) {
+    return unpack(readBlob(String(row.effective_hash ?? row.hash)));
+  }
+  function versionWithContent(row: Record<string, unknown>) {
     return {
       ...row,
-      value: unpack(readBlob(String(row.effective_hash ?? row.hash))),
+      value: versionValue(row),
       ...(row.effective_hash && row.effective_hash !== row.hash
         ? { observedValue: unpack(readBlob(String(row.hash))) }
         : {}),
@@ -653,19 +663,32 @@ export function contactHistoryWorker(
     }
     if (method === 'version') return version(Number(input.id), String(input.entity));
     if (method === 'latest') {
-      const row = db
-        .prepare(
-          "SELECT id FROM versions WHERE entity=? AND category=? AND source=? AND scope=? AND (?='' OR completeness=?) ORDER BY first_at DESC,id DESC LIMIT 1",
-        )
-        .get(
-          entity(String(input.entity)),
-          String(input.category),
-          String(input.source),
-          String(input.scope ?? ''),
-          String(input.completeness ?? ''),
-          String(input.completeness ?? ''),
-        );
-      return row ? version(Number(row.id), String(input.entity)) : null;
+      const completeness = String(input.completeness ?? '');
+      const row = latestVersion.get(
+        entity(String(input.entity)),
+        String(input.category),
+        String(input.source),
+        String(input.scope ?? ''),
+        completeness,
+        completeness,
+      );
+      return row ? versionWithContent(row) : null;
+    }
+    if (method === 'latestGroupRoster') {
+      const group = entity(`group:${String(input.code)}`);
+      // 同一来源仍按首次观察时间选版本，跨来源比较最近观察时间。
+      const candidates = ['local', 'online', 'legacy']
+        .map((source) => latestVersion.get(group, 'members', source, '', 'complete', 'complete'))
+        .filter((row) => row !== undefined)
+        .sort((a, b) => Number(b.last_at) - Number(a.last_at));
+      for (const row of candidates) {
+        try {
+          return decode(versionValue(row));
+        } catch {
+          // 内容读不到时继续使用其余来源。
+        }
+      }
+      return null;
     }
     if (method === 'groups')
       return db

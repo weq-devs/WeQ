@@ -147,7 +147,7 @@ export class ContactHistoryService {
   }
   constructor(readonly root: string) {
     this.worker = new Worker(
-      `(${contactHistoryWorker.toString()})(${encodeContactValue.toString()},require,${projectContactHistoryFields.toString()})`,
+      `(${contactHistoryWorker.toString()})(${encodeContactValue.toString()},require,${projectContactHistoryFields.toString()},${decodeContactValue.toString()})`,
       {
         eval: true,
         workerData: { path: join(root, 'history.sqlite') },
@@ -297,6 +297,11 @@ export class ContactHistoryService {
     await this.drain();
     const row = await this.request<ContactHistoryVersion | null>('latest', input);
     return row ? { ...row, value: decodeContactValue(row.value) } : null;
+  }
+  async latestGroupRoster(code: string) {
+    await this.migration;
+    await this.drain();
+    return this.request<unknown>('latestGroupRoster', { code });
   }
   async projections(waitForMigration = true) {
     if (waitForMigration) await this.migration;

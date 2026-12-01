@@ -74,6 +74,7 @@ const refreshCheckpoint = z.object({
 type RefreshCheckpoint = z.infer<typeof refreshCheckpoint>;
 type RefreshOptions = z.infer<typeof refreshOptions>;
 const GROUP_MEMBERSHIP_RECONCILE_MS = 30_000;
+const PROFILE_RECONCILE_BATCH_SIZE = 300;
 const GROUP_PROFILE_METRICS = ['grade', 'freezeState', 'joinedAt'] as const;
 const GROUP_LOCAL_METRICS = ['friendCount', 'activityScore'] as const;
 const GROUP_METRICS = new Set<ContactMetric>([...GROUP_PROFILE_METRICS, ...GROUP_LOCAL_METRICS]);
@@ -1497,10 +1498,17 @@ export class ContactDirectoryRuntime {
           .filter((key) => key.startsWith('friend:u_'))
           .map((key) => key.slice('friend:'.length));
         this.assertCurrent();
-        const profiles = await this.services.profile.profilesByUids([
-          ...new Set([...next.keys(), ...cachedLikeUids]),
-        ]);
-        this.assertCurrent();
+        const uids = [...new Set([...next.keys(), ...cachedLikeUids])];
+        const profiles: Awaited<ReturnType<AccountServices['profile']['profilesByUids']>> = [];
+        // 每批完成后才投递下一批，避免后台资料读取长期占用同库连接。
+        for (let offset = 0; offset < uids.length; offset += PROFILE_RECONCILE_BATCH_SIZE) {
+          profiles.push(
+            ...(await this.services.profile.profilesByUids(
+              uids.slice(offset, offset + PROFILE_RECONCILE_BATCH_SIZE),
+            )),
+          );
+          this.assertCurrent();
+        }
         this.nonPersonalFriendUids = await this.excludeLikeMetrics(profiles);
         this.assertCurrent();
         const signature = JSON.stringify(

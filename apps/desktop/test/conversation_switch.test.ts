@@ -122,6 +122,7 @@ const f = vi.hoisted(() => ({
   hiddenDeletionReply: undefined as (() => Promise<string[]>) | undefined,
   deletionSets: {} as { deleted?: Set<string>; hidden?: Set<string> },
   headRefreshes: 0,
+  topRefreshes: 0,
   recentInvalidations: 0,
   freshPreview: false,
   previewTarget: null as string | null,
@@ -215,11 +216,15 @@ const f = vi.hoisted(() => ({
 vi.mock('../src/renderer/src/hooks/useConditionalDirectory', () => {
   const empty = { data: [], isSuccess: true, isLoading: false, isFetching: false };
   const refetch = async () => ({ isError: false });
+  const refetchTop = async () => {
+    f.topRefreshes++;
+    return refetch();
+  };
   return {
     useConditionalDirectory: (_key: unknown, name: string) => ({
       ...empty,
       data: name === 'listAllGroups' ? f.groups : name === 'listProfiles' ? f.profiles : empty.data,
-      refetch,
+      refetch: name === 'listTopContacts' ? refetchTop : refetch,
     }),
   };
 });
@@ -650,6 +655,7 @@ afterEach(() => {
   f.hiddenDeletionReply = undefined;
   f.deletionSets = {};
   f.headRefreshes = 0;
+  f.topRefreshes = 0;
   f.recentInvalidations = 0;
   f.freshPreview = false;
   f.previewTarget = null;
@@ -1177,6 +1183,61 @@ it.each(['10001', 'u_peer'])(
     }
   },
 );
+
+it('切回前台先补当前聊天，合并焦点和可见事件后再校准会话目录', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('localStorage', new Storage());
+  vi.stubGlobal('requestIdleCallback', undefined);
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => Date.now());
+  useViewState.getState().setOpenedUin('90001');
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const original: TestMessage = {
+    msgId: 'original',
+    msgSeq: '1',
+    sendTime: '1794200000',
+    senderUid: 'u_peer',
+    senderUin: '20001',
+    elements: [{ type: 'text', data: { textContent: '原消息' } }],
+  };
+  try {
+    await act(async () =>
+      root.render(
+        h(QueryClientProvider, { client }, h(ContentSelectionProvider, null, h(MainView))),
+      ),
+    );
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-messages]')!.click());
+    await act(async () =>
+      [...host.querySelectorAll<HTMLButtonElement>('nav button')]
+        .find((button) => button.textContent === '10001')!
+        .click(),
+    );
+    await act(async () => f.reads.at(-1)!.show({ complete: true, rows: [original] }));
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    f.refreshRows = [original];
+    f.refreshReads.length = 0;
+    f.headRefreshes = 0;
+    f.topRefreshes = 0;
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(f.refreshReads).toEqual(['10001']);
+    expect(f.headRefreshes).toBe(0);
+    expect(f.topRefreshes).toBe(0);
+    await act(async () => vi.advanceTimersByTimeAsync(600));
+    expect(f.headRefreshes).toBe(1);
+    expect(f.topRefreshes).toBe(1);
+  } finally {
+    act(() => root.unmount());
+    client.clear();
+    host.remove();
+    clock.mockRestore();
+  }
+});
 
 it('其他会话的新消息和当前未读变化都不重读当前正文，当前新消息仍即时校准', async () => {
   vi.useFakeTimers();

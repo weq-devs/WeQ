@@ -1,10 +1,15 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { client, trpc } from '../../trpc/client';
-import { useQQAutoRefresh, useQQReadActivity } from '../../hooks/useQQAutoRefresh';
+import {
+  qqAutoRefreshOptions,
+  useQQAutoRefresh,
+  useQQReadActivity,
+} from '../../hooks/useQQAutoRefresh';
 import type { QQWriteBinding } from '../../hooks/useQQWriteSession';
 import { groupNoticeReadId, type NoticeOperation } from '../../lib/contactNotice';
 import { createUnreadTargetRefresh } from '../../lib/unreadRefresh';
+import { scheduleBackgroundLoad } from '../../lib/backgroundLoad';
 import type { GroupJoinRequest } from '../../im-template/template/types';
 import { useQQAction } from './shared.shared';
 
@@ -37,14 +42,35 @@ export function useNoticeOperations(group: boolean, open: boolean) {
 }
 
 /** 导航和面板共用在线快照，只有可见工作区定期补读。 */
-export function useOnlineNoticeInbox(enabled: boolean, binding: QQWriteBinding | null) {
-  const activity = useQQAutoRefresh(enabled && Boolean(binding));
+export function useOnlineNoticeInbox(
+  enabled: boolean,
+  binding: QQWriteBinding | null,
+  foreground: boolean,
+) {
+  const activity = useQQReadActivity(enabled && Boolean(binding));
+  const uin = binding?.expectedAccountUin;
+  const source = binding?.expectedAccountConfigId;
+  const [settled, setSettled] = useState<{
+    uin: string;
+    source: string;
+    revision: number;
+  }>();
+  const { enabled: active, revision } = activity;
+  useEffect(() => {
+    if (!active || foreground || !uin || !source) return;
+    return scheduleBackgroundLoad(() => setSettled({ uin, source, revision }), 600);
+  }, [active, foreground, uin, source, revision]);
+  const ready =
+    active &&
+    (foreground ||
+      (settled?.revision === revision && settled.uin === uin && settled.source === source));
   const options = {
-    ...activity,
+    ...qqAutoRefreshOptions(ready),
     staleTime: 15_000,
-    refetchOnWindowFocus: true,
+    refetchOnWindowFocus: foreground,
+    refetchOnReconnect: foreground,
     refetchOnMount: true,
-    refetchInterval: activity.enabled ? 60_000 : false,
+    refetchInterval: ready ? 60_000 : false,
   } as const;
   const normal = trpc.account.qqActions.requestInbox.useQuery(
     { ...binding!, kind: 'friend' },

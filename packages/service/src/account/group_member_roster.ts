@@ -41,22 +41,9 @@ export class GroupMemberRosterCache {
 
   async read(code: string): Promise<GroupRosterMember[] | undefined> {
     if (this.history) {
-      const saved = (
-        await Promise.all(
-          (['local', 'online', 'legacy'] as const).map((source) =>
-            this.history!.latest({
-              entity: `group:${code}`,
-              category: 'members',
-              source,
-              completeness: 'complete',
-            }).catch(() => null),
-          ),
-        )
-      )
-        .filter((row) => row !== null)
-        .sort((a, b) => b.last_at - a.last_at)[0];
-      if (saved && Array.isArray(saved.value))
-        return saved.value.map((value: Record<string, unknown>) => ({
+      const saved = await this.history.latestGroupRoster(code).catch(() => null);
+      if (Array.isArray(saved))
+        return saved.map((value: Record<string, unknown>) => ({
           uid: String(value.uid ?? ''),
           uin: String(value.uin ?? ''),
           nick: String(value.nick ?? value.nickname ?? ''),

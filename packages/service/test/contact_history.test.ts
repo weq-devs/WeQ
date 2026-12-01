@@ -6,6 +6,7 @@ import { GetGroupJoinInfo, GetGroupMessagePolicies } from '@weqbot/protocol';
 import type { AccountSession } from '@weq/account';
 import { GroupProfileReader } from '../src/account/group_profile';
 import { GroupInfoService } from '../src/account/group_info';
+import { GroupMemberRosterCache } from '../src/account/group_member_roster';
 import {
   ContactHistoryService,
   decodeContactValue,
@@ -69,6 +70,25 @@ it('无损保留类型、字段缺失和显式清空，分页与来源分别存�
   await h.observe({ ...key, value: [], completeness: 'complete' });
   expect((await h.list(key.entity)).rows).toHaveLength(3);
   await expect(h.version('group:other', id)).rejects.toThrow('不属于');
+});
+
+it('群名册按最近完整观察选择来源，保留同时间优先级及空名单', async () => {
+  const history = await open();
+  const cache = new GroupMemberRosterCache(history.root);
+  cache.history = history;
+  const scope = { entity: 'group:12345', category: 'members', completeness: 'complete' } as const;
+  const local = [{ uid: 'u_local', uin: 10001n, nick: '本地', card: '', memberLevel: 1 }];
+  const online = [{ ...local[0]!, uid: 'u_online', nick: '在线' }];
+  await history.observe({ ...scope, source: 'local', value: local, at: 100 });
+  await history.observe({ ...scope, source: 'online', value: online, at: 200 });
+  await history.observe({ ...scope, source: 'legacy', value: [], at: 200 });
+  await history.observe({ ...scope, source: 'local', value: [], at: 300, scope: 'page-1' });
+  expect(await cache.read('12345')).toEqual([{ ...online[0], uin: '10001' }]);
+
+  await history.observe({ ...scope, source: 'local', value: local, at: 200 });
+  expect(await cache.read('12345')).toEqual([{ ...local[0], uin: '10001' }]);
+  await history.observe({ ...scope, source: 'online', value: [], at: 400 });
+  expect(await cache.read('12345')).toEqual([]);
 });
 
 it('群名片索引跨批读取已有分页，按 UID 和 QQ 号回读时保持群及版本隔离', async () => {

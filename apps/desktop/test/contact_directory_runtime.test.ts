@@ -59,7 +59,7 @@ async function setup(online = true, groupReconcileInterval = 5, savedTask?: obje
     },
     profile: {
       listBuddies: vi.fn(async () => buddies),
-      profilesByUids: vi.fn(async () => profiles),
+      profilesByUids: vi.fn(async (_uids: string[]) => profiles),
     },
     accountWrite: {
       commonRelationships: common,
@@ -877,6 +877,31 @@ it('资料校准也清理非好友企业用户的历史获赞，不等待手动�
     expect.arrayContaining(['u_former_enterprise']),
   );
   expect(services.peerStats.getLikeCount).not.toHaveBeenCalled();
+});
+
+it('后台资料校准分批读取，首批在途时保留后续好友给下一批', async () => {
+  const { services, buddies, callbacks } = await setup(false);
+  await waitFor(() => expect(services.groupInfo.contactMembershipSnapshot).toHaveBeenCalled());
+  const readProfiles = services.profile.profilesByUids;
+  readProfiles.mockClear();
+  let release!: () => void;
+  readProfiles.mockImplementationOnce(
+    () => new Promise((resolve) => (release = () => resolve([]))),
+  );
+  const more = Array.from({ length: 600 }, (_, index) => ({
+    uid: `u_friend_${index}`,
+    uin: 20000n + BigInt(index),
+  }));
+  buddies.push(...more);
+  callbacks[0]!();
+  try {
+    await waitFor(() => expect(readProfiles).toHaveBeenCalledOnce());
+    expect(readProfiles.mock.calls[0]?.[0]).toHaveLength(300);
+  } finally {
+    release?.();
+  }
+  await waitFor(() => expect(readProfiles).toHaveBeenCalledTimes(3));
+  expect(readProfiles.mock.calls.flatMap(([uids]) => uids)).toEqual(buddies.map(({ uid }) => uid));
 });
 it('重建只有一个任务；离线仍完成本地群好友统计，在线阶段可暂停', async () => {
   const { runtime, services } = await setup(false);

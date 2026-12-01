@@ -1049,31 +1049,56 @@ function MainWorkspace(): ReactElement {
       keepPreviousData: false,
       staleTime: 0,
       refetchOnMount: 'always',
-      refetchOnWindowFocus: 'always',
-      refetchOnReconnect: 'always',
+      refetchOnWindowFocus: false,
+      refetchOnReconnect: false,
     },
   );
   const refreshRecentHead = useRecentContactHeadRefresh(recentHead.refetch, messageScope);
+  const refetchRecentHead = useStableCallback(recentHead.refetch);
+  const refetchTopContacts = useStableCallback(topContacts.refetch);
   useEffect(() => {
+    if (!messageScope) return;
+    let cancel: (() => void) | undefined;
+    let disposed = false;
+    const current = () =>
+      !disposed &&
+      messageScopeRef.current === messageScope &&
+      document.visibilityState !== 'hidden' &&
+      !remoteWorkspaceCheckPending();
     const refresh = () => {
-      if (
-        messageScopeRef.current &&
-        document.visibilityState !== 'hidden' &&
-        !remoteWorkspaceCheckPending()
-      ) {
-        refreshRecentHead();
-        refreshRecentTargets();
-      }
+      if (!current() || cancel) return;
+      // 当前聊天先补正文，其余目录校准在空闲时分次读取。
+      cancel = scheduleBackgroundLoad(async () => {
+        try {
+          if (!current()) return;
+          const head = await refetchRecentHead({ cancelRefetch: false });
+          if (!current()) return;
+          if (head.isError) refreshRecentHead();
+          await refetchTopContacts({ cancelRefetch: false });
+          if (current()) refreshRecentTargets();
+        } finally {
+          cancel = undefined;
+        }
+      }, 250);
     };
     window.addEventListener('focus', refresh);
     window.addEventListener('online', refresh);
     document.addEventListener('visibilitychange', refresh);
     return () => {
+      disposed = true;
+      cancel?.();
       window.removeEventListener('focus', refresh);
       window.removeEventListener('online', refresh);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [refreshRecentHead, refreshRecentTargets, messageScopeRef]);
+  }, [
+    messageScope,
+    messageScopeRef,
+    refetchRecentHead,
+    refetchTopContacts,
+    refreshRecentHead,
+    refreshRecentTargets,
+  ]);
 
   // Flatten the paginated recent-contact pages into one list for the memos
   // below (the sidebar can scroll-load more pages past the first window).
@@ -3276,6 +3301,7 @@ function MainWorkspace(): ReactElement {
   const friendNoticeInbox = useOnlineNoticeInbox(
     pinSession.available && (onlineReady || shell.contactNotice === 'friend'),
     pinSession.binding,
+    shell.view === 'contacts' && shell.contactNotice === 'friend',
   );
   const groupNoticeInbox = useGroupNoticeInbox(
     pinSession.available && shell.view === 'contacts' && shell.contactNotice === 'group',
