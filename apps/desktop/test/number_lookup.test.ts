@@ -105,7 +105,15 @@ describe('号码查询', () => {
       ['user', '10003'],
       ['group', '10003'],
     ]);
-    expect(host.textContent).toContain('QQ 等级：42');
+    const level = host.querySelector('.weq-qq-level');
+    expect(level?.textContent).toBe('QQ 等级');
+    expect(level?.getAttribute('title')).toBe('QQ 等级 42 级');
+    expect(level?.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('QQ 等级 42 级');
+    expect(
+      [...host.querySelectorAll('.weq-qq-level img')].map((image) =>
+        image.getAttribute('src')?.split('/').at(-1),
+      ),
+    ).toEqual(['sun.png', 'sun.png', 'moon.png', 'moon.png', 'star.png', 'star.png']);
     expect(host.textContent).toContain('群分类：合成分类');
     const output = process.env.WEQ_ENTRY_LAYOUT_DIR;
     if (output) {
@@ -214,7 +222,7 @@ describe('号码查询', () => {
     expect(mocks.query).toHaveBeenCalledTimes(3);
     expect(mocks.query.mock.calls[2]![0].kind).toBe('user');
     expect(host.textContent).not.toContain('合成查询失败');
-    expect(host.textContent).toContain('QQ 等级：42');
+    expect(host.querySelector('.weq-qq-level')?.getAttribute('title')).toBe('QQ 等级 42 级');
   });
   it('在线能力未就绪不请求，恢复后重新查询且不保留旧结果', async () => {
     render();

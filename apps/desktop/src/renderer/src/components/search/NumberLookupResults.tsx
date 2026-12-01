@@ -5,6 +5,7 @@ import { profileTargetUser } from '../../lib/profileNavigation';
 import { sharedGroupConversation } from '../ark/groupShareCard';
 import { RefreshCw, UserRound, UsersRound } from 'lucide-react';
 import { useNumberLookup, type NumberLookupProfile } from '../../hooks/useNumberLookup';
+import { QQLevel } from '../QQLevel';
 import { SearchAvatar } from './SearchResultCard';
 import { c2cAvatarSrc, groupAvatarSrc } from './SearchResultCard.shared';
 import '../../styles/identity-links.css';
@@ -115,9 +116,7 @@ export function NumberLookupResults({
                   <>
                     <span className="weq-number">{result.data.id}</span>
                     {result.data.level !== null ? (
-                      <span>
-                        QQ 等级：<span className="weq-number">{result.data.level}</span>
-                      </span>
+                      <QQLevel level={result.data.level} showLabel />
                     ) : null}
                     {result.data.category ? <span>群分类：{result.data.category}</span> : null}
                   </>

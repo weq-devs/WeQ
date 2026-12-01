@@ -1,0 +1,31 @@
+.weq-qq-level,
+.weq-qq-level-icons {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.weq-qq-level {
+  gap: 0.25em 0.4em;
+  vertical-align: middle;
+}
+
+.weq-qq-level-icons {
+  gap: 1px;
+  user-select: none;
+}
+
+.weq-qq-level-icons img {
+  display: block;
+  flex: none;
+  inline-size: 1.2em;
+  block-size: 1.2em;
+  object-fit: contain;
+}
+
+.weq-directory-sort-detail .weq-qq-level,
+.weq-directory-sort-detail .weq-qq-level-icons {
+  flex-wrap: nowrap;
+}

@@ -147,6 +147,8 @@ function orderDetail(
     };
   }
   if (value === null) return { text: '未读取' };
+  if (sort === 'level' && typeof value === 'number')
+    return { text: numbers.format(value), qqLevel: value };
   const display =
     typeof value === 'number'
       ? ['joinedAt', 'lastSpeakAt', 'sigUpdateTime', 'lastMessageAt', 'addedAt'].includes(sort)

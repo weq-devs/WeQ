@@ -105,7 +105,6 @@ try {
   for (const [sort, expected] of [
     ['intimacy', '亲密度：30'],
     ['likeCount', '获赞：12,580'],
-    ['level', 'QQ 等级：20'],
     ['addedAt', '2022-09-01 00:30:00'],
     ['commonFriends', '共同好友：12 人'],
     ['commonGroups', '共同群聊：0 个'],
@@ -114,11 +113,15 @@ try {
     assert.ok((await details(friends)).includes(expected), sort);
   }
   await choose(friends, 'level');
-  assert.deepEqual(await details(friends), ['QQ 等级：20', 'QQ 等级：10', 'QQ 等级读取失败']);
-  assert.match(
-    await friends.locator('.weq-directory-sort-detail').first().getAttribute('title'),
-    /缓存已过期/,
+  assert.deepEqual(await details(friends), ['QQ 等级', 'QQ 等级', 'QQ 等级读取失败']);
+  const levels = friends.locator('.weq-qq-level');
+  assert.deepEqual(
+    await levels
+      .locator('[role="img"]')
+      .evaluateAll((icons) => icons.map((icon) => icon.getAttribute('aria-label'))),
+    ['QQ 等级 20 级', 'QQ 等级 10 级'],
   );
+  assert.match(await levels.first().getAttribute('title'), /缓存已过期/);
   for (const [sort, expected] of [
     ['memberCount', '3 位成员'],
     ['activityScore', '活跃度：0'],

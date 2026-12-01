@@ -2,6 +2,7 @@
 import { ProfileChatShortcutContext } from '../../lib/chatNavigation';
 import { activateProfile, type ProfileShortcut } from '../../lib/profileClick';
 import { NumericText } from '../../components/NumericText';
+import { QQLevel } from '../../components/QQLevel';
 import { EmptyState } from '../../components/EmptyState';
 import {
   ArrowDownUp,
@@ -147,7 +148,11 @@ const GroupMemberRow = memo(function GroupMemberRow({
         </span>
         {detail ? (
           <span className="weq-directory-sort-detail" title={detail.title || detail.text}>
-            {detail.text}
+            {detail.qqLevel === undefined ? (
+              detail.text
+            ) : (
+              <QQLevel level={detail.qqLevel} tooltipDetail={detail.title} />
+            )}
           </span>
         ) : null}
       </span>

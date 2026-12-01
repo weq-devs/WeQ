@@ -115,7 +115,14 @@ it.each(['user', 'group'] as const)('号码搜索 %s 使用统一控件、命名
   expect([...f.host.querySelectorAll('dt')].map((node) => node.textContent)).toEqual(
     kind === 'user' ? ['QQ 号', 'QQ 等级'] : ['群号', '群分类'],
   );
-  expect(f.host.querySelector('dl')?.textContent).toContain(kind === 'user' ? '0' : '合成分类');
+  const values = [...f.host.querySelectorAll('dl dd')].map((node) => node.textContent);
+  expect(values).toEqual(kind === 'user' ? ['10002', ''] : ['10002', '合成分类']);
+  const level = f.host.querySelector('.weq-qq-level');
+  expect(level?.getAttribute('title')).toBe(kind === 'user' ? 'QQ 等级 0 级' : undefined);
+  const levelImages = level ? [...level.querySelectorAll('img')] : [];
+  expect(levelImages.map((image) => image.getAttribute('src')?.split('/').at(-1))).toEqual(
+    kind === 'user' ? ['half.png'] : [],
+  );
   act(() => f.host.querySelector<HTMLButtonElement>('footer [type="button"]')!.click());
   expect(f.close).toHaveBeenCalledOnce();
 });

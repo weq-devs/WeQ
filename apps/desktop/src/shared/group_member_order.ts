@@ -41,7 +41,7 @@ export const groupMemberCollator = new Intl.Collator('zh-Hans-CN-u-co-pinyin', {
   sensitivity: 'base',
 });
 
-export type GroupMemberSortDetail = { text: string; title?: string };
+export type GroupMemberSortDetail = { text: string; title?: string; qqLevel?: number };
 
 export type GroupMemberOrderValue = string | number | null;
 
