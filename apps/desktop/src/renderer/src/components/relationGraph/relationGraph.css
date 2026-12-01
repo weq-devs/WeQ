@@ -54,29 +54,41 @@
   pointer-events: none;
 }
 
-.weq-graph-fit {
+.weq-graph-canvas-actions {
   position: absolute;
   right: 12px;
   bottom: 12px;
+  display: flex;
+  gap: 6px;
+}
+
+.weq-graph-canvas-actions button {
   display: grid;
   place-items: center;
-  width: 36px;
+  min-width: 36px;
   height: 36px;
+  padding-inline: 8px;
   border: 1px solid var(--weq-border-strong);
   border-radius: 6px;
   background: var(--weq-bg-surface);
   color: var(--weq-fg-primary);
+  font-size: 13px;
   cursor: pointer;
 }
 
-.weq-graph-fit:hover {
+.weq-graph-canvas-actions button:hover:not(:disabled) {
   color: var(--weq-accent-effective);
   border-color: var(--weq-accent-effective);
 }
 
-.weq-graph-fit:focus-visible {
+.weq-graph-canvas-actions button:focus-visible {
   outline: 2px solid var(--weq-accent-effective);
   outline-offset: 2px;
+}
+
+.weq-graph-canvas-actions button:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 /* ---- floating overlay: mode + graph actions + stat ---- */

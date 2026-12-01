@@ -191,6 +191,7 @@ try {
           id: message.id,
           x: message.x,
           y: message.y,
+          seedCount: message.previous?.length,
         });
         super.postMessage(message, ...args);
       }
@@ -380,15 +381,34 @@ try {
       const delays = window.workerQa.inputDelays.toSorted((a, b) => a - b);
       return delays[Math.floor(delays.length * 0.95)];
     });
+    const beforeRegenerate = await page.evaluate(() => ({
+      commandCount: window.workerQa.commands.length,
+      frames: window.workerQa.frames,
+    }));
+    await page.getByRole('button', { name: '重新生成', exact: true }).click();
+    await page.waitForFunction(
+      ({ commandCount, frames }) =>
+        window.workerQa.created === 2 &&
+        window.workerQa.active === 1 &&
+        window.workerQa.frames > frames &&
+        window.workerQa.commands.slice(commandCount).some(({ type }) => type === 'recycle'),
+      beforeRegenerate,
+    );
+    const restart = await page.evaluate(
+      (commandCount) =>
+        window.workerQa.commands.slice(commandCount).find(({ type }) => type === 'init'),
+      beforeRegenerate.commandCount,
+    );
+    assert.equal(restart?.seedCount, 0, '重新生成应舍弃拖动后的位置和速度');
     const closed = page.workers()[0].waitForEvent('close');
     await page.getByRole('button', { name: '切换图谱', exact: true }).click();
     await closed;
     await page.waitForFunction(() => window.workerQa.active === 0);
     assert.equal(page.workers().length, 0);
     await page.getByRole('button', { name: '切换图谱', exact: true }).click();
-    await page.waitForFunction(() => window.workerQa.created === 2 && window.workerQa.active === 1);
-    await page.getByRole('button', { name: '切换模式', exact: true }).click();
     await page.waitForFunction(() => window.workerQa.created === 3 && window.workerQa.active === 1);
+    await page.getByRole('button', { name: '切换模式', exact: true }).click();
+    await page.waitForFunction(() => window.workerQa.created === 4 && window.workerQa.active === 1);
     report.push({ count, ...result });
   }
   // 启动失败不静默回到主线程；重试恢复独立线程和绘制。

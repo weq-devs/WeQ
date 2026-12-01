@@ -53,6 +53,7 @@ export function GraphCanvas({
   selectedId,
   onSelect,
   showRemarks = false,
+  preparing = false,
   takeWorker,
   nodeCountControl,
   previewNodeAt,
@@ -70,6 +71,7 @@ export function GraphCanvas({
     event: React.MouseEvent<HTMLDivElement>,
   ) => void;
   showRemarks?: boolean;
+  preparing?: boolean;
   nodeCountControl?: Ref<GraphNodeCountControl>;
   previewNodeAt?: GraphNodeSource;
   onPreviewCount?: (count: number | null) => void;
@@ -119,7 +121,9 @@ export function GraphCanvas({
 
   const [hoverNode, setHoverNode] = useState<GNode | null>(null);
   const [simulationError, setSimulationError] = useState<string | null>(null);
+  const [previewingNodeCount, setPreviewingNodeCount] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const regenerateRequestedRef = useRef(false);
 
   // 动画与 ResizeObserver 通过 ref 使用最新渲染，不反复重建模拟。
   const drawRef = useRef<() => void>(() => {});
@@ -157,6 +161,7 @@ export function GraphCanvas({
   const clearPreview = useCallback(() => {
     if (!previewRef.current) return;
     previewRef.current = null;
+    setPreviewingNodeCount(false);
     hitIndexRef.current = null;
     displayedPositionsRef.current = null;
     if (edgeGpuRef.current) edgeGpuRef.current.canvas.hidden = false;
@@ -176,6 +181,7 @@ export function GraphCanvas({
             { view: viewRef.current, ...sizeRef.current },
             positionedRef.current ? undefined : (positionSeedsRef.current ?? []),
           );
+          setPreviewingNodeCount(true);
           hoverRef.current = null;
           setHoverNode(null);
         }
@@ -270,12 +276,19 @@ export function GraphCanvas({
   }
 
   useEffect(() => {
+    const regenerate = regenerateRequestedRef.current;
+    regenerateRequestedRef.current = false;
+    if (regenerate && layout) {
+      layout.positioned = false;
+      layout.settled = false;
+    }
     const prevSim = simulationRef.current;
     const previousGraph = previousGraphRef.current;
     const preview = previewRef.current;
     const sameSource = preview?.source === previewNodeAt;
-    const priorNodes =
-      sameSource && preview
+    const priorNodes = regenerate
+      ? undefined
+      : sameSource && preview
         ? preview.nodes
         : positionedRef.current
           ? previousGraph?.nodes
@@ -817,22 +830,37 @@ export function GraphCanvas({
           </button>
         </div>
       ) : null}
-      <button
-        className="weq-graph-fit"
-        type="button"
-        title="适应全部"
-        aria-label="适应全部"
+      <div
+        className="weq-graph-canvas-actions"
         onPointerDown={(event) => event.stopPropagation()}
         onPointerUp={(event) => event.stopPropagation()}
         onWheel={(event) => event.stopPropagation()}
-        onClick={() => {
-          autoFitRef.current = true;
-          searchFocusRef.current = null;
-          fitView();
-        }}
       >
-        <Scan size={18} />
-      </button>
+        <button
+          type="button"
+          disabled={preparing || previewingNodeCount}
+          onClick={(event) => {
+            event.stopPropagation();
+            regenerateRequestedRef.current = true;
+            setAttempt((value) => value + 1);
+          }}
+        >
+          重新生成
+        </button>
+        <button
+          type="button"
+          title="适应全部"
+          aria-label="适应全部"
+          onClick={(event) => {
+            event.stopPropagation();
+            autoFitRef.current = true;
+            searchFocusRef.current = null;
+            fitView();
+          }}
+        >
+          <Scan size={18} />
+        </button>
+      </div>
       <div
         ref={tooltipRef}
         className="weq-graph-tooltip"

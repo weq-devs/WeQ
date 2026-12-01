@@ -458,6 +458,7 @@ export function RelationGraphView({
           <GraphCanvas
             ref={canvasRef}
             graph={graph}
+            preparing={preparing}
             nodeCountControl={nodeCountControl}
             onPreviewCount={showPreviewCount}
             previewNodeAt={previewNodeAt}
@@ -992,7 +993,10 @@ function RangeControl({
         onPointerUp={onPreview ? (event) => endDrag(event.pointerId) : undefined}
         onPointerCancel={onPreview ? (event) => endDrag(event.pointerId) : undefined}
         onLostPointerCapture={onPreview ? (event) => endDrag(event.pointerId) : undefined}
-        onBlur={onPreview ? () => endDrag() : undefined}
+        onBlur={() => {
+          pointer.current = null;
+          commit();
+        }}
         onChange={(event) => {
           const position = event.currentTarget.valueAsNumber;
           change(useSquareRootScale ? Math.round(min + span * position ** 2) : position);
