@@ -40,6 +40,33 @@ test('实际打包器可以加载含固定证书校验的 ESM 签名钩子', asy
   assert.equal(typeof hook, 'function');
 });
 
+test('没有自动发现的 Apple 身份时，实际打包器仍进入自定义固定证书签名', async (t) => {
+  const { MacTargetHelper } = libraryRequire('app-builder-lib/out/mac/MacTargetHelper');
+  const codeSign = libraryRequire('app-builder-lib/out/codeSign/macCodeSign');
+  t.mock.method(codeSign, 'findIdentity', async () => null);
+  const config = load(
+    await readFile(new URL('../apps/desktop/electron-builder.yml', import.meta.url), 'utf8'),
+  );
+  const helper = new MacTargetHelper({ forceCodeSigning: true });
+  const identity = await helper.findSigningIdentity(
+    false,
+    false,
+    config.mac.identity,
+    null,
+    config.mac,
+  );
+  assert.equal(identity?.name, '-');
+  const { macSigningOptions } = await import('./sign-macos.mjs');
+  const { macSigningIdentity } = await import('./verify-macos-signing.mjs');
+  assert.equal(
+    macSigningOptions(
+      { platform: 'darwin', identity: identity.name, keychain: '/fixture/signing.keychain-db' },
+      { WEQ_MAC_SIGNING_MODE: 'self-signed' },
+    ).identity,
+    macSigningIdentity.certificateSha1,
+  );
+});
+
 test('两个 macOS release job 显式准备固定身份、校验 ZIP，并总是清理钥匙串', async () => {
   const workflow = load(
     await readFile(new URL('../.github/workflows/release.yml', import.meta.url), 'utf8'),

@@ -159,6 +159,7 @@ nsis:
 # 就是这么坏的 —— 在 arm64 runner 上打出来，包里是 aarch64 binding，启动即
 # Cannot find module '@resvg/resvg-js-linux-x64-gnu'。
 linux:
+  executableName: weq
   icon: ../../resources/brand/logo.png
   # Wayland 会话默认走 XWayland：平铺合成器（Hyprland/sway）会把 `type: 'toolbar'`
   # 当成普通平铺窗口，且可能忽略程序化改尺寸。这个开关必须出现在 Electron 启动参数里
@@ -201,6 +202,8 @@ linux:
 # 首次仍需按「隐私与安全性 → 仍要打开」放行。所有 macOS 更新均使用官方 Release
 # 哈希验证和退出后安装助手；固定证书不改变安装方式。
 mac:
+  # 显式进入自定义签名钩子；正式构建由钩子选用固定发布证书。
+  identity: '-'
   electronLanguages:
     - en
     - en_GB
