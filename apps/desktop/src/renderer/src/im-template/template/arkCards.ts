@@ -569,6 +569,8 @@ export interface ArkContactEntry {
   id: string;
   /** 主标题：备注优先，其次昵称 / 群名。 */
   name: string;
+  /** 有备注时，昵称或群名仍可用于查找。 */
+  originalName?: string;
   /** 副标题：QQ 号 / 群号（+ 群成员数）。 */
   sub?: string;
   /** 头像 URL（拿不到就不画，退回图标）。 */

@@ -20,12 +20,13 @@
  */
 
 import { useSurfaceRemovalFade } from '../../hooks/useSurfaceRemovalFade';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTabActive } from '../../components/RetainedTabs.shared';
 import type { FormEvent, ReactNode, RefObject } from 'react';
 import { useOverlayLayer } from '../../lib/overlayStack';
 import { useSurfaceEscapeDismissal } from '../../lib/surfaceEscape';
+import { filterByName } from '../../lib/nameSearch';
 import {
   Braces,
   CalendarClock,
@@ -159,6 +160,7 @@ function ContactSearch({
 }) {
   const tabActive = useTabActive();
   const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
   const [open, setOpen] = useState(false);
   const inputRef = useRef<HTMLSpanElement | null>(null);
   const listRef = useRef<HTMLUListElement | null>(null);
@@ -189,17 +191,16 @@ function ContactSearch({
   );
 
   const results = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return entries.slice(0, 8);
-    return entries
-      .filter(
-        (entry) =>
-          entry.id.includes(q) ||
-          entry.name.toLowerCase().includes(q) ||
-          (entry.sub ?? '').toLowerCase().includes(q),
-      )
-      .slice(0, 8);
-  }, [entries, query]);
+    if (!tabActive || !open) return [];
+    return filterByName(
+      entries,
+      query,
+      (entry) => [entry.name, entry.originalName],
+      (entry, needle) =>
+        entry.id.includes(needle) || Boolean(entry.sub?.toLowerCase().includes(needle)),
+      query === deferredQuery,
+    ).slice(0, 8);
+  }, [entries, tabActive, open, query, deferredQuery]);
   useSurfaceEscapeDismissal(
     listRef,
     () => setOpen(false),

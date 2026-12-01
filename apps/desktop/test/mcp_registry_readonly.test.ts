@@ -28,12 +28,22 @@ vi.mock('../src/main/context/app_context', () => {
       },
       groupFile: { listPage: fake.groupPage },
       groupInfo: {
+        listAllGroups: async () => [
+          { groupCode: 12345n, groupName: '合成群', remark: '厦门大学', customLabels: [] },
+        ],
         searchGroupIdentities: async () => [
           { groupCode: '12345', name: '合成群', remark: '' },
           { groupCode: '54321', name: '合成群', remark: '' },
           { groupCode: '10001', name: '合成群后缀', remark: '' },
         ],
       },
+      profile: {
+        listBuddies: async () => [{ uid: 'u_fixture' }],
+        profilesByUids: async () => [
+          { uid: 'u_fixture', uin: 10001n, nick: '合成好友', remark: '厦门大学', qid: '' },
+        ],
+      },
+      recentContacts: { getRecentContact: async () => [] },
       groupAlbumMedia: { getMediaList: fake.mediaPage },
       unifiedSearch: { localResourceSearch: fake.search, moreSearch: fake.global },
     },
@@ -113,6 +123,15 @@ it('lists the real registry without exposing SQL writes, messaging, wallet, cred
     expect(
       await featureCall('find_contact', { query: '合成群', exactGroups: true, limit: 1 }),
     ).toMatchObject({ groups: [{ groupCode: '12345' }], groupsHaveMore: true });
+    expect(await featureCall('search_buddies', { query: 'xmdx' })).toMatchObject([
+      { uid: 'u_fixture', uin: '10001' },
+    ]);
+    expect(await featureCall('search_groups', { query: 'he cheng qun' })).toMatchObject([
+      { groupCode: '12345', groupName: '合成群' },
+    ]);
+    expect(await featureCall('find_contact', { query: 'xmdx' })).toMatchObject({
+      groups: [{ groupCode: '12345', remark: '厦门大学' }],
+    });
     fake.groupPage
       .mockResolvedValueOnce({
         files: [{ fileId: 'doc-1' }],

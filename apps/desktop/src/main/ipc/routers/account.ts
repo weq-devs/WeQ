@@ -5744,6 +5744,7 @@ export const accountRouter = router({
         categories: z.array(z.enum(SEARCH_CATEGORIES)).optional(),
         conversationScope: z.enum(['all', 'real', 'virtual', 'guild']).default('all'),
         sources: z.array(z.enum(SEARCH_SOURCES)).optional(),
+        includeNamePinyin: z.boolean().optional(),
       }),
     )
     .query(async ({ input }) => {
@@ -5756,6 +5757,7 @@ export const accountRouter = router({
             input.categories,
             input.conversationScope,
             input.sources,
+            input.includeNamePinyin,
           ),
         'interactive',
       );

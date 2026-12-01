@@ -91,6 +91,39 @@ it('新联系人来源可包含历史成员与群名片，旧群友接口仍只�
   ).toMatchObject([{ uid: 'u_left', card: '独有名片' }]);
 });
 
+it('选人拼音候选按限额读取好友和最近存入的成员记录，排除历史资料及退群成员', async () => {
+  const f = fixture();
+  f.sql.exec(`INSERT INTO buddy_list VALUES ('u_friend',10001),('u_second',10002);
+    INSERT INTO profile_info_v6 VALUES
+      ('u_friend',10001,'合成好友','好友备注',NULL),('u_stranger',10003,'历史资料','',NULL);
+    INSERT INTO group_member3 VALUES
+      (20001,'u_old',10003,'旧成员','',0),
+      (20001,'u_left',10004,'旧成员','已退出',1),
+      (20002,'u_current',10005,'当前昵称','当前名片',NULL);`);
+  expect(await f.profiles.listFriendNameCandidates(1)).toEqual([
+    {
+      uid: 'u_friend',
+      uin: '10001',
+      nick: '合成好友',
+      remark: '好友备注',
+      avatarUrl: null,
+    },
+  ]);
+  expect((await f.profiles.listFriendNameCandidates(10)).map(({ uid }) => uid)).toEqual([
+    'u_friend',
+    'u_second',
+  ]);
+  expect(await f.members.listRecentMemberNameCandidates(2)).toEqual([
+    {
+      uid: 'u_current',
+      uin: '10005',
+      groupCode: '20002',
+      nick: '当前昵称',
+      card: '当前名片',
+    },
+  ]);
+});
+
 it('拼音只扩大当前好友、群和指定类别的最近会话候选，仍保留历史资料的原文命中', async () => {
   const f = fixture();
   f.sql.exec(`INSERT INTO buddy_list VALUES ('u_friend',10001);

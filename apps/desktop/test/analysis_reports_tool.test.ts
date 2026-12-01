@@ -196,6 +196,14 @@ it('按类型、群归属和执行状态查找，失败记录仍显示可读旧�
       search.dispatchEvent(new Event('input', { bubbles: true }));
     });
     expect(host.querySelectorAll('[aria-label^="查看报告 "]')).toHaveLength(1);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+        search,
+        'kcq',
+      );
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(host.querySelectorAll('[aria-label^="查看报告 "]')).toHaveLength(1);
   } finally {
     await act(async () => root.unmount());
     host.remove();

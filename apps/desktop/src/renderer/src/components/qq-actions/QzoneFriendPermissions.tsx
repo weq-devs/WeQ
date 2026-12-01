@@ -1,7 +1,7 @@
 import { ProfileChatShortcutContext } from '../../lib/chatNavigation';
 import { activateProfile } from '../../lib/profileClick';
 import { EmptyState } from '../EmptyState';
-import { useContext, useLayoutEffect, useRef, useState } from 'react';
+import { useContext, useDeferredValue, useLayoutEffect, useRef, useState } from 'react';
 import { trpc } from '../../trpc/client';
 import { QQWriteToggleRow } from '../QQWriteControls';
 import { ActionFeedback, ActionIcon } from './shared';
@@ -237,9 +237,14 @@ function PermissionAdder({
     input.current?.focus({ preventScroll: true });
   }, []);
   const needle = keyword.trim();
+  const deferredNeedle = useDeferredValue(needle);
   const candidates = trpc.account.searchQuick.useQuery(
-    { keyword: needle, limit: 20 },
-    { enabled: action.available && Boolean(needle), staleTime: 30_000, retry: false },
+    { keyword: needle, limit: 20, categories: ['friend'], includeNamePinyin: true },
+    {
+      enabled: action.available && Boolean(needle) && needle === deferredNeedle,
+      staleTime: 30_000,
+      retry: false,
+    },
   );
   const allowed = (uin: string) =>
     /^[1-9]\d{4,11}$/.test(uin) && uin !== action.binding?.expectedAccountUin && !existing.has(uin);

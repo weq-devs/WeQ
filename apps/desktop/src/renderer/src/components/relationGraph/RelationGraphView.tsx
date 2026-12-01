@@ -21,6 +21,7 @@ import {
   type KeyboardEvent,
   useCallback,
   useContext,
+  useDeferredValue,
   useEffect,
   useMemo,
   useRef,
@@ -56,6 +57,7 @@ import { WindowedList } from '../WindowedList';
 import { useMultiSelection } from '../../hooks/useMultiSelection';
 import { ConversationDirectoryContext } from '../../lib/conversationDirectory';
 import { useRenderDocument } from '../../lib/renderDocument';
+import { filterByName } from '../../lib/nameSearch';
 import { GroupProfileDialog } from '../../im-template/template/profilePanes';
 import { sharedGroupConversation } from '../ark/groupShareCard';
 import { groupAvatar } from './graphModel';
@@ -66,7 +68,14 @@ import { RelationHome } from './RelationHome';
 import { OverlapChord } from './OverlapChord';
 import { OverlapMatrix } from './OverlapMatrix';
 import { OverlapPairCard, type OverlapPairSelection } from './OverlapPairCard';
-import type { GraphMode, GraphSettings, GroupFilterMode, OverlapDirection, RawNode } from './types';
+import type {
+  GraphMode,
+  GraphSettings,
+  GroupFilterMode,
+  OverlapDirection,
+  RawGroup,
+  RawNode,
+} from './types';
 import './relationGraph.css';
 import { FormRange } from '../FormRange';
 import { TaskProgressBar } from '../tasks/TaskProgressBar';
@@ -814,11 +823,18 @@ function GroupFilterButton({ active, count, onClick, disabled }) {
 function GroupPickerModal({ groups, mode, value, onClose, onConfirm }) {
   const [draft, setDraft] = useState<Set<string>>(() => new Set(value));
   const [query, setQuery] = useState('');
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return groups;
-    return groups.filter((group) => group.name.toLowerCase().includes(q) || group.code.includes(q));
-  }, [groups, query]);
+  const deferredQuery = useDeferredValue(query);
+  const filtered = useMemo(
+    () =>
+      filterByName<RawGroup>(
+        groups,
+        query,
+        (group) => [group.name, group.remark],
+        (group, needle) => group.code.includes(needle),
+        query === deferredQuery,
+      ),
+    [groups, query, deferredQuery],
+  );
 
   const allSelected = filtered.length > 0 && filtered.every((group) => draft.has(group.code));
 

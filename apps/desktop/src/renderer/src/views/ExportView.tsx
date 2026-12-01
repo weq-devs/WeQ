@@ -1,5 +1,6 @@
 import { ConversationActionsMenu } from '../components/ConversationActionsMenu';
 import { downloadTaskFile } from '../lib/taskDownload';
+import { filterByName } from '../lib/nameSearch';
 import { FormSelect } from '../components/FormSelect';
 import { exportTaskResult } from '../../../shared/export_task_result';
 import { TASK_PANEL_FEATURES, type TaskPanelTab } from '@weq/service/feature-catalog';
@@ -259,6 +260,8 @@ interface CollectionPreviewItem {
   kind: string;
   /** 主行：标题（链接/视频/图文标题、文件名、地点名…）。 */
   title: string;
+  /** 纯文本或图文摘要也可能显示在主行，但仅真实标题参与拼音匹配。 */
+  searchTitle?: string;
   /** 次行：正文摘要 / 补充信息。 */
   sub: string;
   /** 来源（收藏者昵称 / 群名）。 */
@@ -349,6 +352,12 @@ function collectionPreview(it: CollectionItemWire): CollectionPreviewItem {
     cid: it.cid,
     kind: it.kind,
     title,
+    searchTitle:
+      it.kind === 'text'
+        ? undefined
+        : it.kind === 'richMedia'
+          ? it.richMedia?.title || it.richMedia?.subTitle
+          : title,
     sub,
     source: [it.authorName, it.groupName].filter(Boolean).join(' · '),
     collectTime: it.collectTime,
@@ -3122,11 +3131,16 @@ function CollectionScope({
     () => (allActive ? items : items.filter((it) => selected.has(it.kind))),
     [items, allActive, selected],
   );
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return scoped;
-    return scoped.filter((it) => `${it.title} ${it.sub} ${it.source}`.toLowerCase().includes(q));
-  }, [scoped, query]);
+  const filtered = useMemo(
+    () =>
+      filterByName(
+        scoped,
+        query,
+        (item) => [item.searchTitle, item.source],
+        (item, needle) => `${item.title} ${item.sub} ${item.source}`.toLowerCase().includes(needle),
+      ),
+    [scoped, query],
+  );
   const itemsMulti = useMultiSelection({
     ids: filtered.map((item) => item.cid),
     selected: new Set(selectedIds ?? filtered.map((item) => item.cid)),

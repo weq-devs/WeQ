@@ -1,5 +1,6 @@
+import { createPinyinMatcher } from '@weq/codec/pinyin-search';
 import { Search } from 'lucide-react';
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useSurfaceEscapeDismissal } from '../../lib/surfaceEscape';
 import { WindowedList } from '../WindowedList';
 import { graphNodeLabel } from './graphModel';
@@ -27,10 +28,14 @@ export function GraphSearch({
   const active = open && Boolean(nodes);
   const label = mode === 'people' ? '搜索图谱中的群友' : '搜索图谱中的群聊';
   const needle = normalize(query);
+  const deferredNeedle = useDeferredValue(needle);
+  const matchPinyin = deferredNeedle === needle;
   const matches = useMemo(() => {
     if (!active || !needle || !nodes) return [];
+    const pinyin = matchPinyin ? createPinyinMatcher(needle) : undefined;
     const exact: GNode[] = [];
     const partial: GNode[] = [];
+    const byPinyin: GNode[] = [];
     for (const node of nodes) {
       if (node.kind === 'self') continue;
       const number = nodeNumber(node);
@@ -41,9 +46,10 @@ export function GraphSearch({
       ];
       if (fields.includes(needle)) exact.push(node);
       else if (fields.some((field) => field.includes(needle))) partial.push(node);
+      else if (pinyin?.test(node.label, node.remark)) byPinyin.push(node);
     }
-    return exact.concat(partial);
-  }, [active, needle, nodes]);
+    return exact.concat(partial, byPinyin);
+  }, [active, matchPinyin, needle, nodes]);
 
   const close = useCallback(() => {
     setOpen(false);

@@ -1,5 +1,5 @@
 /**
- * 单选列表（群相册选群 / 解密数据库选库 共用）。可搜索，行末单选标记。
+ * 单选列表（导出时选群或克隆体）。可搜索，行末单选标记。
  * 选中项由父组件以 id 持有；空列表时可显示一段说明（如「后端待接入」）。
  */
 
@@ -9,6 +9,7 @@ import { Circle, CircleDot, Search, X, ListFilter, SearchX } from 'lucide-react'
 import { Avatar } from './widgets';
 import { PickerListSkeleton } from './ExportSkeleton';
 import { WindowedList } from '../../components/WindowedList';
+import { filterByName } from '../../lib/nameSearch';
 import type { PickItem } from './types';
 
 export function SingleSelectPicker({
@@ -30,13 +31,16 @@ export function SingleSelectPicker({
 }): ReactElement {
   const [query, setQuery] = useState('');
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return items;
-    return items.filter(
-      (it) => it.name.toLowerCase().includes(q) || it.id.toLowerCase().includes(q),
-    );
-  }, [items, query]);
+  const filtered = useMemo(
+    () =>
+      filterByName(
+        items,
+        query,
+        (item) => [item.name],
+        (item, needle) => item.id.toLowerCase().includes(needle),
+      ),
+    [items, query],
+  );
 
   return (
     <div className="weq-exp-picker">

@@ -11,6 +11,7 @@
  */
 
 import { readFileSync } from 'node:fs';
+import { createPinyinMatcher } from '@weq/codec/pinyin-search';
 import { resolveResource } from './resource';
 
 /**
@@ -130,7 +131,7 @@ function loadCatalog(): RedPackCatalog {
 /**
  * 红包封面展柜的离线目录（纯本地，不联网、不经账号会话）。
  *
- * `keyword` 对名称做去空格的子串匹配（本地目录里中文名很多带全角空格，用户不会打）。
+ * 名称支持忽略空格的原文匹配，也支持全拼与首字母。
  */
 export function listRedPackSkins(keyword = ''): {
   skins: RedPackSkinEntry[];
@@ -139,8 +140,12 @@ export function listRedPackSkins(keyword = ''): {
 } {
   const loaded = loadCatalog();
   const needle = keyword.replace(/\s+/g, '').toLowerCase();
+  const pinyin = createPinyinMatcher(needle);
   const skins = needle
-    ? loaded.skins.filter((skin) => skin.name.replace(/\s+/g, '').toLowerCase().includes(needle))
+    ? loaded.skins.filter(
+        (skin) =>
+          skin.name.replace(/\s+/g, '').toLowerCase().includes(needle) || pinyin?.test(skin.name),
+      )
     : loaded.skins;
   return { skins, total: loaded.skins.length, generatedAt: loaded.generatedAt };
 }

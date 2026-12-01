@@ -9229,6 +9229,7 @@ function MainWorkspace(): ReactElement {
         // 发给服务端的是 QQ 号（纯数字）；uid 只有当好友列表里没号时才退化使用。
         id: buddy.uin,
         name: (profile?.remark || profile?.nick || '').trim() || buddy.uin,
+        originalName: profile?.nick,
         sub: `QQ ${buddy.uin}`,
         avatarUrl: cachedAvatarUrl(avatarFromUin(buddy.uin, 100) ?? undefined) ?? undefined,
       };
@@ -9236,6 +9237,7 @@ function MainWorkspace(): ReactElement {
     const groups = (allGroups.data ?? []).map((group) => ({
       id: group.groupCode,
       name: (group.remark || group.groupName || '').trim() || group.groupCode,
+      originalName: group.groupName,
       sub: group.memberCount ? `${group.memberCount} 人` : '群聊',
       avatarUrl:
         cachedAvatarUrl(avatarFromGroupCode(group.groupCode, 100) ?? undefined) ?? undefined,

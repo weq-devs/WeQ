@@ -2106,7 +2106,12 @@ function AtPicker({
   }, [senderMode, needle]);
 
   const quick = trpc.account.searchQuick.useQuery(
-    { keyword: debounced, limit: 20 },
+    {
+      keyword: debounced,
+      limit: 20,
+      categories: ['friend', 'groupMember'],
+      includeNamePinyin: true,
+    },
     { enabled: senderMode === 'global' && debounced.length > 0, staleTime: 30_000 },
   );
 

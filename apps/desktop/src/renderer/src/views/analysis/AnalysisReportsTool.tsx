@@ -13,6 +13,7 @@ import { WindowedList } from '../../components/WindowedList';
 import { usePageState } from '../../components/PageSnapshots.shared';
 import { useQQAutoRefresh } from '../../hooks/useQQAutoRefresh';
 import { pageValue } from '../../lib/pageSnapshots';
+import { filterByName } from '../../lib/nameSearch';
 import { ANALYSIS_LABELS, restoredAnalysisRequest, type AnalysisReportRequest } from './model';
 import '../../styles/analysis-reports.css';
 
@@ -78,28 +79,35 @@ export function AnalysisReportsTool({
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
-  const needle = search.trim().toLocaleLowerCase();
+  const searchNeedle = search.trim().toLocaleLowerCase();
+  const scopedReports = useMemo(
+    () =>
+      (query.data ?? []).filter(
+        (report) =>
+          (kind === 'all' || report.request.kind === kind) &&
+          (status === 'all' || report.status === status),
+      ),
+    [query.data, kind, status],
+  );
   const reports = useMemo(
     () =>
-      (query.data ?? []).filter((report) => {
-        const request = report.request;
-        return (
-          (kind === 'all' || request.kind === kind) &&
-          (status === 'all' || report.status === status) &&
-          (!needle ||
-            [
-              request.name,
-              reportIdentity(request),
-              ANALYSIS_LABELS[request.kind],
-              analysisPeriod(request),
-              report.resultRequest ? analysisPeriod(report.resultRequest) : '',
-            ]
-              .join('\n')
-              .toLocaleLowerCase()
-              .includes(needle))
-        );
-      }),
-    [query.data, kind, status, needle],
+      filterByName(
+        scopedReports,
+        searchNeedle,
+        ({ request }) => [request.name, request.kind === 'member' ? request.groupName : undefined],
+        ({ request, resultRequest }, needle) =>
+          [
+            request.name,
+            reportIdentity(request),
+            ANALYSIS_LABELS[request.kind],
+            analysisPeriod(request),
+            resultRequest ? analysisPeriod(resultRequest) : '',
+          ]
+            .join('\n')
+            .toLocaleLowerCase()
+            .includes(needle),
+      ),
+    [scopedReports, searchNeedle],
   );
   const loadError = config.error?.message || query.error?.message;
   const loading = config.isLoading || (Boolean(config.data) && query.isLoading);
@@ -184,7 +192,7 @@ export function AnalysisReportsTool({
             items={reports}
             rowHeight={132}
             height={height}
-            resetKey={JSON.stringify([needle, kind, status])}
+            resetKey={JSON.stringify([searchNeedle, kind, status])}
             itemKey={(report) => report.request.id}
             label="已保存的分析记录"
             renderItem={(report) => {

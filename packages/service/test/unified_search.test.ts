@@ -381,6 +381,54 @@ describe('全局搜索范围', () => {
     expect(f.friends).not.toHaveBeenCalled();
   });
 
+  it('选人按需补有限的拼音候选，原文在前，群友返回命中的名称并去重', async () => {
+    const f = fixture();
+    const literalFriend = {
+      uid: 'u_literal',
+      uin: '10001',
+      nick: 'xmdx',
+      remark: '',
+      avatarUrl: null,
+    };
+    const pinyinFriend = { ...literalFriend, uid: 'u_friend', uin: '10002', remark: '厦门大学' };
+    f.session.profileInfo.searchFriends = vi.fn(async () => ({
+      items: [literalFriend],
+      total: 1,
+    }));
+    f.session.profileInfo.listFriendNameCandidates = vi.fn(async () => [
+      literalFriend,
+      pinyinFriend,
+    ]);
+    const member = {
+      groupCode: '20001',
+      uid: 'u_member',
+      uin: '10003',
+      nick: '群友',
+      card: '厦门大学',
+    };
+    f.session.groupMembers.listRecentMemberNameCandidates = vi.fn(async () => [
+      member,
+      { ...member, groupCode: '20002' },
+    ]);
+    const categories = ['friend', 'groupMember'] as const;
+    expect(
+      await f.service.quickSearch('xmdx', 3, categories, 'all', undefined, true),
+    ).toMatchObject({
+      friends: [{ uid: 'u_literal' }, { uid: 'u_friend' }],
+      groupMembers: [{ memberUid: 'u_member', memberDisplay: '厦门大学', groupCode: '20001' }],
+    });
+    await f.service.quickSearch('10001', 3, categories, 'all', undefined, true);
+    await f.service.quickSearch('xmdx', 3, categories);
+    for (const load of [
+      f.session.profileInfo.listFriendNameCandidates,
+      f.session.groupMembers.listRecentMemberNameCandidates,
+    ]) {
+      expect(load).toHaveBeenCalledTimes(1);
+      expect(load).toHaveBeenCalledWith(2_000);
+    }
+    expect(f.recent).not.toHaveBeenCalled();
+  });
+
   it('慢查询只执行选定数据源，相同关键词切换范围不复用错误缓存', async () => {
     const f = fixture();
     await f.service.slowSearch('合成内容', 3, ['file']);

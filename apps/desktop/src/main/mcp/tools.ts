@@ -20,6 +20,7 @@ import { isAbsolute, resolve } from 'node:path';
 import { z } from 'zod/v3';
 import { databasePerformance, type HistoryCursor } from '@weq/db';
 import { listSettings } from '@weq/service/settings-catalog';
+import { createPinyinMatcher } from '@weq/codec/pinyin-search';
 import { getAppContext, type AccountServices } from '../context/app_context';
 import { fullModeAllowed } from '../context/full_mode';
 import { assertAccountToolScope, toolExecutionOptions } from './account_scope';
@@ -1336,7 +1337,7 @@ export const AI_TOOLS: AiTool[] = [
     name: 'search_buddies',
     description:
       '按昵称或备注模糊搜索好友（用于「找一下叫XX的好友」「我和谁的好友名字里有YY」等场景）。' +
-      '支持部分匹配，返回 uid、uin、昵称、备注。不传 query 时返回所有好友。',
+      '支持部分匹配、全拼与首字母，返回 uid、uin、昵称、备注。不传 query 时返回所有好友。',
     input: z.object({
       query: z
         .string()
@@ -1349,8 +1350,13 @@ export const AI_TOOLS: AiTool[] = [
       const buddies = await svc.profile.listBuddies(500, 0);
       const profiles = await svc.profile.profilesByUids(buddies.map((b) => b.uid));
       const q = query.toLowerCase();
+      const pinyin = createPinyinMatcher(query);
       const matched = profiles.filter(
-        (p) => !q || p.nick?.toLowerCase().includes(q) || p.remark?.toLowerCase().includes(q),
+        (p) =>
+          !q ||
+          p.nick?.toLowerCase().includes(q) ||
+          p.remark?.toLowerCase().includes(q) ||
+          pinyin?.test(p.nick, p.remark),
       );
       return matched.slice(0, limit).map((p) => ({
         uid: p.uid,
@@ -1366,7 +1372,7 @@ export const AI_TOOLS: AiTool[] = [
     name: 'search_groups',
     description:
       '按群名模糊搜索群聊（用于「找一下XX群」「我加入的群里哪些名字包含YY」等场景）。' +
-      '支持部分匹配，返回 groupCode、groupName 等。不传 query 时返回所有群。',
+      '支持部分匹配、全拼与首字母，返回 groupCode、groupName 等。不传 query 时返回所有群。',
     input: z.object({
       query: z.string().default('').describe('搜索关键词（群名，不区分大小写，空字符串=全部）'),
       limit: z.number().int().min(1).max(200).default(50).describe('返回条数上限'),
@@ -1374,7 +1380,10 @@ export const AI_TOOLS: AiTool[] = [
     run: async ({ query, limit }) => {
       const all = await services().groupInfo.listAllGroups(500, 0);
       const q = query.toLowerCase();
-      const matched = all.filter((g) => !q || g.groupName?.toLowerCase().includes(q));
+      const pinyin = createPinyinMatcher(query);
+      const matched = all.filter(
+        (g) => !q || g.groupName?.toLowerCase().includes(q) || pinyin?.test(g.groupName),
+      );
       return matched.slice(0, limit).map(groupDetailToWire);
     },
   }),
@@ -1508,6 +1517,7 @@ export const AI_TOOLS: AiTool[] = [
     name: 'find_contact',
     description:
       '按名字/备注/群名模糊查找联系人与群，返回可直接用于 get_messages / search_in_conversation 的会话标识。' +
+      '模糊查找支持全拼与首字母。' +
       '当用户提到某个人名或群名（如「小枳壳」）时，先用这个把名字解析成会话（私聊对方 uid 或群号），再去读/搜该会话——' +
       '不要把人名本身当作搜索关键词丢给 search_messages。',
     input: z.object({
@@ -1540,10 +1550,13 @@ export const AI_TOOLS: AiTool[] = [
       }
       const svc = services();
       const q = query.trim().toLowerCase();
-      const hit = (s: string | undefined): boolean => !!s && s.toLowerCase().includes(q);
+      const pinyin = createPinyinMatcher(query);
+      const hit = (...names: (string | undefined)[]) =>
+        names.some((name) => name?.toLowerCase().includes(q) && name !== '') ||
+        pinyin?.test(...names);
 
       // 人：扫最近会话（带昵称/备注/会话名），仅私聊，按 uid 去重。
-      const contacts = await svc.recentContacts.getRecentContact(200);
+      const contacts = await svc.recentContacts.getRecentContact(200, 0, { summaryOnly: true });
       const peopleMap = new Map<
         string,
         { uid: string; uin: string; name: string; remark: string; lastTime: string }
@@ -1552,7 +1565,7 @@ export const AI_TOOLS: AiTool[] = [
         // 用严格分类取"私聊"：`includes('C2C')` 会漏掉名字里没有 C2C 的
         // KCHATTYPETEMPFRIENDVERIFY（101），也会把数据线/公众号当成人。
         if (classifyChatType(c.chatType) !== 'direct') continue;
-        if (!hit(c.targetRemark) && !hit(c.targetDisplayName) && !hit(c.senderNick)) continue;
+        if (!hit(c.targetRemark, c.targetDisplayName, c.senderNick)) continue;
         if (peopleMap.has(c.targetUid)) continue;
         const wire = recentContactToWire(c);
         peopleMap.set(c.targetUid, {
@@ -1567,7 +1580,7 @@ export const AI_TOOLS: AiTool[] = [
 
       // 群：扫全部群，匹配群名/备注。
       const groups = (await svc.groupInfo.listAllGroups(500, 0))
-        .filter((g) => hit(g.groupName) || hit(g.remark))
+        .filter((g) => hit(g.groupName, g.remark))
         .slice(0, limit)
         .map((g) => {
           const w = groupDetailToWire(g);

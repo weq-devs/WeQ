@@ -394,15 +394,20 @@ export class ProfileInfoDb {
       ),
     ]);
     return {
-      items: rows.map((row) => ({
-        uid: String(row[0] ?? ''),
-        uin: row[1] === null || row[1] === undefined ? '' : String(row[1]),
-        nick: String(row[2] ?? ''),
-        remark: String(row[3] ?? ''),
-        avatarUrl: String(row[4] ?? '') || null,
-      })),
+      items: rows.map(rowToFriendSearchHit),
       total: Number(countRows[0]?.[0] ?? 0),
     };
+  }
+
+  /** 选择器的拼音候选只查通讯录好友，避免读取其他人留在资料库里的历史资料。 */
+  async listFriendNameCandidates(limit: number): Promise<FriendSearchHit[]> {
+    const rows = await this.qq.query(
+      `SELECT b."1000", b."1002", p."20002", ${this.column('20009', 'p')}, ${this.column('20004', 'p')}
+       FROM buddy_list b LEFT JOIN ${this.table} p ON b."1000" = p."1000"
+       ORDER BY b."1000" LIMIT ?`,
+      [BigInt(limit)],
+    );
+    return rows.map(rowToFriendSearchHit);
   }
 
   /** 搜索通讯录与全部本地资料缓存；缓存存在不证明仍是好友或曾经是好友。 */
@@ -710,6 +715,16 @@ function toBigint(v: SqlValue | undefined): bigint {
   if (typeof v === 'number') return BigInt(v);
   if (typeof v === 'string' && v !== '') return BigInt(v);
   return 0n;
+}
+
+function rowToFriendSearchHit(row: SqlRow): FriendSearchHit {
+  return {
+    uid: String(row[0] ?? ''),
+    uin: String(row[1] ?? ''),
+    nick: String(row[2] ?? ''),
+    remark: String(row[3] ?? ''),
+    avatarUrl: String(row[4] ?? '') || null,
+  };
 }
 
 function escapeLike(s: string): string {

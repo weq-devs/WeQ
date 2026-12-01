@@ -16,6 +16,7 @@
  */
 
 import { useTabPanelMotion } from '../hooks/useTabPanelMotion';
+import { filterByName } from '../lib/nameSearch';
 import { NumericText } from './NumericText';
 import { ToolbarLabel } from './CompactToolbar';
 import { observeCompactToolbar } from './CompactToolbar.shared';
@@ -753,17 +754,17 @@ export function DressUpDialog({
 
   const catalog = searching ? search : rank;
   const catalogItems = searchNeedsOnline || catalog.error ? [] : (catalog.data?.items ?? []);
-  const installedItems = mine
-    .filter((item) =>
-      idQuery
-        ? item.itemId === Number(idQuery)
-        : item.name.toLowerCase().includes(keyword.toLowerCase()),
-    )
-    .map((item) => ({
-      ...item,
-      videoUrl: mallKind === 'callbg' ? state.data?.own.callBgVideoUrl || undefined : undefined,
-      previewLargeUrl: '',
-    }));
+  const installedItems = (
+    !mineOnly
+      ? []
+      : idQuery
+        ? mine.filter((item) => item.itemId === Number(idQuery))
+        : filterByName(mine, keyword, (item) => [item.name])
+  ).map((item) => ({
+    ...item,
+    videoUrl: mallKind === 'callbg' ? state.data?.own.callBgVideoUrl || undefined : undefined,
+    previewLargeUrl: '',
+  }));
   const downloadable = isMall
     ? (mineOnly ? installedItems : catalogItems)
         .map((item) => ({

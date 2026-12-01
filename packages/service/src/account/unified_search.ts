@@ -112,6 +112,8 @@ const FTS_SOURCES = ['buddy', 'group'] as const;
 export type FtsSource = (typeof FTS_SOURCES)[number];
 export const SERVICE_SEARCH_CANDIDATE_LIMIT = 1000;
 const FILE_SEARCH_CANDIDATE_LIMIT = 100;
+const PICKER_NAME_CANDIDATE_LIMIT = 2_000;
+type PinyinMatcher = ReturnType<typeof createPinyinMatcher>;
 
 export interface ConversationSearchHit {
   category: 'conversation';
@@ -449,21 +451,23 @@ export class UnifiedSearchService {
     categories?: readonly SearchCategory[],
     scope: ConversationScope = 'all',
     sources?: readonly SearchSource[],
+    includeNamePinyin = false,
   ): Promise<QuickSearchResult> {
     const needle = keyword.trim();
     if (!needle) return { conversations: [], friends: [], groupMembers: [] };
     const selected = this.selectedSources(scope, sources);
     const directoryScope = sources ? 'all' : scope;
-    const [convPage, friendPage, memberPage, contacts, groups] = await Promise.all([
+    const pinyin = includeNamePinyin ? createPinyinMatcher(needle) : undefined;
+    const [convPage, friends, memberHits, contacts, groups] = await Promise.all([
       selected.includes('qq') && (categories === undefined || categories.includes('conversation'))
         ? this.session.recentContacts.searchByName(needle, limit, 0)
         : { items: [] },
       selected.includes('qq') && (categories === undefined || categories.includes('friend'))
-        ? this.session.profileInfo.searchFriends(needle, limit, 0)
-        : { items: [] },
+        ? this.quickFriends(needle, limit, pinyin)
+        : [],
       selected.includes('qq') && (categories === undefined || categories.includes('groupMember'))
-        ? this.session.groupMembers.searchMembers(needle, limit, 0)
-        : { items: [] },
+        ? this.quickMembers(needle, limit, pinyin)
+        : [],
       categories?.includes('contact')
         ? this.directorySearch('contact', needle, directoryScope, selected)
         : undefined,
@@ -472,7 +476,6 @@ export class UnifiedSearchService {
         : undefined,
     ]);
 
-    const memberHits = await this.decorateMembers(memberPage.items, needle);
     return {
       ...(contacts
         ? {
@@ -496,7 +499,7 @@ export class UnifiedSearchService {
         name: c.targetDisplayName,
         typeLabel: conversationTypeLabel(c.chatType),
       })),
-      friends: friendPage.items.map((f) => ({
+      friends: friends.map((f) => ({
         category: 'friend' as const,
         uid: f.uid,
         uin: f.uin,
@@ -506,6 +509,42 @@ export class UnifiedSearchService {
       })),
       groupMembers: memberHits,
     };
+  }
+
+  private async quickFriends(needle: string, limit: number, pinyin: PinyinMatcher) {
+    const { items } = await this.session.profileInfo.searchFriends(needle, limit, 0);
+    if (!pinyin || items.length >= limit) return items;
+    const candidates = await this.session.profileInfo.listFriendNameCandidates(
+      PICKER_NAME_CANDIDATE_LIMIT,
+    );
+    const seen = new Set(items.map((item) => item.uid));
+    const ranked = candidates.flatMap((item) => {
+      if (seen.has(item.uid)) return [];
+      const rank = pinyin.rankWithPreferredName(item.remark || item.nick, item.nick);
+      return rank ? [{ item, rank }] : [];
+    });
+    ranked.sort((a, b) => b.rank - a.rank);
+    return items.concat(ranked.slice(0, limit - items.length).map(({ item }) => item));
+  }
+
+  private async quickMembers(needle: string, limit: number, pinyin: PinyinMatcher) {
+    const { items } = await this.session.groupMembers.searchMembers(needle, limit, 0);
+    if (!pinyin || items.length >= limit) return this.decorateMembers(items, needle);
+    const candidates = await this.session.groupMembers.listRecentMemberNameCandidates(
+      PICKER_NAME_CANDIDATE_LIMIT,
+    );
+    const seen = new Set(items.map((item) => item.uid || item.uin));
+    const hits: Array<(typeof items)[number] & { matchedName: string }> = [];
+    for (const item of candidates) {
+      const identity = item.uid || item.uin;
+      if (!identity || !item.groupCode || seen.has(identity)) continue;
+      const matchedName = [item.card, item.nick].find((name) => pinyin.test(name));
+      if (!matchedName) continue;
+      hits.push({ ...item, matchedName });
+      seen.add(identity);
+      if (items.length + hits.length >= limit) break;
+    }
+    return this.decorateMembers([...items, ...hits], needle);
   }
 
   /**
@@ -1025,7 +1064,13 @@ export class UnifiedSearchService {
 
   /** Resolve group names for member hits in one batched query. */
   private async decorateMembers(
-    items: Array<{ groupCode: string; uid: string; uin: string; nick: string }>,
+    items: Array<{
+      groupCode: string;
+      uid: string;
+      uin: string;
+      nick: string;
+      matchedName?: string;
+    }>,
     keyword: string,
   ): Promise<GroupMemberSearchHit[]> {
     if (items.length === 0) return [];
@@ -1043,7 +1088,7 @@ export class UnifiedSearchService {
         groupCode: m.groupCode,
         memberUid: m.uid,
         memberUin: m.uin,
-        memberDisplay: nickMatched ? m.nick : m.uin || m.nick,
+        memberDisplay: m.matchedName || (nickMatched ? m.nick : m.uin || m.nick),
         groupName,
       };
     });

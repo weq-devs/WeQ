@@ -6,10 +6,11 @@ export function filterByName<T>(
   query: string,
   names: (item: T) => readonly (string | null | undefined)[],
   matchesLiteral?: (item: T, needle: string) => boolean,
+  matchPinyin = true,
 ): T[] {
   const needle = query.trim().toLocaleLowerCase();
   if (!needle) return items;
-  const pinyin = createPinyinMatcher(needle);
+  const pinyin = matchPinyin ? createPinyinMatcher(needle) : undefined;
   const hits = items.flatMap((item) => {
     const fields = names(item);
     const literal =

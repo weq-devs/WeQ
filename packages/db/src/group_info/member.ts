@@ -458,15 +458,21 @@ export class GroupMemberDb {
       ),
     ]);
     return {
-      items: rows.map((row) => ({
-        groupCode: String(row[0] ?? ''),
-        uid: String(row[1] ?? ''),
-        uin: row[2] === null || row[2] === undefined ? '' : String(row[2]),
-        nick: String(row[3] ?? ''),
-        card: String(row[4] ?? ''),
-      })),
+      items: rows.map(rowToGroupMemberSearchHit),
       total: Number(countRows[0]?.[0] ?? 0),
     };
+  }
+
+  /** 按 rowid 从最近插入的本地名册取有界候选，再排除已退群的记录。 */
+  async listRecentMemberNameCandidates(limit: number): Promise<GroupMemberSearchHit[]> {
+    const rows = await this.qq.query(
+      `SELECT "60001","1000","1002","20002","64003" FROM (
+        SELECT "60001","1000","1002","20002","64003","64016" FROM group_member3
+        ORDER BY rowid DESC LIMIT ?
+      ) WHERE ${ACTIVE_MEMBERSHIP}`,
+      [BigInt(limit)],
+    );
+    return rows.map(rowToGroupMemberSearchHit);
   }
 
   /**
@@ -596,6 +602,16 @@ export class GroupMemberDb {
   close(): void {
     this.qq.close();
   }
+}
+
+function rowToGroupMemberSearchHit(row: SqlRow): GroupMemberSearchHit {
+  return {
+    groupCode: String(row[0] ?? ''),
+    uid: String(row[1] ?? ''),
+    uin: String(row[2] ?? ''),
+    nick: String(row[3] ?? ''),
+    card: String(row[4] ?? ''),
+  };
 }
 
 function rowToMember(row: SqlRow): GroupMember {

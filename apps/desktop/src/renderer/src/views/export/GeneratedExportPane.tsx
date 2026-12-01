@@ -1,4 +1,5 @@
 import { usePreferenceState } from '../../lib/clientPreferences';
+import { filterByName } from '../../lib/nameSearch';
 import { EmptyState } from '../../components/EmptyState';
 import { NumericText } from '../../components/NumericText';
 import { useMemo, useState } from 'react';
@@ -182,10 +183,12 @@ export function GeneratedExportPane({
   const groupMemberCount = target?.kind === 'group' ? groupAvatarUins.length : 0;
   const visible = useMemo(
     () =>
-      (sessions.data ?? []).filter((session) =>
-        `${session.title} ${session.sessionTitle}`
-          .toLocaleLowerCase()
-          .includes(keyword.trim().toLocaleLowerCase()),
+      filterByName(
+        sessions.data ?? [],
+        keyword,
+        (session) => [session.title, session.sessionTitle],
+        (session, needle) =>
+          `${session.title} ${session.sessionTitle}`.toLocaleLowerCase().includes(needle),
       ),
     [sessions.data, keyword],
   );

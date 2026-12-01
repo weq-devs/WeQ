@@ -56,7 +56,12 @@ export function SenderPicker({
   }, [mode, needle]);
 
   const quick = trpc.account.searchQuick.useQuery(
-    { keyword: debounced, limit: 20 },
+    {
+      keyword: debounced,
+      limit: 20,
+      categories: ['friend', 'groupMember'],
+      includeNamePinyin: true,
+    },
     { enabled: mode === 'global' && debounced.length > 0, staleTime: 30_000 },
   );
 

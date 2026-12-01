@@ -299,7 +299,10 @@ it('仅注册 Esc 的子菜单不会阻断父窗原有的点遮罩关闭', () =>
   expect(f.close).toHaveBeenCalledOnce();
 });
 
-it.each(['好友', '群'])('Ark %s 候选列表优先 Esc 收起，保留输入且不发送', (tab) => {
+it.each([
+  ['好友', 'xmdx', '合成好友'],
+  ['群', 'xm', '合成群'],
+])('Ark %s 支持按原名拼音查找，Esc 收起候选且不发送', (tab, query, label) => {
   const send = vi.fn(async () => {});
   const f = mount((close) =>
     h(ArkPanel, {
@@ -308,8 +311,8 @@ it.each(['好友', '群'])('Ark %s 候选列表优先 Esc 收起，保留输入�
       onSend: send,
       onClose: close,
       contacts: {
-        friends: [{ id: '123', name: '合成好友' }],
-        groups: [{ id: '456', name: '合成群' }],
+        friends: [{ id: '123', name: '合成好友', originalName: '厦门大学' }],
+        groups: [{ id: '456', name: '合成群', originalName: '厦门' }],
       },
     }),
   );
@@ -323,7 +326,11 @@ it.each(['好友', '群'])('Ark %s 候选列表优先 Esc 收起，保留输入�
   );
   const input = f.host.querySelector<HTMLInputElement>('.ark-contact input')!;
   act(() => input.focus());
-  expect(document.querySelector('.ark-contact-list')).not.toBeNull();
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, query);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(document.querySelector('.ark-contact-list')?.textContent).toContain(label);
   pressEscape(input);
   expect(document.querySelector('.ark-contact-list')).toBeNull();
   expect(f.close).not.toHaveBeenCalled();

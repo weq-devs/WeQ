@@ -69,6 +69,9 @@ test('展柜目录按名称过滤，忽略空白差异', () => {
   // 全角/半角空格不会让匹配失败。
   const spaced = listRedPackSkins(' 生日 祝福 ');
   assert.ok(spaced.skins.length >= 1);
+  for (const keyword of ['srzf', 'sheng ri zhu fu']) {
+    assert.ok(listRedPackSkins(keyword).skins.some((skin) => skin.id === 2658));
+  }
 });
 
 test('展柜目录的 keyword 无命中时返回空数组（total 不变）', () => {
