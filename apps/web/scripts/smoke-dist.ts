@@ -150,7 +150,7 @@ if (useShellLauncher) {
 }
 const server = spawn(
   useShellLauncher ? join(dist, 'start.sh') : process.execPath,
-  useShellLauncher ? [] : ['--import', isolateConfig, join(dist, 'server.mjs')],
+  useShellLauncher ? [] : ['--import', pathToFileURL(isolateConfig).href, join(dist, 'server.mjs')],
   {
     cwd: dist,
     env: serverEnv,
@@ -172,14 +172,18 @@ server.stdout.on('data', (chunk: string) => {
 });
 
 async function waitForServer(): Promise<boolean> {
-  for (let i = 0; i < 40; i++) {
-    if (server.exitCode !== null) return false;
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline) {
+    if (server.exitCode !== null || server.signalCode !== null) return false;
     if (!base) {
       await new Promise((r) => setTimeout(r, 100));
       continue;
     }
     try {
-      await fetch(base, { headers: { accept: 'text/html' } });
+      await fetch(base, {
+        headers: { accept: 'text/html' },
+        signal: AbortSignal.timeout(Math.min(1000, Math.max(1, deadline - Date.now()))),
+      });
       return true;
     } catch {
       await new Promise((r) => setTimeout(r, 500));
@@ -216,7 +220,7 @@ try {
   const up = await waitForServer();
   check(up, 'packaged server boots under plain Node');
   if (!up) {
-    console.error(`\nserver output:\n${stderr}`);
+    console.error(`\nserver stdout:\n${startup}\nserver stderr:\n${stderr}`);
     throw new Error('打包服务未能启动');
   }
 
