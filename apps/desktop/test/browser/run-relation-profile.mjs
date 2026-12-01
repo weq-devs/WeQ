@@ -143,12 +143,24 @@ try {
           await result.waitFor();
           const bounds = await panel.boundingBox();
           const searchBounds = await search.boundingBox();
-          const refreshBounds = await page
-            .getByRole('button', { name: '更新全部群成员并重新计算' })
+          const regenerateBounds = await page
+            .getByRole('button', { name: '重新生成' })
             .boundingBox();
+          const fitBounds = await page.getByRole('button', { name: '适应全部' }).boundingBox();
           assert(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width);
-          assert(searchBounds && refreshBounds);
-          assert.equal(searchBounds.y, refreshBounds.y, '搜索按钮应与刷新按钮对齐');
+          assert(searchBounds && regenerateBounds && fitBounds);
+          for (const [upper, lower] of [
+            [searchBounds, regenerateBounds],
+            [regenerateBounds, fitBounds],
+          ]) {
+            assert.equal(upper.x, lower.x);
+            assert.equal(upper.width, lower.width);
+            assert.equal(upper.height, lower.height);
+            assert(upper.y + upper.height < lower.y);
+          }
+          assert(bounds.x + bounds.width < searchBounds.x, '搜索面板应从按钮左侧展开');
+          if (output)
+            await page.screenshot({ path: resolve(output, `${width}-${mode}-search.png`) });
           if (mode === 'people') await result.click();
           else await input.press('Enter');
           await panel.waitFor({ state: 'detached' });

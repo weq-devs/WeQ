@@ -386,19 +386,6 @@ export function RelationGraphView({
             >
               <RefreshCw size={15} className={refreshing ? 'weq-spin' : ''} />
             </button>
-            {mode === 'people' || mode === 'groups' ? (
-              <GraphSearch
-                key={mode}
-                mode={mode}
-                nodes={!loading && !graphError && availableNodeCount > 0 ? graph?.nodes : undefined}
-                showRemarks={showRemarks}
-                onLocate={(node) => {
-                  setGroupCard(null);
-                  setSelectedId(null);
-                  canvasRef.current?.focusNode(node);
-                }}
-              />
-            ) : null}
           </div>
           <span className="weq-graph-overlay-stat">
             <span ref={previewStat} className="weq-number weq-number-inherit" hidden />
@@ -476,6 +463,21 @@ export function RelationGraphView({
             ref={canvasRef}
             graph={graph}
             preparing={preparing}
+            searchControl={
+              mode === 'people' || mode === 'groups' ? (
+                <GraphSearch
+                  key={mode}
+                  mode={mode}
+                  nodes={graph.nodes}
+                  showRemarks={showRemarks}
+                  onLocate={(node) => {
+                    setGroupCard(null);
+                    setSelectedId(null);
+                    canvasRef.current?.focusNode(node);
+                  }}
+                />
+              ) : null
+            }
             nodeCountControl={nodeCountControl}
             onPreviewCount={showPreviewCount}
             repulsion={repulsionPreview ?? repulsion}

@@ -74,7 +74,6 @@ export function GraphSearch({
     <>
       <button
         ref={trigger}
-        className="weq-graph-icon-btn weq-graph-search-trigger"
         type="button"
         title={label}
         aria-label={label}
@@ -86,7 +85,7 @@ export function GraphSearch({
           setOpen(!active);
         }}
       >
-        <Search size={15} />
+        <Search size={18} />
       </button>
       {active ? (
         <form

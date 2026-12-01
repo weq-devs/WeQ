@@ -1,7 +1,15 @@
 // @ts-nocheck
 import { NumericText } from '../NumericText';
-import { type Ref, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { RefreshCw, Scan } from 'lucide-react';
+import {
+  type ReactNode,
+  type Ref,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from 'react';
+import { RefreshCw, RotateCcw, Scan } from 'lucide-react';
 import { usePrivacyStore } from '../../state/privacy';
 import { drawPersonGlyph } from '../../lib/canvasAvatar';
 import { isForceClick } from '../../lib/forceClick';
@@ -56,6 +64,7 @@ export function GraphCanvas({
   onSelect,
   showRemarks = false,
   preparing = false,
+  searchControl,
   takeWorker,
   nodeCountControl,
   previewNodeAt,
@@ -75,6 +84,7 @@ export function GraphCanvas({
   ) => void;
   showRemarks?: boolean;
   preparing?: boolean;
+  searchControl?: ReactNode;
   nodeCountControl?: Ref<GraphNodeCountControl>;
   previewNodeAt?: GraphNodeSource;
   onPreviewCount?: (count: number | null) => void;
@@ -803,7 +813,7 @@ export function GraphCanvas({
     scheduleDraw();
   }
 
-  return (
+  const canvas = (
     <div
       ref={wrapRef}
       className="weq-graph-canvas-wrap"
@@ -859,37 +869,6 @@ export function GraphCanvas({
         </div>
       ) : null}
       <div
-        className="weq-graph-canvas-actions"
-        onPointerDown={(event) => event.stopPropagation()}
-        onPointerUp={(event) => event.stopPropagation()}
-        onWheel={(event) => event.stopPropagation()}
-      >
-        <button
-          type="button"
-          disabled={preparing || previewingNodeCount}
-          onClick={(event) => {
-            event.stopPropagation();
-            regenerateRequestedRef.current = true;
-            setAttempt((value) => value + 1);
-          }}
-        >
-          重新生成
-        </button>
-        <button
-          type="button"
-          title="适应全部"
-          aria-label="适应全部"
-          onClick={(event) => {
-            event.stopPropagation();
-            autoFitRef.current = true;
-            searchFocusRef.current = null;
-            fitView();
-          }}
-        >
-          <Scan size={18} />
-        </button>
-      </div>
-      <div
         ref={tooltipRef}
         className="weq-graph-tooltip"
         style={{ display: hoverNode ? 'block' : 'none' }}
@@ -921,5 +900,38 @@ export function GraphCanvas({
         ) : null}
       </div>
     </div>
+  );
+
+  return (
+    <>
+      {canvas}
+      <div className="weq-graph-canvas-actions">
+        {searchControl}
+        <button
+          type="button"
+          title="重新生成"
+          aria-label="重新生成"
+          disabled={preparing || previewingNodeCount}
+          onClick={() => {
+            regenerateRequestedRef.current = true;
+            setAttempt((value) => value + 1);
+          }}
+        >
+          <RotateCcw size={18} />
+        </button>
+        <button
+          type="button"
+          title="适应全部"
+          aria-label="适应全部"
+          onClick={() => {
+            autoFitRef.current = true;
+            searchFocusRef.current = null;
+            fitView();
+          }}
+        >
+          <Scan size={18} />
+        </button>
+      </div>
+    </>
   );
 }
