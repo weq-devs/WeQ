@@ -134,6 +134,11 @@
   min-height: 0;
   overflow: auto;
 }
+/* 虚拟动态自行保留阅读位置。只排除动态行时，浏览器会改锚列表下方的分页提示，
+   追加下一页就把视口推到新页末尾。 */
+.weq-qzn-scroll:has(.weq-qzn-feed-rows) {
+  overflow-anchor: none;
+}
 .weq-qzn-timeline {
   max-width: 820px;
   margin: 0 auto;
@@ -308,7 +313,6 @@ button.weq-qzn-home-stat .weq-qzn-home-stat-label {
 }
 .weq-qzn-feed-rows {
   position: relative;
-  overflow-anchor: none;
   /* 动态是虚拟列表，逐行动效会跟着滚动反复触发；只在首屏数据到位、容器重建时
      整块淡入一次，且只动 opacity，不干扰行高测量。 */
   animation: weq-fade-in var(--weq-motion-enter) var(--weq-motion-ease) both;
