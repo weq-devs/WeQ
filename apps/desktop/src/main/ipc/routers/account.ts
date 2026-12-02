@@ -703,7 +703,7 @@ const groupPageInput = pageInput.merge(exportAccountBindingInput).extend({
 const essenceContentInput = exportAccountBindingInput.extend({
   groupCode: z.string().min(1),
   pageStart: z.number().int().min(0).optional(),
-  pageLimit: z.number().int().min(1).max(100).optional(),
+  pageLimit: z.number().int().min(1).max(50).optional(),
 });
 
 function essenceContentToWire(

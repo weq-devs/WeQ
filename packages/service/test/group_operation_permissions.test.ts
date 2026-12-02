@@ -91,6 +91,24 @@ describe('群操作提交前以真实目标重新核对', () => {
     });
     expect(getGroupEssencePage).toHaveBeenCalledTimes(2);
   });
+  it.each([true, false])('移除精华的权限查询遵守 QQ 每页 50 条上限，分页接口=%s', async (paged) => {
+    const f = fixture();
+    const read = vi.fn(async (_group: string, page = 0, limit = 50) => {
+      if (limit > 50) throw new Error('群精华读取失败（返回码 10001）');
+      return {
+        messages: [{ msg_seq: page === 0 ? 1 : 42, can_be_removed: true, sender_uin: '10001' }],
+        complete: page > 0,
+      };
+    });
+    f.service.setWebQueryService({
+      getGroupEssence: async (...args) => (await read(...args)).messages,
+      ...(paged ? { getGroupEssencePage: read } : {}),
+    });
+    await expect(
+      f.service.assertOperation('essenceRemove', 123, undefined, 42),
+    ).resolves.toBeUndefined();
+    expect(read.mock.calls.map((call) => call[1])).toEqual([0, 1]);
+  });
   it('QQ 离线时仍可读取本地权限，不尝试发包', async () => {
     const f = fixture();
     const sendOidbPacket = vi.fn();
