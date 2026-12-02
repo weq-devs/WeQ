@@ -1,0 +1,68 @@
+type GuildFeedSegment = { type: 'text' | 'mention'; text: string } | { type: 'emoji'; id: number };
+
+function record(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+function string(value: unknown) {
+  return typeof value === 'string' ? value : '';
+}
+
+function https(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  const url = URL.parse(value);
+  return url?.protocol === 'https:' && !url.username && !url.password ? url.href : '';
+}
+
+function content(value: unknown): GuildFeedSegment[] {
+  const list = record(value).contents;
+  if (!Array.isArray(list)) return [];
+  return list.flatMap((entry): GuildFeedSegment[] => {
+    const part = record(entry);
+    const user = record(record(part.at_content).user);
+    const nick = string(user.nick);
+    if (nick) return [{ type: 'mention', text: `@${nick}` }];
+    const emoji = record(part.emoji_content);
+    const emojiId = Number(emoji.id);
+    if (String(emoji.type) === '1' && Number.isSafeInteger(emojiId) && emojiId >= 0)
+      return [{ type: 'emoji', id: emojiId }];
+    const link = record(part.url_content);
+    const text = string(record(part.text_content).text) || string(link.text) || string(link.url);
+    return text ? [{ type: 'text', text }] : [];
+  });
+}
+
+/** 两种列表使用不同的帖子结构。只把主页需要的信息交给渲染进程。 */
+export function guildFeedCard(feed: Record<string, unknown> & { id: string }, fallbackGuild = '') {
+  const guild = record(feed.guild_info ?? feed.channelInfo);
+  const sign = record(guild.sign);
+  const poster = record(feed.poster);
+  const timestamp = Number(feed.create_time ?? feed.createTime);
+  const images = Array.isArray(feed.images) ? feed.images : [feed.image];
+  return {
+    id: feed.id,
+    title: string(feed.title) || string(record(feed.title).text),
+    content: content(feed.rich_text ?? feed.contents),
+    author: string(poster.nick),
+    timestamp:
+      Number.isSafeInteger(timestamp) && timestamp > 0 && timestamp < 8_640_000_000_000
+        ? timestamp * 1000
+        : null,
+    guild:
+      string(guild.guild_number) ||
+      string(guild.guild_id) ||
+      string(sign.guild_id) ||
+      fallbackGuild,
+    guildName: string(guild.guild_name),
+    channelId: string(guild.channel_id) || string(sign.channel_id),
+    images: images
+      .flatMap((image) => {
+        const item = record(image);
+        const url = https(item.url ?? item.picUrl);
+        return url ? [url] : [];
+      })
+      .slice(0, 4),
+  };
+}

@@ -12142,6 +12142,17 @@ function MainWorkspace(): ReactElement {
                     key={messageScope}
                     active={channelActive}
                     initialDirectOpen={shell.view === 'guild-direct'}
+                    binding={pinSession.binding}
+                    nickname={user.displayName}
+                    avatarUrl={user.avatarUrl}
+                    online={
+                      sendAccess.data?.source?.expectedAccountConfigId === configId &&
+                      sendAccess.data
+                        ? sendAccess.data.qqOnline && sendAccess.data.attachEnabled
+                        : sendAccess.isError
+                          ? false
+                          : undefined
+                    }
                     onOpenDirect={() => {
                       setMobileConversationList(true);
                       changeConversationView('guild');

@@ -229,6 +229,7 @@ import { redpackRouter } from './redpack';
 import { giftMallRouter } from './gift_mall';
 import { groupGiftRouter } from './group_gift';
 import { qzoneRouter } from './qzone';
+import { guildRouter } from './guild';
 import { qzonePublicRouter } from './qzone_public';
 import { mutualMarkRouter } from './mutual_mark';
 import {
@@ -1859,6 +1860,7 @@ export const accountRouter = router({
   // ---- 群礼物面板（只读）----
   groupGift: groupGiftRouter,
   qzone: qzoneRouter,
+  guild: guildRouter,
   /** 空友爱看（推荐域 3）：与旧空间 cgi 分开的一套动态身份与互动接口。 */
   qzonePublic: qzonePublicRouter,
   // ---- 好友/群友互动标识（任务 / 惊喜 / 限定 / 幸运字符）----

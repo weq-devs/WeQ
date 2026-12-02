@@ -1,0 +1,198 @@
+import { fetchWebTokens, OperationError } from '@weq/service';
+import {
+  GuildRpcError,
+  getGuildDynamicPage,
+  getGuildFeedPage,
+  getGuildInfo,
+  getMyGuilds,
+  type GuildWebCredential,
+} from '@weqbot/protocol/guild';
+import { z } from 'zod/v3';
+import { getAppContext } from '../../context/app_context';
+import { fullModeAllowed } from '../../context/full_mode';
+import { assertAccountBinding } from '../account_binding';
+import { procedure, router } from '../trpc';
+import { guildFeedCard } from './guild_feed_card';
+
+const domain = 'pd.qq.com';
+let legacyTicketStore:
+  | {
+      read(configId: string, uin: string): Promise<string | undefined>;
+      discard(configId: string, pskey: string): Promise<void>;
+    }
+  | undefined;
+
+/** 仅桌面端有旧频道 WebView 的 Cookie 分区。 */
+export function setLegacyGuildTicketStore(store: typeof legacyTicketStore): void {
+  legacyTicketStore = store;
+}
+
+const source = z.object({
+  expectedAccountUin: z.string().regex(/^\d+$/),
+  expectedAccountConfigId: z.string().min(1),
+});
+const guild = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);
+const id = z.string().regex(/^\d{1,24}$/);
+const tab = z.enum(['hot', 'latest']);
+const cursor = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('global'),
+    tab,
+    sessionId: z.string().min(1).max(32768),
+    refreshNum: z.number().int().nonnegative().max(100000),
+  }),
+  z.object({
+    kind: z.literal('guild'),
+    guild,
+    channelId: id.optional(),
+    sort: z.enum(['hot', 'published']),
+    feedAttchInfo: z.string().min(1).max(32768),
+    previousIds: z.array(z.string().max(256)).max(100),
+  }),
+]);
+
+function offline() {
+  return new OperationError('当前账号的 QQ 未在线或未启用在线能力，无法使用 QQ 频道。', 'expected');
+}
+
+async function read<T>(
+  input: z.infer<typeof source>,
+  run: (credential: GuildWebCredential) => Promise<T>,
+): Promise<T> {
+  assertAccountBinding(input);
+  const ctx = getAppContext();
+  const services = ctx.services;
+  const nt = ctx.platform?.native.ntHelper;
+  if (!services || !nt) throw offline();
+  const { accountConfig } = services;
+  const uin = input.expectedAccountUin;
+  const configId = input.expectedAccountConfigId;
+
+  const online = () => {
+    if (ctx.services !== services) throw new Error('账号或数据源已切换，请重新打开频道。');
+    const record = accountConfig.getRecord();
+    if (!fullModeAllowed(ctx) || !record?.qqOnline || !record.qqPid) throw offline();
+    return { pid: record.qqPid, tickets: record.loginPskey ?? {} };
+  };
+
+  const ticket = async () => {
+    const { tickets } = online();
+    if (tickets[domain]) return tickets[domain];
+    const legacy = await legacyTicketStore?.read(configId, uin);
+    const latest = online();
+    if (latest.tickets[domain]) return latest.tickets[domain];
+    if (legacy) {
+      accountConfig.setLoginPskey({ ...latest.tickets, [domain]: legacy });
+      return legacy;
+    }
+    const { pskey } = await fetchWebTokens(nt, uin, latest.pid, domain);
+    const current = online();
+    if (current.tickets[domain]) return current.tickets[domain];
+    if (current.pid !== latest.pid || !pskey)
+      throw new OperationError('未取得 QQ 频道登录票据，请确认 QQ 在线后重试。', 'unavailable');
+    accountConfig.setLoginPskey({ ...current.tickets, [domain]: pskey });
+    return pskey;
+  };
+
+  const discardRejected = async (pskey: string) => {
+    await legacyTicketStore?.discard(configId, pskey);
+    if (accountConfig.getRecord()?.loginPskey?.[domain] === pskey)
+      accountConfig.clearLoginPskey(domain);
+  };
+  const perform = async (pskey: string) => {
+    online();
+    try {
+      const result = await run({ uin, pskey });
+      online();
+      return result;
+    } catch (error) {
+      if (error instanceof GuildRpcError && error.retcode === 4003) {
+        await discardRejected(pskey);
+        throw new OperationError('QQ 频道登录票据已失效，请重试。', 'unavailable', {
+          cause: error,
+        });
+      }
+      throw error;
+    }
+  };
+  const pskey = await ticket();
+  try {
+    return await perform(pskey);
+  } catch (error) {
+    if (!(error instanceof OperationError) || !(error.cause instanceof GuildRpcError)) throw error;
+    return perform(await ticket());
+  }
+}
+
+export const guildRouter = router({
+  memberships: procedure.input(source).query(({ input }) =>
+    read(input, async (credential) => {
+      let memberships: Awaited<ReturnType<typeof getMyGuilds>>;
+      try {
+        memberships = await getMyGuilds(credential);
+      } catch (error) {
+        // 首页的 SSR 在未登录时也返回 200。先让 RPC 确认票据状态。
+        if (!(error instanceof Error) || !('kind' in error) || error.kind !== 'decode') throw error;
+        await getGuildDynamicPage(credential, 'hot');
+        throw error;
+      }
+      return memberships.map(({ guildId, guildName, guildNum }) => ({
+        id: guildId,
+        name: guildName,
+        number: typeof guildNum === 'string' && guildNum ? guildNum : guildId,
+      }));
+    }),
+  ),
+  info: procedure.input(source.extend({ guild })).query(({ input }) =>
+    read(input, async (credential) => {
+      const info = await getGuildInfo(credential, input.guild);
+      return {
+        id: info.guildId,
+        number: info.guildNumber || input.guild,
+        name: info.name,
+        profile: info.profile,
+        channels: info.channels
+          .filter(({ channelId }) => channelId !== info.defaultPostChannelId)
+          .map(({ channelId, name, type }) => ({ id: channelId, name, type })),
+        categories: [...info.categories, ...(info.uncategorized ? [info.uncategorized] : [])].map(
+          ({ categoryId, name, channelIds }) => ({ id: categoryId, name, channelIds }),
+        ),
+      };
+    }),
+  ),
+  feed: procedure
+    .input(
+      source.extend({
+        guild: guild.optional(),
+        channelId: id.optional(),
+        tab,
+        cursor: cursor.nullish(),
+      }),
+    )
+    .query(({ input }) =>
+      read(input, async (credential) => {
+        const { guild, channelId, tab, cursor } = input;
+        if (guild) {
+          if (cursor && cursor.kind !== 'guild') throw new Error('频道帖子分页已变化，请刷新。');
+          const page = await getGuildFeedPage(credential, guild, {
+            ...(channelId ? { channelId } : {}),
+            sort: channelId || tab === 'latest' ? 'published' : 'hot',
+            ...(cursor ? { cursor: { ...cursor, channelId: cursor.channelId } } : {}),
+          });
+          return {
+            items: page.items.map((post) => guildFeedCard(post, guild)),
+            next:
+              page.next && page.next.sort !== 'replied'
+                ? { kind: 'guild' as const, ...page.next, sort: page.next.sort }
+                : null,
+          };
+        }
+        if (cursor && cursor.kind !== 'global') throw new Error('频道动态分页已变化，请刷新。');
+        const page = await getGuildDynamicPage(credential, tab, cursor ?? undefined);
+        return {
+          items: page.items.flatMap(({ feed }) => (feed ? [guildFeedCard(feed)] : [])),
+          next: page.next ? { kind: 'global' as const, ...page.next } : null,
+        };
+      }),
+    ),
+});

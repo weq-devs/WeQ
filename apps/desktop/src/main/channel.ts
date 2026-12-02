@@ -27,6 +27,7 @@ import { BrowserWindow, nativeTheme, session } from 'electron';
 import { accountConfigId, fetchWebTokens, getLogger, logErrorContext } from '@weq/service';
 import { getAppContext } from './context/app_context';
 import { windowDecorationOptions, installWindowControls } from './window_controls';
+import { setLegacyGuildTicketStore } from './ipc/routers/guild';
 
 const CHANNEL_URL = 'https://pd.qq.com/';
 /** Domain the channel p_skey is minted for (`ptFetchCredentials` argument). */
@@ -83,10 +84,18 @@ async function injectAutoLoginCookies(partition: string): Promise<void> {
   if (!uin || !nt || !record?.qqOnline || !record.qqPid) return;
 
   // 固定域由 native 的 ptlogin2 流程换取；TS 不再自己发 xlogin / jump。
-  const { pskey } = await fetchWebTokens(nt, String(uin), record.qqPid, CHANNEL_PSKEY_DOMAIN);
+  const ses = session.fromPartition(partition);
+  const cookies = await ses.cookies.get({ url: CHANNEL_URL });
+  if (
+    cookies.some(({ name, value }) => name === 'p_uin' && value === `o${uin}`) &&
+    cookies.some(({ name, value }) => name === 'p_skey' && value)
+  )
+    return;
+  const pskey =
+    record.loginPskey?.[CHANNEL_PSKEY_DOMAIN] ||
+    (await fetchWebTokens(nt, String(uin), record.qqPid, CHANNEL_PSKEY_DOMAIN)).pskey;
   if (!pskey) return;
 
-  const ses = session.fromPartition(partition);
   const pUin = `o${uin}`;
   // Domain-scoped to .qq.com so the cookies ride along to every pd.qq.com page;
   // url must match the domain for Electron to accept a domain cookie.
@@ -158,6 +167,20 @@ async function openChannelWindow(): Promise<void> {
 }
 
 export function registerChannelIpc(): void {
+  setLegacyGuildTicketStore({
+    async read(configId, uin) {
+      const cookies = await session.fromPartition(`persist:qqchannel-${configId}`).cookies.get({
+        url: CHANNEL_URL,
+      });
+      if (cookies.some(({ name, value }) => name === 'p_uin' && value === `o${uin}`))
+        return cookies.find(({ name }) => name === 'p_skey')?.value;
+    },
+    async discard(configId, pskey) {
+      const jar = session.fromPartition(`persist:qqchannel-${configId}`).cookies;
+      const cookies = await jar.get({ url: CHANNEL_URL, name: 'p_skey' });
+      if (cookies.some(({ value }) => value === pskey)) await jar.remove(CHANNEL_URL, 'p_skey');
+    },
+  });
   accountIpc.handle('channel:open', async (_event, theme?: ChannelTheme) => {
     applyChannelTheme(theme);
     await openChannelWindow();
