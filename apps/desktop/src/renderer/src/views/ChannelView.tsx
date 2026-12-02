@@ -25,6 +25,8 @@ import type { AppRouter } from '../../../shared/router';
 import { EmptyState } from '../components/EmptyState';
 import { FaceEmoji } from '../components/FaceEmoji';
 import { GuildCommentsDialog, type GuildCommentsTarget } from '../components/GuildCommentsDialog';
+import { GuildMessageList } from '../components/GuildMessageList';
+import { GuildVoiceRoomView } from '../components/GuildVoiceRoom';
 import { QqAvatar } from '../components/QqAvatar';
 import { useQQReadActivity } from '../hooks/useQQAutoRefresh';
 import type { QQWriteBinding } from '../hooks/useQQWriteSession';
@@ -271,7 +273,53 @@ export function ChannelView({
   );
   const subchannel = info.data?.channels.find(({ id }) => id === channelId);
   const joinedGuild = memberships.data?.find(({ id }) => id === info.data?.id);
-  const canShowFeed = !guild || (!!info.data && (!channelId || subchannel?.type === 7));
+  // 1 文字、2 语音、7 论坛都能在本地看；论坛走帖子列表，文字走消息流，语音走成员面板。
+  const subchannelKind =
+    channelId && subchannel
+      ? subchannel.type === 1
+        ? ('text' as const)
+        : subchannel.type === 2
+          ? ('voice' as const)
+          : subchannel.type === 7
+            ? ('forum' as const)
+            : ('other' as const)
+      : null;
+  const canShowFeed = !guild || (!!info.data && (!channelId || subchannelKind === 'forum'));
+  // 消息和语音接口只认内部数字频道 ID，不能用频道短号。
+  const channelGuild = info.data?.id;
+  const messages = trpc.account.guild.messages.useInfiniteQuery(
+    { ...input, guild: channelGuild ?? '', channelId: channelId ?? '' },
+    {
+      ...queryOptions,
+      staleTime: Infinity,
+      enabled: enabled && subchannelKind === 'text',
+      getNextPageParam: (page) => page.next ?? undefined,
+      refetchOnWindowFocus: false,
+      refetchOnReconnect: false,
+    },
+  );
+  const voice = trpc.account.guild.voice.useQuery(
+    { ...input, guild: channelGuild ?? '', channelId: channelId ?? '' },
+    {
+      ...queryOptions,
+      enabled: enabled && subchannelKind === 'voice',
+      // 房间成员会变化，前台可见时每 10s 刷新一次。
+      refetchInterval: active ? 10_000 : false,
+      refetchOnWindowFocus: true,
+    },
+  );
+  // 和聊天窗口一致：最新的消息在底部，向上滚动加载更早的。
+  const messageItems = useMemo(() => {
+    const seen = new Set<string>();
+    const items = (messages.data?.pages ?? []).flatMap((page) =>
+      page.items.filter((message) => {
+        if (seen.has(message.id)) return false;
+        seen.add(message.id);
+        return true;
+      }),
+    );
+    return items.reverse();
+  }, [messages.data]);
   const feedInput = { ...input, guild, channelId, tab: channelId ? ('latest' as const) : tab };
   const feed = trpc.account.guild.feed.useInfiniteQuery(feedInput, {
     ...queryOptions,
@@ -553,6 +601,68 @@ export function ChannelView({
               />
             ) : guild && !info.data ? (
               <EmptyState title="正在加载频道…" role="status" />
+            ) : subchannelKind === 'voice' ? (
+              <GuildVoiceRoomView
+                room={voice.data}
+                loading={voice.isInitialLoading || voice.isFetching}
+                failed={voice.isError}
+                onRetry={() => void voice.refetch()}
+              />
+            ) : subchannelKind === 'text' ? (
+              <>
+                <div className="weq-channel-feed-tools">
+                  <span className="weq-channel-subchannel-kind">文字子频道 · 只读</span>
+                  <button
+                    type="button"
+                    className="weq-channel-icon-button"
+                    title="刷新消息"
+                    aria-label="刷新消息"
+                    disabled={messages.isFetching}
+                    onClick={() => void messages.refetch()}
+                  >
+                    <RefreshCw
+                      size={15}
+                      aria-hidden
+                      className={messages.isFetching ? 'weq-spin' : undefined}
+                    />
+                  </button>
+                </div>
+                {/* 顶部是更早的消息入口，底部是最新消息（和聊天窗口一致）。 */}
+                {messageItems.length > 0 && messages.hasNextPage && (
+                  <div className="weq-channel-pagination">
+                    {messages.isError && <small role="status">更早的消息加载失败</small>}
+                    <button
+                      type="button"
+                      className="weq-channel-button"
+                      disabled={messages.isFetchingNextPage}
+                      onClick={() => void messages.fetchNextPage({ cancelRefetch: false })}
+                    >
+                      {messages.isFetchingNextPage ? '正在加载更早的消息…' : '加载更早的消息'}
+                    </button>
+                  </div>
+                )}
+                {messages.isInitialLoading ? (
+                  <EmptyState title="正在加载消息…" role="status" />
+                ) : messages.isError && messageItems.length === 0 ? (
+                  <EmptyState
+                    title="消息加载失败"
+                    body={messages.error.message}
+                    action={
+                      <button
+                        className="weq-channel-button"
+                        type="button"
+                        onClick={() => void messages.refetch()}
+                      >
+                        重试
+                      </button>
+                    }
+                  />
+                ) : messageItems.length === 0 ? (
+                  <EmptyState title="暂无消息" role="status" />
+                ) : (
+                  <GuildMessageList messages={messageItems} />
+                )}
+              </>
             ) : !canShowFeed ? (
               <EmptyState
                 title={subchannel?.name ?? '子频道'}
@@ -563,7 +673,7 @@ export function ChannelView({
                     type="button"
                     onClick={() =>
                       void openExternalLink(
-                        `${officialUrl(info.data?.number ?? guild ?? '')}${subchannel?.type === 1 ? `/text/${channelId}` : `?subc=${channelId}`}`,
+                        `${officialUrl(info.data?.number ?? guild ?? '')}?subc=${channelId}`,
                       )
                     }
                   >

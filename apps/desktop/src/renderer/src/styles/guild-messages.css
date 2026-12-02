@@ -1,0 +1,187 @@
+/* 频道文字子频道的只读消息流。沿用频道页的字号与语义 token。 */
+
+.weq-channel-subchannel-kind {
+  color: var(--weq-fg-secondary);
+  font-size: 12px;
+}
+
+.weq-guild-messages {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.weq-guild-message {
+  padding: 8px 10px;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+
+.weq-guild-message:hover {
+  background: var(--weq-bg-subtle, var(--weq-bg-app));
+}
+
+.weq-guild-message[data-recalled] {
+  opacity: 0.72;
+}
+
+.weq-guild-message-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--weq-fg-secondary);
+}
+
+.weq-guild-message-head strong {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--weq-fg-primary);
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.weq-guild-message-head time {
+  margin-left: auto;
+  color: var(--weq-fg-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.weq-guild-message-avatar {
+  flex: none;
+}
+
+.weq-guild-message-body {
+  margin: 4px 0 0 36px;
+  font-size: 14px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+}
+
+.weq-guild-message-quote {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin: 4px 0 0 36px;
+  padding: 5px 9px;
+  border-left: 3px solid var(--weq-border-subtle);
+  border-radius: 4px;
+  background: var(--weq-bg-app);
+  color: var(--weq-fg-secondary);
+  font-size: 12px;
+}
+
+.weq-guild-message-quote strong {
+  color: var(--weq-fg-primary);
+  font-weight: 600;
+}
+
+.weq-guild-message-quote span {
+  overflow: hidden;
+  max-width: 100%;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.weq-guild-message-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 6px 0 0 36px;
+}
+
+.weq-guild-message-image {
+  width: 120px;
+  height: 120px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 8px;
+  background: var(--weq-bg-app);
+  cursor: zoom-in;
+}
+
+.weq-guild-message-images[data-count='1'] .weq-guild-message-image {
+  width: auto;
+  height: auto;
+  max-width: min(320px, 100%);
+}
+
+.weq-guild-message-image img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.weq-guild-message-images[data-count='1'] img {
+  width: auto;
+  max-width: 100%;
+  max-height: 300px;
+  object-fit: contain;
+}
+
+.weq-guild-message-markdown {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 4px 0 0;
+}
+
+.weq-guild-message-markdown p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.weq-guild-message-markdown .weq-guild-message-images {
+  margin-left: 0;
+}
+
+.weq-guild-message-markdown .weq-guild-message-image {
+  width: 96px;
+  height: 96px;
+}
+
+.weq-guild-message-card {
+  display: inline-block;
+  padding: 8px 11px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 8px;
+  background: var(--weq-bg-app);
+  color: var(--weq-fg-primary);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.weq-guild-message-card:hover {
+  border-color: var(--weq-accent, var(--weq-border-subtle));
+}
+
+.weq-guild-message-placeholder {
+  color: var(--weq-fg-muted);
+  font-size: 13px;
+}
+
+.weq-guild-message-recalled {
+  margin: 4px 0 0 36px;
+  color: var(--weq-fg-muted);
+  font-size: 12px;
+  font-style: italic;
+}
+
+.weq-guild-message-system {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: 6px 0;
+  padding: 4px 10px;
+  color: var(--weq-fg-muted);
+  font-size: 12px;
+  text-align: center;
+}

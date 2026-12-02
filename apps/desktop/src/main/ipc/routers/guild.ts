@@ -4,8 +4,10 @@ import {
   getGuildDynamicPage,
   getGuildFeedPage,
   getGuildInfo,
+  getGuildMessages,
   getGuildPostCommentPage,
   getGuildPostReplyPage,
+  getGuildVoiceRoom,
   getMyGuilds,
   type GuildWebCredential,
 } from '@weqbot/protocol/guild';
@@ -291,5 +293,35 @@ export const guildRouter = router({
             : null,
         };
       }),
+    ),
+  /**
+   * 文字子频道的消息流。`guild` 必须是频道短号或内部 ID，`channelId` 是数字
+   * 子频道 ID；游标只在往前翻时传入 `endSeq`。
+   */
+  messages: procedure
+    .input(
+      source.extend({
+        guild,
+        channelId: id,
+        cursor: z.object({ endSeq: z.string().regex(/^\d{1,24}$/) }).nullish(),
+      }),
+    )
+    .query(({ input }) =>
+      read(input, async (credential) => {
+        const page = await getGuildMessages(
+          credential,
+          { guild: input.guild, channelId: input.channelId },
+          input.cursor ?? undefined,
+        );
+        return { items: page.items, next: page.next };
+      }),
+    ),
+  /** 语音子频道的只读成员面板：在线成员与麦克风/摄像头/屏幕共享状态。 */
+  voice: procedure
+    .input(source.extend({ guild, channelId: id }))
+    .query(({ input }) =>
+      read(input, (credential) =>
+        getGuildVoiceRoom(credential, { guild: input.guild, channelId: input.channelId }),
+      ),
     ),
 });
