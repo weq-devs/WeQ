@@ -1,0 +1,390 @@
+/*
+ * 频道评论弹窗。
+ *
+ * 视觉与 `channel.css` 的帖子卡片同一套 token：正文 14px、次要信息 12px、
+ * 圆角 8–10px，深色与浅色都只改表面色。回复缩进一级、左侧细线表示归属，
+ * 图片按 1/2/3 张自适应，避免长评论把弹窗撑成一条窄柱。
+ */
+
+.weq-guild-comments-modal {
+  width: min(620px, calc(100vw - 24px));
+  max-height: min(78dvh, 720px);
+}
+
+.weq-guild-comments {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: inherit;
+  padding: 0;
+  color: var(--weq-fg-primary);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.weq-guild-comments-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--weq-border-subtle);
+}
+
+.weq-guild-comments-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--weq-accent-ink, var(--weq-fg-primary));
+}
+
+.weq-guild-comments-title svg {
+  flex: none;
+  color: var(--weq-fg-secondary);
+}
+
+.weq-guild-comments-title h3 {
+  margin: 0;
+  color: var(--weq-fg-primary);
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+
+.weq-guild-comments-total {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--weq-accent-effective) 12%, transparent);
+  color: var(--weq-accent-ink, var(--weq-fg-primary));
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.weq-guild-comments-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+
+.weq-guild-comments-link,
+.weq-guild-comments-close {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  border-radius: 6px;
+  padding: 5px 8px;
+  background: transparent;
+  color: var(--weq-fg-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.weq-guild-comments-link:hover,
+.weq-guild-comments-close:hover {
+  background: var(--weq-control-selected-background);
+  color: var(--weq-accent-ink, var(--weq-fg-primary));
+}
+
+.weq-guild-comments-close {
+  width: 28px;
+  height: 28px;
+  justify-content: center;
+  padding: 0;
+}
+
+.weq-guild-comments-subject {
+  flex: none;
+  margin: 0;
+  padding: 10px 18px 0;
+  overflow: hidden;
+  color: var(--weq-fg-secondary);
+  font-size: 12px;
+  line-height: 1.55;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.weq-guild-comments-body {
+  flex: 1;
+  min-height: 160px;
+  overflow: auto;
+  padding: 4px 18px 16px;
+  overscroll-behavior: contain;
+}
+
+.weq-guild-comment-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* ---- 评论行 ---- */
+
+.weq-guild-comment {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--weq-border-subtle) 65%, transparent);
+}
+
+.weq-guild-comment:last-child {
+  border-bottom: 0;
+}
+
+.weq-guild-comment-avatar {
+  flex: none;
+  margin-top: 1px;
+  border-radius: 50%;
+}
+
+.weq-guild-comment-body {
+  min-width: 0;
+  flex: 1;
+}
+
+.weq-guild-comment-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  min-width: 0;
+}
+
+.weq-guild-comment-author {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--weq-fg-primary);
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.weq-guild-comment-time {
+  color: var(--weq-fg-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.weq-guild-comment-text {
+  margin: 3px 0 0;
+  font-size: 14px;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.weq-guild-comment-mention {
+  color: var(--weq-accent-ink, var(--weq-fg-primary));
+  font-weight: 500;
+}
+
+.weq-guild-comment-reply-to {
+  color: var(--weq-fg-muted);
+  font-size: 12px;
+}
+
+.weq-guild-comment-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.weq-guild-comment-image {
+  width: 96px;
+  height: 96px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 8px;
+  background: var(--weq-bg-app);
+  cursor: zoom-in;
+}
+
+.weq-guild-comment-images[data-count='1'] .weq-guild-comment-image {
+  width: auto;
+  height: auto;
+  max-width: min(260px, 100%);
+}
+
+.weq-guild-comment-image img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.weq-guild-comment-images[data-count='1'] img {
+  width: auto;
+  max-width: 100%;
+  max-height: 240px;
+  object-fit: contain;
+}
+
+/* ---- 楼中楼 ---- */
+
+.weq-guild-comment-replies {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--weq-bg-app);
+}
+
+.weq-guild-reply-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.weq-guild-reply {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.weq-guild-reply + .weq-guild-reply {
+  padding-top: 8px;
+  border-top: 1px dashed color-mix(in srgb, var(--weq-border-subtle) 80%, transparent);
+}
+
+.weq-guild-reply-body {
+  min-width: 0;
+  flex: 1;
+}
+
+.weq-guild-reply .weq-guild-comment-author {
+  font-size: 12.5px;
+}
+
+.weq-guild-reply .weq-guild-comment-text {
+  margin-top: 1px;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.weq-guild-reply .weq-guild-comment-image {
+  width: 72px;
+  height: 72px;
+}
+
+.weq-guild-comment-reply-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-top: 6px;
+}
+
+.weq-guild-comment-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border: 0;
+  border-radius: 5px;
+  padding: 2px 4px;
+  background: transparent;
+  color: var(--weq-accent-ink, var(--weq-fg-secondary));
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.weq-guild-comment-link:hover:enabled {
+  background: var(--weq-control-selected-background);
+}
+
+.weq-guild-comment-link:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.weq-guild-comment-link:focus-visible,
+.weq-guild-comments-close:focus-visible,
+.weq-guild-comments-load:focus-visible {
+  outline: 2px solid var(--weq-accent-effective);
+  outline-offset: 1px;
+}
+
+/* ---- 空态 / 分页 ---- */
+
+.weq-guild-comments-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 160px;
+  color: var(--weq-fg-secondary);
+  font-size: 13px;
+  text-align: center;
+}
+
+.weq-guild-comments-more {
+  display: flex;
+  justify-content: center;
+  padding-top: 12px;
+}
+
+.weq-guild-comments-load {
+  min-width: 132px;
+  border: 1px solid var(--weq-border-strong);
+  border-radius: 7px;
+  padding: 6px 14px;
+  background: transparent;
+  color: var(--weq-fg-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.weq-guild-comments-load:hover:enabled {
+  background: var(--weq-control-selected-background);
+  color: var(--weq-accent-ink, var(--weq-fg-primary));
+}
+
+.weq-guild-comments-load:disabled {
+  opacity: 0.7;
+  cursor: default;
+}
+
+.weq-guild-comments-load .weq-loading-indicator {
+  justify-content: center;
+}
+
+@media (max-width: 520px) {
+  .weq-guild-comments-head {
+    padding: 12px 14px;
+  }
+
+  .weq-guild-comments-body {
+    padding: 4px 14px 14px;
+  }
+
+  .weq-guild-comments-subject {
+    padding-inline: 14px;
+  }
+
+  .weq-guild-comment-image {
+    width: 78px;
+    height: 78px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .weq-guild-comment-image {
+    transition: none;
+  }
+}

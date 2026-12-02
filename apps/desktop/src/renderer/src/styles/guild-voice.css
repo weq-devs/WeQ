@@ -1,0 +1,128 @@
+/* 频道语音房间的只读成员面板。 */
+
+.weq-guild-voice {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.weq-guild-voice-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+  padding: 10px 14px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 10px;
+  background: var(--weq-bg-surface);
+  color: var(--weq-fg-secondary);
+  font-size: 13px;
+}
+
+.weq-guild-voice-summary span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.weq-guild-voice-summary strong {
+  color: var(--weq-fg-primary);
+  font-weight: 650;
+}
+
+.weq-guild-voice-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.weq-guild-voice-member {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 16px 10px 12px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 12px;
+  background: var(--weq-bg-surface);
+  text-align: center;
+}
+
+.weq-guild-voice-member[data-on-mic] {
+  border-color: var(--weq-accent, var(--weq-border-subtle));
+}
+
+.weq-guild-voice-avatar {
+  position: relative;
+  display: inline-flex;
+}
+
+/* 在麦成员头像外的呼吸圈，只做视觉提示，不驱动音频。 */
+.weq-guild-voice-speaking {
+  position: absolute;
+  inset: -4px;
+  border: 2px solid var(--weq-accent, var(--weq-fg-muted));
+  border-radius: 50%;
+  opacity: 0.55;
+  animation: weq-guild-voice-pulse 2.4s ease-in-out infinite;
+}
+
+@keyframes weq-guild-voice-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.4;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 0.7;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .weq-guild-voice-speaking {
+    animation: none;
+  }
+}
+
+.weq-guild-voice-member strong {
+  overflow: hidden;
+  max-width: 100%;
+  color: var(--weq-fg-primary);
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.weq-guild-voice-flags {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--weq-fg-secondary);
+}
+
+.weq-guild-voice-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 28px 16px;
+  color: var(--weq-fg-secondary);
+  font-size: 13px;
+  text-align: center;
+}
+
+.weq-guild-voice-empty p {
+  margin: 0;
+}
+
+.weq-guild-voice-note {
+  margin: 0;
+  color: var(--weq-fg-muted);
+  font-size: 12px;
+  text-align: center;
+}
