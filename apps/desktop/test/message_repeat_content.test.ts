@@ -46,7 +46,7 @@ it('文件旁的空文本占位不再被误判为混合文件发送', () => {
   });
 });
 
-it('重发引用时也过滤被引消息中的空文本占位，不更改引用指针', () => {
+it('私聊重发引用保留 clientSeq 作为 origMsgSeq 并透传 origMsgIndex，同时过滤被引消息中的空文本占位', () => {
   const plan = repeatSendPlan(
     [
       {
@@ -54,6 +54,8 @@ it('重发引用时也过滤被引消息中的空文本占位，不更改引用�
         data: {
           origMsgSeq: 11,
           origMsgIndex: 22,
+          origSenderUid: 'u_sender',
+          origMsgId: '72057594037927945',
           origElements: [
             { type: 'text', data: { textContent: '' } },
             { type: 'text', data: { textContent: '被引正文' } },
@@ -70,7 +72,10 @@ it('重发引用时也过滤被引消息中的空文本占位，不更改引用�
     elements: [
       {
         kind: 'reply',
-        origMsgSeq: 22,
+        origMsgSeq: 11,
+        origMsgIndex: 22,
+        origSenderUid: 'u_sender',
+        origMsgId: '72057594037927945',
         origElements: [{ kind: 'text', textContent: '被引正文' }],
       },
       { kind: 'text', textContent: '回复正文' },

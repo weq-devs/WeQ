@@ -4418,6 +4418,7 @@ export const accountRouter = router({
       z.object({
         conv: z.string().min(1),
         clientSeq: z.string().regex(/^[1-9]\d*$/),
+        senderUid: z.string().min(1).optional(),
         senderUin: z
           .string()
           .regex(/^[1-9]\d*$/)
@@ -4435,6 +4436,7 @@ export const accountRouter = router({
         BigInt(input.clientSeq),
         input.senderUin ? BigInt(input.senderUin) : undefined,
         input.sendTime ? BigInt(input.sendTime) : undefined,
+        input.senderUid,
       );
       return seq === undefined
         ? services.gapHistory.resolveReplySeq(
@@ -4442,6 +4444,7 @@ export const accountRouter = router({
             input.clientSeq,
             input.senderUin,
             input.sendTime,
+            input.senderUid,
           )
         : (seq?.toString() ?? null);
     }),

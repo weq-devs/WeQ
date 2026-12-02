@@ -133,6 +133,7 @@ describe('composer_quote', () => {
             {
               kind: 'reply',
               origMsgSeq: 7,
+              origMsgIndex: 120,
               origSenderUin: 20002,
               origMsgTime: quote.msgTime,
               origElements: [{ kind: 'text', textContent: '原消息正文' }],

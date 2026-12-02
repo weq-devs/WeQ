@@ -751,7 +751,10 @@ function ReplyQuote({
       jumpToSeq({
         seq,
         index,
-        clientSeq,
+        // 本地库 c2c reply 只有 origMsgSeq (47402 = clientSeq) 而没有 origClientSeq；
+        // 统一透传 clientSeq 候选，避免私聊在缺 origMsgIndex 时误把 47402 当成 40003。
+        clientSeq: isUsable(clientSeq) ? clientSeq : isUsable(seq) ? seq : undefined,
+        senderUid: typeof data.origSenderUid === 'string' ? data.origSenderUid : undefined,
         senderUin: data.origSenderUin as number | string | undefined,
         sendTime: data.origMsgTime as number | string | undefined,
       });

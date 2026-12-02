@@ -404,3 +404,50 @@ it.each([false, true])('转发引用显示正确的昵称并定位本层原消�
   expect(timelineJump).not.toHaveBeenCalled();
   expect(useForwardStore.getState().windows).toHaveLength(2);
 });
+
+it('本地库 c2c 引用缺少 origMsgIndex 与 origClientSeq 时，点击引用透传 origMsgSeq 为 clientSeq 并附带 origSenderUid', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const jump = vi.fn();
+  cleanups.push(() => {
+    act(() => root.unmount());
+    host.remove();
+  });
+  act(() => {
+    root.render(
+      h(
+        ReplyJumpContext.Provider,
+        { value: jump },
+        h(QqMessageContent, {
+          sendTimeMs: 1796236349000,
+          elements: [
+            {
+              type: 'reply',
+              data: {
+                origMsgSeq: 117,
+                origMsgIndex: 0,
+                origSenderUid: 'u_me',
+                origSenderUin: 0,
+                origMsgTime: 1796234930,
+                origElements: [{ type: 'text', data: { textContent: '被引用原文' } }],
+              },
+            },
+          ],
+        }),
+      ),
+    );
+  });
+  act(() => {
+    host.querySelector<HTMLElement>('.qq-reply-quote')!.click();
+  });
+  expect(jump).toHaveBeenCalledWith({
+    seq: 117,
+    index: 0,
+    clientSeq: 117,
+    senderUid: 'u_me',
+    senderUin: 0,
+    sendTime: 1796234930,
+  });
+});

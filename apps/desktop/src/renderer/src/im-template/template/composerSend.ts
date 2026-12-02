@@ -714,6 +714,7 @@ function renderElementOf(
           origMsgSeq: element.origMsgSeq,
           origMsgIndex: element.origMsgIndex,
           origClientSeq: element.origMsgSeq,
+          origSenderUid: element.origSenderUid,
           origSenderUin: element.origSenderUin,
           origSenderDisplayName: element.origSenderDisplayName,
           origMsgTime: element.origMsgTime,

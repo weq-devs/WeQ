@@ -332,7 +332,7 @@ describe('buildTextElements', () => {
         replyToClientSeq: 6851,
       }),
     ).toEqual([
-      { kind: 'reply', origMsgSeq: 6851 },
+      { kind: 'reply', origMsgSeq: 6851, origMsgIndex: 821 },
       { kind: 'text', textContent: '喵' },
     ]);
     // 群聊（或老调用方）只给 msgSeq：行为与以前一致。
@@ -2627,5 +2627,75 @@ describe('MessageSendService：商城表情 encryptKey 回填', () => {
     const svc = new MessageSendService(native as never, fakeSession(), () => 1);
     await svc.sendElements({ peerType: 'c2c', targetId: '20002', elements: [MFACE] });
     expect(marketFaceOf(native.calls[0]!.body).encryptKey).toBeUndefined();
+  });
+});
+
+describe('私聊引用 pbReserve 与 clientSequence 水位', () => {
+  it('私聊引用发送时自动补齐 pbReserve(origMsgIndex / origMsgId / origSenderUid / origReceiverUid)', async () => {
+    const nt = fakeNative();
+    const svc = new MessageSendService(nt as never, fakeSession(), () => 1234);
+    const outcome = await svc.sendElements({
+      peerType: 'c2c',
+      targetId: 'u_friend',
+      elements: [
+        {
+          kind: 'reply',
+          origMsgSeq: 117,
+          origMsgIndex: 19377,
+          origSenderUin: 10001,
+          origMsgTime: 1796234930,
+          origMsgRandom: 456789,
+          origElements: [{ kind: 'text', textContent: '原文' }],
+        } as never,
+        { kind: 'text', textContent: '然而' },
+      ],
+    });
+    expect(outcome.ok).toBe(true);
+    const req = decode(SEND_MESSAGE_REQUEST, nt.calls[0]!.body) as {
+      clientSequence?: number;
+      messageBody?: { richText?: { elems?: Array<{ replyElement?: { pbReserve?: Uint8Array } }> } };
+    };
+    expect(req.clientSequence).toBeGreaterThan(10_000);
+    const pbReserve = req.messageBody?.richText?.elems?.find((e) => e.replyElement)?.replyElement
+      ?.pbReserve;
+    expect(pbReserve).toBeInstanceOf(Uint8Array);
+    const decodedReserve = decode(
+      message([
+        { name: 'origMsgId', tag: 3, type: 'uint64' },
+        { name: 'origSenderUid', tag: 6, type: 'string' },
+        { name: 'origReceiverUid', tag: 7, type: 'string' },
+        { name: 'origMsgIndex', tag: 8, type: 'uint32' },
+      ]),
+      pbReserve!,
+    );
+    expect(decodedReserve).toEqual({
+      origMsgId: (0x0100_0000n << 32n) | 456789n,
+      origSenderUid: 'u_me',
+      origReceiverUid: 'u_friend',
+      origMsgIndex: 19377,
+    });
+  });
+
+  it('私聊连续发送时 clientSequence 接续本地已用最大值之上并单调递增，不退回低段重号', async () => {
+    const nt = fakeNative();
+    const session = fakeSession({
+      fontSamples: [
+        { senderUin: 10001n, senderUid: 'u_me', clientSeq: 500_000_000n } as never,
+        { senderUin: 20002n, senderUid: 'u_friend', clientSeq: 900_000_000n } as never,
+      ],
+    });
+    const svc = new MessageSendService(nt as never, session, () => 1234);
+    const first = await svc.sendElements({
+      peerType: 'c2c',
+      targetId: 'u_friend',
+      elements: [{ kind: 'text', textContent: '第一条' }],
+    });
+    const second = await svc.sendElements({
+      peerType: 'c2c',
+      targetId: 'u_friend',
+      elements: [{ kind: 'text', textContent: '第二条' }],
+    });
+    expect(first.clientSequence).toBe(500_000_001);
+    expect(second.clientSequence).toBe(500_000_002);
   });
 });
