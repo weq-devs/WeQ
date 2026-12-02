@@ -1,5 +1,25 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactElement } from 'react';
-import { Hash, MessagesSquare, Plus, RefreshCw, WifiOff } from 'lucide-react';
+import {
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactElement,
+} from 'react';
+import {
+  ChevronRight,
+  Clock,
+  Compass,
+  Flame,
+  Hash,
+  MessageCircle,
+  MessagesSquare,
+  Plus,
+  RefreshCw,
+  ThumbsUp,
+  WifiOff,
+} from 'lucide-react';
 import type { inferRouterOutputs } from '@trpc/server';
 import type { AppRouter } from '../../../shared/router';
 import { EmptyState } from '../components/EmptyState';
@@ -16,6 +36,7 @@ type GuildInfo = GuildOutput['info'];
 type FeedCard = GuildOutput['feed']['items'][number];
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short' });
+const countFormat = new Intl.NumberFormat();
 const queryOptions = { staleTime: 30_000, cacheTime: 60_000, retry: false } as const;
 const emptyBinding = { expectedAccountUin: '', expectedAccountConfigId: '' };
 
@@ -27,7 +48,10 @@ function FeedPost({ post, openGuild }: { post: FeedCard; openGuild?: (id: string
   return (
     <article className="weq-channel-post">
       <header>
-        {post.author && <strong>{post.author}</strong>}
+        <div className="weq-channel-post-author">
+          <QqAvatar url={post.authorAvatarUrl} size={28} className="weq-channel-avatar" />
+          {post.author && <strong>{post.author}</strong>}
+        </div>
         {post.guildName &&
           (openGuild && post.guild ? (
             <button
@@ -64,7 +88,7 @@ function FeedPost({ post, openGuild }: { post: FeedCard; openGuild?: (id: string
         </p>
       )}
       {post.images.length > 0 && (
-        <div className="weq-channel-post-images">
+        <div className="weq-channel-post-images" data-count={post.images.length}>
           {post.images.map((image) => (
             <img
               key={image}
@@ -76,19 +100,35 @@ function FeedPost({ post, openGuild }: { post: FeedCard; openGuild?: (id: string
           ))}
         </div>
       )}
-      {post.guild && (
-        <button
-          className="weq-channel-text-button"
-          type="button"
-          onClick={() =>
-            void openExternalLink(
-              `${officialUrl(post.guild)}/post/${encodeURIComponent(post.id)}${post.channelId ? `?subc=${encodeURIComponent(post.channelId)}` : ''}`,
-            )
-          }
-        >
-          查看原帖
-        </button>
-      )}
+      <footer className="weq-channel-post-footer">
+        {post.likeCount != null && (
+          <span title="获赞数">
+            <ThumbsUp size={14} aria-hidden />
+            <span className="sr-only">获赞 </span>
+            {countFormat.format(post.likeCount)}
+          </span>
+        )}
+        {post.commentCount != null && (
+          <span title="评论数">
+            <MessageCircle size={14} aria-hidden />
+            <span className="sr-only">评论 </span>
+            {countFormat.format(post.commentCount)}
+          </span>
+        )}
+        {post.guild && (
+          <button
+            className="weq-channel-text-button"
+            type="button"
+            onClick={() =>
+              void openExternalLink(
+                `${officialUrl(post.guild)}/post/${encodeURIComponent(post.id)}${post.channelId ? `?subc=${encodeURIComponent(post.channelId)}` : ''}`,
+              )
+            }
+          >
+            查看原帖
+          </button>
+        )}
+      </footer>
     </article>
   );
 }
@@ -117,8 +157,13 @@ function Subchannels({
   const remaining = info.channels.filter(({ id }) => !listed.has(id));
 
   return (
-    <nav className="weq-channel-subchannels" aria-label="子频道列表">
-      <button type="button" aria-pressed={!channelId} onClick={() => onSelect(undefined)}>
+    <div className="weq-channel-subchannels" role="group" aria-label="子频道列表">
+      <button
+        type="button"
+        className="weq-channel-subchannel-entry"
+        aria-pressed={!channelId}
+        onClick={() => onSelect(undefined)}
+      >
         频道动态
       </button>
       {[...groups, { id: 'remaining', name: '', channels: remaining }].map((group) =>
@@ -128,18 +173,19 @@ function Subchannels({
             {group.channels.map((channel) => (
               <button
                 type="button"
+                className="weq-channel-subchannel-entry"
                 key={channel.id}
                 aria-pressed={channelId === channel.id}
                 onClick={() => onSelect(channel.id)}
               >
-                <Hash size={15} aria-hidden />
+                <Hash size={14} aria-hidden />
                 {channel.name}
               </button>
             ))}
           </div>
         ) : null,
       )}
-    </nav>
+    </div>
   );
 }
 
@@ -171,6 +217,7 @@ export function ChannelView({
   const [guildNumber, setGuildNumber] = useState('');
   const [guildNumberInvalid, setGuildNumberInvalid] = useState(false);
   const contentRef = useRef<HTMLDivElement>(null);
+  const moreRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     contentRef.current?.scrollTo(0, 0);
   }, [guild, channelId, tab]);
@@ -184,6 +231,7 @@ export function ChannelView({
     { ...queryOptions, enabled: enabled && !!guild },
   );
   const subchannel = info.data?.channels.find(({ id }) => id === channelId);
+  const joinedGuild = memberships.data?.find(({ id }) => id === info.data?.id);
   const canShowFeed = !guild || (!!info.data && (!channelId || subchannel?.type === 7));
   const feedInput = { ...input, guild, channelId, tab: channelId ? ('latest' as const) : tab };
   const feed = trpc.account.guild.feed.useInfiniteQuery(feedInput, {
@@ -194,14 +242,50 @@ export function ChannelView({
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
-  const posts = useMemo(
-    () => [
-      ...new Map(
-        feed.data?.pages.flatMap((page) => page.items.map((post) => [post.id, post] as const)),
-      ).values(),
-    ],
-    [feed.data],
-  );
+  const { posts, canContinueAutomatically } = useMemo(() => {
+    const pages = feed.data?.pages ?? [];
+    const unique = new Map<string, FeedCard>();
+    let previousCount = 0;
+    for (const page of pages) {
+      previousCount = unique.size;
+      for (const post of page.items) unique.set(post.id, post);
+    }
+    // 服务端有时只返回重复项。保留手动入口，避免列表高度不变时一直请求。
+    return {
+      posts: [...unique.values()],
+      canContinueAutomatically: pages.length === 1 || unique.size > previousCount,
+    };
+  }, [feed.data]);
+
+  const autoPage =
+    enabled &&
+    canShowFeed &&
+    feed.hasNextPage &&
+    !feed.isFetching &&
+    !feed.isError &&
+    canContinueAutomatically;
+  const loadNextOnScroll = useEffectEvent(() => {
+    if (autoPage) void feed.fetchNextPage({ cancelRefetch: false });
+  });
+  useEffect(() => {
+    const root = contentRef.current;
+    const more = moreRef.current;
+    const Observer = root?.ownerDocument.defaultView?.IntersectionObserver;
+    if (!autoPage || !root || !more || !Observer) return;
+    const observer = new Observer(
+      (entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        observer.disconnect();
+        loadNextOnScroll();
+      },
+      { root, rootMargin: '0px 0px 240px' },
+    );
+    observer.observe(more);
+    return () => {
+      observer.disconnect();
+      observer.takeRecords();
+    };
+  }, [autoPage, feed.data]);
 
   function openGuild(id: string | undefined) {
     setGuild(id);
@@ -226,17 +310,21 @@ export function ChannelView({
       hidden={!active}
     >
       <header className="weq-channel-bar">
-        <h1>QQ 频道</h1>
+        <div className="weq-channel-identity">
+          <QqAvatar uin={binding?.expectedAccountUin} url={avatarUrl} size={36} />
+          <div>
+            <h1>QQ 频道</h1>
+            <span>{nickname}</span>
+          </div>
+        </div>
         <div className="weq-channel-account">
-          <QqAvatar uin={binding?.expectedAccountUin} url={avatarUrl} size={30} />
-          <span>{nickname}</span>
           <button
             type="button"
             className="weq-channel-button"
             aria-label="频道私聊"
             onClick={onOpenDirect}
           >
-            <MessagesSquare size={17} aria-hidden /> 频道私聊
+            <MessagesSquare size={15} aria-hidden /> 频道私聊
           </button>
         </div>
       </header>
@@ -254,8 +342,14 @@ export function ChannelView({
         <div className="weq-channel-layout">
           <aside className="weq-channel-sidebar">
             <nav className="weq-channel-memberships" aria-label="我的频道">
-              <button type="button" aria-pressed={!guild} onClick={() => openGuild(undefined)}>
-                首页
+              <button
+                type="button"
+                className="weq-channel-guild-entry"
+                aria-pressed={!guild}
+                onClick={() => openGuild(undefined)}
+              >
+                <Compass size={15} aria-hidden />
+                首页动态
               </button>
               <div className="weq-channel-sidebar-heading">
                 <h2>我的频道</h2>
@@ -266,7 +360,7 @@ export function ChannelView({
                   aria-expanded={findGuild}
                   onClick={() => setFindGuild(!findGuild)}
                 >
-                  <Plus size={17} aria-hidden />
+                  <Plus size={15} aria-hidden />
                 </button>
               </div>
               {findGuild && (
@@ -300,41 +394,78 @@ export function ChannelView({
                 </button>
               )}
               {memberships.data?.length === 0 && <small>还没有加入频道</small>}
-              {memberships.data?.map((item) => (
-                <button
-                  type="button"
-                  key={item.id}
-                  aria-pressed={item.number === guild || item.id === info.data?.id}
-                  onClick={() => openGuild(item.number)}
-                >
-                  <Hash size={16} aria-hidden />
-                  {item.name}
-                </button>
-              ))}
+              {memberships.data?.map((item) => {
+                const expanded = item.number === guild || item.id === info.data?.id;
+                return (
+                  <div className="weq-channel-guild" key={item.id}>
+                    <button
+                      type="button"
+                      className="weq-channel-guild-entry"
+                      aria-pressed={expanded}
+                      aria-expanded={expanded}
+                      onClick={() => openGuild(item.number)}
+                    >
+                      <QqAvatar
+                        url={item.avatarUrl}
+                        size={22}
+                        className="weq-channel-avatar weq-channel-guild-avatar"
+                      />
+                      <span className="weq-channel-guild-name">{item.name}</span>
+                      <ChevronRight className="weq-channel-guild-chevron" size={14} aria-hidden />
+                    </button>
+                    {expanded && info.data && (
+                      <Subchannels info={info.data} channelId={channelId} onSelect={setChannelId} />
+                    )}
+                  </div>
+                );
+              })}
+              {guild && info.data && !joinedGuild && (
+                <div className="weq-channel-guild">
+                  <button
+                    type="button"
+                    className="weq-channel-guild-entry"
+                    aria-pressed
+                    aria-expanded
+                  >
+                    <QqAvatar
+                      url={info.data.avatarUrl}
+                      size={22}
+                      className="weq-channel-avatar weq-channel-guild-avatar"
+                    />
+                    <span className="weq-channel-guild-name">{info.data.name}</span>
+                    <ChevronRight className="weq-channel-guild-chevron" size={14} aria-hidden />
+                  </button>
+                  <Subchannels info={info.data} channelId={channelId} onSelect={setChannelId} />
+                </div>
+              )}
             </nav>
-            {info.data && (
-              <Subchannels info={info.data} channelId={channelId} onSelect={setChannelId} />
-            )}
           </aside>
           <div className="weq-channel-content" ref={contentRef}>
             <div className="weq-channel-heading">
-              <div>
-                <h2>{subchannel?.name ?? info.data?.name ?? (guild ? '频道' : '首页动态')}</h2>
-                {!subchannel && info.data?.profile && <p>{info.data.profile}</p>}
-              </div>
-              {info.data &&
-                memberships.data &&
-                !memberships.data.some(({ id }) => id === info.data?.id) && (
-                  <button
-                    type="button"
-                    className="weq-channel-button"
-                    onClick={() => {
-                      if (info.data) void openExternalLink(officialUrl(info.data.number));
-                    }}
-                  >
-                    在 QQ 网页加入
-                  </button>
+              <div className="weq-channel-heading-identity">
+                {info.data && (
+                  <QqAvatar
+                    url={joinedGuild?.avatarUrl || info.data.avatarUrl}
+                    size={36}
+                    className="weq-channel-avatar weq-channel-guild-avatar"
+                  />
                 )}
+                <div>
+                  <h2>{subchannel?.name ?? info.data?.name ?? (guild ? '频道' : '首页动态')}</h2>
+                  {!subchannel && info.data?.profile && <p>{info.data.profile}</p>}
+                </div>
+              </div>
+              {info.data && memberships.data && !joinedGuild && (
+                <button
+                  type="button"
+                  className="weq-channel-button"
+                  onClick={() => {
+                    if (info.data) void openExternalLink(officialUrl(info.data.number));
+                  }}
+                >
+                  在 QQ 网页加入
+                </button>
+              )}
             </div>
             {info.isError ? (
               <EmptyState
@@ -391,6 +522,7 @@ export function ChannelView({
                         aria-pressed={tab === 'hot'}
                         onClick={() => setTab('hot')}
                       >
+                        <Flame size={14} aria-hidden />
                         最热
                       </button>
                       <button
@@ -398,13 +530,14 @@ export function ChannelView({
                         aria-pressed={tab === 'latest'}
                         onClick={() => setTab('latest')}
                       >
+                        <Clock size={14} aria-hidden />
                         最新
                       </button>
                     </div>
                   )}
                   <button
                     type="button"
-                    className="weq-channel-button"
+                    className="weq-channel-icon-button"
                     title="刷新频道"
                     aria-label="刷新频道"
                     disabled={feed.isFetching || !enabled}
@@ -422,28 +555,36 @@ export function ChannelView({
                       void feed.refetch();
                     }}
                   >
-                    <RefreshCw size={16} aria-hidden />
+                    <RefreshCw
+                      size={15}
+                      aria-hidden
+                      className={feed.isFetching ? 'weq-spin' : undefined}
+                    />
                   </button>
                 </div>
                 {posts.map((post) => (
                   <FeedPost key={post.id} post={post} openGuild={guild ? undefined : openGuild} />
                 ))}
                 {feed.isInitialLoading && <EmptyState title="正在加载动态…" role="status" />}
-                {feed.isError && (
+                {feed.isError && !feed.hasNextPage && (
                   <EmptyState title="动态加载失败" body={feed.error.message} role="status" />
                 )}
                 {feed.isSuccess && posts.length === 0 && !feed.hasNextPage && (
                   <EmptyState title="暂无动态" role="status" />
                 )}
                 {feed.hasNextPage && (
-                  <button
-                    type="button"
-                    className="weq-channel-button weq-channel-more"
-                    disabled={feed.isFetching || !enabled}
-                    onClick={() => void feed.fetchNextPage()}
-                  >
-                    {feed.isFetchingNextPage ? '正在加载…' : '加载更多'}
-                  </button>
+                  <div className="weq-channel-pagination">
+                    {feed.isError && <small role="status">下一页加载失败</small>}
+                    <button
+                      ref={moreRef}
+                      type="button"
+                      className="weq-channel-button"
+                      disabled={feed.isFetching || !enabled}
+                      onClick={() => void feed.fetchNextPage({ cancelRefetch: false })}
+                    >
+                      {feed.isFetchingNextPage ? '正在加载…' : feed.isError ? '重试' : '加载更多'}
+                    </button>
+                  </div>
                 )}
               </>
             )}

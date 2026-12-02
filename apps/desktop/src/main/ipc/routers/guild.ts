@@ -15,6 +15,14 @@ import { procedure, router } from '../trpc';
 import { guildFeedCard } from './guild_feed_card';
 
 const domain = 'pd.qq.com';
+const guildAvatarOrigin = 'https://groupprohead.gtimg.cn';
+
+function guildAvatarUrl(guildId: string, guildIcon?: unknown): string {
+  const url = typeof guildIcon === 'string' ? URL.parse(guildIcon) : null;
+  if (url?.origin === guildAvatarOrigin && !url.username && !url.password) return url.href;
+  return /^\d+$/.test(guildId) ? `${guildAvatarOrigin}/${guildId}/100` : '';
+}
+
 let legacyTicketStore:
   | {
       read(configId: string, uin: string): Promise<string | undefined>;
@@ -136,10 +144,11 @@ export const guildRouter = router({
         await getGuildDynamicPage(credential, 'hot');
         throw error;
       }
-      return memberships.map(({ guildId, guildName, guildNum }) => ({
+      return memberships.map(({ guildId, guildName, guildNum, guildIcon }) => ({
         id: guildId,
         name: guildName,
         number: typeof guildNum === 'string' && guildNum ? guildNum : guildId,
+        avatarUrl: guildAvatarUrl(guildId, guildIcon),
       }));
     }),
   ),
@@ -150,6 +159,7 @@ export const guildRouter = router({
         id: info.guildId,
         number: info.guildNumber || input.guild,
         name: info.name,
+        avatarUrl: guildAvatarUrl(info.guildId),
         profile: info.profile,
         channels: info.channels
           .filter(({ channelId }) => channelId !== info.defaultPostChannelId)

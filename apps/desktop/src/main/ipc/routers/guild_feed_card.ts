@@ -10,10 +10,31 @@ function string(value: unknown) {
   return typeof value === 'string' ? value : '';
 }
 
-function https(value: unknown): string {
-  if (typeof value !== 'string') return '';
+function count(value: unknown): number | null {
+  if (typeof value === 'string' && /^\d+$/.test(value)) value = Number(value);
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+function httpsUrl(value: unknown): URL | null {
+  if (typeof value !== 'string') return null;
   const url = URL.parse(value);
-  return url?.protocol === 'https:' && !url.username && !url.password ? url.href : '';
+  return url?.protocol === 'https:' && !url.username && !url.password ? url : null;
+}
+
+function posterAvatar(poster: Record<string, unknown>): string {
+  const icon = record(poster.icon);
+  for (const candidate of [poster.avatar, icon.iconUrl, icon.iconUrl100, icon.iconUrl40]) {
+    const url = httpsUrl(candidate);
+    if (
+      url &&
+      !url.port &&
+      (url.hostname.endsWith('.qlogo.cn') ||
+        url.hostname === 'qqchannel-profile-1251316161.file.myqcloud.com')
+    ) {
+      return url.href;
+    }
+  }
+  return '';
 }
 
 function content(value: unknown): GuildFeedSegment[] {
@@ -39,6 +60,7 @@ export function guildFeedCard(feed: Record<string, unknown> & { id: string }, fa
   const guild = record(feed.guild_info ?? feed.channelInfo);
   const sign = record(guild.sign);
   const poster = record(feed.poster);
+  const stats = record(feed.feed_stat);
   const timestamp = Number(feed.create_time ?? feed.createTime);
   const images = Array.isArray(feed.images) ? feed.images : [feed.image];
   return {
@@ -46,6 +68,9 @@ export function guildFeedCard(feed: Record<string, unknown> & { id: string }, fa
     title: string(feed.title) || string(record(feed.title).text),
     content: content(feed.rich_text ?? feed.contents),
     author: string(poster.nick),
+    authorAvatarUrl: posterAvatar(poster),
+    likeCount: count(record(feed.total_like).like_count) ?? count(stats.prefer_count),
+    commentCount: count(feed.commentCount) ?? count(stats.total_comment_count),
     timestamp:
       Number.isSafeInteger(timestamp) && timestamp > 0 && timestamp < 8_640_000_000_000
         ? timestamp * 1000
@@ -60,8 +85,8 @@ export function guildFeedCard(feed: Record<string, unknown> & { id: string }, fa
     images: images
       .flatMap((image) => {
         const item = record(image);
-        const url = https(item.url ?? item.picUrl);
-        return url ? [url] : [];
+        const url = httpsUrl(item.url ?? item.picUrl);
+        return url ? [url.href] : [];
       })
       .slice(0, 4),
   };
