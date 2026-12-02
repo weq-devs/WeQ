@@ -246,7 +246,7 @@ describe('native Qzone boundary', () => {
       7,
     );
     const post = { selfUin, hostUin, tid: 'synthetic', requestId: query.requestId };
-    await api.detail(post);
+    await api.detail({ ...post, observedBodyLength: 4 });
     await api.images(post);
     await api.related({ selfUin, requestId: query.requestId, offset: 27 });
     await api.memories({ selfUin, requestId: query.requestId, year: 2020 });
@@ -257,6 +257,7 @@ describe('native Qzone boundary', () => {
       expect.any(AbortSignal),
       undefined,
       undefined,
+      4,
     );
     expect(services.webQuery.getQzonePostImages).toHaveBeenCalledWith(
       hostUin,

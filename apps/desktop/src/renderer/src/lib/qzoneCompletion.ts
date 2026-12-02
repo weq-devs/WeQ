@@ -1,3 +1,4 @@
+import { qzonePostBodyLength } from '@weq/service/qzone-post-body';
 import type { QzoneEmotion } from '../views/qzone_types';
 
 interface PostDetail {
@@ -13,7 +14,7 @@ export { qzoneImageCompletionScope } from '@weq/service/qzone-media';
 /** 补全返回整段正文；仅显式更多才续读，未知状态保留但不循环请求。 */
 export async function completeQzonePostText(
   source: QzoneEmotion,
-  read: () => Promise<PostDetail>,
+  read: (observedBodyLength: number) => Promise<PostDetail>,
   onProgress: (post: QzoneEmotion) => void,
   isActive: () => boolean,
 ): Promise<{ post: QzoneEmotion; issue: string | null }> {
@@ -21,9 +22,10 @@ export async function completeQzonePostText(
   const seen = new Set<string>();
   for (let attempt = 0; attempt < 5; attempt++) {
     if (!isActive()) return { post, issue: null };
+    const observedBodyLength = qzonePostBodyLength(post.content);
     let detail: PostDetail;
     try {
-      detail = await read();
+      detail = await read(observedBodyLength);
     } catch {
       return { post, issue: '全文补全失败' };
     }
@@ -32,7 +34,7 @@ export async function completeQzonePostText(
     post = {
       ...post,
       content:
-        detail.content.length >= post.content.length || detail.contentHasMore === false
+        detail.contentHasMore === false || qzonePostBodyLength(detail.content) >= observedBodyLength
           ? detail.content
           : post.content,
       contentTruncated: detail.contentHasMore ?? post.contentTruncated,

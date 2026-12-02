@@ -127,11 +127,32 @@ describe('post completion', () => {
       mediaTypes: [],
       content: '编码不同而更长的原生正文',
     });
-    mockBody({ code: 0, content: '全文', rt_has_more_con: 0 });
+    const body = '全文 @{uin:10002,nick:QQ}';
+    mockBody({ code: 0, content: body, rt_has_more_con: 0 });
     expect(
-      await service.getQzonePostDetail('10001', 'post', undefined, undefined, 123),
-    ).toMatchObject({ content: '全文', contentHasMore: false, contentComplete: false });
+      await service.getQzonePostDetail('10001', 'post', undefined, undefined, 123, 4),
+    ).toMatchObject({ content: body, contentHasMore: false, contentComplete: false });
     expect(native).not.toHaveBeenCalled();
+  });
+  it.each(['', '片段'])('详情省略标记且正文退回 %j 时读取原生补充', async (content) => {
+    const service = detailService();
+    const native = vi.spyOn(GetQzoneFeedMediaDetail, 'invokeDetail').mockResolvedValue({
+      mediaTypes: [],
+      content: '原生补充的正文',
+    });
+    mockBody({ code: 0, content, rt_has_more_con: 0 });
+    expect(
+      await service.getQzonePostDetail('10001', 'post', undefined, undefined, 123, 5),
+    ).toMatchObject({
+      content: '原生补充的正文',
+      contentSource: 'native',
+      contentHasMore: null,
+      contentComplete: false,
+    });
+    expect(native).toHaveBeenCalledOnce();
+    expect(
+      await service.getQzonePostDetail('10001', 'post', undefined, undefined, undefined, 5),
+    ).toMatchObject({ content, contentHasMore: null });
   });
   it('原生回退失败保留 Web 已读正文；双方失败保留原 Web 错误', async () => {
     const service = detailService();

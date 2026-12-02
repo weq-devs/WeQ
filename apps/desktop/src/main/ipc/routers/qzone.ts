@@ -15,6 +15,7 @@ import { basename, extname, join } from 'node:path';
 import { ExportCheckpointError } from '@weq/service/export-checkpoint';
 import { rememberQzoneAlbums, rememberQzonePosts } from '../../search_content';
 import { withQzonePaginationTimeout } from '@weq/service/qzone-pagination';
+import { qzonePostBodyLength } from '@weq/service/qzone-post-body';
 import { withDatabasePriority } from '@weq/db';
 import { getAppContext, type AccountServices } from '../../context/app_context';
 import { procedure, router } from '../trpc';
@@ -293,6 +294,7 @@ export const qzoneRouter = router({
     .input(
       post.extend({
         time: z.number().int().positive().optional(),
+        observedBodyLength: z.number().int().nonnegative().optional(),
         expectedAccountConfigId: z.string().min(1).optional(),
       }),
     )
@@ -304,8 +306,14 @@ export const qzoneRouter = router({
           signal,
           undefined,
           input.time,
+          input.observedBodyLength,
         );
-        if (detail.post)
+        if (
+          detail.post &&
+          (detail.contentComplete ||
+            input.observedBodyLength === undefined ||
+            qzonePostBodyLength(detail.content) >= input.observedBodyLength)
+        )
           rememberQzonePosts(
             services.contentSearch,
             input.hostUin,

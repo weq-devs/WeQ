@@ -60,6 +60,7 @@
     "./storage-cleanup": "./src/bootstrap/storage_cleanup.ts",
     "./backup-client": "./src/common/backup_client.ts",
     "./qzone-media": "./src/common/qzone_media_scope.ts",
+    "./qzone-post-body": "./src/common/qzone_post_body.ts",
     "./conversation-order": "./src/account/conversation_order.ts",
     "./qq-group-join": "./src/common/qq_group_join.ts",
     "./draft-edit": "./src/account/draft_edit.ts",
