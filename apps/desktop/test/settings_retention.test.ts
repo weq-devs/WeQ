@@ -95,7 +95,7 @@ vi.mock('../src/renderer/src/trpc/client', () => {
         if (key === 'query')
           return async () => {
             fixture.reads(name);
-            return undefined;
+            return path.at(-1) === 'suggestOneBotPort' ? 3001 : undefined;
           };
         if (key === 'subscribe')
           return () => {
@@ -417,20 +417,42 @@ describe('设置二级页现场与活动生命周期', () => {
       f.dispose();
     }
   });
-  it('未保存的 OneBot 网络编辑同样需要确认', () => {
+  it('未保存的 OneBot 网络编辑只需确认一次即可关闭，未修改直接关闭', async () => {
     const f = mount('onebot');
     try {
-      const create = [...f.body().querySelectorAll<HTMLButtonElement>('button')].find(
-        (button) => button.textContent?.trim() === '新建',
-      )!;
-      act(() => create.click());
+      const create = () =>
+        [...f.body().querySelectorAll<HTMLButtonElement>('button')].find(
+          (button) => button.textContent?.trim() === '新建',
+        )!;
+      await act(async () => {
+        create().click();
+        await Promise.resolve();
+      });
       expect(document.querySelector('.weq-editor-dialog')).not.toBeNull();
+      expect(document.querySelector<HTMLInputElement>('[aria-label="端口"]')!.value).toBe('3001');
+      act(() =>
+        document.querySelector<HTMLButtonElement>('.weq-editor-dialog .weq-dialog-x')!.click(),
+      );
+      expect(document.querySelector('.weq-editor-dialog')).toBeNull();
+      expect(useDialog.getState().current).toBeNull();
+
+      act(() => create().click());
+      inputValue(
+        document.querySelector<HTMLInputElement>('[aria-label="网络名称"]')!,
+        '待放弃服务器',
+      );
       act(() =>
         document.querySelector<HTMLButtonElement>('.weq-editor-dialog .weq-dialog-x')!.click(),
       );
       expect(document.querySelector('.weq-editor-dialog')).not.toBeNull();
       expect(useDialog.getState().current?.title).toBe('放弃未保存的修改？');
       expect(f.onClose).not.toHaveBeenCalled();
+      await act(async () => {
+        useDialog.getState().current?.confirm?.resolve(true);
+        useDialog.getState().close();
+      });
+      expect(document.querySelector('.weq-editor-dialog')).toBeNull();
+      expect(useDialog.getState().current).toBeNull();
     } finally {
       f.dispose();
     }
