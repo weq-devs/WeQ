@@ -150,9 +150,10 @@ function captureSecondClick(
 ) {
   const x = first.clientX;
   const y = first.clientY;
+  const radius = pointer === 'touch' ? TOUCH_RADIUS : MOUSE_RADIUS;
   const bounds = pointer === 'touch' ? first.currentTarget.getBoundingClientRect() : undefined;
   const nearFirst = ({ clientX, clientY }: MouseEvent) =>
-    Math.hypot(clientX - x, clientY - y) <= (bounds ? TOUCH_RADIUS : MOUSE_RADIUS) &&
+    Math.hypot(clientX - x, clientY - y) <= radius &&
     (!bounds ||
       (clientX >= bounds.left &&
         clientX <= bounds.right &&
@@ -163,6 +164,9 @@ function captureSecondClick(
   let timer = view.setTimeout(cancel, PROFILE_DOUBLE_CLICK_MS);
   let pressed: PointerEvent | undefined;
   let finishPress: ((confirmed: boolean) => void) | undefined;
+  // 两击之间的偏移与第二击自身的拖动分别判断，避免轻微抖动叠加后被误取消。
+  const nearPress = ({ clientX, clientY }: MouseEvent) =>
+    pressed && Math.hypot(clientX - pressed.clientX, clientY - pressed.clientY) <= radius;
 
   function stopListening() {
     view.clearTimeout(timer);
@@ -208,7 +212,7 @@ function captureSecondClick(
         event.detail === 0 ||
         !plainPrimaryClick(event) ||
         clickPointer(event, document, view) !== pointer ||
-        !nearFirst(event)
+        !nearPress(event)
       ) {
         cancel();
         return;
@@ -224,7 +228,7 @@ function captureSecondClick(
   view.addEventListener(
     'pointermove',
     (event) => {
-      if (pressed && !nearFirst(event)) cancel();
+      if (pressed && !nearPress(event)) cancel();
     },
     capture,
   );
