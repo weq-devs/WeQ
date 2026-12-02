@@ -24,6 +24,7 @@ import type { inferRouterOutputs } from '@trpc/server';
 import type { AppRouter } from '../../../shared/router';
 import { EmptyState } from '../components/EmptyState';
 import { FaceEmoji } from '../components/FaceEmoji';
+import { GuildCommentsDialog, type GuildCommentsTarget } from '../components/GuildCommentsDialog';
 import { QqAvatar } from '../components/QqAvatar';
 import { useQQReadActivity } from '../hooks/useQQAutoRefresh';
 import type { QQWriteBinding } from '../hooks/useQQWriteSession';
@@ -44,7 +45,35 @@ function officialUrl(guild: string) {
   return `https://pd.qq.com/g/${encodeURIComponent(guild)}`;
 }
 
-function FeedPost({ post, openGuild }: { post: FeedCard; openGuild?: (id: string) => void }) {
+/** 帖子标题和正文共用的片段渲染：QQ 系统表情、@ 和普通文字。 */
+function FeedSegments({ parts, idPrefix }: { parts: FeedCard['content']; idPrefix: string }) {
+  return (
+    <>
+      {parts.map((part, index) => {
+        const key = `${idPrefix}:${index}`;
+        if (part.type === 'emoji')
+          return <FaceEmoji key={key} element={{ faceId: part.id }} size="1.2em" />;
+        if (part.type === 'mention')
+          return (
+            <span key={key} className="weq-channel-mention">
+              {part.text}
+            </span>
+          );
+        return <span key={key}>{part.text}</span>;
+      })}
+    </>
+  );
+}
+
+function FeedPost({
+  post,
+  openGuild,
+  onOpenComments,
+}: {
+  post: FeedCard;
+  openGuild?: (id: string) => void;
+  onOpenComments?: () => void;
+}) {
   return (
     <article className="weq-channel-post">
       <header>
@@ -70,21 +99,14 @@ function FeedPost({ post, openGuild }: { post: FeedCard; openGuild?: (id: string
           </time>
         )}
       </header>
-      {post.title && <h3>{post.title}</h3>}
+      {post.title.length > 0 && (
+        <h3>
+          <FeedSegments parts={post.title} idPrefix={`${post.id}:title`} />
+        </h3>
+      )}
       {post.content.length > 0 && (
         <p className="weq-channel-post-text">
-          {post.content.map((part, index) => {
-            const key = `${post.id}:${index}`;
-            if (part.type === 'emoji')
-              return <FaceEmoji key={key} element={{ faceId: part.id }} size="1.2em" />;
-            if (part.type === 'mention')
-              return (
-                <span key={key} className="weq-channel-mention">
-                  {part.text}
-                </span>
-              );
-            return <span key={key}>{part.text}</span>;
-          })}
+          <FeedSegments parts={post.content} idPrefix={post.id} />
         </p>
       )}
       {post.images.length > 0 && (
@@ -108,13 +130,25 @@ function FeedPost({ post, openGuild }: { post: FeedCard; openGuild?: (id: string
             {countFormat.format(post.likeCount)}
           </span>
         )}
-        {post.commentCount != null && (
-          <span title="评论数">
-            <MessageCircle size={14} aria-hidden />
-            <span className="sr-only">评论 </span>
-            {countFormat.format(post.commentCount)}
-          </span>
-        )}
+        {post.commentCount != null &&
+          (onOpenComments && post.guildId ? (
+            <button
+              type="button"
+              className="weq-channel-comment-button"
+              title="查看评论"
+              onClick={onOpenComments}
+            >
+              <MessageCircle size={14} aria-hidden />
+              <span className="sr-only">评论 </span>
+              {countFormat.format(post.commentCount)}
+            </button>
+          ) : (
+            <span title="评论数">
+              <MessageCircle size={14} aria-hidden />
+              <span className="sr-only">评论 </span>
+              {countFormat.format(post.commentCount)}
+            </span>
+          ))}
         {post.guild && (
           <button
             className="weq-channel-text-button"
@@ -216,6 +250,11 @@ export function ChannelView({
   const [findGuild, setFindGuild] = useState(false);
   const [guildNumber, setGuildNumber] = useState('');
   const [guildNumberInvalid, setGuildNumberInvalid] = useState(false);
+  const [commentsTarget, setCommentsTarget] = useState<GuildCommentsTarget | null>(null);
+  // 面板被切走时收起评论弹窗，避免遮罩留在别的页面之上。
+  useEffect(() => {
+    if (!active) setCommentsTarget(null);
+  }, [active]);
   const contentRef = useRef<HTMLDivElement>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -291,6 +330,26 @@ export function ChannelView({
     setGuild(id);
     setChannelId(undefined);
     setFindGuild(false);
+    setCommentsTarget(null);
+  }
+
+  function openComments(post: FeedCard) {
+    if (!post.guildId) return;
+    const plain = (parts: FeedCard['content']) =>
+      parts
+        .map((part) => ('text' in part ? part.text : ''))
+        .join('')
+        .trim();
+    setCommentsTarget({
+      guildId: post.guildId,
+      feedId: post.id,
+      title: plain(post.title) || plain(post.content),
+      webUrl: post.guild
+        ? `${officialUrl(post.guild)}/post/${encodeURIComponent(post.id)}${
+            post.channelId ? `?subc=${encodeURIComponent(post.channelId)}` : ''
+          }`
+        : undefined,
+    });
   }
 
   function findChannel(event: FormEvent) {
@@ -563,7 +622,12 @@ export function ChannelView({
                   </button>
                 </div>
                 {posts.map((post) => (
-                  <FeedPost key={post.id} post={post} openGuild={guild ? undefined : openGuild} />
+                  <FeedPost
+                    key={post.id}
+                    post={post}
+                    openGuild={guild ? undefined : openGuild}
+                    onOpenComments={() => openComments(post)}
+                  />
                 ))}
                 {feed.isInitialLoading && <EmptyState title="正在加载动态…" role="status" />}
                 {feed.isError && !feed.hasNextPage && (
@@ -590,6 +654,13 @@ export function ChannelView({
             )}
           </div>
         </div>
+      )}
+      {commentsTarget && binding && (
+        <GuildCommentsDialog
+          target={commentsTarget}
+          binding={binding}
+          onClose={() => setCommentsTarget(null)}
+        />
       )}
     </section>
   );

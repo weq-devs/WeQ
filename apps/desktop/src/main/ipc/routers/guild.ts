@@ -4,6 +4,8 @@ import {
   getGuildDynamicPage,
   getGuildFeedPage,
   getGuildInfo,
+  getGuildPostCommentPage,
+  getGuildPostReplyPage,
   getMyGuilds,
   type GuildWebCredential,
 } from '@weqbot/protocol/guild';
@@ -12,7 +14,12 @@ import { getAppContext } from '../../context/app_context';
 import { fullModeAllowed } from '../../context/full_mode';
 import { assertAccountBinding } from '../account_binding';
 import { procedure, router } from '../trpc';
-import { guildFeedCard } from './guild_feed_card';
+import {
+  guildCommentAuthor,
+  guildCommentContent,
+  guildCommentTime,
+  guildFeedCard,
+} from './guild_feed_card';
 
 const domain = 'pd.qq.com';
 const guildAvatarOrigin = 'https://groupprohead.gtimg.cn';
@@ -41,6 +48,16 @@ const source = z.object({
 });
 const guild = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);
 const id = z.string().regex(/^\d{1,24}$/);
+/** 频道的帖子与评论 ID 都是带业务前缀的 base64 风格串。 */
+const feedId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
+const commentCursor = z.object({
+  attchInfo: z.string().min(1).max(32768),
+});
+const replyCursor = z.object({
+  commentId: feedId,
+  attachInfo: z.string().min(1).max(32768),
+  previousIds: z.array(feedId).max(200),
+});
 const tab = z.enum(['hot', 'latest']);
 const cursor = z.discriminatedUnion('kind', [
   z.object({
@@ -58,6 +75,22 @@ const cursor = z.discriminatedUnion('kind', [
     previousIds: z.array(z.string().max(256)).max(100),
   }),
 ]);
+
+/** 回复卡片：`targetName` 是被回复者的昵称（楼中楼的层级关系）。 */
+function guildReplyCard(reply: Record<string, unknown>) {
+  return {
+    id: String(reply.id),
+    author: guildCommentAuthor(reply),
+    targetName: (() => {
+      const target = reply.targetUser;
+      return target && typeof target === 'object'
+        ? String((target as Record<string, unknown>).nick ?? '')
+        : '';
+    })(),
+    time: guildCommentTime(reply.createTime),
+    content: guildCommentContent(reply.richContents),
+  };
+}
 
 function offline() {
   return new OperationError('当前账号的 QQ 未在线或未启用在线能力，无法使用 QQ 频道。', 'expected');
@@ -202,6 +235,60 @@ export const guildRouter = router({
         return {
           items: page.items.flatMap(({ feed }) => (feed ? [guildFeedCard(feed)] : [])),
           next: page.next ? { kind: 'global' as const, ...page.next } : null,
+        };
+      }),
+    ),
+  /** 顶层评论与每条评论随附的首批回复；更多回复走 `replies`。 */
+  comments: procedure
+    .input(source.extend({ guild: id, feed: feedId, cursor: commentCursor.nullish() }))
+    .query(({ input }) =>
+      read(input, async (credential) => {
+        const post = { guildId: input.guild, feedId: input.feed };
+        const page = await getGuildPostCommentPage(
+          credential,
+          post,
+          input.cursor ? { ...post, attchInfo: input.cursor.attchInfo } : undefined,
+        );
+        return {
+          total: page.totalCount,
+          items: page.items.map((comment) => ({
+            id: comment.id,
+            author: guildCommentAuthor(comment.raw),
+            time: guildCommentTime(comment.raw.createTime),
+            content: guildCommentContent(comment.raw.richContents),
+            replyCount: comment.replyCount,
+            replies: comment.replies.map(guildReplyCard),
+            nextReply: comment.nextReplyPage
+              ? {
+                  commentId: comment.nextReplyPage.commentId,
+                  attachInfo: comment.nextReplyPage.attachInfo,
+                  previousIds: [...comment.nextReplyPage.previousIds],
+                }
+              : null,
+          })),
+          next: page.next ? { attchInfo: page.next.attchInfo } : null,
+        };
+      }),
+    ),
+  replies: procedure
+    .input(source.extend({ guild: id, feed: feedId, cursor: replyCursor }))
+    .query(({ input }) =>
+      read(input, async (credential) => {
+        const page = await getGuildPostReplyPage(
+          credential,
+          { guildId: input.guild, feedId: input.feed },
+          { guildId: input.guild, feedId: input.feed, ...input.cursor },
+        );
+        return {
+          total: page.totalCount,
+          items: page.items.map(guildReplyCard),
+          next: page.next
+            ? {
+                commentId: page.next.commentId,
+                attachInfo: page.next.attachInfo,
+                previousIds: [...page.next.previousIds],
+              }
+            : null,
         };
       }),
     ),

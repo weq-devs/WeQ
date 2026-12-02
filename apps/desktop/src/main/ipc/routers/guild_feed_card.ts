@@ -1,4 +1,6 @@
 type GuildFeedSegment = { type: 'text' | 'mention'; text: string } | { type: 'emoji'; id: number };
+/** 评论正文在帖子片段之外还能带图片（含自定义表情）。 */
+export type GuildCommentSegment = GuildFeedSegment | { type: 'image'; url: string };
 
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value)
@@ -37,10 +39,28 @@ function posterAvatar(poster: Record<string, unknown>): string {
   return '';
 }
 
-function content(value: unknown): GuildFeedSegment[] {
+/** 评论图片与自定义表情来自频道 CDN，只放行 https 下的这两个域。 */
+function guildMediaUrl(value: unknown): string {
+  const url = httpsUrl(value);
+  if (!url || url.port || url.username || url.password) return '';
+  return url.hostname === 'channel.qpic.cn' || url.hostname === 'channelr.photo.store.qq.com'
+    ? url.href
+    : '';
+}
+
+/**
+ * 帖子和评论的富文本有时直接给片段数组，有时包一层 `{ contents: [...] }`；
+ * 标题也一样，纯字符串的老结构仍要兼容。
+ */
+function segmentList(value: unknown): unknown[] {
+  if (Array.isArray(value)) return value;
   const list = record(value).contents;
-  if (!Array.isArray(list)) return [];
-  return list.flatMap((entry): GuildFeedSegment[] => {
+  return Array.isArray(list) ? list : [];
+}
+
+function segments(value: unknown): GuildFeedSegment[] {
+  if (typeof value === 'string') return value ? [{ type: 'text', text: value }] : [];
+  return segmentList(value).flatMap((entry): GuildFeedSegment[] => {
     const part = record(entry);
     const user = record(record(part.at_content).user);
     const nick = string(user.nick);
@@ -50,9 +70,47 @@ function content(value: unknown): GuildFeedSegment[] {
     if (String(emoji.type) === '1' && Number.isSafeInteger(emojiId) && emojiId >= 0)
       return [{ type: 'emoji', id: emojiId }];
     const link = record(part.url_content);
-    const text = string(record(part.text_content).text) || string(link.text) || string(link.url);
+    const text =
+      string(record(part.text_content).text) ||
+      string(link.displayText) ||
+      string(link.text) ||
+      string(link.url);
     return text ? [{ type: 'text', text }] : [];
   });
+}
+
+/** 评论与回复正文：文字、@、系统表情之外再取图片和自定义表情。 */
+export function guildCommentContent(value: unknown): GuildCommentSegment[] {
+  const rich = record(value);
+  const result: GuildCommentSegment[] = segments(value);
+  const images: GuildCommentSegment[] = [];
+  const sticker = record(rich.sticker).custom_face;
+  const stickerUrl = guildMediaUrl(record(sticker).origin_image_url);
+  if (stickerUrl) images.push({ type: 'image', url: stickerUrl });
+  if (Array.isArray(rich.images)) {
+    for (const image of rich.images) {
+      const url = guildMediaUrl(record(image).picUrl);
+      if (url) images.push({ type: 'image', url });
+    }
+  }
+  return result.length ? [...result, ...images] : images;
+}
+
+/** 评论/回复作者信息；频道把昵称和头像放在 `postUser`。 */
+export function guildCommentAuthor(row: Record<string, unknown>) {
+  const user = record(row.postUser);
+  return {
+    id: string(user.id),
+    name: string(user.nick),
+    avatarUrl: posterAvatar(user),
+  };
+}
+
+export function guildCommentTime(value: unknown): number | null {
+  const seconds = Number(value);
+  return Number.isSafeInteger(seconds) && seconds > 0 && seconds < 8_640_000_000
+    ? seconds * 1000
+    : null;
 }
 
 /** 两种列表使用不同的帖子结构。只把主页需要的信息交给渲染进程。 */
@@ -65,8 +123,9 @@ export function guildFeedCard(feed: Record<string, unknown> & { id: string }, fa
   const images = Array.isArray(feed.images) ? feed.images : [feed.image];
   return {
     id: feed.id,
-    title: string(feed.title) || string(record(feed.title).text),
-    content: content(feed.rich_text ?? feed.contents),
+    /** 标题也是富文本（可含表情和 @），纯字符串的老结构退化成单个文字片段。 */
+    title: segments(feed.title),
+    content: segments(feed.rich_text ?? feed.contents),
     author: string(poster.nick),
     authorAvatarUrl: posterAvatar(poster),
     likeCount: count(record(feed.total_like).like_count) ?? count(stats.prefer_count),
@@ -81,6 +140,10 @@ export function guildFeedCard(feed: Record<string, unknown> & { id: string }, fa
       string(sign.guild_id) ||
       fallbackGuild,
     guildName: string(guild.guild_name),
+    /** 内部频道 ID：评论接口只认数字 ID，不能用 base64 的频道短号。 */
+    guildId: string(sign.guild_id) || string(guild.guild_id),
+    /** 帖子作者 tinyId（`poster.id`），详情与评论接口会带上。 */
+    authorTinyId: string(poster.id) || string(poster.tiny_id),
     channelId: string(guild.channel_id) || string(sign.channel_id),
     images: images
       .flatMap((image) => {

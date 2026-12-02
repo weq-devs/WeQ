@@ -477,7 +477,29 @@
   font-variant-numeric: tabular-nums;
 }
 
-.weq-channel-post-footer > button {
+/* 评论数本身是入口：保留计数外观，hover 时给出可点击提示。 */
+.weq-channel-post-footer > .weq-channel-comment-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline-start: 0;
+  border: 0;
+  border-radius: 5px;
+  padding: 2px 5px;
+  background: transparent;
+  color: var(--weq-fg-secondary);
+  font: inherit;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.weq-channel-post-footer > .weq-channel-comment-button:hover:enabled {
+  background: var(--weq-control-selected-background);
+  color: var(--weq-accent-ink, var(--weq-fg-primary));
+}
+
+.weq-channel-post-footer > button:not(.weq-channel-comment-button) {
   margin-inline-start: auto;
 }
 
