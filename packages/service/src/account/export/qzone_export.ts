@@ -38,6 +38,7 @@ import type {
 import type { ExportTimeRange } from './types';
 import type { parseQzonePostDetail } from '../web/qzone_detail';
 import { qzoneImageCompletionScope } from '../../common/qzone_media_scope';
+import { qzonePostBodyHasMore, qzonePostBodyLength } from '../../common/qzone_post_body';
 import type { QzoneAlbumExportDeps } from './qzone_albums';
 import type { QzoneMediaStore } from './qzone_media_store';
 import type { ExportCheckpoint } from './checkpoint';
@@ -1419,9 +1420,11 @@ export async function collectQzone(
           (await deps.fetchPostDetail(opts.targetUin, row.tid, opts.signal, capture('detail')));
         opts.signal?.throwIfAborted();
         if (detail.post.tid !== row.tid) throw new Error('说说补全 ID 不匹配。');
-        if (detail.contentComplete || detail.content.length >= row.content.length)
-          row.content = detail.content;
-        row.contentTruncated = detail.contentHasMore ?? row.contentTruncated;
+        const hasShorterBody =
+          qzonePostBodyLength(detail.content) < qzonePostBodyLength(row.content);
+        const contentHasMore = qzonePostBodyHasMore(detail, hasShorterBody);
+        if (detail.contentComplete || !hasShorterBody) row.content = detail.content;
+        row.contentTruncated = contentHasMore ?? row.contentTruncated;
         row.contentEvidence.body = detail.contentComplete
           ? 'complete'
           : row.contentTruncated

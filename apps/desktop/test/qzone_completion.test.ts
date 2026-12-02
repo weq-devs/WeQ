@@ -121,9 +121,21 @@ describe('visible Qzone body continuation', () => {
       post: { content: 'abc', contentTruncated: false },
       issue: null,
     });
-    expect(read).toHaveBeenCalledTimes(2);
+    expect(read.mock.calls).toEqual([[1], [2]]);
     expect(progress.mock.calls.map(([post]) => post.content)).toEqual(['ab', 'abc']);
     expect(original.content).toBe('a');
+  });
+  it('以可见正文长度保留更完整的摘要和截断状态', async () => {
+    const post = { ...source(), content: '已有较长正文' };
+    const read = vi.fn(async () => detail('@{uin:10002,nick:QQ,who:1}', null));
+    const result = await completeQzonePostText(
+      post,
+      read,
+      () => {},
+      () => true,
+    );
+    expect(read).toHaveBeenCalledWith(6);
+    expect(result).toMatchObject({ post, issue: '正文完整性尚未确认' });
   });
   it('后续响应缺失完整性标记时停止循环，但保留未确认状态', async () => {
     const read = vi

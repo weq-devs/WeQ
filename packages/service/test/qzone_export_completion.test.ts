@@ -98,6 +98,23 @@ it('补全失败或没有完整标记时不把摘要标成全文，不覆盖其�
   });
 });
 
+it.each(['', '短'])('详情省略标记且正文退回 %j 时保留导出的摘要与截断标记', async (content) => {
+  const source = deps();
+  const fetchDetail = source.fetchPostDetail!;
+  source.fetchPostDetail = async (...args) => ({
+    ...(await fetchDetail(...args)),
+    content,
+    contentHasMore: false,
+    contentComplete: false,
+  });
+  const data = await collectQzone({ targetUin: '10001', onProgress: () => {} }, source);
+  expect(data.rows[0]).toMatchObject({
+    content: post.content,
+    contentTruncated: true,
+    contentEvidence: { body: 'truncated' },
+  });
+});
+
 it('取消后不继续附图请求', async () => {
   const source = deps();
   const control = new AbortController();
