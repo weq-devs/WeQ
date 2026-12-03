@@ -2,19 +2,6 @@
   "platforms": {
     "linux-arm64": [
       {
-        "version": "3.2.36",
-        "verifiedAt": "2026-12-03T19:43:46.045Z",
-        "sign": {
-          "ok": true,
-          "signCoreRva": 72031072,
-          "vmRva": 72884220,
-          "vmKind": "linux-vm-entry",
-          "pathUsed": "vm",
-          "signLength": 48,
-          "sampleSign": "D4023003E7DB47E0E09EFDB4440C5A7F294B3F84D3C7820E96474A2EE2323533AF0ECC56D07B4642FA5844FEBA343AC8"
-        }
-      },
-      {
         "version": "3.2.35",
         "verifiedAt": "2026-11-08T15:16:34.284Z",
         "sign": {
@@ -29,19 +16,6 @@
       }
     ],
     "linux-x64": [
-      {
-        "version": "3.2.36",
-        "verifiedAt": "2026-12-03T19:43:46.046Z",
-        "sign": {
-          "ok": true,
-          "signCoreRva": 110251468,
-          "vmRva": 116587997,
-          "vmKind": "linux-vm-entry",
-          "pathUsed": "vm",
-          "signLength": 48,
-          "sampleSign": "3A0B3F8A3BDBCC7C3C6B709ECD72F9EA3838642CF6E28DAABA4515BDC144DAB9D099F2E175E3769466F194E194E25011"
-        }
-      },
       {
         "version": "3.2.35",
         "verifiedAt": "2026-11-08T15:16:34.288Z",
@@ -58,19 +32,6 @@
     ],
     "macos-arm64": [
       {
-        "version": "7.0.5",
-        "verifiedAt": "2026-12-03T19:43:46.046Z",
-        "sign": {
-          "ok": true,
-          "signCoreRva": 45841808,
-          "vmRva": 46169192,
-          "vmKind": "macos-vm-dispatcher",
-          "pathUsed": "vm",
-          "signLength": 28,
-          "sampleSign": "83B833DB67586E432715DFA283030A32E10C4F95EE8F57E80F759E5F"
-        }
-      },
-      {
         "version": "7.0.3",
         "verifiedAt": "2026-11-08T15:16:34.288Z",
         "sign": {
@@ -86,19 +47,6 @@
     ],
     "macos-x64": [
       {
-        "version": "7.0.5",
-        "verifiedAt": "2026-12-03T19:43:46.046Z",
-        "sign": {
-          "ok": true,
-          "signCoreRva": 51249255,
-          "vmRva": 51555609,
-          "vmKind": "macos-vm-dispatcher",
-          "pathUsed": "vm",
-          "signLength": 28,
-          "sampleSign": "3BD9ED273B12B09F4DDB16853B1B3604DAFE742BFF347563EEBD4ECF"
-        }
-      },
-      {
         "version": "7.0.3",
         "verifiedAt": "2026-11-08T15:16:34.288Z",
         "sign": {
@@ -113,19 +61,6 @@
       }
     ],
     "windows-x64": [
-      {
-        "version": "9.9.38",
-        "verifiedAt": "2026-12-03T19:43:46.046Z",
-        "sign": {
-          "ok": true,
-          "signCoreRva": 12912720,
-          "vmRva": 50052418,
-          "vmKind": "windows-vm-dispatcher",
-          "pathUsed": "vm",
-          "signLength": 28,
-          "sampleSign": "292A16BF5D07305DDA3082D0290481A7E5E6750BE29DD96D264ECE64"
-        }
-      },
       {
         "version": "9.9.37",
         "verifiedAt": "2026-11-08T15:16:34.288Z",
