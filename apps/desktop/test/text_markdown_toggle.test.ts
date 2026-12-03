@@ -202,4 +202,35 @@ describe('单条消息 Markdown 显示切换', () => {
     useTextMarkdownStore.getState().setRendered(key, true);
     expect(useTextMarkdownStore.getState().modes.get(key)).toBe(true);
   });
+
+  it('裸 \\r 与 \\r\\n 换行在渲染正文与 Markdown 识别中均转为 \\n', async () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const crMessage: Message = {
+      ...message,
+      id: 'cr-newline-fixture',
+      body: 'A. 第一项\rB. 第二项\r\nC. 第三项',
+      qqElements: [{ type: 'text', data: { textContent: 'A. 第一项\rB. 第二项\r\nC. 第三项' } }],
+    };
+    expect(autoTextMarkdownBody([{ type: 'text', data: { textContent: '标题\r- 列表项' } }])).toBe(
+      '标题\n- 列表项',
+    );
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    try {
+      await act(async () => {
+        root.render(
+          h(
+            TextMarkdownContext.Provider,
+            { value: false },
+            qqMessageRenderer.render({ message: crMessage, conversation, mine: true }),
+          ),
+        );
+      });
+      expect(host.querySelector('.qq-text-run')?.textContent).toBe(
+        'A. 第一项\nB. 第二项\nC. 第三项',
+      );
+    } finally {
+      act(() => root.unmount());
+    }
+  });
 });

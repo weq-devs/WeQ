@@ -124,7 +124,7 @@ function escapeHtml(s: string): string {
 
 /** Escaped text with newlines turned into `<br>`. */
 function escapeMultiline(s: string): string {
-  return escapeHtml(s).replace(/\r?\n/g, '<br>');
+  return escapeHtml(s).replace(/\r\n?|\n/g, '<br>');
 }
 
 function truncate(s: string, max: number): string {

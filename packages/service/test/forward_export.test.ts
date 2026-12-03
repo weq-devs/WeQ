@@ -651,3 +651,34 @@ it('在线转发内部的视频复用渲染元素转换，不错误下载承载�
   );
   expect(getRawElements).not.toHaveBeenCalled();
 });
+
+it('HTML 导出将裸 \\r 和 \\r\\n 文本换行转为 <br>', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'weq-html-cr-'));
+  roots.push(root);
+  const outputPath = join(root, 'messages.html');
+  const rows: RenderGroupMsg[] = [
+    {
+      msgId: 1n,
+      msgSeq: 1n,
+      sendTime: 1793942400n,
+      senderUid: 'u_self',
+      senderUin: 123456n,
+      elements: [{ type: 'text', data: { textContent: 'A. 第一项\rB. 第二项\r\nC. 第三项' } }],
+    } as RenderGroupMsg,
+  ];
+  const msgs = {
+    getC2cAfter: async () => rows,
+    getC2cSeqlessAfterRowId: async () => [],
+    listForward: async () => [],
+  } as unknown as MsgService;
+  await exportToHtml(
+    msgs,
+    { kind: 'c2c', conv: 'u_peer', outputPath, title: '合成会话' },
+    {
+      self: async () => ({ uid: 'u_self', uin: '123456', nick: '小明' }),
+      resolveProfile: async () => ({ uin: '654321', nick: '小红', remark: '' }),
+    },
+  );
+  const html = readFileSync(outputPath, 'utf8');
+  expect(html).toContain('A. 第一项<br>B. 第二项<br>C. 第三项');
+});

@@ -105,4 +105,15 @@ describe('统一消息纯文本', () => {
     cyclic.data.origElements = [cyclic];
     expect(plainContentText([cyclic]).length).toBeLessThan(500);
   });
+  it('将 QQ 文本里的裸 \\r 和 \\r\\n 归一化为 \\n', () => {
+    expect(
+      plainContentText([
+        {
+          type: 'reply',
+          data: { origElements: [{ type: 'text', data: { textContent: '引用甲\r引用乙' } }] },
+        },
+        { type: 'text', data: { textContent: 'A. 第一项\rB. 第二项\r\nC. 第三项' } },
+      ]),
+    ).toBe('> 引用甲\n> 引用乙\nA. 第一项\nB. 第二项\nC. 第三项');
+  });
 });

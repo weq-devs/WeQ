@@ -343,15 +343,16 @@ function plainTextOf(element: RenderElement): string {
 }
 
 /**
- * 块级媒体自己就会换行，紧贴它的那个 `\n`（QQ 常把换行写进相邻的 text 元素）再留着
- * 就会多冒一个空行。所以 run 开头紧跟前一个块级媒体、run 结尾紧跟下一个块级媒体时，
- * 各剥掉一个换行符；中间的换行符一律不动，用户自己敲的段落照旧保留。
+ * 块级媒体自己就会换行，紧贴它的那个换行（QQ 常把 `\n` / `\r` / `\r\n` 写进相邻的
+ * text 元素）再留着就会多冒一个空行。所以 run 开头紧跟前一个块级媒体、run 结尾紧跟
+ * 下一个块级媒体时，各剥掉一个换行符；中间的换行符一律不动，用户自己敲的段落照旧保留。
  */
 function trimBoundaryNewline(element: RenderElement, side: 'start' | 'end'): RenderElement {
   if (element.type !== 'text') return element;
   const text = plainTextOf(element);
-  if (side === 'start' ? !text.startsWith('\n') : !text.endsWith('\n')) return element;
-  const trimmed = side === 'start' ? text.slice(1) : text.slice(0, -1);
+  const trimmed =
+    side === 'start' ? text.replace(/^(?:\r\n|\r|\n)/, '') : text.replace(/(?:\r\n|\r|\n)$/, '');
+  if (trimmed === text) return element;
   return { ...element, data: { ...(element.data ?? {}), textContent: trimmed } };
 }
 
