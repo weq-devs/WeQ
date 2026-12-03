@@ -76,5 +76,36 @@
       }
     ]
   },
-  "pending": []
+  "pending": [
+    {
+      "platform": "windows-x64",
+      "version": "9.9.38",
+      "url": "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/8742bdc3/QQ_9.9.38_261202_x64_01.exe",
+      "discoveredAt": "2026-12-03T19:49:45Z"
+    },
+    {
+      "platform": "linux-x64",
+      "version": "3.2.36",
+      "url": "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/94678ac2/QQ_3.2.36_261202_amd64_01.deb",
+      "discoveredAt": "2026-12-03T19:49:45Z"
+    },
+    {
+      "platform": "linux-arm64",
+      "version": "3.2.36",
+      "url": "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/94678ac2/QQ_3.2.36_261202_arm64_01.deb",
+      "discoveredAt": "2026-12-03T19:49:45Z"
+    },
+    {
+      "platform": "macos-x64",
+      "version": "7.0.5",
+      "url": "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/618e80d9/QQ_7.0.5_261202_01.dmg",
+      "discoveredAt": "2026-12-03T19:49:45Z"
+    },
+    {
+      "platform": "macos-arm64",
+      "version": "7.0.5",
+      "url": "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/618e80d9/QQ_7.0.5_261202_01.dmg",
+      "discoveredAt": "2026-12-03T19:49:45Z"
+    }
+  ]
 }
