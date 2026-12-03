@@ -8,13 +8,16 @@ export type ForwardReceipt = {
   groupSequence?: number;
   privateSequence?: number;
   clientSequence?: number;
+  random?: number;
   timestamp?: number;
 };
 
 type ReplyTarget = {
   sequence: number;
   index?: number;
+  senderUid?: string;
   senderUin?: number;
+  msgRandom?: number;
   time?: number;
 };
 
@@ -26,6 +29,7 @@ export type ForwardReplyPrefix = {
 type Source = {
   msgSeq?: string;
   clientSeq?: string;
+  msgRandom?: string;
   senderUid?: string;
   senderUin?: string;
   sendTime?: string;
@@ -137,7 +141,13 @@ function forwardedReplyTarget(kind: ForwardChatKind, receipt: ForwardReceipt, ui
   const index = positive(kind === 'group' ? receipt.groupSequence : receipt.privateSequence);
   const sequence = kind === 'group' ? index : positive(receipt.clientSequence);
   if (sequence)
-    return { sequence, index, senderUin: positive(uin), time: positive(receipt.timestamp) };
+    return {
+      sequence,
+      index,
+      senderUin: positive(uin),
+      msgRandom: positive(receipt.random),
+      time: positive(receipt.timestamp),
+    };
 }
 
 export function originalForwardReplyTarget(kind: ForwardChatKind, source: Source) {
@@ -147,7 +157,9 @@ export function originalForwardReplyTarget(kind: ForwardChatKind, source: Source
     return {
       sequence,
       index,
+      senderUid: source.senderUid?.trim() || undefined,
       senderUin: positive(source.senderUin),
+      msgRandom: positive(source.msgRandom),
       time: positive(source.sendTime),
     };
 }
@@ -187,7 +199,10 @@ function forwardReplyPrefix(
       element: {
         kind: 'reply',
         origMsgSeq: target.sequence,
+        ...(target.index !== undefined ? { origMsgIndex: target.index } : {}),
+        ...(target.senderUid ? { origSenderUid: target.senderUid } : {}),
         origSenderUin: target.senderUin,
+        ...(target.msgRandom !== undefined ? { origMsgRandom: target.msgRandom } : {}),
         origMsgTime: target.time,
         origElements: [{ kind: 'text', textContent }],
       },
@@ -197,6 +212,7 @@ function forwardReplyPrefix(
           origMsgSeq: target.sequence,
           origClientSeq: target.sequence,
           origMsgIndex: target.index,
+          ...(target.senderUid ? { origSenderUid: target.senderUid } : {}),
           origSenderUin: target.senderUin,
           origMsgTime: target.time,
           origElements: [{ type: 'text', data: { textContent } }],

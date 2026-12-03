@@ -106,8 +106,10 @@
   border-right: 1px solid var(--weq-border-subtle);
 }
 
+/* 轨道不随长频道名撑宽，名称交给省略号。 */
 .weq-channel-sidebar nav {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
 }
 
@@ -217,6 +219,7 @@
 
 .weq-channel-guild {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
 }
 
@@ -542,37 +545,65 @@
   white-space: pre-wrap;
 }
 
+/* 多图统一方格：三列约 150px 一格，两张和四张排两列保持同样格宽。 */
 .weq-channel-post-images {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 5px;
-  max-width: 520px;
+  gap: 4px;
+  width: min(100%, 456px);
   margin-block: 8px;
 }
 
 .weq-channel-post-images[data-count='2'],
 .weq-channel-post-images[data-count='4'] {
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: min(100%, 302px);
+}
+
+/* 单图宽度和比例由内联样式给出；缺尺寸时按方图兜底。 */
+.weq-channel-post-images[data-count='1'] {
+  display: block;
+  width: auto;
+}
+
+.weq-channel-native .weq-channel-post-images > button {
+  position: relative;
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  overflow: hidden;
+  aspect-ratio: 1;
+  background: var(--muted);
+  cursor: zoom-in;
+}
+
+.weq-channel-post-images[data-count='1'] > button {
+  width: min(100%, 220px);
 }
 
 .weq-channel-post-images img {
+  display: block;
   width: 100%;
   height: 100%;
-  max-height: 240px;
-  border-radius: 6px;
   object-fit: cover;
 }
 
-.weq-channel-post-images[data-count='1'] {
-  display: flex;
-  align-items: flex-start;
+.weq-channel-post-images[data-count='1'] img {
+  object-position: top;
 }
 
-.weq-channel-post-images[data-count='1'] img {
-  width: auto;
-  max-width: 100%;
-  max-height: 320px;
-  object-fit: contain;
+.weq-channel-post-more {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, black 55%, transparent);
+  color: white;
+  font-size: 20px;
+  font-weight: 600;
 }
 
 .weq-channel-mention,

@@ -379,8 +379,9 @@ export class GapHistoryService {
     clientSeq: string,
     senderUin?: string,
     sendTime?: string,
+    senderUid?: string,
   ): Promise<string | null> {
-    return this.cache.resolveReplySeq(conv, clientSeq, senderUin, sendTime);
+    return this.cache.resolveReplySeq(conv, clientSeq, senderUin, sendTime, senderUid);
   }
 
   /** 按 msgId 找一条已缓存的缺失消息（媒体补全 / 文件下载回查用）。 */

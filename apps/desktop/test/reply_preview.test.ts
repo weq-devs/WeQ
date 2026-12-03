@@ -68,3 +68,31 @@ it('同一 client sequence 重号时必须消歧，不能显示另一人的内�
     findReplyPreview('c2c', { origClientSeq: 7, origMsgTime: 1700000001 }, sources),
   ).toBeUndefined();
 });
+
+it('本地库 c2c 引用缺少 origMsgIndex 与 origClientSeq 时，按 origMsgSeq(47402=clientSeq) 定位而不是跳过', () => {
+  const localSources = [
+    {
+      msgSeq: '117',
+      clientSeq: '888',
+      senderUid: 'u_peer',
+      senderUin: '20002',
+      sendTime: '1700000100',
+      elements: [{ type: 'text', data: { textContent: '错误的老消息117' } }],
+    },
+    {
+      msgSeq: '19377',
+      clientSeq: '117',
+      senderUid: 'u_me',
+      senderUin: '10001',
+      sendTime: '1796234930',
+      elements: [{ type: 'text', data: { textContent: '真正被引用的消息' } }],
+    },
+  ];
+  expect(
+    findReplyPreview(
+      'c2c',
+      { origMsgSeq: 117, origMsgIndex: 0, origSenderUid: 'u_me', origMsgTime: 1796234930 },
+      createReplyPreviewIndex(localSources),
+    ),
+  ).toEqual([{ type: 'text', data: { textContent: '真正被引用的消息' } }]);
+});

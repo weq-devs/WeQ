@@ -318,11 +318,35 @@ function sendElement(
     };
   }
   if (element.type === 'reply') {
-    const seq = Number((group ? data.origMsgSeq : data.origMsgIndex) ?? data.origMsgSeq);
+    // 群聊 srcMsg.origSeqs[0] 是群内 seq (origMsgSeq)；
+    // 私聊 srcMsg.origSeqs[0] 是发送方 clientSeq (origClientSeq ?? origMsgSeq)，
+    // 绝不能把会话级序号 origMsgIndex (47419) 填进 origMsgSeq。
+    const rawSeq = group ? data.origMsgSeq : (data.origClientSeq ?? data.origMsgSeq);
+    const seq = Number(rawSeq);
     if (!Number.isSafeInteger(seq) || seq <= 0) throw new Error('引用缺少有效原消息指针。');
+    const index = Number(data.origMsgIndex);
+    const origMsgIndex = !group && Number.isSafeInteger(index) && index > 0 ? index : undefined;
+    const origSenderUid =
+      typeof data.origSenderUid === 'string' && data.origSenderUid.trim()
+        ? data.origSenderUid.trim()
+        : undefined;
+    const rawMsgId = data.origMsgId;
+    const origMsgId =
+      typeof rawMsgId === 'bigint'
+        ? rawMsgId > 0n
+          ? String(rawMsgId)
+          : undefined
+        : typeof rawMsgId === 'string' && /^[1-9]\d*$/.test(rawMsgId.trim())
+          ? rawMsgId.trim()
+          : typeof rawMsgId === 'number' && Number.isSafeInteger(rawMsgId) && rawMsgId > 0
+            ? String(rawMsgId)
+            : undefined;
     return {
       kind: 'reply',
       origMsgSeq: seq,
+      ...(origMsgIndex !== undefined ? { origMsgIndex } : {}),
+      ...(origMsgId !== undefined ? { origMsgId } : {}),
+      ...(origSenderUid ? { origSenderUid } : {}),
       ...(data.origSenderUin ? { origSenderUin: Number(data.origSenderUin) } : {}),
       ...(data.origMsgTime ? { origMsgTime: Number(data.origMsgTime) } : {}),
       origElements: Array.isArray(data.origElements)

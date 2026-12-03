@@ -790,11 +790,15 @@ export class C2cMsgDb {
     clientSeq: bigint,
     senderUin?: bigint,
     sendTime?: bigint,
+    senderUid?: string,
   ): Promise<bigint | null | undefined> {
     const { clause, value } = partitionWhere(part);
     const params: SqlValue[] = [value, clientSeq];
     const conditions = [clause, '"40005" = ?', '"40003" > 0'];
-    if (senderUin && senderUin > 0n) {
+    if (senderUid) {
+      conditions.push('"40020" = ?');
+      params.push(senderUid);
+    } else if (senderUin && senderUin > 0n) {
       conditions.push('"40033" = ?');
       params.push(senderUin);
     }

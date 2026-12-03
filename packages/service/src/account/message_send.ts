@@ -163,6 +163,10 @@ export interface SendTextParams {
   replyToClientSeq?: number;
   /** 引用回复的对端 QQ 号（可选，带上更稳）。 */
   replyToSenderUin?: number;
+  /** 被引用消息的发送者 uid（可选，写入 pbReserve.6）。 */
+  replyToSenderUid?: string;
+  /** 被引用消息的 64 位 messageId 或 random（可选，私聊写入 pbReserve.3）。 */
+  replyToMsgId?: bigint | string | number;
   /** 被引用消息的时间（Unix 秒，可选）。 */
   replyToMsgTime?: number;
 }
@@ -521,9 +525,13 @@ function needsFaceText(element: SendElement): element is SendFaceElement {
   );
 }
 
+const C2C_MESSAGE_ID_HIGH = 0x0100_0000n << 32n;
+
 export class MessageSendService {
   private fontWireCache?: { fontId: number; raw: number | undefined; checkedAt: number };
   private fontWirePending?: { fontId: number; promise: Promise<number | undefined> };
+  private readonly c2cClientSeqWatermarks = new Map<string, number>();
+  private readonly c2cClientSeqPending = new Map<string, Promise<number>>();
   private assertWritable(): void {
     if (this.session.msgDbPath) assertDatabaseWritable(this.session.msgDbPath);
   }
@@ -573,6 +581,130 @@ export class MessageSendService {
         ? JSON.stringify([scene, destination, sequence, receipt.random])
         : undefined,
     );
+  }
+
+  /**
+   * 为私聊分配单调不撞号的 clientSequence：先按会话索引抽样最近消息里本账号已用过的
+   * 40005 最大值（只查最近 50 条，走 (40027, 40003) 索引，不扫整表），再与随机安全底座
+   * 取更大值后单调递增，避免重启后退回 1..N 与历史私聊消息重号导致引用歧义。
+   */
+  private seedC2cClientSeqFromRows(
+    key: string,
+    rows: readonly { senderUin: bigint; senderUid: string; clientSeq?: bigint }[],
+  ): number {
+    let maxUsed = 0;
+    const selfUin = this.selfUin();
+    const selfUid = this.session.selfUid;
+    for (const row of rows) {
+      const isSelf =
+        (selfUid && row.senderUid === selfUid) || (selfUin && String(row.senderUin) === selfUin);
+      if (!isSelf) continue;
+      const seq = Number(row.clientSeq ?? 0n);
+      if (Number.isSafeInteger(seq) && seq > maxUsed && seq < 0x7fff_0000) maxUsed = seq;
+    }
+    // 取 max(maxUsed, 随机大起点)：若已有真实大号则紧接其后，否则落在大区间避免撞低段历史。
+    const randomBase = 10_000 + Math.floor(Math.random() * 0x0fff_0000);
+    const seeded = Math.max(this.c2cClientSeqWatermarks.get(key) ?? 0, maxUsed, randomBase);
+    this.c2cClientSeqWatermarks.set(key, seeded);
+    return seeded;
+  }
+
+  private async nextC2cClientSequence(target: ResolvedSendTarget): Promise<number> {
+    const key = target.uid || String(target.uin);
+    const existing = this.c2cClientSeqWatermarks.get(key);
+    if (existing !== undefined) {
+      const next = (existing % 0x7fff_ffff) + 1;
+      this.c2cClientSeqWatermarks.set(key, next);
+      return next;
+    }
+    let pending = this.c2cClientSeqPending.get(key);
+    if (!pending) {
+      pending = (async () => {
+        let rows: readonly { senderUin: bigint; senderUid: string; clientSeq?: bigint }[] = [];
+        try {
+          if (target.uid && typeof this.session.c2cMsgs?.listLatest === 'function') {
+            const sortNo = this.session.uidMap.sortNoByUid(target.uid);
+            rows = await this.session.c2cMsgs.listLatest(
+              sortNo === undefined ? { uid: target.uid } : { sortNo },
+              50,
+            );
+          }
+        } catch {
+          // 读库失败时使用安全底座，不阻断发送。
+        }
+        return this.seedC2cClientSeqFromRows(key, rows);
+      })();
+      this.c2cClientSeqPending.set(key, pending);
+    }
+    let base: number;
+    try {
+      base = await pending;
+    } finally {
+      if (this.c2cClientSeqPending.get(key) === pending) this.c2cClientSeqPending.delete(key);
+    }
+    const current = this.c2cClientSeqWatermarks.get(key) ?? base;
+    const next = (current % 0x7fff_ffff) + 1;
+    this.c2cClientSeqWatermarks.set(key, next);
+    return next;
+  }
+
+  /**
+   * 私聊引用补齐 pbReserve 元数据（friendSeq / messageId / senderUid / receiverUid），
+   * 让 QQ 客户端把 47419 (origMsgIndex) 和 47416 (origMsgId) 正确落库，避免退回仅靠
+   * clientSeq 匹配。群聊不写 friendSeq/receiverUid。
+   */
+  private enrichReplyElements(elements: SendElement[], target: ResolvedSendTarget): SendElement[] {
+    if (target.scene === 'group') {
+      return elements.map((element) => {
+        if (element.kind !== 'reply') return element;
+        const senderUid =
+          element.origSenderUid ||
+          (element.origSenderUin !== undefined
+            ? this.resolveReplyUid(element.origSenderUin)
+            : undefined);
+        const { origMsgIndex: _dropIndex, ...rest } = element;
+        return {
+          ...rest,
+          ...(senderUid ? { origSenderUid: senderUid } : {}),
+        };
+      });
+    }
+    const selfUid = this.session.selfUid || undefined;
+    const peerUid = target.uid || undefined;
+    return elements.map((element) => {
+      if (element.kind !== 'reply') return element;
+      const raw = element as SendElement & {
+        origMsgRandom?: number | string;
+      };
+      const senderUid =
+        element.origSenderUid ||
+        (element.origSenderUin !== undefined
+          ? this.resolveReplyUid(element.origSenderUin)
+          : undefined);
+      let receiverUid = element.origReceiverUid;
+      if (!receiverUid && senderUid && selfUid && peerUid) {
+        receiverUid = senderUid === selfUid ? peerUid : selfUid;
+      }
+      let origMsgId = element.origMsgId;
+      if (origMsgId === undefined && raw.origMsgRandom !== undefined) {
+        const random = Number(raw.origMsgRandom);
+        if (Number.isSafeInteger(random) && random > 0 && random <= 0xffff_ffff) {
+          origMsgId = C2C_MESSAGE_ID_HIGH | BigInt(random >>> 0);
+        }
+      }
+      return {
+        ...element,
+        ...(senderUid ? { origSenderUid: senderUid } : {}),
+        ...(receiverUid ? { origReceiverUid: receiverUid } : {}),
+        ...(origMsgId !== undefined ? { origMsgId } : {}),
+      };
+    });
+  }
+
+  private resolveReplyUid(uin: number): string | undefined {
+    if (!Number.isSafeInteger(uin) || uin <= 0) return undefined;
+    if (String(uin) === this.selfUin()) return this.session.selfUid || undefined;
+    return this.session.uidMap.uidByUin(BigInt(uin)) || undefined;
   }
 
   private async checkGroupTarget(target: ResolvedSendTarget, uploadFile = false): Promise<void> {
@@ -789,6 +921,9 @@ export class MessageSendService {
           sortNo === undefined ? { uid: target.uid } : { sortNo },
           50,
         );
+        if (!this.c2cClientSeqWatermarks.has(target.uid)) {
+          this.seedC2cClientSeqFromRows(target.uid, rows);
+        }
         const raw = find(rows);
         if (raw !== undefined) return raw;
       }
@@ -1329,11 +1464,14 @@ export class MessageSendService {
           };
 
     params.beforeSend?.();
-    const outgoing = this.withImageFallback(elements);
+    const outgoing = this.enrichReplyElements(this.withImageFallback(elements), target);
+    const clientSequence =
+      !device && target.scene !== 'group' ? await this.nextC2cClientSequence(target) : undefined;
     const staged = await this.prepareSentMedia(outgoing, params);
     const discardStaging = () =>
       Promise.all([...staged.values()].map(({ file }) => file.discard()));
     const receipt = await sendMessage(guardedNative(this.nt, params.beforeSend), pid, {
+      ...(clientSequence !== undefined ? { clientSequence } : {}),
       ...(device
         ? {
             dataline: {
@@ -1841,10 +1979,17 @@ export function buildTextElements(params: SendTextParams): SendElement[] {
       ? params.replyToClientSeq
       : params.replyToMsgSeq;
   if (replyPointer !== undefined) {
+    const origMsgIndex =
+      params.peerType === 'c2c' && params.replyToMsgSeq !== undefined && params.replyToMsgSeq > 0
+        ? params.replyToMsgSeq
+        : undefined;
     elements.push({
       kind: 'reply',
       origMsgSeq: replyPointer,
+      ...(origMsgIndex !== undefined ? { origMsgIndex } : {}),
+      ...(params.replyToMsgId !== undefined ? { origMsgId: params.replyToMsgId } : {}),
       ...(params.replyToSenderUin !== undefined ? { origSenderUin: params.replyToSenderUin } : {}),
+      ...(params.replyToSenderUid ? { origSenderUid: params.replyToSenderUid } : {}),
       ...(params.replyToMsgTime !== undefined ? { origMsgTime: params.replyToMsgTime } : {}),
     });
   }

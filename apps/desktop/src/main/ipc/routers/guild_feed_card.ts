@@ -17,6 +17,26 @@ function count(value: unknown): number | null {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
+/** 图片宽高可能是数字或数字字符串；缺失时为 0，由界面按方图兜底。 */
+function size(value: unknown): number {
+  const number = Number(value);
+  return Number.isSafeInteger(number) && number > 0 ? number : 0;
+}
+
+/** 主页最多展示 9 张，其余以总数提示。 */
+const MAX_FEED_IMAGES = 9;
+
+/**
+ * 首页动态的 `guild_info.guild_number` 是 base64 编码的频道短号，官网解码后才拼链接；
+ * 原样放进 `/g/` 会被当成不存在的频道。解不出合法短号时返回空串。
+ */
+function decodedGuildNumber(value: unknown): string {
+  const text = string(value);
+  const bytes = Buffer.from(text, 'base64');
+  const number = bytes.toString('utf8');
+  return bytes.toString('base64') === text && /^[A-Za-z0-9_-]{1,128}$/.test(number) ? number : '';
+}
+
 function httpsUrl(value: unknown): URL | null {
   if (typeof value !== 'string') return null;
   const url = URL.parse(value);
@@ -229,14 +249,30 @@ export function guildSearchCard(
   };
 }
 
-/** 两种列表使用不同的帖子结构。只把主页需要的信息交给渲染进程。 */
-export function guildFeedCard(feed: Record<string, unknown> & { id: string }, fallbackGuild = '') {
+/**
+ * 两种列表使用不同的帖子结构。只把主页需要的信息交给渲染进程。
+ * 频道内列表传入当前频道的短号或 ID，帖子都属于它。
+ */
+export function guildFeedCard(feed: Record<string, unknown> & { id: string }, currentGuild = '') {
   const guild = record(feed.guild_info ?? feed.channelInfo);
   const sign = record(guild.sign);
   const poster = record(feed.poster);
   const stats = record(feed.feed_stat);
   const timestamp = Number(feed.create_time ?? feed.createTime);
-  const images = Array.isArray(feed.images) ? feed.images : [feed.image];
+  const seen = new Set<string>();
+  const images = (Array.isArray(feed.images) ? feed.images : [feed.image]).flatMap((image) => {
+    const item = record(image);
+    const url = httpsUrl(item.url ?? item.picUrl)?.href;
+    if (!url || seen.has(url)) return [];
+    seen.add(url);
+    return [
+      {
+        url,
+        width: size(item.width ?? item.img_width),
+        height: size(item.height ?? item.img_height),
+      },
+    ];
+  });
   return {
     id: feed.id,
     /** 标题也是富文本（可含表情和 @），纯字符串的老结构退化成单个文字片段。 */
@@ -251,22 +287,17 @@ export function guildFeedCard(feed: Record<string, unknown> & { id: string }, fa
         ? timestamp * 1000
         : null,
     guild:
-      string(guild.guild_number) ||
+      currentGuild ||
+      (feed.guild_info ? decodedGuildNumber(guild.guild_number) : string(guild.guild_number)) ||
       string(guild.guild_id) ||
-      string(sign.guild_id) ||
-      fallbackGuild,
+      string(sign.guild_id),
     guildName: string(guild.guild_name),
     /** 内部频道 ID：评论接口只认数字 ID，不能用 base64 的频道短号。 */
     guildId: string(sign.guild_id) || string(guild.guild_id),
     /** 帖子作者 tinyId（`poster.id`），详情与评论接口会带上。 */
     authorTinyId: string(poster.id) || string(poster.tiny_id),
     channelId: string(guild.channel_id) || string(sign.channel_id),
-    images: images
-      .flatMap((image) => {
-        const item = record(image);
-        const url = httpsUrl(item.url ?? item.picUrl);
-        return url ? [url.href] : [];
-      })
-      .slice(0, 4),
+    images: images.slice(0, MAX_FEED_IMAGES),
+    imageCount: images.length,
   };
 }

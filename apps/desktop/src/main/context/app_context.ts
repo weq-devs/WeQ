@@ -1123,7 +1123,8 @@ export async function syncAccountOneBot(
         update = await botRuntime.setOneBot(uin, config);
         if (!current()) return;
       }
-      const appid = resolveOneBotAppid(platform, platform.native.ntHelper);
+      const appid = await resolveOneBotAppid(platform, platform.native.ntHelper, pid);
+      if (!current()) return;
       if (!appid) return update;
       status = await botRuntime.attach(uin, {
         pid,

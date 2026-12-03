@@ -1182,12 +1182,14 @@ export class MsgService {
     clientSeq: bigint,
     senderUin?: bigint,
     sendTime?: bigint,
+    senderUid?: string,
   ): Promise<bigint | null | undefined> {
     return this.c2cDbFor(conv).resolveReplySeq(
       this.c2cPartition(conv),
       clientSeq,
       senderUin,
       sendTime,
+      senderUid,
     );
   }
 
@@ -1211,8 +1213,11 @@ export class MsgService {
       const db = this.c2cDbFor(conv);
       const partition = this.c2cPartition(conv);
       let seq = positive(quote.origMsgIndex);
-      if (!seq && replySeq && (senderUin || sendTime)) {
-        seq = (await db.resolveReplySeq(partition, replySeq, senderUin, sendTime)) ?? undefined;
+      const senderUid = quote.origSenderUid?.trim() || undefined;
+      if (!seq && replySeq && (senderUid || senderUin || sendTime)) {
+        seq =
+          (await db.resolveReplySeq(partition, replySeq, senderUin, sendTime, senderUid)) ??
+          undefined;
       }
       if (!seq) return;
       rows = await db.listBySeqsInPartition(partition, [seq]);

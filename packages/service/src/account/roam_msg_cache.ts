@@ -601,6 +601,7 @@ export class RoamMsgCacheDb {
     clientSeq: string,
     senderUin?: string,
     sendTime?: string,
+    senderUid?: string,
   ): Promise<string | null> {
     await this.ensureSchema();
     const rows = await this.nt.executeSql(
@@ -608,9 +609,18 @@ export class RoamMsgCacheDb {
       `SELECT msg_seq, MAX(CASE WHEN json_extract(payload,'$.sendTime')=? THEN 1 ELSE 0 END) AS exact_time
        FROM ${PROTOCOL_TABLE} WHERE kind='c2c' AND conv=? AND nt_seq_verified=1 AND msg_seq>0
        AND json_extract(payload,'$.clientSeq')=?
+       AND (? IS NULL OR json_extract(payload,'$.senderUid')=?)
        AND (? IS NULL OR json_extract(payload,'$.senderUin')=?)
        GROUP BY msg_seq ORDER BY exact_time DESC LIMIT 2`,
-      [sendTime ?? null, conv, clientSeq, senderUin ?? null, senderUin ?? null],
+      [
+        sendTime ?? null,
+        conv,
+        clientSeq,
+        senderUid ?? null,
+        senderUid ?? null,
+        senderUid ? null : (senderUin ?? null),
+        senderUid ? null : (senderUin ?? null),
+      ],
     );
     const [first, second] = rows;
     return first && (!second || Number(first[1]) > Number(second[1])) ? String(first[0]) : null;
