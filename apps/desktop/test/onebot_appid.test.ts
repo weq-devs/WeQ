@@ -53,7 +53,9 @@ describe('resolveOneBotAppid', () => {
 
   it('prepareQqRuntimeModules 失败时返回 null，不回退到旧安装路径', async () => {
     const qqMajorNodePath = vi.fn(() => '/Applications/QQ.app/Contents/Resources/app/major.node');
-    const qqWrapperNodePath = vi.fn(() => '/Applications/QQ.app/Contents/Resources/app/wrapper.node');
+    const qqWrapperNodePath = vi.fn(
+      () => '/Applications/QQ.app/Contents/Resources/app/wrapper.node',
+    );
     const resolveAppidFromMajor = vi.fn();
 
     const result = await resolveOneBotAppid(
