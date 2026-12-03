@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import type Sharp from 'sharp';
 import { decodeBmpPreview } from './bmp_preview';
 import type { ImageReply, ImageRequest } from './image_worker_protocol';
-import { PREVIEW_MAX_SIDE } from './image_worker_protocol';
+import { PREVIEW_MAX_SIDE, QR_DECODE_MAX_SIDE } from './image_worker_protocol';
 
 // Node 子进程不解析 asar，复用现有解包依赖，不另复制 sharp / @img。
 const resources = join(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -27,7 +27,7 @@ async function run(request: ImageRequest & { id: number }): Promise<void> {
       animated: false,
     };
     const bmp =
-      request.operation === 'preview' &&
+      request.operation !== 'metadata' &&
       Buffer.isBuffer(input) &&
       input[0] === 0x42 &&
       input[1] === 0x4d
@@ -37,6 +37,24 @@ async function run(request: ImageRequest & { id: number }): Promise<void> {
     if (request.operation === 'metadata') {
       const { width, height, pageHeight, pages } = await image.metadata();
       reply = { id: request.id, result: { width, height, pageHeight, pages } };
+    } else if (request.operation === 'rgba') {
+      const side = request.maxSide ?? QR_DECODE_MAX_SIDE;
+      const { data, info } = await image
+        .rotate()
+        .flatten({ background: '#ffffff' })
+        .resize({
+          width: side,
+          height: side,
+          fit: 'inside',
+          withoutEnlargement: true,
+        })
+        .ensureAlpha()
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      reply = {
+        id: request.id,
+        result: { width: info.width, height: info.height, data },
+      };
     } else {
       if (request.preserveAnimation && ((await image.metadata()).pages ?? 1) > 1)
         throw new Error('animated preview');

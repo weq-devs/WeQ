@@ -2,8 +2,14 @@ import { fork, type ChildProcess } from 'node:child_process';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveChildWorkerPath } from './worker_path';
-import type { ImageMetadata, ImageReply, ImageRequest, ImageResult } from './image_worker_protocol';
-export { PREVIEW_MAX_SIDE } from './image_worker_protocol';
+import type {
+  ImageMetadata,
+  ImageReply,
+  ImageRequest,
+  ImageResult,
+  ImageRgba,
+} from './image_worker_protocol';
+export { PREVIEW_MAX_SIDE, QR_DECODE_MAX_SIDE } from './image_worker_protocol';
 
 /** 只有原生崩溃才说明这个 worker 运行时本身不可用，普通超时可以换一张图重试。 */
 const NATIVE_CRASH_SIGNALS = new Set<NodeJS.Signals>([
@@ -151,4 +157,17 @@ export async function imageThumbnail(
     maxPixels,
     preserveAnimation,
   })) as Buffer;
+}
+
+export async function imageRgba(
+  input: Uint8Array,
+  maxPixels: number,
+  maxSide?: number,
+): Promise<ImageRgba> {
+  return (await imageProcessor.run({
+    operation: 'rgba',
+    input,
+    maxPixels,
+    ...(maxSide ? { maxSide } : {}),
+  })) as ImageRgba;
 }
