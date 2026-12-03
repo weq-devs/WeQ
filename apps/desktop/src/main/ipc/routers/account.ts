@@ -229,6 +229,7 @@ import { redpackRouter } from './redpack';
 import { giftMallRouter } from './gift_mall';
 import { groupGiftRouter } from './group_gift';
 import { qzoneRouter } from './qzone';
+import { guildRouter } from './guild';
 import { qzonePublicRouter } from './qzone_public';
 import { mutualMarkRouter } from './mutual_mark';
 import {
@@ -703,7 +704,7 @@ const groupPageInput = pageInput.merge(exportAccountBindingInput).extend({
 const essenceContentInput = exportAccountBindingInput.extend({
   groupCode: z.string().min(1),
   pageStart: z.number().int().min(0).optional(),
-  pageLimit: z.number().int().min(1).max(100).optional(),
+  pageLimit: z.number().int().min(1).max(50).optional(),
 });
 
 function essenceContentToWire(
@@ -1527,6 +1528,32 @@ const noticeRead = createNoticeReadSync((input) => {
 export const accountRouter = router({
   outgoing: outgoingRouter,
   transfers: transferProgressRouter,
+  groupJoinEffect: procedure
+    .input(
+      exportAccountBindingInput.required().extend({ groupId: z.string().regex(/^[1-9]\d{0,19}$/) }),
+    )
+    .subscription(({ input }) => {
+      const services = requireExpectedAccount(
+        input.expectedAccountUin,
+        input.expectedAccountConfigId,
+      );
+      return observable<number | null>((emit) => {
+        let lastEffectId: number | null | undefined;
+        const publish = () => {
+          if (getAppContext().services !== services) return;
+          const effect = services.accountConfig
+            .getRecord()
+            ?.groupJoinEffects?.groups.find((row) => row.groupId === input.groupId);
+          const effectId = effect?.enabled && effect.effectId > 0 ? effect.effectId : null;
+          if (lastEffectId === effectId) return;
+          lastEffectId = effectId;
+          emit.next(effectId);
+        };
+        accountEventBus.on('groupJoinEffectsChanged', publish);
+        publish();
+        return () => accountEventBus.off('groupJoinEffectsChanged', publish);
+      });
+    }),
   interactionBadges: router({
     changed: procedure.input(exportAccountBindingInput.required()).subscription(({ input }) => {
       const { interactionBadges } = requireExpectedAccount(
@@ -1833,6 +1860,7 @@ export const accountRouter = router({
   // ---- 群礼物面板（只读）----
   groupGift: groupGiftRouter,
   qzone: qzoneRouter,
+  guild: guildRouter,
   /** 空友爱看（推荐域 3）：与旧空间 cgi 分开的一套动态身份与互动接口。 */
   qzonePublic: qzonePublicRouter,
   // ---- 好友/群友互动标识（任务 / 惊喜 / 限定 / 幸运字符）----
@@ -4390,6 +4418,7 @@ export const accountRouter = router({
       z.object({
         conv: z.string().min(1),
         clientSeq: z.string().regex(/^[1-9]\d*$/),
+        senderUid: z.string().min(1).optional(),
         senderUin: z
           .string()
           .regex(/^[1-9]\d*$/)
@@ -4407,6 +4436,7 @@ export const accountRouter = router({
         BigInt(input.clientSeq),
         input.senderUin ? BigInt(input.senderUin) : undefined,
         input.sendTime ? BigInt(input.sendTime) : undefined,
+        input.senderUid,
       );
       return seq === undefined
         ? services.gapHistory.resolveReplySeq(
@@ -4414,6 +4444,7 @@ export const accountRouter = router({
             input.clientSeq,
             input.senderUin,
             input.sendTime,
+            input.senderUid,
           )
         : (seq?.toString() ?? null);
     }),

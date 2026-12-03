@@ -712,6 +712,7 @@ export function ChatRecordsModal({
             (await client.account.resolveReplySeq.query({
               conv: selected.targetUid,
               clientSeq: String(target.clientSeq),
+              senderUid: target.senderUid?.trim() || undefined,
               senderUin: positive(target.senderUin),
               sendTime: positive(target.sendTime),
             })) ?? undefined;

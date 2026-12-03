@@ -315,6 +315,7 @@ export function GapMessagesModal({
           origMsgSeq: target.seq,
           origMsgIndex: target.index,
           origClientSeq: target.clientSeq,
+          origSenderUid: target.senderUid,
           origSenderUin: target.senderUin,
           origMsgTime: target.sendTime,
         },

@@ -35,6 +35,7 @@ import { startupRouter } from './routers/startup';
 import { settingsResetRouter } from './routers/settings_reset';
 import { sharedSettingsRouter } from './routers/shared_settings';
 import { performanceMonitorRouter } from './routers/performance_monitor';
+import { qrScanRouter } from './routers/qr_scan';
 
 const utilityRoutes = {
   settings: sharedSettingsRouter,
@@ -65,6 +66,8 @@ const utilityRoutes = {
   dbRepair: dbRepairRouter,
   /** 「合成聊天记录」草稿的本地持久化（合并转发发送由另一分支接入）。 */
   mergeForward: mergeForwardRouter,
+  /** 图片二维码识别（不依赖登录或活跃账号会话，预览和导出查看器共用）。 */
+  qrScan: qrScanRouter,
 };
 
 // 引用两组大型路由的类型，避免在总路由声明中展开全部业务契约。

@@ -19,6 +19,7 @@ import { join } from 'node:path';
 import type { AccountSession } from '@weq/account';
 import type { AnnualReportPreferences } from './annual_report/types';
 import type { DatabaseAlgorithms } from '@weq/native';
+import type { GroupJoinEffect } from '@weqbot/protocol';
 import { getLogger, logErrorContext } from '../common/logger';
 import { writeFileAtomicSync } from '../common/atomic_write';
 import { normalizeGroupKeywordRules, type GroupKeywordRules } from './group_keyword';
@@ -214,6 +215,8 @@ export interface AccountConfig {
    * 旧资料会把徽标又顶回来。有这个字段就以它的结论为准。
    */
   vipCheckedAt?: number;
+  /** 当前账号在各群的入群特效及最近一次在线同步时间。 */
+  groupJoinEffects?: { fetchedAt: number; groups: GroupJoinEffect[] };
   /** 首页个性装扮快照（挂件/名片/浮屏/个性标签 + 气泡/字体 id），在线注入后写入。 */
   homeDress?: {
     widgetUrl: string;
@@ -260,6 +263,39 @@ export interface AccountConfig {
      */
     callBgCheckedAt?: number;
   };
+  /**
+   * QQ 频道（pd.qq.com）写接口的 turing 凭据缓存。
+   *
+   * 频道发帖 / 评论要求请求头带 `x-turing-signature`，算法是
+   * `HMAC-SHA1(signKey, md5hex(body) + nonce + timestamp)`。`signKey` 由频道页
+   * 的 TDID SDK 生成，`signToken` 是服务端按 `murmur2_32(signKey)` 当前缀签发
+   * 的长期票据；两者必须配套。
+   *
+   * `deviceUuid` 是 TDID risk 请求里 `deviceObj[1]` 的持久设备 UUID：**一个账号
+   * 一个**，写进配置后不再变。`deviceToken` 短命（服务端给约 600 s），只在拿
+   * signToken 时用一次，过期即丢。
+   */
+  turing?: AccountTuringState;
+}
+
+/** `AccountConfig.turing` 的形状（见字段注释）。 */
+export interface AccountTuringState {
+  /** `deviceObj[1]`，32 位小写 hex。 */
+  deviceUuid: string;
+  /** 32 位 hex 的 HMAC 密钥，与 `signToken` 配套。 */
+  signKey?: string;
+  /** `<有符号32位数>:<base64>`，服务端签发。 */
+  signToken?: string;
+  /** 拿到 signToken 的时刻（unix ms）。 */
+  signTokenAt?: number;
+  /** signKey 最后一次来自服务端下发的时刻（unix ms）。 */
+  signKeyAt?: number;
+  /** 短命 device_token（`v2:...`）；过期就清掉。 */
+  deviceToken?: string;
+  /** device_token 的到期时刻（unix ms）。 */
+  deviceTokenExpiresAt?: number;
+  /** 服务端下发的 risk token，下次风险请求回传。 */
+  riskToken?: string;
 }
 
 /** Metadata threaded in from the open flow to enrich the saved record. */
@@ -531,6 +567,10 @@ export class AccountConfigService {
     this.logger.info('stored home dress snapshot', { event: 'set-home-dress' });
   }
 
+  setGroupJoinEffects(groupJoinEffects: NonNullable<AccountConfig['groupJoinEffects']>): void {
+    this.patch({ groupJoinEffects });
+  }
+
   /**
    * Persist the 会员身份快照（顶栏徽标）。`null` = 在线确认过不是会员，
    * 写空对象把旧值清掉，免得降级后徽标还挂着上一份身份。
@@ -545,6 +585,40 @@ export class AccountConfigService {
       tier: vip?.tier ?? null,
       year: vip?.year ?? null,
       level: vip?.level ?? null,
+    });
+  }
+
+  /**
+   * 读这个账号的 turing 缓存；没有记录时返回 `null`（从未写过）。
+   * `deviceUuid` 缺失的旧记录视为无效 —— 调用方应当重新生成一份。
+   */
+  getTuringState(): AccountTuringState | null {
+    const state = this.readRecord()?.turing;
+    if (!state || typeof state.deviceUuid !== 'string' || !/^[0-9a-f]{32}$/.test(state.deviceUuid))
+      return null;
+    return state;
+  }
+
+  /** 合并写入 turing 缓存；`undefined` 字段表示「清掉该项」。 */
+  patchTuringState(patch: Partial<AccountTuringState>): void {
+    const existing = this.readRecord();
+    if (!existing?.turing) return; // 必须先 saveTuringState 建立记录
+    const next: AccountTuringState = { ...existing.turing, ...patch };
+    for (const key of Object.keys(patch) as Array<keyof AccountTuringState>) {
+      if (patch[key] === undefined) delete next[key];
+    }
+    this.patch({ turing: next });
+  }
+
+  /** 首次建立（或整体替换）turing 缓存。 */
+  saveTuringState(state: AccountTuringState): void {
+    this.patch({ turing: state });
+    // 凭据本身是敏感数据，只在日志里记「有没有」。
+    this.logger.info('stored channel turing state', {
+      event: 'set-turing-state',
+      hasSignKey: Boolean(state.signKey),
+      hasSignToken: Boolean(state.signToken),
+      hasDeviceToken: Boolean(state.deviceToken),
     });
   }
 

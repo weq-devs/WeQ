@@ -45,6 +45,7 @@ import { useRenderDocument } from '../../lib/renderDocument';
 import { useTabActive } from '../../components/RetainedTabs.shared';
 import { VoiceTranscribeMenuAction } from '../../components/VoiceTranscribeMenuAction';
 import { TextMarkdownMenuAction } from '../../components/TextMarkdownMenuAction';
+import { ImageQrMenuAction } from '../../components/ImageQrMenuAction';
 import type { MessageMediaTarget } from '../../../../shared/message_media';
 import {
   DEFAULT_REACTIONS,
@@ -506,6 +507,11 @@ export function MessageContextMenu(props: Props) {
                       />
                     ) : !media && !state.forwardTarget ? (
                       <TextMarkdownMenuAction message={message} onClose={onClose} />
+                    ) : null}
+                  </div>
+                  <div className="message-menu-slot">
+                    {media?.kind === 'pic' ? (
+                      <ImageQrMenuAction target={media} onClose={onClose} />
                     ) : null}
                   </div>
                   <div className="message-menu-slot">

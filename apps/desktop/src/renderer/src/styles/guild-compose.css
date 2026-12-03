@@ -1,0 +1,409 @@
+/*
+ * 频道发帖 / 评论编辑器。
+ *
+ * 与频道帖子卡片共用 token：正文 14px、次要信息 12px、圆角 10px。@ 与表情是
+ * 不可编辑的原子节点，视觉上贴近正文而不是按钮；工具条只放图标，发送按钮是
+ * 唯一的实心强调色。
+ */
+
+.weq-guild-compose-modal {
+  width: min(640px, calc(100vw - 24px));
+  max-height: min(86dvh, 780px);
+}
+
+:is(.weq-guild-compose-modal, .weq-guild-comments-modal):has(.weq-guild-compose-popover) {
+  overflow: visible;
+}
+
+.weq-guild-compose {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: inherit;
+  padding: 0;
+  color: var(--weq-fg-primary);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.weq-guild-compose-head {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--weq-border-subtle);
+}
+
+.weq-guild-compose-head h3 {
+  margin: 0;
+  color: var(--weq-fg-primary);
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+
+.weq-guild-compose-channel {
+  display: block;
+  margin-top: 2px;
+  color: var(--weq-fg-secondary);
+  font-size: 12px;
+}
+
+.weq-guild-compose-close {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--weq-fg-secondary);
+  cursor: pointer;
+}
+
+.weq-guild-compose-close:hover:not(:disabled) {
+  background: var(--weq-surface-hover, color-mix(in srgb, var(--weq-fg-primary) 7%, transparent));
+  color: var(--weq-fg-primary);
+}
+
+.weq-guild-compose-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  padding: 14px 18px;
+}
+
+.weq-guild-compose-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+
+.weq-guild-compose-input-area {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.weq-guild-compose-input {
+  min-height: min(112px, 24dvh);
+  max-height: 42dvh;
+  padding: 10px 12px;
+  overflow-y: auto;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 10px;
+  background: var(--weq-surface-sunken, color-mix(in srgb, var(--weq-fg-primary) 3%, transparent));
+  outline: none;
+  color: var(--weq-fg-primary);
+  font-size: 14px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.weq-guild-compose-input:focus {
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 55%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--weq-accent-effective) 18%, transparent);
+}
+
+.weq-guild-compose-input[data-empty='true']::before {
+  color: var(--weq-fg-secondary);
+  content: attr(data-placeholder);
+  pointer-events: none;
+}
+
+.weq-guild-compose-mention {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0 2px;
+  padding: 0 6px 0 3px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--weq-accent-effective) 14%, transparent);
+  color: var(--weq-accent-ink, var(--weq-fg-primary));
+  font-weight: 560;
+  line-height: 1.5;
+  white-space: nowrap;
+  vertical-align: baseline;
+}
+
+.weq-guild-compose-mention img {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.weq-guild-compose-face {
+  display: inline-block;
+  margin: 0 1px;
+  vertical-align: -5px;
+}
+
+.weq-guild-compose-face img {
+  width: 22px;
+  height: 22px;
+  object-fit: contain;
+}
+
+.weq-guild-compose-previews {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.weq-guild-compose-body .weq-guild-compose-previews {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.weq-guild-compose-preview {
+  position: relative;
+  width: 76px;
+  height: 76px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--weq-surface-sunken, color-mix(in srgb, var(--weq-fg-primary) 5%, transparent));
+}
+
+.weq-guild-compose-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.weq-guild-compose-preview button {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: 0;
+  border-radius: 50%;
+  background: rgb(0 0 0 / 55%);
+  color: #fff;
+  cursor: pointer;
+}
+
+.weq-guild-compose-toolbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.weq-guild-compose-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.weq-guild-compose-tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 5px 7px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--weq-fg-secondary);
+  cursor: pointer;
+}
+
+.weq-guild-compose-tool:hover:not(:disabled),
+.weq-guild-compose-tool[aria-pressed='true'] {
+  background: var(--weq-surface-hover, color-mix(in srgb, var(--weq-fg-primary) 7%, transparent));
+  color: var(--weq-fg-primary);
+}
+
+.weq-guild-compose-tool:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.weq-guild-compose-count {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.weq-guild-compose-hint {
+  flex: none;
+  color: var(--weq-fg-secondary);
+  font-size: 12px;
+}
+
+.weq-guild-compose-popover {
+  position: absolute;
+  z-index: 20;
+  bottom: 0;
+  left: 0;
+  max-width: 100%;
+  max-height: var(--weq-guild-picker-max-height, 304px);
+  overflow: hidden;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 10px;
+  background: var(--weq-surface-raised, var(--weq-bg-elevated, #fff));
+  box-shadow: 0 12px 32px rgb(0 0 0 / 18%);
+}
+
+.weq-guild-compose-face-panel {
+  width: 336px;
+  height: 304px;
+  padding: 8px;
+}
+
+.weq-guild-compose-mention-panel {
+  display: flex;
+  flex-direction: column;
+  width: 300px;
+  max-height: min(300px, var(--weq-guild-picker-max-height, 300px));
+  padding: 8px;
+}
+
+.weq-guild-compose-mention-search {
+  flex: none;
+  width: 100%;
+  padding: 6px 9px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 7px;
+  background: var(--weq-surface-sunken, transparent);
+  color: var(--weq-fg-primary);
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+}
+
+.weq-guild-compose-mention-search:focus {
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 55%, transparent);
+}
+
+.weq-guild-compose-mention-list {
+  flex: 1 1 auto;
+  margin-top: 6px;
+  overflow-y: auto;
+}
+
+.weq-guild-compose-mention-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 7px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--weq-fg-primary);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.weq-guild-compose-mention-item:hover {
+  background: var(--weq-surface-hover, color-mix(in srgb, var(--weq-fg-primary) 7%, transparent));
+}
+
+.weq-guild-compose-mention-item span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.weq-guild-compose-mention-status {
+  margin: 8px 4px;
+  color: var(--weq-fg-secondary);
+  font-size: 12px;
+}
+
+.weq-guild-compose-ai {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  color: var(--weq-fg-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.weq-guild-compose-error {
+  margin: 0;
+  color: var(--weq-danger-ink, #c0392b);
+  font-size: 12px;
+}
+
+.weq-guild-compose-foot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--weq-border-subtle);
+}
+
+.weq-guild-compose-stage {
+  color: var(--weq-fg-secondary);
+  font-size: 12px;
+}
+
+.weq-guild-compose-submit,
+.weq-guild-comments-send {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--weq-accent-effective);
+  color: var(--weq-accent-on, #fff);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.weq-guild-compose-submit:disabled,
+.weq-guild-comments-send:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.weq-guild-comments-composer {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 18px 14px;
+  border-top: 1px solid var(--weq-border-subtle);
+}
+
+.weq-guild-comments-composer .weq-guild-compose-input {
+  min-height: 68px;
+  max-height: 22dvh;
+}
+
+.weq-guild-comments-composer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+@media (max-width: 640px) {
+  .weq-guild-compose-face-panel {
+    width: min(336px, calc(100vw - 60px));
+  }
+
+  .weq-guild-compose-hint {
+    display: none;
+  }
+}

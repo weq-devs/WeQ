@@ -46,6 +46,7 @@ import { IS_WEB } from './lib/target.shared';
 import { WebNotifications } from './components/WebNotifications';
 import { WebConnectionStatus } from './components/WebConnectionStatus';
 import { MediaPreviewHost } from './components/mediaPreviewStore';
+import { QrResultModalHost } from './components/QrResultModalHost';
 import { RedBagDetailHost } from './components/RedBagDetailDialog';
 import { RedBagQrcodeHost } from './components/RedBagQrcodeDialog';
 import { MarketFaceLightbox } from './components/MarketFaceLightbox';
@@ -341,6 +342,7 @@ function WorkspaceApp(): ReactElement {
               <AppLockOverlay />
             </DesktopOnly>
             <MediaPreviewHost />
+            <QrResultModalHost />
             <RedBagDetailHost />
             <RedBagQrcodeHost />
             <MarketFaceLightbox />

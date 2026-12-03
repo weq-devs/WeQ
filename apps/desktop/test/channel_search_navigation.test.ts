@@ -14,7 +14,7 @@ vi.mock('../src/renderer/src/trpc/client', () => {
   const auxiliary = (): unknown =>
     new Proxy(() => auxiliary(), {
       get: (_target, key) =>
-        key === 'useQuery'
+        key === 'useQuery' || key === 'useInfiniteQuery'
           ? () => ({ data: undefined })
           : key === 'useMutation'
             ? () => ({ mutate: vi.fn(), mutateAsync: vi.fn(), isLoading: false })
@@ -34,9 +34,11 @@ vi.mock('../src/renderer/src/trpc/client', () => {
 });
 vi.mock('../src/renderer/src/lib/target', () => ({ IS_WEB: true }));
 vi.mock('../src/renderer/src/lib/target.shared', () => ({ IS_WEB: true, IS_ELECTRON: false }));
-vi.mock('../src/renderer/src/views/ExternalSiteView', () => ({
-  ExternalSiteView: () => h('div', { 'data-channel-site': true }, '频道网站'),
-}));
+const channelProps = {
+  binding: { expectedAccountUin: '12345', expectedAccountConfigId: 'test' },
+  nickname: '测试账号',
+  online: false,
+};
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -104,17 +106,18 @@ function mainChat(target: GuildSearchTarget, onActiveSessionChange = vi.fn()) {
 }
 
 describe('频道入口导航', () => {
-  it('网页按钮只触发主会话导航，不在页面内挂载私聊列表或读取消息', async () => {
+  it('QQ 离线时提示无法使用频道，私聊按钮仍可打开本地主会话', async () => {
     const f = fixture();
     const navigate = vi.fn();
     try {
-      await f.render(h(ChannelView, { onOpenDirect: navigate }));
-      const website = f.host.querySelector('[data-channel-site]');
+      await f.render(h(ChannelView, { ...channelProps, onOpenDirect: navigate }));
+      const workspace = f.host.querySelector('.weq-channel-native');
+      expect(workspace?.textContent).toContain('QQ 未在线，无法使用频道');
       await act(async () =>
         f.host.querySelector<HTMLButtonElement>('[aria-label="频道私聊"]')!.click(),
       );
       expect(navigate).toHaveBeenCalledOnce();
-      expect(f.host.querySelector('[data-channel-site]')).toBe(website);
+      expect(f.host.querySelector('.weq-channel-native')).toBe(workspace);
       expect(f.host.querySelector('.weq-guild-direct')).toBeNull();
       expect(f.host.querySelector('.weq-guild-direct-side')).toBeNull();
       expect(rpc.sessions).not.toHaveBeenCalled();
@@ -129,15 +132,23 @@ describe('频道入口导航', () => {
     const f = fixture();
     const navigate = vi.fn();
     try {
-      await f.render(h(ChannelView, { initialDirectOpen: true, onOpenDirect: navigate }));
+      await f.render(
+        h(ChannelView, { ...channelProps, initialDirectOpen: true, onOpenDirect: navigate }),
+      );
       expect(navigate).toHaveBeenCalledOnce();
-      await f.render(h(ChannelView, { initialDirectOpen: true, onOpenDirect: navigate }));
+      await f.render(
+        h(ChannelView, { ...channelProps, initialDirectOpen: true, onOpenDirect: navigate }),
+      );
       expect(navigate).toHaveBeenCalledOnce();
-      await f.render(h(ChannelView, { initialDirectOpen: false, onOpenDirect: navigate }));
-      await f.render(h(ChannelView, { initialDirectOpen: true, onOpenDirect: navigate }));
+      await f.render(
+        h(ChannelView, { ...channelProps, initialDirectOpen: false, onOpenDirect: navigate }),
+      );
+      await f.render(
+        h(ChannelView, { ...channelProps, initialDirectOpen: true, onOpenDirect: navigate }),
+      );
       expect(navigate).toHaveBeenCalledTimes(2);
       expect(f.host.querySelector('.weq-guild-direct')).toBeNull();
-      expect(f.host.querySelector('[data-channel-site]')).not.toBeNull();
+      expect(f.host.querySelector('.weq-channel-native')).not.toBeNull();
       expect(rpc.sessions).not.toHaveBeenCalled();
     } finally {
       f.close();

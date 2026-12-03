@@ -249,6 +249,33 @@ if (process.argv.includes('--gestures')) {
         });
         assert.deepEqual(feedback, { size, outline: 'solid' });
         assert.deepEqual(await actions(), [...priorActions, 'fixture.poke']);
+
+        // 第二击偏移 3px 后再移动 2px，仍是轻微抖动，不应算作拖动。
+        const jitterBounds = await avatar.boundingBox();
+        const jitterX = jitterBounds.x + jitterBounds.width / 2;
+        const jitterY = jitterBounds.y + jitterBounds.height / 2;
+        await page.mouse.click(jitterX, jitterY);
+        await page.mouse.move(jitterX + 3, jitterY);
+        await page.mouse.down();
+        await page.mouse.move(jitterX + 5, jitterY);
+        await page.mouse.up();
+        assert.deepEqual(
+          await actions(),
+          [...priorActions, 'fixture.poke', 'fixture.poke'],
+          'small movement during the second press is measured from that press',
+        );
+
+        const afterJitter = await actions();
+        await page.mouse.click(jitterX, jitterY);
+        await page.mouse.move(jitterX + 3, jitterY);
+        await page.mouse.down();
+        await page.mouse.move(jitterX - 3, jitterY);
+        await page.mouse.up();
+        assert.deepEqual(
+          await actions(),
+          afterJitter,
+          'dragging beyond the second press tolerance cancels even near the first click',
+        );
         assert.deepEqual(errors, []);
         console.log(`${engine.name()}: profile gestures and fades passed`);
       } finally {

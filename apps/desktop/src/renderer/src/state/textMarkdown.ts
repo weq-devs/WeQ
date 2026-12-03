@@ -5,14 +5,19 @@ export const TextMarkdownContext = createContext(false);
 
 /** 廉价检测，避免给普通聊天文本启动 Markdown 渲染管线。 */
 export function looksLikeMarkdown(text: string): boolean {
-  return /(^|\n)(#{1,6} |[-*+] |\d+\. |> |```)|\*\*|~~|\[[^\]\n]+\]\(/.test(text);
+  return /(^|\n)(#{1,6} |[-*+] |\d+\. |> |```)|\*\*|~~|\[[^\]\n]+\]\(/.test(
+    text.replace(/\r\n?/g, '\n'),
+  );
 }
 
 export function textMarkdownBody(
   elements: readonly { type?: string; data?: Record<string, unknown> }[],
 ): string | null {
   if (!elements.length || !elements.every((element) => element.type === 'text')) return null;
-  const body = elements.map((element) => String(element.data?.textContent ?? '')).join('');
+  const body = elements
+    .map((element) => String(element.data?.textContent ?? ''))
+    .join('')
+    .replace(/\r\n?/g, '\n');
   return body.trim() ? body : null;
 }
 

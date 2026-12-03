@@ -1,5 +1,4 @@
 .weq-channel-workspace,
-.weq-channel-browser,
 .weq-channel-direct-panel {
   position: relative;
   width: 100%;
@@ -12,30 +11,756 @@
   display: none !important;
 }
 
-.weq-channel-direct-trigger {
-  position: absolute;
-  right: 20px;
-  bottom: 20px;
-  z-index: 10;
-  display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  border: 1px solid var(--weq-border-strong);
-  border-radius: 50%;
-  color: var(--weq-accent-effective);
+.weq-channel-native {
+  display: flex;
+  flex-direction: column;
+  /* 与空间页共用 14px 正文 / 13px 控件字号节奏，避免沿用浏览器默认 16px。 */
+  font-size: 14px;
+  line-height: 1.6;
   background: var(--weq-bg-surface);
-  box-shadow: var(--weq-shadow-soft);
+  color: var(--weq-fg-primary);
+}
+
+.weq-channel-native[hidden] {
+  display: none;
+}
+
+.weq-channel-bar,
+.weq-channel-identity,
+.weq-channel-account,
+.weq-channel-sidebar-heading,
+.weq-channel-feed-tools,
+.weq-channel-heading,
+.weq-channel-post header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.weq-channel-bar {
+  justify-content: space-between;
+  min-height: 56px;
+  padding: 8px 20px;
+  border-bottom: 1px solid var(--weq-border-subtle);
+}
+
+.weq-channel-identity {
+  min-width: 0;
+  gap: 10px;
+}
+
+.weq-channel-identity > div {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.weq-channel-identity h1 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+
+.weq-channel-identity span {
+  overflow: hidden;
+  color: var(--weq-fg-secondary);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.weq-channel-account {
+  flex: none;
+  min-width: 0;
+}
+
+.weq-channel-bar h1,
+.weq-channel-native h2,
+.weq-channel-native h3 {
+  margin: 0;
+  font-weight: 600;
+}
+
+.weq-channel-native h2 {
+  font-size: 17px;
+  line-height: 1.4;
+}
+
+.weq-channel-layout {
+  display: grid;
+  grid-template-columns: minmax(168px, 212px) minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+}
+
+.weq-channel-sidebar,
+.weq-channel-content {
+  min-height: 0;
+  overflow: auto;
+}
+
+.weq-channel-sidebar {
+  padding: 12px 10px;
+  border-right: 1px solid var(--weq-border-subtle);
+}
+
+/* 轨道不随长频道名撑宽，名称交给省略号。 */
+.weq-channel-sidebar nav {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+
+.weq-channel-sidebar-heading {
+  justify-content: space-between;
+  margin-top: 10px;
+  padding-inline: 8px 0;
+}
+
+.weq-channel-sidebar-heading h2 {
+  white-space: nowrap;
+}
+
+.weq-channel-sidebar .weq-channel-sidebar-heading > button {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 6px;
+  color: var(--weq-fg-secondary);
+}
+
+.weq-channel-sidebar h2,
+.weq-channel-sidebar h3 {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--weq-fg-secondary);
+}
+
+.weq-channel-sidebar h3,
+.weq-channel-sidebar small {
+  padding: 5px 8px;
+  overflow-wrap: anywhere;
+}
+
+.weq-channel-sidebar small {
+  color: var(--weq-fg-muted);
+  font-size: 12px;
+}
+
+.weq-channel-sidebar button,
+.weq-channel-tabs button,
+.weq-channel-button,
+.weq-channel-icon-button,
+.weq-channel-text-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 6px 9px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.5;
   cursor: pointer;
 }
 
-.weq-channel-direct-trigger:hover {
-  background: color-mix(in srgb, var(--weq-accent-effective) 15%, var(--weq-bg-surface));
+.weq-channel-sidebar button {
+  width: 100%;
+  text-align: left;
+  overflow-wrap: anywhere;
 }
 
-.weq-channel-direct-trigger:focus-visible {
+.weq-channel-button {
+  flex: none;
+  border-color: var(--weq-border-strong);
+  white-space: nowrap;
+}
+
+.weq-channel-icon-button {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-color: var(--weq-border-subtle);
+  color: var(--weq-fg-secondary);
+}
+
+.weq-channel-native button svg {
+  flex: none;
+}
+
+.weq-channel-native button:hover:enabled,
+.weq-channel-native button[aria-pressed='true'] {
+  background: var(--weq-control-selected-background);
+  color: var(--weq-accent-ink, var(--weq-fg-primary));
+}
+
+.weq-channel-native button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.weq-channel-native button:focus-visible,
+.weq-channel-native input:focus-visible {
   outline: 2px solid var(--weq-accent-effective);
-  outline-offset: 2px;
+  outline-offset: 1px;
+}
+
+/* ---- 侧栏：频道 + 就地展开的子频道 ---- */
+
+.weq-channel-guild {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+
+.weq-channel-avatar {
+  flex: none;
+}
+
+.weq-channel-guild-avatar {
+  border-radius: 26%;
+}
+
+.weq-channel-guild-entry > .weq-channel-guild-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.weq-channel-guild-chevron {
+  flex: none;
+  color: var(--weq-fg-muted);
+  transition: transform var(--weq-motion-switch) var(--weq-motion-ease);
+}
+
+.weq-channel-guild-entry[aria-expanded='true'] > .weq-channel-guild-chevron {
+  transform: rotate(90deg);
+  color: currentColor;
+}
+
+.weq-channel-subchannels {
+  display: grid;
+  gap: 1px;
+  margin: 1px 0 4px 13px;
+  padding-left: 7px;
+  border-left: 1px solid var(--weq-border-subtle);
+  animation: weq-channel-reveal var(--weq-motion-enter) var(--weq-motion-ease) both;
+}
+
+.weq-channel-subchannel-group {
+  display: grid;
+  gap: 1px;
+}
+
+.weq-channel-subchannel-group h3 {
+  padding-block: 6px 3px;
+  font-size: 11px;
+  letter-spacing: 0.02em;
+}
+
+.weq-channel-subchannels .weq-channel-subchannel-entry {
+  padding: 5px 8px;
+  color: var(--weq-fg-secondary);
+}
+
+.weq-channel-subchannels .weq-channel-subchannel-entry[aria-pressed='true'] {
+  color: var(--weq-accent-ink, var(--weq-fg-primary));
+}
+
+.weq-channel-find {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-block: 6px 4px;
+  padding-inline: 2px;
+}
+
+.weq-channel-find input {
+  flex: 1 1 95px;
+  min-width: 0;
+  border: 1px solid var(--weq-border-strong);
+  border-radius: 6px;
+  padding: 6px 8px;
+  background: var(--weq-bg-surface);
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+}
+
+.weq-channel-content {
+  padding: 18px clamp(12px, 3vw, 30px) 26px;
+  background: var(--weq-bg-app);
+}
+
+/* ---- 顶部全局搜索 ---- */
+.weq-channel-search {
+  display: flex;
+  flex: 0 1 320px;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0 10px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 999px;
+  background: var(--weq-bg-app);
+  color: var(--weq-fg-muted);
+  transition: border-color var(--weq-motion-switch) var(--weq-motion-ease);
+}
+
+.weq-channel-search:focus-within {
+  border-color: var(--weq-accent-effective);
+  color: var(--weq-fg-secondary);
+}
+
+.weq-channel-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  padding: 6px 0;
+  background: transparent;
+  color: var(--weq-fg-primary);
+  font: inherit;
+  font-size: 13px;
+}
+
+.weq-channel-search input:focus-visible {
+  outline: none;
+}
+
+.weq-channel-search input:disabled {
+  cursor: default;
+}
+
+.weq-channel-search-clear {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--weq-fg-muted);
+  cursor: pointer;
+}
+
+/* ---- 搜索结果 ---- */
+.weq-channel-search-results {
+  display: grid;
+  gap: 8px;
+}
+
+.weq-channel-search-hit {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 10px;
+  background: var(--weq-bg-surface);
+  overflow-wrap: anywhere;
+  animation: weq-channel-reveal var(--weq-motion-enter) var(--weq-motion-ease) both;
+}
+
+.weq-channel-search-hit > img {
+  flex: none;
+  width: 64px;
+  height: 64px;
+  border-radius: 8px;
+  background: var(--weq-bg-app);
+  object-fit: cover;
+}
+
+.weq-channel-search-hit-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.weq-channel-search-hit-body h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.weq-channel-search-hit-body p {
+  display: -webkit-box;
+  margin: 3px 0 0;
+  overflow: hidden;
+  color: var(--weq-fg-secondary);
+  font-size: 13px;
+  line-height: 1.6;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.weq-channel-search-hit-body footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-top: 6px;
+  color: var(--weq-fg-muted);
+  font-size: 12px;
+}
+
+.weq-channel-search-hit > .weq-channel-button {
+  align-self: center;
+}
+
+.weq-channel-content > * {
+  width: min(100%, 780px);
+  margin-inline: auto;
+}
+
+.weq-channel-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-block: 14px 6px;
+  color: var(--weq-fg-secondary);
+  overflow-anchor: none;
+}
+
+/* 消息流顶部的滚动哨兵：滚到附近就自动续旧消息，本身不占视觉空间。 */
+.weq-channel-messages-top {
+  height: 1px;
+  margin-top: -1px;
+  overflow-anchor: none;
+}
+
+.weq-channel-heading,
+.weq-channel-feed-tools {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.weq-channel-heading-identity,
+.weq-channel-post-author {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.weq-channel-heading-identity > div {
+  min-width: 0;
+}
+
+.weq-channel-heading h2 {
+  overflow-wrap: anywhere;
+}
+
+.weq-channel-heading p {
+  margin: 3px 0 0;
+  color: var(--weq-fg-secondary);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.weq-channel-feed-tools > .weq-channel-icon-button {
+  margin-left: auto;
+}
+
+.weq-channel-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 8px;
+  background: var(--weq-bg-surface);
+}
+
+.weq-channel-tabs button {
+  min-width: 0;
+  justify-content: center;
+  padding: 5px 11px;
+  color: var(--weq-fg-secondary);
+}
+
+.weq-channel-tabs button[aria-pressed='true'] {
+  font-weight: 600;
+}
+
+.weq-channel-post {
+  padding: 14px 16px;
+  margin-bottom: 8px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 10px;
+  background: var(--weq-bg-surface);
+  overflow-wrap: anywhere;
+  animation: weq-channel-reveal var(--weq-motion-enter) var(--weq-motion-ease) both;
+}
+
+.weq-channel-post header {
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  margin-bottom: 4px;
+  font-size: 12px;
+  color: var(--weq-fg-secondary);
+}
+
+.weq-channel-post header strong {
+  min-width: 0;
+  color: var(--weq-fg-primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.weq-channel-post h3 {
+  margin-top: 2px;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.weq-channel-post time {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--weq-fg-muted);
+  white-space: nowrap;
+}
+
+.weq-channel-post-text {
+  margin: 6px 0;
+  font-size: 14px;
+  line-height: 1.75;
+  white-space: pre-wrap;
+}
+
+/* 多图统一方格：三列约 150px 一格，两张和四张排两列保持同样格宽。 */
+.weq-channel-post-images {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  width: min(100%, 456px);
+  margin-block: 8px;
+}
+
+.weq-channel-post-images[data-count='2'],
+.weq-channel-post-images[data-count='4'] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: min(100%, 302px);
+}
+
+/* 单图宽度和比例由内联样式给出；缺尺寸时按方图兜底。 */
+.weq-channel-post-images[data-count='1'] {
+  display: block;
+  width: auto;
+}
+
+.weq-channel-native .weq-channel-post-images > button {
+  position: relative;
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  overflow: hidden;
+  aspect-ratio: 1;
+  background: var(--muted);
+  cursor: zoom-in;
+}
+
+.weq-channel-post-images[data-count='1'] > button {
+  width: min(100%, 220px);
+}
+
+.weq-channel-post-images img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.weq-channel-post-images[data-count='1'] img {
+  object-position: top;
+}
+
+.weq-channel-post-more {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, black 55%, transparent);
+  color: white;
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.weq-channel-mention,
+.weq-channel-post .weq-channel-text-button {
+  color: var(--weq-accent-ink, var(--weq-fg-primary));
+}
+
+.weq-channel-post .weq-channel-text-button {
+  padding: 2px 3px;
+  font-size: 12px;
+}
+
+.weq-channel-post-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  color: var(--weq-fg-secondary);
+  font-size: 12px;
+}
+
+.weq-channel-post-footer > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 评论数本身是入口：保留计数外观，hover 时给出可点击提示。 */
+.weq-channel-post-footer > .weq-channel-comment-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline-start: 0;
+  border: 0;
+  border-radius: 5px;
+  padding: 2px 5px;
+  background: transparent;
+  color: var(--weq-fg-secondary);
+  font: inherit;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.weq-channel-post-footer > .weq-channel-comment-button:hover:enabled {
+  background: var(--weq-control-selected-background);
+  color: var(--weq-accent-ink, var(--weq-fg-primary));
+}
+
+/* 点赞、评论靠左，分享与原帖入口靠右。 */
+.weq-channel-post-footer > .weq-channel-text-button {
+  margin-inline-start: auto;
+}
+
+.weq-channel-post-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  border: 0;
+  border-radius: 5px;
+  padding: 2px 5px;
+  background: transparent;
+  color: var(--weq-fg-secondary);
+  font: inherit;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.weq-channel-post-action:hover:enabled {
+  background: var(--weq-control-selected-background);
+  color: var(--weq-accent-ink, var(--weq-fg-primary));
+}
+
+.weq-channel-post-action[aria-pressed='true'] {
+  color: var(--weq-accent-ink, var(--weq-accent-effective));
+}
+
+.weq-channel-post-action:disabled {
+  cursor: default;
+}
+
+@keyframes weq-channel-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .weq-channel-post,
+  .weq-channel-search-hit,
+  .weq-channel-subchannels {
+    animation: none;
+  }
+}
+
+@media (max-width: 620px) {
+  .weq-channel-bar {
+    flex-wrap: wrap;
+    padding-inline: 12px;
+  }
+
+  .weq-channel-search {
+    order: 3;
+    flex-basis: 100%;
+  }
+
+  .weq-channel-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .weq-channel-sidebar {
+    max-height: 32vh;
+    padding: 8px;
+    border-right: 0;
+    border-bottom: 1px solid var(--weq-border-subtle);
+  }
+
+  .weq-channel-sidebar nav,
+  .weq-channel-subchannel-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .weq-channel-sidebar button {
+    width: auto;
+  }
+
+  .weq-channel-sidebar-heading {
+    margin-top: 4px;
+  }
+
+  .weq-channel-guild-entry > .weq-channel-guild-name {
+    max-width: 34vw;
+  }
+
+  .weq-channel-subchannels {
+    display: flex;
+    flex-wrap: wrap;
+    flex-basis: 100%;
+    margin: 0 0 4px;
+    padding: 2px 0 2px 6px;
+  }
+
+  .weq-channel-content {
+    padding: 12px 12px 20px;
+  }
 }
 
 .weq-guild-direct.is-embedded {
@@ -49,11 +774,6 @@
 .weq-guild-direct .weq-guild-direct-side {
   flex-basis: var(--weq-channel-sidebar-width, var(--im-sidebar-width, 240px));
   min-width: 0;
-}
-
-html[data-theme='dark'] .weq-channel-direct-trigger {
-  border-color: var(--weq-border-strong);
-  background: var(--weq-bg-surface);
 }
 
 @media (max-width: 720px) {

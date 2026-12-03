@@ -14,6 +14,7 @@
 import { setTimeout as wait } from 'node:timers/promises';
 import type { AccountSession } from '@weq/account';
 import { buildGiftMallBuyItemRequest } from '@weqbot/protocol';
+import { qzonePostBodyHasMore, qzonePostBodyLength } from '../../common/qzone_post_body';
 import { WebAuthError, WebCredentialProvider, withRetry, type WebNative } from './credential';
 import { getFriendDress, type FriendDress } from './friend_dress';
 import {
@@ -865,6 +866,7 @@ export class WebQueryService {
     signal: AbortSignal | undefined,
     captureRaw: ((text: string) => Promise<void>) | undefined,
     time: number | undefined,
+    observedBodyLength?: number,
   ): Promise<NonNullable<ReturnType<typeof supplementQzonePostDetail>>>;
   async getQzonePostDetail(
     targetUin: string,
@@ -872,16 +874,23 @@ export class WebQueryService {
     signal?: AbortSignal,
     captureRaw?: (text: string) => Promise<void>,
     time?: number,
+    observedBodyLength?: number,
   ) {
     signal?.throwIfAborted();
-    if (time === undefined || !Number.isSafeInteger(time) || time <= 0)
-      return withRetry(this.creds, QZONE_DOMAIN, (cred) =>
+    const readWeb = async () => {
+      const detail = await withRetry(this.creds, QZONE_DOMAIN, (cred) =>
         fetchQzonePostDetail(cred, targetUin, tid, signal, captureRaw),
       );
+      if (observedBodyLength === undefined) return detail;
+      const contentHasMore = qzonePostBodyHasMore(
+        detail,
+        qzonePostBodyLength(detail.content) < observedBodyLength,
+      );
+      return contentHasMore === detail.contentHasMore ? detail : { ...detail, contentHasMore };
+    };
+    if (time === undefined || !Number.isSafeInteger(time) || time <= 0) return readWeb();
     let webError: unknown;
-    const web = await withRetry(this.creds, QZONE_DOMAIN, (cred) =>
-      fetchQzonePostDetail(cred, targetUin, tid, signal, captureRaw),
-    ).catch((error: unknown) => {
+    const web = await readWeb().catch((error: unknown) => {
       webError = error;
       return null;
     });

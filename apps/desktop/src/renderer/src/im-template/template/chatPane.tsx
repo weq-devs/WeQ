@@ -378,6 +378,7 @@ import { MessageGapDivider, MessageLoadFailure } from './messageGap';
 import { isSeqBetween, messageGapCount } from './messageGap.shared';
 import { defaultConversationPreference } from './preferences';
 import { Avatar, EmptyState } from './primitives';
+import { GroupJoinEffect } from './groupJoinEffect';
 import { ConversationEntryTransition } from './conversationEntryTransition';
 import type {
   Conversation,
@@ -1268,6 +1269,15 @@ function ChatPaneContent({
           expectedAccountUin: recallAccount.data.uin,
           expectedAccountConfigId: recallAccount.data.configId,
         }
+      : null;
+  const joinEffectBinding = accountBinding() ?? recallBinding;
+  const joinEffectGroup =
+    conversation?.type === 'group' &&
+    /^[1-9]\d{0,19}$/.test(conversation.group.identityValue) &&
+    tabActive &&
+    !restrictedSource &&
+    joinEffectBinding?.expectedAccountUin === user.identityValue
+      ? conversation.group.identityValue
       : null;
   const [translation, setTranslation] = useState<{
     scope: string;
@@ -7189,11 +7199,19 @@ function ChatPaneContent({
         </div>
       ) : null}
 
-      {jumpStops.length ? (
+      {jumpStops.length || joinEffectGroup ? (
         <div
           className="weq-chat-jump-stack"
           key={`unread-dock:${conversation.type}:${conversation.id}`}
         >
+          {joinEffectGroup && joinEffectBinding ? (
+            <GroupJoinEffect
+              key={`${joinEffectBinding.expectedAccountConfigId}:${joinEffectGroup}`}
+              binding={joinEffectBinding}
+              groupId={joinEffectGroup}
+              user={user}
+            />
+          ) : null}
           {jumpStops.map((stop) => {
             const reading = stop.kind === 'reading';
             const importantKind =

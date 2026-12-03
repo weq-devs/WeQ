@@ -1249,11 +1249,12 @@ export class GroupInfoService {
   ): Promise<{ canRemove?: boolean; isSelf?: boolean }> {
     this.operationGuard?.();
     if (!this.webQueryService) return {};
-    for (let page = 0; page < 10; page++) {
+    // digest_list 每页最多接受 50 条；超过上限会返回 10001（param error）。
+    for (let page = 0; page < 20; page++) {
       const pageResult = this.webQueryService.getGroupEssencePage
-        ? await this.webQueryService.getGroupEssencePage(String(groupId), page, 100)
+        ? await this.webQueryService.getGroupEssencePage(String(groupId), page, 50)
         : {
-            messages: await this.webQueryService.getGroupEssence(String(groupId), page, 100),
+            messages: await this.webQueryService.getGroupEssence(String(groupId), page, 50),
             complete: false,
           };
       const result = pageResult.messages;

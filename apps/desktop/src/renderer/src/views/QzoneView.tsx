@@ -2093,12 +2093,13 @@ function Post({
       if (textNeeded) {
         const result = await completeQzonePostText(
           next,
-          () =>
+          (observedBodyLength) =>
             run(
               (requestId) =>
                 client.account.qzone.detail.query({
                   ...input,
                   time: ownTextNeeded && sourcePost.time > 0 ? sourcePost.time : undefined,
+                  observedBodyLength,
                   requestId,
                 }),
               true,

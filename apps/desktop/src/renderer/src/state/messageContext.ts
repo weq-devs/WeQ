@@ -24,6 +24,7 @@ export interface ReplyJumpTarget {
   /** origMsgIndex (tag 47419) — the 40003 anchor for C2C messages. */
   index?: number | string;
   clientSeq?: number | string;
+  senderUid?: string;
   senderUin?: number | string;
   sendTime?: number | string;
 }

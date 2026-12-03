@@ -24,13 +24,12 @@
 import { accountIpc } from './window_account_runtime';
 import { labelPerformanceWindow } from './performance_process_labels';
 import { BrowserWindow, nativeTheme, session } from 'electron';
-import { accountConfigId, fetchWebTokens, getLogger, logErrorContext } from '@weq/service';
+import { fetchWebTokens, getLogger, logErrorContext } from '@weq/service';
 import { getAppContext } from './context/app_context';
+import { setChannelTuringCookieReader } from './guild_turing';
 import { windowDecorationOptions, installWindowControls } from './window_controls';
-
-const CHANNEL_URL = 'https://pd.qq.com/';
-/** Domain the channel p_skey is minted for (`ptFetchCredentials` argument). */
-const CHANNEL_PSKEY_DOMAIN = 'pd.qq.com';
+import { setLegacyGuildTicketStore } from './ipc/routers/guild';
+import { CHANNEL_PSKEY_DOMAIN, CHANNEL_URL, resolveChannelPartition } from './channel_session';
 
 /** WeQ's theme preference, mirrored 1:1 onto `nativeTheme.themeSource`. */
 type ChannelTheme = 'system' | 'light' | 'dark';
@@ -55,20 +54,6 @@ const logger = getLogger().child({ scope: 'qq-channel' });
 const channelWindows = new Map<string, BrowserWindow>();
 
 /**
- * Persistent session partition for the currently-open account. Cookies live on
- * disk under this partition; the `persist:` prefix is what makes Electron keep
- * them across restarts. Keyed by `accountConfigId(uin, dataDir)` so two accounts
- * — even the same UIN from different data dirs — never share a cookie jar.
- */
-function resolvePartition(): string {
-  const ctx = getAppContext();
-  const uin = ctx.account?.context.uin;
-  if (!uin) return 'persist:qqchannel-anon';
-  const dataDir = ctx.services?.accountConfig.getRecord()?.dataDir;
-  return `persist:qqchannel-${accountConfigId(String(uin), dataDir)}`;
-}
-
-/**
  * Best-effort auto-login: seed `uin` / `p_uin` / `p_skey` into the channel jar
  * from the live QQ instance. No-op (returns silently) unless 启用 QQ 在线能力
  * is on and a logged-in QQ.exe is online — the monitor attaches on
@@ -83,10 +68,18 @@ async function injectAutoLoginCookies(partition: string): Promise<void> {
   if (!uin || !nt || !record?.qqOnline || !record.qqPid) return;
 
   // 固定域由 native 的 ptlogin2 流程换取；TS 不再自己发 xlogin / jump。
-  const { pskey } = await fetchWebTokens(nt, String(uin), record.qqPid, CHANNEL_PSKEY_DOMAIN);
+  const ses = session.fromPartition(partition);
+  const cookies = await ses.cookies.get({ url: CHANNEL_URL });
+  if (
+    cookies.some(({ name, value }) => name === 'p_uin' && value === `o${uin}`) &&
+    cookies.some(({ name, value }) => name === 'p_skey' && value)
+  )
+    return;
+  const pskey =
+    record.loginPskey?.[CHANNEL_PSKEY_DOMAIN] ||
+    (await fetchWebTokens(nt, String(uin), record.qqPid, CHANNEL_PSKEY_DOMAIN)).pskey;
   if (!pskey) return;
 
-  const ses = session.fromPartition(partition);
   const pUin = `o${uin}`;
   // Domain-scoped to .qq.com so the cookies ride along to every pd.qq.com page;
   // url must match the domain for Electron to accept a domain cookie.
@@ -100,7 +93,7 @@ async function injectAutoLoginCookies(partition: string): Promise<void> {
 }
 
 async function openChannelWindow(): Promise<void> {
-  const partition = resolvePartition();
+  const partition = resolveChannelPartition();
   const existing = channelWindows.get(partition);
   if (existing && !existing.isDestroyed()) {
     if (existing.isMinimized()) existing.restore();
@@ -158,6 +151,31 @@ async function openChannelWindow(): Promise<void> {
 }
 
 export function registerChannelIpc(): void {
+  setChannelTuringCookieReader(async () => {
+    try {
+      const cookies = await session
+        .fromPartition(resolveChannelPartition())
+        .cookies.get({ url: CHANNEL_URL });
+      return cookies.map(({ name, value }) => `${name}=${value}`).join('; ') || undefined;
+    } catch {
+      // 频道分区的 Cookie 是可选的，读取失败时仍可刷新签名凭据。
+      return undefined;
+    }
+  });
+  setLegacyGuildTicketStore({
+    async read(configId, uin) {
+      const cookies = await session.fromPartition(`persist:qqchannel-${configId}`).cookies.get({
+        url: CHANNEL_URL,
+      });
+      if (cookies.some(({ name, value }) => name === 'p_uin' && value === `o${uin}`))
+        return cookies.find(({ name }) => name === 'p_skey')?.value;
+    },
+    async discard(configId, pskey) {
+      const jar = session.fromPartition(`persist:qqchannel-${configId}`).cookies;
+      const cookies = await jar.get({ url: CHANNEL_URL, name: 'p_skey' });
+      if (cookies.some(({ value }) => value === pskey)) await jar.remove(CHANNEL_URL, 'p_skey');
+    },
+  });
   accountIpc.handle('channel:open', async (_event, theme?: ChannelTheme) => {
     applyChannelTheme(theme);
     await openChannelWindow();
@@ -170,7 +188,7 @@ export function registerChannelIpc(): void {
   // 分区里已有的 cookie。返回的 partition 与独立窗口用的是同一套，登录状态互通。
   accountIpc.handle('channel:prepare', async (_event, theme?: ChannelTheme) => {
     applyChannelTheme(theme);
-    const partition = resolvePartition();
+    const partition = resolveChannelPartition();
     await injectAutoLoginCookies(partition).catch((error) => {
       logger.warn('channel auto-login cookie injection failed', {
         event: 'channel-autologin-failed',
@@ -191,7 +209,7 @@ export function registerChannelIpc(): void {
   // Future 频道导出/分析: read the current account's pd.qq.com cookies straight
   // from its persistent partition (no window needs to be open).
   accountIpc.handle('channel:get-cookies', async () => {
-    const partition = resolvePartition();
+    const partition = resolveChannelPartition();
     const cookies = await session.fromPartition(partition).cookies.get({ domain: 'qq.com' });
     return cookies.map((c) => ({ name: c.name, value: c.value, domain: c.domain, path: c.path }));
   });

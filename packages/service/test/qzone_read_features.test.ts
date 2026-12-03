@@ -121,16 +121,38 @@ describe('post completion', () => {
     expect(fetch).toHaveBeenCalledOnce();
     expect(native).toHaveBeenCalledOnce();
   });
-  it('Web 未给完整性标记时可以补充，但不据此认定全文', async () => {
+  it('Web 全文未返回截断标记时直接采用，不请求原生也不认定显式完整', async () => {
     const service = detailService();
-    vi.spyOn(GetQzoneFeedMediaDetail, 'invokeDetail').mockResolvedValue({
+    const native = vi.spyOn(GetQzoneFeedMediaDetail, 'invokeDetail').mockResolvedValue({
       mediaTypes: [],
-      content: '原生更长正文',
+      content: '编码不同而更长的原生正文',
     });
-    mockBody({ code: 0, content: '片段' });
+    const body = '全文 @{uin:10002,nick:QQ}';
+    mockBody({ code: 0, content: body, rt_has_more_con: 0 });
     expect(
-      await service.getQzonePostDetail('10001', 'post', undefined, undefined, 123),
-    ).toMatchObject({ content: '原生更长正文', contentHasMore: null, contentComplete: false });
+      await service.getQzonePostDetail('10001', 'post', undefined, undefined, 123, 4),
+    ).toMatchObject({ content: body, contentHasMore: false, contentComplete: false });
+    expect(native).not.toHaveBeenCalled();
+  });
+  it.each(['', '片段'])('详情省略标记且正文退回 %j 时读取原生补充', async (content) => {
+    const service = detailService();
+    const native = vi.spyOn(GetQzoneFeedMediaDetail, 'invokeDetail').mockResolvedValue({
+      mediaTypes: [],
+      content: '原生补充的正文',
+    });
+    mockBody({ code: 0, content, rt_has_more_con: 0 });
+    expect(
+      await service.getQzonePostDetail('10001', 'post', undefined, undefined, 123, 5),
+    ).toMatchObject({
+      content: '原生补充的正文',
+      contentSource: 'native',
+      contentHasMore: null,
+      contentComplete: false,
+    });
+    expect(native).toHaveBeenCalledOnce();
+    expect(
+      await service.getQzonePostDetail('10001', 'post', undefined, undefined, undefined, 5),
+    ).toMatchObject({ content, contentHasMore: null });
   });
   it('原生回退失败保留 Web 已读正文；双方失败保留原 Web 错误', async () => {
     const service = detailService();
@@ -342,7 +364,12 @@ describe('post completion', () => {
           'synthetic',
         ).contentHasMore,
       ).toBe(false);
-    for (const has_more_con of [undefined, null, '', 2, 'unknown'])
+    // 全文接口对未截断正文省略该字段；只有畸形取值才保持未知。
+    expect(
+      parseQzonePostDetail(jsonp({ code: 0, content: 'body' }), '10002', 'synthetic')
+        .contentHasMore,
+    ).toBe(false);
+    for (const has_more_con of [null, '', 2, 'unknown'])
       expect(
         parseQzonePostDetail(
           jsonp({ code: 0, content: 'body', has_more_con }),

@@ -61,7 +61,7 @@ vi.mock('../src/renderer/src/trpc/client', () => {
   const auxiliary = (): unknown =>
     new Proxy(() => auxiliary(), {
       get: (_target, key) =>
-        key === 'useQuery'
+        key === 'useQuery' || key === 'useInfiniteQuery'
           ? () => ({ data: undefined })
           : key === 'useMutation'
             ? () => ({ mutate: vi.fn(), mutateAsync: vi.fn(), isLoading: false })
@@ -81,11 +81,6 @@ vi.mock('../src/renderer/src/trpc/client', () => {
 });
 vi.mock('../src/renderer/src/lib/target', () => ({ IS_WEB: true }));
 vi.mock('../src/renderer/src/lib/target.shared', () => ({ IS_WEB: true, IS_ELECTRON: false }));
-vi.mock('../src/renderer/src/views/ExternalSiteView', () => ({
-  ExternalSiteView: () =>
-    createElement('input', { 'aria-label': '合成频道浏览现场', defaultValue: '初始' }),
-}));
-
 beforeEach(() => vi.stubGlobal('localStorage', new Storage()));
 
 function SelectionMode({ nodeId }: { nodeId: string }) {
@@ -365,29 +360,38 @@ describe('主聊天区域的频道私聊', () => {
       style.remove();
     }
   });
-  it('切换到频道私聊保留频道网站，并恢复所选私聊会话', async () => {
+  it('切换到频道私聊保留原生频道首页选项，并恢复所选私聊会话', async () => {
     const openDirect = vi.fn();
     const workspace = (direct: boolean, explicitTarget = false) =>
       createElement(
         PageSnapshots,
         { scope: 'synthetic' },
-        createElement(ChannelView, { active: !direct, onOpenDirect: openDirect }),
+        createElement(ChannelView, {
+          active: !direct,
+          onOpenDirect: openDirect,
+          binding: { expectedAccountUin: '12345', expectedAccountConfigId: 'test' },
+          nickname: '测试账号',
+          online: true,
+        }),
         direct ? mainChat('synthetic-node', explicitTarget ? {} : { searchTarget: null }) : null,
       );
     const f = mount(workspace(false));
     try {
       expect(rpc.sessions).not.toHaveBeenCalled();
-      const browser = f.host.querySelector<HTMLInputElement>('[aria-label="合成频道浏览现场"]')!;
-      browser.value = '保留的频道现场';
+      const latest = [
+        ...f.host.querySelectorAll<HTMLButtonElement>('.weq-channel-tabs button'),
+      ].find((button) => button.textContent === '最新')!;
+      act(() => latest.click());
+      expect(latest.getAttribute('aria-pressed')).toBe('true');
       const open = f.host.querySelector<HTMLButtonElement>('[aria-label="频道私聊"]')!;
       await act(async () => open.click());
       expect(openDirect).toHaveBeenCalledOnce();
       expect(rpc.sessions).not.toHaveBeenCalled();
-      expect(browser.isConnected).toBe(true);
+      expect(latest.isConnected).toBe(true);
       await act(async () => f.render(workspace(true, true)));
       expect(rpc.sessions).toHaveBeenCalledOnce();
-      expect(browser.closest('section')?.hidden).toBe(true);
-      expect(browser.isConnected).toBe(true);
+      expect(latest.closest('section')?.hidden).toBe(true);
+      expect(latest.isConnected).toBe(true);
       expect(f.host.querySelector('.weq-guild-direct-side')).toBeNull();
       expect(rpc.latest).toHaveBeenCalledWith({
         nodeId: 'synthetic-node',
@@ -397,10 +401,9 @@ describe('主聊天区域的频道私聊', () => {
       });
       expect(f.host.querySelector('.has-selected-session')).not.toBeNull();
       await act(async () => f.render(workspace(false)));
-      expect(f.host.querySelector('.weq-channel-browser')).not.toBeNull();
-      expect(f.host.querySelector('[aria-label="合成频道浏览现场"]')).toBe(browser);
-      expect(browser.closest('section')?.hidden).toBe(false);
-      expect(browser.value).toBe('保留的频道现场');
+      expect(f.host.querySelector('.weq-channel-native')).not.toBeNull();
+      expect(latest.closest('section')?.hidden).toBe(false);
+      expect(latest.getAttribute('aria-pressed')).toBe('true');
       expect(f.host.querySelector('.weq-guild-direct')).toBeNull();
       await act(async () =>
         f.host.querySelector<HTMLButtonElement>('[aria-label="频道私聊"]')!.click(),

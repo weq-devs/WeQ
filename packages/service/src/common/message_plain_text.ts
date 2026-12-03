@@ -20,6 +20,7 @@ export interface PlainMessage extends PlainSender {
   resolveSender?: PlainSenderLookup;
 }
 const timestamp = eventTimeFormatter;
+const normalizeLineBreaks = (value: string): string => value.replace(/\r\n?/g, '\n');
 const text = (value: unknown): string => (typeof value === 'string' ? value : '');
 const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value)
@@ -65,7 +66,7 @@ export function plainElementText(
   switch (element.type) {
     case 'text':
     case 'at':
-      return text(data.textContent) || text(data.content);
+      return normalizeLineBreaks(text(data.textContent) || text(data.content));
     case 'face': {
       const faceId = String(data.faceId ?? '');
       const bundledName =
@@ -169,7 +170,7 @@ export function plainElementText(
     case 'wallet':
       return '[红包/转账]';
     default:
-      return text(data.textContent || data.content || data.summary);
+      return normalizeLineBreaks(text(data.textContent || data.content || data.summary));
   }
 }
 
@@ -200,7 +201,7 @@ export function plainContentText(
       const body =
         plainContentText(
           elementsOf(data.origElements),
-          text(data.origText || data.replyTextSummary),
+          normalizeLineBreaks(text(data.origText || data.replyTextSummary)),
           depth + 1,
           resolveSender,
         ) || '引用消息';
@@ -222,5 +223,5 @@ export function plainContentText(
     body += value;
     previousBlock = block;
   }
-  return [...quotes, body || fallback].filter(Boolean).join('\n');
+  return [...quotes, body || normalizeLineBreaks(fallback)].filter(Boolean).join('\n');
 }

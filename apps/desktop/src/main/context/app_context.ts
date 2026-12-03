@@ -1123,7 +1123,8 @@ export async function syncAccountOneBot(
         update = await botRuntime.setOneBot(uin, config);
         if (!current()) return;
       }
-      const appid = resolveOneBotAppid(platform, platform.native.ntHelper);
+      const appid = await resolveOneBotAppid(platform, platform.native.ntHelper, pid);
+      if (!current()) return;
       if (!appid) return update;
       status = await botRuntime.attach(uin, {
         pid,
@@ -3064,6 +3065,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           mail.credentialsAvailable();
           startAccountOneBot(this, session);
         },
+        () => accountEventBus.emit('groupJoinEffectsChanged'),
       );
       state.accountMonitor.start();
 
@@ -4016,6 +4018,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           accountEventBus.emit('onlineCredentialsReady', { at: Date.now() });
           mail.credentialsAvailable();
         },
+        () => accountEventBus.emit('groupJoinEffectsChanged'),
       );
       state.accountMonitor.start();
 

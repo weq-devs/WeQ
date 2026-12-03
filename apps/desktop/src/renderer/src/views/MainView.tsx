@@ -7231,6 +7231,7 @@ function MainWorkspace(): ReactElement {
             (await client.account.resolveReplySeq.query({
               conv: sel.id,
               clientSeq: String(jumpTarget.clientSeq),
+              senderUid: jumpTarget.senderUid?.trim() || undefined,
               senderUin: positive(jumpTarget.senderUin),
               sendTime: positive(jumpTarget.sendTime),
             })) ?? undefined;
@@ -8389,10 +8390,12 @@ function MainWorkspace(): ReactElement {
   ) {
     const lookup = forwardReplyLookup(kind, data);
     let seq = lookup.index ? String(lookup.index) : null;
-    if (!seq && lookup.clientSeq && (lookup.senderUin || lookup.sendTime)) {
+    const senderUid = typeof data.origSenderUid === 'string' ? data.origSenderUid.trim() : '';
+    if (!seq && lookup.clientSeq && (senderUid || lookup.senderUin || lookup.sendTime)) {
       seq = await client.account.resolveReplySeq.query({
         conv,
         clientSeq: String(lookup.clientSeq),
+        senderUid: senderUid || undefined,
         senderUin: lookup.senderUin ? String(lookup.senderUin) : undefined,
         sendTime: lookup.sendTime ? String(lookup.sendTime) : undefined,
       });
@@ -11061,18 +11064,25 @@ function MainWorkspace(): ReactElement {
       /^[1-9]\d*$/.test(String(value)) ? String(value) : undefined;
     const index = positive(target.index);
     const clientSeq = positive(target.clientSeq);
-    const seq =
-      previewTarget.kind === 'group'
-        ? (positive(target.seq) ?? index)
-        : (index ??
-          (clientSeq && !target.msgId
-            ? await client.account.resolveReplySeq.query({
-                conv: previewTarget.conv,
-                clientSeq,
-                senderUin: positive(target.senderUin),
-                sendTime: positive(target.sendTime),
-              })
-            : positive(target.seq)));
+    let seq: string | null | undefined =
+      previewTarget.kind === 'group' ? (positive(target.seq) ?? index) : index;
+    if (previewTarget.kind === 'c2c' && !seq) {
+      if (clientSeq && !target.msgId) {
+        try {
+          seq = await client.account.resolveReplySeq.query({
+            conv: previewTarget.conv,
+            clientSeq,
+            senderUid: target.senderUid?.trim() || undefined,
+            senderUin: positive(target.senderUin),
+            sendTime: positive(target.sendTime),
+          });
+        } catch {
+          seq = undefined;
+        }
+      } else if (!clientSeq) {
+        seq = positive(target.seq);
+      }
+    }
     if (request !== previewRequest.current) return false;
     return locatePreviewMessage({ seq: seq ?? undefined, msgId: target.msgId });
   }
@@ -12142,6 +12152,17 @@ function MainWorkspace(): ReactElement {
                     key={messageScope}
                     active={channelActive}
                     initialDirectOpen={shell.view === 'guild-direct'}
+                    binding={pinSession.binding}
+                    nickname={user.displayName}
+                    avatarUrl={user.avatarUrl}
+                    online={
+                      sendAccess.data?.source?.expectedAccountConfigId === configId &&
+                      sendAccess.data
+                        ? sendAccess.data.qqOnline && sendAccess.data.attachEnabled
+                        : sendAccess.isError
+                          ? false
+                          : undefined
+                    }
                     onOpenDirect={() => {
                       setMobileConversationList(true);
                       changeConversationView('guild');

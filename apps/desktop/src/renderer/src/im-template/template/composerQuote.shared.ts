@@ -40,6 +40,10 @@ export type ComposerQuote = {
   clientSeq?: number;
   /** 被引用消息发送者的 QQ 号（可选，带上更稳）。 */
   senderUin?: number;
+  /** 被引用消息发送者的 uid（可选，写入 wire pbReserve.6）。 */
+  senderUid?: string;
+  /** 被引用消息的客户端 random（可选，私聊用于推导 pbReserve.3 messageId）。 */
+  msgRandom?: number;
   /** 被引用消息的发送时间（unix 秒，可选）。 */
   msgTime?: number;
   /** 引用条昵称仅在本地展示；preview 用于缺少元素时的 wire 摘要。 */
@@ -142,12 +146,18 @@ export function quoteFromMessage(message: Message): ComposerQuote | null {
   if (quoteBlockReason(message)) return null;
 
   const senderUin = Number(message.sender?.identityValue ?? '');
+  const senderUid = String(
+    (message as { senderUid?: unknown }).senderUid ?? message.sender?.uid ?? '',
+  ).trim();
+  const msgRandom = Number((message as { msgRandom?: unknown }).msgRandom);
   const seconds = Math.floor(Date.parse(message.createdAt ?? '') / 1000);
   const clientSeq = Number((message as { clientSeq?: unknown }).clientSeq);
   return {
     msgSeq: Number((message as { msgSeq?: unknown }).msgSeq),
     ...(Number.isSafeInteger(clientSeq) && clientSeq > 0 ? { clientSeq } : {}),
     ...(Number.isSafeInteger(senderUin) && senderUin > 0 ? { senderUin } : {}),
+    ...(senderUid ? { senderUid } : {}),
+    ...(Number.isSafeInteger(msgRandom) && msgRandom > 0 ? { msgRandom } : {}),
     ...(Number.isFinite(seconds) && seconds > 0 ? { msgTime: seconds } : {}),
     senderName: String(message.sender?.displayName ?? '').trim(),
     preview: quotePreview(message),
@@ -174,6 +184,8 @@ export function composerQuoteElement(quote: ComposerQuote): Record<string, unkno
       ? quote.origElements
       : [{ kind: 'text', textContent: quote.preview }],
     ...(quote.senderUin !== undefined ? { origSenderUin: quote.senderUin } : {}),
+    ...(quote.senderUid ? { origSenderUid: quote.senderUid } : {}),
+    ...(quote.msgRandom !== undefined ? { origMsgRandom: quote.msgRandom } : {}),
     ...(quote.msgTime !== undefined ? { origMsgTime: quote.msgTime } : {}),
   };
 }

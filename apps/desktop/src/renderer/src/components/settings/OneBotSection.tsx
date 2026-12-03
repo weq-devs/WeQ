@@ -29,7 +29,7 @@ import { useTabActive } from '../RetainedTabs.shared';
 import { useDialog } from '../Dialog.shared';
 import { useToast } from '../Toast.shared';
 import { EditorDialog } from '../EditorDialog';
-import { useDraftClose } from '../../lib/draftClose';
+import { useDraftProtection } from '../../lib/draftClose';
 import { z } from 'zod/v3';
 import { usePageDraftConfirmation, usePageState } from '../PageSnapshots.shared';
 import { Card, QueryError, Row, SectionHeader, Toggle } from './controls';
@@ -242,11 +242,9 @@ export function OneBotSection(): ReactElement {
   const data = status.data;
   const config = data?.config ?? null;
   const busy = save.isLoading;
-  // 关闭抽屉时要问一句「放弃未保存的修改？」—— 网络配置改错一个端口就会让
-  // bot 连不上，静默丢弃比多问一句更糟。
-  const protection = useDraftClose(() => setDraft(null), draft, busy);
-  // 从页面现场恢复的草稿同样算未保存：关闭前仍要确认一次。
-  useEffect(() => protection.reset(null), [protection.reset]);
+  const [baseline, setBaseline] = useState<NetworkDraft | null>(null);
+  const protection = useDraftProtection(draft !== null, busy);
+  useEffect(() => protection.reset(false), [protection.reset]);
 
   async function refetch(): Promise<void> {
     await status.refetch();
@@ -287,14 +285,16 @@ export function OneBotSection(): ReactElement {
     );
   }
 
-  async function recommendPort(current: NetworkDraft): Promise<void> {
+  async function recommendPort(current: NetworkDraft, initial = false): Promise<void> {
     if (current.key !== 'wsServers' && current.key !== 'httpServers') return;
     try {
       const port = await client.bootstrap.suggestOneBotPort.query({
         kind: current.key === 'wsServers' ? 'ws' : 'http',
         host: current.host,
       });
-      setDraft((latest) => (latest === current ? { ...latest, port: String(port) } : latest));
+      const filled = { ...current, port: String(port) };
+      setDraft((latest) => (latest === current ? filled : latest));
+      if (initial) setBaseline((latest) => (latest === current ? filled : latest));
     } catch (error) {
       showError('无法建议 OneBot 端口', error instanceof Error ? error.message : String(error));
     }
@@ -308,13 +308,16 @@ export function OneBotSection(): ReactElement {
       accessToken: generatedToken(),
       enabled: true,
     };
+    setBaseline(next);
     setDraft(next);
     setRevealToken(false);
-    if (meta.mode === 'listen') void recommendPort(next);
+    if (meta.mode === 'listen') void recommendPort(next, true);
   }
 
   function startEdit(meta: NetworkMeta, entry: Record<string, unknown>): void {
-    setDraft(draftOf(meta.key, entry));
+    const next = draftOf(meta.key, entry);
+    setBaseline(next);
+    setDraft(next);
     setRevealToken(false);
   }
 
@@ -364,7 +367,10 @@ export function OneBotSection(): ReactElement {
       ? rows.map((row) => (row.name === draft.original ? entry : row))
       : [...rows, entry];
 
-    if (await writeNetwork(draft.key, next)) setDraft(null);
+    if (await writeNetwork(draft.key, next)) {
+      setDraft(null);
+      setBaseline(null);
+    }
   }
 
   async function copy(value: string): Promise<void> {
@@ -382,6 +388,8 @@ export function OneBotSection(): ReactElement {
   );
 
   const draftMeta = draft ? NETWORKS.find((meta) => meta.key === draft.key) : null;
+  const draftDirty =
+    draft !== null && (baseline === null || JSON.stringify(draft) !== JSON.stringify(baseline));
 
   return (
     <div className="weq-set weq-set-onebot">
@@ -555,284 +563,293 @@ export function OneBotSection(): ReactElement {
       {draft && draftMeta ? (
         <EditorDialog
           title={`${draft.original ? '编辑' : '新建'}${draftMeta.title}`}
-          onClose={protection.requestClose}
-          draft={draft}
+          onClose={() => {
+            setDraft(null);
+            setBaseline(null);
+          }}
+          draft={draftDirty ? draft : null}
           busy={busy}
         >
-          <form
-            className="weq-onebot-server-form"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void onSave();
-            }}
-          >
-            <label>
-              <span>名称</span>
-              <input
-                className="weq-set-input"
-                aria-label="网络名称"
-                value={draft.name}
-                onChange={(event) =>
-                  setDraft((current) => current && { ...current, name: event.target.value })
-                }
-              />
-            </label>
-
-            {draftMeta.mode === 'listen' ? (
-              <>
-                <div className="weq-onebot-form-pair">
-                  <label>
-                    <span>端口</span>
-                    <input
-                      className="weq-set-input weq-number"
-                      aria-label="端口"
-                      type="number"
-                      min={1}
-                      max={65535}
-                      value={draft.port}
-                      onChange={(event) =>
-                        setDraft((current) => current && { ...current, port: event.target.value })
-                      }
-                    />
-                  </label>
-                  <label>
-                    <span>监听地址</span>
-                    <input
-                      className="weq-set-input"
-                      aria-label="监听地址"
-                      placeholder="127.0.0.1"
-                      value={draft.host}
-                      onChange={(event) =>
-                        setDraft((current) => current && { ...current, host: event.target.value })
-                      }
-                    />
-                  </label>
-                </div>
-                <div>
-                  <button
-                    type="button"
-                    className="weq-set-btn weq-set-btn-sm"
-                    disabled={busy}
-                    onClick={() => void recommendPort(draft)}
-                  >
-                    建议空闲端口
-                  </button>
-                </div>
-              </>
-            ) : (
+          {(requestClose) => (
+            <form
+              className="weq-onebot-server-form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void onSave();
+              }}
+            >
               <label>
-                <span>目标地址</span>
+                <span>名称</span>
                 <input
                   className="weq-set-input"
-                  aria-label="目标地址"
-                  placeholder={
-                    draft.key === 'wsClients' ? 'ws://127.0.0.1:6700/' : 'http://127.0.0.1:6700/'
-                  }
-                  value={draft.url}
+                  aria-label="网络名称"
+                  value={draft.name}
                   onChange={(event) =>
-                    setDraft((current) => current && { ...current, url: event.target.value })
+                    setDraft((current) => current && { ...current, name: event.target.value })
                   }
                 />
               </label>
-            )}
 
-            <div className="weq-onebot-form-pair">
-              <label>
-                <span>消息格式</span>
-                <select
-                  className="weq-set-input"
-                  aria-label="消息格式"
-                  value={draft.messageFormat}
-                  onChange={(event) =>
-                    setDraft(
-                      (current) =>
-                        current && {
-                          ...current,
-                          messageFormat: event.target.value as NetworkDraft['messageFormat'],
-                        },
-                    )
-                  }
-                >
-                  <option value="array">array（消息段数组）</option>
-                  <option value="string">string（CQ 码）</option>
-                </select>
-              </label>
-              {draft.key !== 'httpClients' ? (
+              {draftMeta.mode === 'listen' ? (
+                <>
+                  <div className="weq-onebot-form-pair">
+                    <label>
+                      <span>端口</span>
+                      <input
+                        className="weq-set-input weq-number"
+                        aria-label="端口"
+                        type="number"
+                        min={1}
+                        max={65535}
+                        value={draft.port}
+                        onChange={(event) =>
+                          setDraft((current) => current && { ...current, port: event.target.value })
+                        }
+                      />
+                    </label>
+                    <label>
+                      <span>监听地址</span>
+                      <input
+                        className="weq-set-input"
+                        aria-label="监听地址"
+                        placeholder="127.0.0.1"
+                        value={draft.host}
+                        onChange={(event) =>
+                          setDraft((current) => current && { ...current, host: event.target.value })
+                        }
+                      />
+                    </label>
+                  </div>
+                  <div>
+                    <button
+                      type="button"
+                      className="weq-set-btn weq-set-btn-sm"
+                      disabled={busy}
+                      onClick={() => void recommendPort(draft)}
+                    >
+                      建议空闲端口
+                    </button>
+                  </div>
+                </>
+              ) : (
                 <label>
-                  <span>角色</span>
+                  <span>目标地址</span>
+                  <input
+                    className="weq-set-input"
+                    aria-label="目标地址"
+                    placeholder={
+                      draft.key === 'wsClients' ? 'ws://127.0.0.1:6700/' : 'http://127.0.0.1:6700/'
+                    }
+                    value={draft.url}
+                    onChange={(event) =>
+                      setDraft((current) => current && { ...current, url: event.target.value })
+                    }
+                  />
+                </label>
+              )}
+
+              <div className="weq-onebot-form-pair">
+                <label>
+                  <span>消息格式</span>
                   <select
                     className="weq-set-input"
-                    aria-label="角色"
-                    value={draft.role}
+                    aria-label="消息格式"
+                    value={draft.messageFormat}
                     onChange={(event) =>
                       setDraft(
                         (current) =>
                           current && {
                             ...current,
-                            role: event.target.value as NetworkDraft['role'],
+                            messageFormat: event.target.value as NetworkDraft['messageFormat'],
                           },
                       )
                     }
                   >
-                    <option value="Universal">Universal（action + 事件）</option>
-                    <option value="Api">Api（只收 action）</option>
-                    <option value="Event">Event（只收事件）</option>
+                    <option value="array">array（消息段数组）</option>
+                    <option value="string">string（CQ 码）</option>
                   </select>
                 </label>
-              ) : null}
-            </div>
+                {draft.key !== 'httpClients' ? (
+                  <label>
+                    <span>角色</span>
+                    <select
+                      className="weq-set-input"
+                      aria-label="角色"
+                      value={draft.role}
+                      onChange={(event) =>
+                        setDraft(
+                          (current) =>
+                            current && {
+                              ...current,
+                              role: event.target.value as NetworkDraft['role'],
+                            },
+                        )
+                      }
+                    >
+                      <option value="Universal">Universal（action + 事件）</option>
+                      <option value="Api">Api（只收 action）</option>
+                      <option value="Event">Event（只收事件）</option>
+                    </select>
+                  </label>
+                ) : null}
+              </div>
 
-            <div className="weq-onebot-inline-toggle">
-              <span>
-                <strong>回报自己发出的消息</strong>
-                <small>关闭后不推送 message_sent 事件</small>
-              </span>
-              <Toggle
-                checked={draft.reportSelfMessage}
-                label="回报自己发出的消息"
-                onChange={(reportSelfMessage) =>
-                  setDraft((current) => current && { ...current, reportSelfMessage })
-                }
-              />
-            </div>
-
-            <label>
-              <span>访问令牌</span>
-              <div className="weq-onebot-token-input">
-                <input
-                  className="weq-set-input"
-                  aria-label="访问令牌"
-                  type={revealToken ? 'text' : 'password'}
-                  value={draft.accessToken}
-                  spellCheck={false}
-                  onChange={(event) =>
-                    setDraft(
-                      (current) => current && { ...current, accessToken: event.target.value },
-                    )
+              <div className="weq-onebot-inline-toggle">
+                <span>
+                  <strong>回报自己发出的消息</strong>
+                  <small>关闭后不推送 message_sent 事件</small>
+                </span>
+                <Toggle
+                  checked={draft.reportSelfMessage}
+                  label="回报自己发出的消息"
+                  onChange={(reportSelfMessage) =>
+                    setDraft((current) => current && { ...current, reportSelfMessage })
                   }
                 />
+              </div>
+
+              <label>
+                <span>访问令牌</span>
+                <div className="weq-onebot-token-input">
+                  <input
+                    className="weq-set-input"
+                    aria-label="访问令牌"
+                    type={revealToken ? 'text' : 'password'}
+                    value={draft.accessToken}
+                    spellCheck={false}
+                    onChange={(event) =>
+                      setDraft(
+                        (current) => current && { ...current, accessToken: event.target.value },
+                      )
+                    }
+                  />
+                  <button
+                    type="button"
+                    className="weq-set-iconbtn"
+                    title={revealToken ? '隐藏令牌' : '显示令牌'}
+                    aria-label={revealToken ? '隐藏令牌' : '显示令牌'}
+                    onClick={() => setRevealToken((value) => !value)}
+                  >
+                    {revealToken ? <EyeOff size={14} /> : <Eye size={14} />}
+                  </button>
+                  <button
+                    type="button"
+                    className="weq-set-iconbtn"
+                    title="生成新令牌"
+                    aria-label="生成新令牌"
+                    onClick={() =>
+                      setDraft(
+                        (current) => current && { ...current, accessToken: generatedToken() },
+                      )
+                    }
+                  >
+                    <RefreshCw size={14} />
+                  </button>
+                </div>
+              </label>
+
+              {draft.key === 'httpServers' ? (
+                <>
+                  <div className="weq-onebot-inline-toggle">
+                    <span>
+                      <strong>同一端口接受 WebSocket</strong>
+                      <small>省一个端口，客户端可以走 ws:// 连进来</small>
+                    </span>
+                    <Toggle
+                      checked={draft.enableWebSocket}
+                      label="同一端口接受 WebSocket"
+                      onChange={(enableWebSocket) =>
+                        setDraft((current) => current && { ...current, enableWebSocket })
+                      }
+                    />
+                  </div>
+                  <div className="weq-onebot-inline-toggle">
+                    <span>
+                      <strong>允许跨域</strong>
+                      <small>允许其他网站通过浏览器调用此 HTTP 接口</small>
+                    </span>
+                    <Toggle
+                      checked={draft.enableCors === true}
+                      label="允许 HTTP 跨域"
+                      onChange={(enableCors) =>
+                        setDraft((current) => current && { ...current, enableCors })
+                      }
+                    />
+                  </div>
+                </>
+              ) : null}
+
+              {draft.key === 'wsClients' ? (
+                <label>
+                  <span>重连间隔（毫秒）</span>
+                  <input
+                    className="weq-set-input weq-number"
+                    aria-label="重连间隔"
+                    type="number"
+                    min={1000}
+                    placeholder="5000"
+                    value={draft.reconnectIntervalMs}
+                    onChange={(event) =>
+                      setDraft(
+                        (current) =>
+                          current && { ...current, reconnectIntervalMs: event.target.value },
+                      )
+                    }
+                  />
+                </label>
+              ) : null}
+
+              {draft.key === 'httpClients' ? (
+                <label>
+                  <span>上报超时（毫秒）</span>
+                  <input
+                    className="weq-set-input weq-number"
+                    aria-label="上报超时"
+                    type="number"
+                    min={1000}
+                    placeholder="10000"
+                    value={draft.timeoutMs}
+                    onChange={(event) =>
+                      setDraft(
+                        (current) => current && { ...current, timeoutMs: event.target.value },
+                      )
+                    }
+                  />
+                </label>
+              ) : null}
+
+              <div className="weq-onebot-inline-toggle">
+                <span>
+                  <strong>保存后启用</strong>
+                  <small>关闭时只保存配置，不会启动这个网络</small>
+                </span>
+                <Toggle
+                  checked={draft.enabled}
+                  label="保存后启用"
+                  onChange={(enabled) => setDraft((current) => current && { ...current, enabled })}
+                />
+              </div>
+
+              <div className="weq-onebot-server-form-actions">
                 <button
                   type="button"
-                  className="weq-set-iconbtn"
-                  title={revealToken ? '隐藏令牌' : '显示令牌'}
-                  aria-label={revealToken ? '隐藏令牌' : '显示令牌'}
-                  onClick={() => setRevealToken((value) => !value)}
+                  className="weq-set-btn weq-set-btn-soft"
+                  onClick={requestClose}
                 >
-                  {revealToken ? <EyeOff size={14} /> : <Eye size={14} />}
+                  <X size={13} />
+                  取消
                 </button>
-                <button
-                  type="button"
-                  className="weq-set-iconbtn"
-                  title="生成新令牌"
-                  aria-label="生成新令牌"
-                  onClick={() =>
-                    setDraft((current) => current && { ...current, accessToken: generatedToken() })
-                  }
-                >
-                  <RefreshCw size={14} />
+                <button type="submit" className="weq-set-btn weq-set-btn-primary" disabled={busy}>
+                  {save.isLoading ? (
+                    <Loader2 size={13} className="weq-set-spin" />
+                  ) : (
+                    <Save size={13} />
+                  )}
+                  保存
                 </button>
               </div>
-            </label>
-
-            {draft.key === 'httpServers' ? (
-              <>
-                <div className="weq-onebot-inline-toggle">
-                  <span>
-                    <strong>同一端口接受 WebSocket</strong>
-                    <small>省一个端口，客户端可以走 ws:// 连进来</small>
-                  </span>
-                  <Toggle
-                    checked={draft.enableWebSocket}
-                    label="同一端口接受 WebSocket"
-                    onChange={(enableWebSocket) =>
-                      setDraft((current) => current && { ...current, enableWebSocket })
-                    }
-                  />
-                </div>
-                <div className="weq-onebot-inline-toggle">
-                  <span>
-                    <strong>允许跨域</strong>
-                    <small>允许其他网站通过浏览器调用此 HTTP 接口</small>
-                  </span>
-                  <Toggle
-                    checked={draft.enableCors === true}
-                    label="允许 HTTP 跨域"
-                    onChange={(enableCors) =>
-                      setDraft((current) => current && { ...current, enableCors })
-                    }
-                  />
-                </div>
-              </>
-            ) : null}
-
-            {draft.key === 'wsClients' ? (
-              <label>
-                <span>重连间隔（毫秒）</span>
-                <input
-                  className="weq-set-input weq-number"
-                  aria-label="重连间隔"
-                  type="number"
-                  min={1000}
-                  placeholder="5000"
-                  value={draft.reconnectIntervalMs}
-                  onChange={(event) =>
-                    setDraft(
-                      (current) =>
-                        current && { ...current, reconnectIntervalMs: event.target.value },
-                    )
-                  }
-                />
-              </label>
-            ) : null}
-
-            {draft.key === 'httpClients' ? (
-              <label>
-                <span>上报超时（毫秒）</span>
-                <input
-                  className="weq-set-input weq-number"
-                  aria-label="上报超时"
-                  type="number"
-                  min={1000}
-                  placeholder="10000"
-                  value={draft.timeoutMs}
-                  onChange={(event) =>
-                    setDraft((current) => current && { ...current, timeoutMs: event.target.value })
-                  }
-                />
-              </label>
-            ) : null}
-
-            <div className="weq-onebot-inline-toggle">
-              <span>
-                <strong>保存后启用</strong>
-                <small>关闭时只保存配置，不会启动这个网络</small>
-              </span>
-              <Toggle
-                checked={draft.enabled}
-                label="保存后启用"
-                onChange={(enabled) => setDraft((current) => current && { ...current, enabled })}
-              />
-            </div>
-
-            <div className="weq-onebot-server-form-actions">
-              <button
-                type="button"
-                className="weq-set-btn weq-set-btn-soft"
-                onClick={protection.requestClose}
-              >
-                <X size={13} />
-                取消
-              </button>
-              <button type="submit" className="weq-set-btn weq-set-btn-primary" disabled={busy}>
-                {save.isLoading ? (
-                  <Loader2 size={13} className="weq-set-spin" />
-                ) : (
-                  <Save size={13} />
-                )}
-                保存
-              </button>
-            </div>
-          </form>
+            </form>
+          )}
         </EditorDialog>
       ) : null}
     </div>

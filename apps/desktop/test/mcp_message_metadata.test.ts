@@ -380,7 +380,13 @@ it('uses the conversation sequence or resolves the sender-local sequence for pri
 
   detailRows.c2cById.mockResolvedValueOnce({ ...host, elements: [quotedReply(7)] });
   expect(await readReplyDetail('c2c', 'u_peer')).toMatchObject(expected);
-  expect(detailRows.resolveC2cSeq).toHaveBeenLastCalledWith({ sortNo: 55n }, 7n, 2n, 1792461500n);
+  expect(detailRows.resolveC2cSeq).toHaveBeenLastCalledWith(
+    { sortNo: 55n },
+    7n,
+    2n,
+    1792461500n,
+    'u_original',
+  );
   expect(detailRows.c2cBySeq).toHaveBeenLastCalledWith({ sortNo: 55n }, [120n]);
 });
 

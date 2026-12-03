@@ -501,6 +501,44 @@
   pointer-events: none;
 }
 
+.weq-chat-jump-stack:has(.weq-group-join-effect) {
+  align-items: flex-end;
+}
+
+.weq-group-join-effect {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 240px;
+  max-width: 100%;
+  height: 46px;
+  padding: 5px 10px 5px 6px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 14px;
+  background: var(--weq-bg-surface);
+  color: var(--weq-fg-primary);
+  box-shadow: var(--weq-shadow-card);
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.weq-group-join-effect > .avatar {
+  flex: 0 0 34px;
+  width: 34px;
+  height: 34px;
+}
+
+.weq-group-join-effect-animation {
+  position: absolute;
+  right: 4px;
+  bottom: -6px;
+  width: min(44%, 106px);
+  height: auto;
+}
+
 .unread-dock-button {
   pointer-events: auto;
   display: inline-flex;

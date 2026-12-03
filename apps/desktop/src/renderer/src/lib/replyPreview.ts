@@ -68,7 +68,9 @@ export function findReplySource(
   sources: ReplySource[] | ReplyPreviewIndex,
 ): ReplySource | undefined {
   const pointer = Number(kind === 'group' ? data.origMsgSeq : data.origMsgIndex);
-  const clientSeq = Number(data.origClientSeq);
+  const clientSeq = Number(
+    kind === 'c2c' ? (data.origClientSeq ?? data.origMsgSeq) : data.origClientSeq,
+  );
   const candidates = Array.isArray(sources)
     ? sources
     : ((pointer > 0

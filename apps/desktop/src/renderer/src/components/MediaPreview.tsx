@@ -18,6 +18,7 @@ import { MediaLoadStatus, MediaZoomControls, type MediaLoadState } from './Media
 import { mediaZoomKeyDown } from './MediaPreviewControls.shared';
 import { useZoomPan } from './useZoomPan';
 import { PreviewOcr } from './usePreviewOcr';
+import { PreviewQr } from './usePreviewQr';
 import { MediaSourceSave } from './MediaSaveControls';
 import { TransferRing } from './TransferRing';
 import { useTransferProgress } from '../lib/transferActivity';
@@ -356,8 +357,10 @@ function MediaPreviewItemBody({
     },
   });
   const image = useRef<HTMLImageElement | null>(null);
+  const getImage = useCallback(() => image.current, []);
   const [imageFrame, setImageFrame] = useState<HTMLDivElement | null>(null);
   const [ocrActions, setOcrActions] = useState<HTMLSpanElement | null>(null);
+  const [qrActions, setQrActions] = useState<HTMLSpanElement | null>(null);
   const [saveStatus, setSaveStatus] = useState<HTMLDivElement | null>(null);
   const setFrame = useCallback(
     (element: HTMLDivElement | null) => {
@@ -566,6 +569,7 @@ function MediaPreviewItemBody({
               </button>
             ) : null}
             <span ref={setOcrActions} className="weq-preview-ocr-actions" />
+            <span ref={setQrActions} className="weq-preview-ocr-actions" />
             {original && usingThumbnail && !originalPending ? (
               <button
                 type="button"
@@ -834,9 +838,21 @@ function MediaPreviewItemBody({
           <ChevronRight size={26} />
         </button>
       ) : null}
+      {current.kind === 'image' && imageFrame && qrActions ? (
+        <PreviewQr
+          key={`qr:${eventKey}:${originalSource ?? ''}`}
+          src={src}
+          getImage={getImage}
+          ownerDocument={ownerDocument}
+          frame={imageFrame}
+          actions={qrActions}
+          size={size}
+          ready={ready}
+        />
+      ) : null}
       {current.kind === 'image' && item.ocr && imageFrame && ocrActions ? (
         <PreviewOcr
-          key={`${eventKey}:${originalSource ?? ''}`}
+          key={`ocr:${eventKey}:${originalSource ?? ''}`}
           src={src}
           originalSrc={original?.src}
           context={item.ocr}
