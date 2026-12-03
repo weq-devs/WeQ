@@ -11,6 +11,7 @@ import {
   forwardRef,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useRef,
   useState,
   useDeferredValue,
@@ -19,6 +20,7 @@ import {
 import { AtSign, ImagePlus, Smile, X } from 'lucide-react';
 import { chooseBrowserFiles } from '../lib/accountFilePicker';
 import { emojiUrl } from '../lib/resourceUrl';
+import { visibleViewport } from '../lib/visibleViewport';
 import { trpc } from '../trpc/client';
 import { FacePicker, type FaceChoice } from './compose/FacePicker';
 import { QqAvatar } from './QqAvatar';
@@ -107,23 +109,8 @@ export function readGuildEditorContents(root: HTMLElement): {
   return { contents: trimmed, text: plain };
 }
 
-function insertNode(editor: HTMLElement, node: Node): void {
-  editor.focus();
-  const selection = window.getSelection();
-  let range: Range;
-  if (selection?.rangeCount && editor.contains(selection.anchorNode)) {
-    range = selection.getRangeAt(0);
-  } else {
-    range = document.createRange();
-    range.selectNodeContents(editor);
-    range.collapse(false);
-  }
-  range.deleteContents();
-  range.insertNode(node);
-  range.setStartAfter(node);
-  range.collapse(true);
-  selection?.removeAllRanges();
-  selection?.addRange(range);
+function isEditorRange(editor: HTMLElement, range: Range): boolean {
+  return editor.contains(range.startContainer) && editor.contains(range.endContainer);
 }
 
 export const GuildRichEditor = forwardRef<
@@ -141,7 +128,9 @@ export const GuildRichEditor = forwardRef<
   { binding, guildId, maxImages = 9, placeholder, disabled, onSubmit },
   ref,
 ) {
+  const inputAreaRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<HTMLDivElement>(null);
+  const savedRange = useRef<Range | null>(null);
   const [empty, setEmpty] = useState(true);
   const [images, setImages] = useState<{ file: File; preview: string }[]>([]);
   const [panel, setPanel] = useState<'face' | 'mention' | null>(null);
@@ -151,6 +140,73 @@ export const GuildRichEditor = forwardRef<
     { ...binding, guild: guildId, ...(deferredKeyword.trim() ? { keyword: deferredKeyword } : {}) },
     { enabled: panel === 'mention', staleTime: 30_000, retry: false },
   );
+
+  useLayoutEffect(() => {
+    const inputArea = inputAreaRef.current;
+    const view = inputArea?.ownerDocument.defaultView;
+    if (!panel || !inputArea || !view) return;
+
+    const place = () => {
+      // 浮层从输入框底边向上展开，矮窗口内由候选列表滚动。
+      const { bottom } = inputArea.getBoundingClientRect();
+      const height = Math.max(0, Math.floor(bottom - visibleViewport(view).top - 8));
+      inputArea.style.setProperty('--weq-guild-picker-max-height', `${height}px`);
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(inputArea);
+    const dialog = inputArea.closest('[role="dialog"]');
+    if (dialog) observer.observe(dialog);
+    view.addEventListener('resize', place);
+    view.visualViewport?.addEventListener('resize', place);
+    view.visualViewport?.addEventListener('scroll', place);
+    return () => {
+      observer.disconnect();
+      view.removeEventListener('resize', place);
+      view.visualViewport?.removeEventListener('resize', place);
+      view.visualViewport?.removeEventListener('scroll', place);
+    };
+  }, [panel]);
+
+  function saveSelection(editor: HTMLElement): void {
+    const selection = editor.ownerDocument.getSelection();
+    if (!selection?.rangeCount) return;
+    const range = selection.getRangeAt(0);
+    if (isEditorRange(editor, range)) savedRange.current = range.cloneRange();
+  }
+
+  function togglePanel(next: 'face' | 'mention'): void {
+    const editor = editorRef.current;
+    // 搜索框会抢走焦点，必须在挂载选择面板之前保存正文选区。
+    if (editor && editor.ownerDocument.activeElement === editor) saveSelection(editor);
+    setPanel(panel === next ? null : next);
+    setKeyword('');
+  }
+
+  function insertNodes(editor: HTMLElement, ...nodes: Node[]): void {
+    const document = editor.ownerDocument;
+    const range = savedRange.current ?? document.createRange();
+    if (!savedRange.current || !isEditorRange(editor, range)) {
+      range.selectNodeContents(editor);
+      range.collapse(false);
+    }
+    const fragment = document.createDocumentFragment();
+    fragment.append(...nodes);
+    const last = fragment.lastChild;
+    if (!last) return;
+
+    editor.focus();
+    range.deleteContents();
+    range.insertNode(fragment);
+    range.setStartAfter(last);
+    range.collapse(true);
+    const selection = document.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    savedRange.current = range.cloneRange();
+    setPanel(null);
+    syncEmpty();
+  }
 
   const syncEmpty = () => {
     const editor = editorRef.current;
@@ -177,6 +233,7 @@ export const GuildRichEditor = forwardRef<
     clear() {
       const editor = editorRef.current;
       if (editor) editor.innerHTML = '';
+      savedRange.current = null;
       setEmpty(true);
       for (const image of images) URL.revokeObjectURL(image.preview);
       setImages([]);
@@ -191,6 +248,7 @@ export const GuildRichEditor = forwardRef<
   function insertMention(tinyId: string, name: string, avatarUrl: string): void {
     const editor = editorRef.current;
     if (!editor) return;
+    const document = editor.ownerDocument;
     const chip = document.createElement('span');
     chip.className = 'weq-guild-compose-mention';
     chip.contentEditable = 'false';
@@ -211,16 +269,13 @@ export const GuildRichEditor = forwardRef<
       chip.append(avatar);
     }
     chip.append(document.createTextNode(`@${name}`));
-    insertNode(editor, chip);
-    insertNode(editor, document.createTextNode('\u00a0'));
-    setPanel(null);
-    setKeyword('');
-    syncEmpty();
+    insertNodes(editor, chip, document.createTextNode('\u00a0'));
   }
 
   function insertFace(face: FaceChoice): void {
     const editor = editorRef.current;
     if (!editor) return;
+    const document = editor.ownerDocument;
     const chip = document.createElement('span');
     chip.className = 'weq-guild-compose-face';
     chip.contentEditable = 'false';
@@ -235,9 +290,7 @@ export const GuildRichEditor = forwardRef<
       image.replaceWith(document.createTextNode(`[${face.faceText}]`));
     });
     chip.append(image);
-    insertNode(editor, chip);
-    setPanel(null);
-    syncEmpty();
+    insertNodes(editor, chip);
   }
 
   async function addImages(): Promise<void> {
@@ -270,26 +323,85 @@ export const GuildRichEditor = forwardRef<
 
   return (
     <div className="weq-guild-compose-editor">
-      <div
-        ref={editorRef}
-        className="weq-guild-compose-input"
-        contentEditable={!disabled}
-        role="textbox"
-        aria-multiline="true"
-        aria-label={placeholder}
-        data-placeholder={placeholder}
-        data-empty={empty ? 'true' : 'false'}
-        suppressContentEditableWarning
-        onInput={syncEmpty}
-        onPaste={onPaste}
-        onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing) return;
-          if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
-            event.preventDefault();
-            onSubmit?.();
-          }
-        }}
-      />
+      <div ref={inputAreaRef} className="weq-guild-compose-input-area">
+        <div
+          ref={editorRef}
+          className="weq-guild-compose-input"
+          contentEditable={!disabled}
+          role="textbox"
+          aria-multiline="true"
+          aria-label={placeholder}
+          data-placeholder={placeholder}
+          data-empty={empty ? 'true' : 'false'}
+          suppressContentEditableWarning
+          onInput={(event) => {
+            saveSelection(event.currentTarget);
+            syncEmpty();
+          }}
+          onSelect={(event) => saveSelection(event.currentTarget)}
+          onPaste={onPaste}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
+            if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+              event.preventDefault();
+              onSubmit?.();
+            }
+          }}
+        />
+        {panel === 'face' && (
+          <div className="weq-guild-compose-popover weq-guild-compose-face-panel">
+            <FacePicker purpose="status" onPick={insertFace} />
+          </div>
+        )}
+        {panel === 'mention' && (
+          <div className="weq-guild-compose-popover weq-guild-compose-mention-panel">
+            <input
+              className="weq-guild-compose-mention-search"
+              aria-label="搜索成员"
+              placeholder="搜索频道成员"
+              autoFocus
+              maxLength={32}
+              value={keyword}
+              onChange={(event) => setKeyword(event.currentTarget.value)}
+            />
+            <div className="weq-guild-compose-mention-list" role="listbox" aria-label="频道成员">
+              {members.isInitialLoading ? (
+                <p className="weq-guild-compose-mention-status" role="status">
+                  正在加载成员…
+                </p>
+              ) : members.isError ? (
+                <p className="weq-guild-compose-mention-status" role="status">
+                  {members.error.message}
+                </p>
+              ) : members.data?.items.length ? (
+                members.data.items.map((member) => (
+                  <button
+                    key={member.tinyId}
+                    type="button"
+                    role="option"
+                    aria-selected={false}
+                    className="weq-guild-compose-mention-item"
+                    onClick={() =>
+                      insertMention(
+                        member.tinyId,
+                        member.name || `用户${member.tinyId}`,
+                        member.avatarUrl,
+                      )
+                    }
+                  >
+                    <QqAvatar url={member.avatarUrl} size={22} />
+                    <span>{member.name || `用户${member.tinyId}`}</span>
+                  </button>
+                ))
+              ) : (
+                <p className="weq-guild-compose-mention-status" role="status">
+                  {deferredKeyword.trim() ? '没有匹配的成员' : '暂无成员'}
+                </p>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
       {images.length > 0 && (
         <div className="weq-guild-compose-previews" data-count={images.length}>
           {images.map((image) => (
@@ -316,10 +428,7 @@ export const GuildRichEditor = forwardRef<
             aria-pressed={panel === 'mention'}
             disabled={disabled}
             onMouseDown={(event) => event.preventDefault()}
-            onClick={() => {
-              setPanel(panel === 'mention' ? null : 'mention');
-              setKeyword('');
-            }}
+            onClick={() => togglePanel('mention')}
           >
             <AtSign size={16} aria-hidden />
           </button>
@@ -330,7 +439,7 @@ export const GuildRichEditor = forwardRef<
             aria-pressed={panel === 'face'}
             disabled={disabled}
             onMouseDown={(event) => event.preventDefault()}
-            onClick={() => setPanel(panel === 'face' ? null : 'face')}
+            onClick={() => togglePanel('face')}
           >
             <Smile size={16} aria-hidden />
           </button>
@@ -353,59 +462,6 @@ export const GuildRichEditor = forwardRef<
         </div>
         <span className="weq-guild-compose-hint">Ctrl + Enter 发送</span>
       </div>
-      {panel === 'face' && (
-        <div className="weq-guild-compose-popover weq-guild-compose-face-panel">
-          <FacePicker purpose="status" onPick={insertFace} />
-        </div>
-      )}
-      {panel === 'mention' && (
-        <div className="weq-guild-compose-popover weq-guild-compose-mention-panel">
-          <input
-            className="weq-guild-compose-mention-search"
-            aria-label="搜索成员"
-            placeholder="搜索频道成员"
-            autoFocus
-            maxLength={32}
-            value={keyword}
-            onChange={(event) => setKeyword(event.currentTarget.value)}
-          />
-          <div className="weq-guild-compose-mention-list" role="listbox" aria-label="频道成员">
-            {members.isInitialLoading ? (
-              <p className="weq-guild-compose-mention-status" role="status">
-                正在加载成员…
-              </p>
-            ) : members.isError ? (
-              <p className="weq-guild-compose-mention-status" role="status">
-                {members.error.message}
-              </p>
-            ) : members.data?.items.length ? (
-              members.data.items.map((member) => (
-                <button
-                  key={member.tinyId}
-                  type="button"
-                  role="option"
-                  aria-selected={false}
-                  className="weq-guild-compose-mention-item"
-                  onClick={() =>
-                    insertMention(
-                      member.tinyId,
-                      member.name || `用户${member.tinyId}`,
-                      member.avatarUrl,
-                    )
-                  }
-                >
-                  <QqAvatar url={member.avatarUrl} size={22} />
-                  <span>{member.name || `用户${member.tinyId}`}</span>
-                </button>
-              ))
-            ) : (
-              <p className="weq-guild-compose-mention-status" role="status">
-                {deferredKeyword.trim() ? '没有匹配的成员' : '暂无成员'}
-              </p>
-            )}
-          </div>
-        </div>
-      )}
     </div>
   );
 });

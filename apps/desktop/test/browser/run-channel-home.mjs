@@ -37,6 +37,70 @@ const server = await createServer({
 });
 let browser;
 const errors = [];
+
+async function checkComposer(page, dialog, { placeholder, submit, kind }) {
+  const editor = dialog.getByRole('textbox', { name: placeholder });
+  const face = dialog.getByRole('button', { name: '选择表情' });
+  const mention = dialog.getByRole('button', { name: '提及成员' });
+  const faceSearch = dialog.getByRole('textbox', { name: '搜索表情' });
+  const memberSearch = dialog.getByRole('textbox', { name: '搜索成员' });
+
+  async function checkPosition(trigger, search) {
+    const [button, field, input, panel] = await Promise.all([
+      trigger.boundingBox(),
+      search.boundingBox(),
+      editor.boundingBox(),
+      dialog.locator('.weq-guild-compose-popover').boundingBox(),
+    ]);
+    assert.ok(button && field && input && panel);
+    assert.ok(
+      panel.y >= 0 && panel.y + panel.height <= button.y,
+      `${kind}: 面板应在工具栏上方且完整可见`,
+    );
+    assert.ok(
+      Math.abs(panel.y + panel.height - (input.y + input.height)) <= 1 &&
+        panel.y < input.y + input.height,
+      `${kind}: 面板应贴着输入框底边并覆盖输入框`,
+    );
+  }
+
+  await editor.click();
+  await page.keyboard.insertText('喵喵喵');
+  await face.click();
+  await checkPosition(face, faceSearch);
+  await faceSearch.fill('太阳');
+  await dialog.getByRole('button', { name: '太阳' }).click();
+  await page.keyboard.insertText('前换后');
+  await editor.press('ArrowLeft');
+  await editor.press('Shift+ArrowLeft');
+  await editor.press('Tab');
+  assert.equal(await mention.evaluate((button) => button === document.activeElement), true);
+  await page.keyboard.press('Enter');
+  await checkPosition(mention, memberSearch);
+  await memberSearch.fill('阿青');
+  await dialog.getByRole('option', { name: '阿青' }).click();
+  await page.keyboard.insertText('继续');
+
+  await page.evaluate(() => {
+    window.guildWrite = null;
+    window.addEventListener('weq-test-guild-write', (event) => (window.guildWrite = event.detail), {
+      once: true,
+    });
+  });
+  await dialog.getByRole('button', { name: submit, exact: true }).click();
+  const write = await page.waitForFunction(() => window.guildWrite);
+  assert.deepEqual(await write.jsonValue(), {
+    kind,
+    contents: [
+      { type: 'text', text: '喵喵喵' },
+      { type: 'face', id: '74' },
+      { type: 'text', text: '前' },
+      { type: 'mention', tinyId: '100', nickname: '阿青' },
+      { type: 'text', text: ' 继续后' },
+    ],
+  });
+}
+
 try {
   await server.listen();
   browser = await chromium.launch({
@@ -118,32 +182,19 @@ try {
       if (name === 'narrow') await page.setViewportSize({ width: 390, height: 500 });
       await publish.click();
       const post = page.getByRole('dialog', { name: '发布帖子' });
-      for (const [tool, search, pick] of [
-        ['提及成员', '搜索成员', post.getByRole('option', { name: '阿青' })],
-        ['选择表情', '搜索表情', post.getByRole('button', { name: '微笑' })],
-      ]) {
-        const button = post.getByRole('button', { name: tool });
-        await button.click();
-        const field = post.getByRole('textbox', { name: search });
-        const [trigger, input] = await Promise.all([button.boundingBox(), field.boundingBox()]);
-        assert.ok(
-          input && trigger && input.y >= trigger.y + trigger.height,
-          `${name}: ${tool}应在工具栏下方`,
-        );
-        await pick.click();
-      }
-      await post.getByRole('button', { name: '关闭发帖' }).click();
+      await checkComposer(page, post, {
+        placeholder: '分享点什么…',
+        submit: '发布',
+        kind: 'post',
+      });
+      await post.waitFor({ state: 'hidden' });
       await page.getByTitle('查看评论').first().click();
       const comments = page.getByRole('dialog', { name: '评论' });
-      await comments.getByRole('button', { name: '提及成员' }).click();
-      const [commentInput, memberSearch] = await Promise.all([
-        comments.getByRole('textbox', { name: '写评论…' }).boundingBox(),
-        comments.getByRole('textbox', { name: '搜索成员' }).boundingBox(),
-      ]);
-      assert.ok(
-        memberSearch && commentInput && memberSearch.y < commentInput.y,
-        `${name}: 评论成员面板应在正文上方`,
-      );
+      await checkComposer(page, comments, {
+        placeholder: '写评论…',
+        submit: '评论',
+        kind: 'comment',
+      });
     }
     await page.close();
   }

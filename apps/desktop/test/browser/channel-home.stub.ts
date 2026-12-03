@@ -85,12 +85,23 @@ function query<T>(data: T) {
   };
 }
 
-export const client = { app: { openExternal: { mutate: async () => undefined } } };
+function captureWrite(kind: 'post' | 'comment') {
+  return async ({ contents }: { contents: unknown }) => {
+    window.dispatchEvent(new CustomEvent('weq-test-guild-write', { detail: { kind, contents } }));
+  };
+}
+
+export const client = {
+  app: { openExternal: { mutate: async () => undefined } },
+  account: {
+    guild: { post: { mutate: captureWrite('post') }, comment: { mutate: captureWrite('comment') } },
+  },
+};
 
 export const trpc = {
   useUtils: () => ({ account: { guild: { feed: { setInfiniteData: () => undefined } } } }),
   account: {
-    getSystemFaces: { useQuery: () => query([{ id: 14, desc: '微笑', emojiType: 1 }]) },
+    getSystemFaces: { useQuery: () => query([{ id: 74, desc: '太阳', emojiType: 1 }]) },
     guild: {
       memberships: { useQuery: () => query(memberships) },
       info: {
