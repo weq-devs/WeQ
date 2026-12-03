@@ -33,6 +33,13 @@ export interface ChannelTuringCredential {
 let cached: { configId: string; credential: ChannelTuringCredential } | null = null;
 let pending: { configId: string; promise: Promise<ChannelTuringCredential> } | null = null;
 
+let readChannelCookie: (() => Promise<string | undefined>) | undefined;
+
+/** 桌面端注册频道会话的 Cookie 读取器，Web 端直接刷新凭据。 */
+export function setChannelTuringCookieReader(reader: () => Promise<string | undefined>): void {
+  readChannelCookie = reader;
+}
+
 /** 兼容旧签名：解析 `激活时间戳;SIGNKEY;SIGN_TOKEN`（频道页 localStorage 的格式）。 */
 export function parseChannelTuringCredential(raw: unknown): ChannelTuringCredential | null {
   if (typeof raw !== 'string') return null;
@@ -162,27 +169,12 @@ async function loadCredential(configId: string): Promise<ChannelTuringCredential
     });
   }
 
-  const cookie = await readChannelCookie();
+  const cookie = await readChannelCookie?.();
   return refreshCredential({
     configId,
     state: nextState,
     ...(cookie ? { cookie } : {}),
   });
-}
-
-/** 从当前账号的频道分区读 pd.qq.com 的 Cookie（没有也不阻塞，接口可能不需要）。 */
-async function readChannelCookie(): Promise<string | undefined> {
-  try {
-    const { resolveChannelPartition } = await import('./channel_session');
-    const { session } = await import('electron');
-    const cookies = await session
-      .fromPartition(resolveChannelPartition())
-      .cookies.get({ url: 'https://pd.qq.com/' });
-    if (!cookies.length) return undefined;
-    return cookies.map(({ name, value }) => `${name}=${value}`).join('; ');
-  } catch {
-    return undefined;
-  }
 }
 
 /** 当前账号的签名凭据；同一次登录只取一次，失败的下一次重新取。 */

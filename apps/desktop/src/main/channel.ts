@@ -26,6 +26,7 @@ import { labelPerformanceWindow } from './performance_process_labels';
 import { BrowserWindow, nativeTheme, session } from 'electron';
 import { fetchWebTokens, getLogger, logErrorContext } from '@weq/service';
 import { getAppContext } from './context/app_context';
+import { setChannelTuringCookieReader } from './guild_turing';
 import { windowDecorationOptions, installWindowControls } from './window_controls';
 import { setLegacyGuildTicketStore } from './ipc/routers/guild';
 import { CHANNEL_PSKEY_DOMAIN, CHANNEL_URL, resolveChannelPartition } from './channel_session';
@@ -150,6 +151,17 @@ async function openChannelWindow(): Promise<void> {
 }
 
 export function registerChannelIpc(): void {
+  setChannelTuringCookieReader(async () => {
+    try {
+      const cookies = await session
+        .fromPartition(resolveChannelPartition())
+        .cookies.get({ url: CHANNEL_URL });
+      return cookies.map(({ name, value }) => `${name}=${value}`).join('; ') || undefined;
+    } catch {
+      // 频道分区的 Cookie 是可选的，读取失败时仍可刷新签名凭据。
+      return undefined;
+    }
+  });
   setLegacyGuildTicketStore({
     async read(configId, uin) {
       const cookies = await session.fromPartition(`persist:qqchannel-${configId}`).cookies.get({
