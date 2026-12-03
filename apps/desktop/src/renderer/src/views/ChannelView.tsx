@@ -1114,14 +1114,16 @@ export function ChannelView({
                       </button>
                     </div>
                   )}
-                  <button
-                    type="button"
-                    className="weq-channel-button weq-channel-compose-open"
-                    disabled={!enabled || !info.data}
-                    onClick={() => setComposerOpen(true)}
-                  >
-                    <PenLine size={14} aria-hidden /> 发帖
-                  </button>
+                  {guild && (
+                    <button
+                      type="button"
+                      className="weq-channel-button weq-channel-compose-open"
+                      disabled={!enabled || !info.data}
+                      onClick={() => setComposerOpen(true)}
+                    >
+                      <PenLine size={14} aria-hidden /> 发帖
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="weq-channel-icon-button"

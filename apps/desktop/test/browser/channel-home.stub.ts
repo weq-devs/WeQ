@@ -1,4 +1,4 @@
-/** 频道主页夹具的 tRPC 替身：只覆盖 ChannelView 首页用到的查询。 */
+/** 频道主页、发帖与评论夹具的 tRPC 替身。 */
 
 const now = Date.parse('2026-12-03T10:30:00+08:00');
 
@@ -71,6 +71,7 @@ const memberships = [
   { id: '1002', name: '外设研究所', number: 'guild2', avatarUrl: '' },
   { id: '1003', name: '一个名字特别特别长的读书分享频道', number: 'guild3', avatarUrl: '' },
 ];
+const forum = { id: '2001', name: '摄影论坛', type: 7 };
 
 function query<T>(data: T) {
   return {
@@ -89,9 +90,19 @@ export const client = { app: { openExternal: { mutate: async () => undefined } }
 export const trpc = {
   useUtils: () => ({ account: { guild: { feed: { setInfiniteData: () => undefined } } } }),
   account: {
+    getSystemFaces: { useQuery: () => query([{ id: 14, desc: '微笑', emojiType: 1 }]) },
     guild: {
       memberships: { useQuery: () => query(memberships) },
-      info: { useQuery: () => query(undefined) },
+      info: {
+        useQuery: ({ guild }: { guild: string }) => {
+          const membership = memberships.find(({ number }) => number === guild);
+          return query(membership && { ...membership, channels: [forum], categories: [] });
+        },
+      },
+      members: {
+        useQuery: () => query({ items: [{ tinyId: '100', name: '阿青', avatarUrl: '' }] }),
+      },
+      comments: { useQuery: () => query({ items: [], total: 0, next: null }) },
       voice: { useQuery: () => query(undefined) },
       search: { useInfiniteQuery: () => query(undefined) },
       messages: {

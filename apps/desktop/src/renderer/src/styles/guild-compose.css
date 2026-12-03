@@ -15,6 +15,7 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
+  max-height: inherit;
   padding: 0;
   color: var(--weq-fg-primary);
   font-size: 14px;
@@ -80,6 +81,10 @@
   flex-direction: column;
   gap: 8px;
   min-height: 0;
+}
+
+.weq-guild-compose-body > .weq-guild-compose-editor {
+  flex: none;
 }
 
 .weq-guild-compose-input {
@@ -236,6 +241,13 @@
   border-radius: 10px;
   background: var(--weq-surface-raised, var(--weq-bg-elevated, #fff));
   box-shadow: 0 12px 32px rgb(0 0 0 / 18%);
+}
+
+.weq-guild-compose .weq-guild-compose-popover {
+  position: static;
+  z-index: auto;
+  flex: none;
+  max-width: 100%;
 }
 
 .weq-guild-compose-face-panel {

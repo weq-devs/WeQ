@@ -104,6 +104,47 @@ try {
     );
     assert.deepEqual(overflow, [], `${name}: 侧栏条目溢出`);
     if (output) await page.screenshot({ path: resolve(output, `${name}.png`), fullPage: true });
+    if (name === 'wide' || name === 'narrow') {
+      const publish = page.getByRole('button', { name: '发帖', exact: true });
+      assert.equal(await publish.count(), 0, `${name}: 最热首页显示了发帖入口`);
+      await page.getByRole('button', { name: '最新', exact: true }).click();
+      assert.equal(await publish.count(), 0, `${name}: 最新首页显示了发帖入口`);
+      await page
+        .getByRole('navigation', { name: '我的频道' })
+        .getByRole('button', { name: '天天摄影社', exact: true })
+        .click();
+      assert.equal(await publish.isEnabled(), true, `${name}: 频道动态可发帖`);
+      await page.getByRole('button', { name: '摄影论坛', exact: true }).click();
+      if (name === 'narrow') await page.setViewportSize({ width: 390, height: 500 });
+      await publish.click();
+      const post = page.getByRole('dialog', { name: '发布帖子' });
+      for (const [tool, search, pick] of [
+        ['提及成员', '搜索成员', post.getByRole('option', { name: '阿青' })],
+        ['选择表情', '搜索表情', post.getByRole('button', { name: '微笑' })],
+      ]) {
+        const button = post.getByRole('button', { name: tool });
+        await button.click();
+        const field = post.getByRole('textbox', { name: search });
+        const [trigger, input] = await Promise.all([button.boundingBox(), field.boundingBox()]);
+        assert.ok(
+          input && trigger && input.y >= trigger.y + trigger.height,
+          `${name}: ${tool}应在工具栏下方`,
+        );
+        await pick.click();
+      }
+      await post.getByRole('button', { name: '关闭发帖' }).click();
+      await page.getByTitle('查看评论').first().click();
+      const comments = page.getByRole('dialog', { name: '评论' });
+      await comments.getByRole('button', { name: '提及成员' }).click();
+      const [commentInput, memberSearch] = await Promise.all([
+        comments.getByRole('textbox', { name: '写评论…' }).boundingBox(),
+        comments.getByRole('textbox', { name: '搜索成员' }).boundingBox(),
+      ]);
+      assert.ok(
+        memberSearch && commentInput && memberSearch.y < commentInput.y,
+        `${name}: 评论成员面板应在正文上方`,
+      );
+    }
     await page.close();
   }
   assert.deepEqual(errors, []);
