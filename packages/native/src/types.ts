@@ -799,6 +799,15 @@ export interface QqUnreadSnapshot {
   elapsedMs: number;
 }
 
+export interface TuringSignatureOutput {
+  /** 直接放进 `x-turing-signature` 请求头的 Base64 JSON。 */
+  header: string;
+  /** 本次使用的 nonce（32 位小写 hex）。 */
+  nonce: string;
+  /** 本次使用的时间戳（毫秒）。 */
+  timestamp: number;
+}
+
 export interface NtHelperBinding {
   getNetworkCost?(): Promise<{
     known: boolean;
@@ -1028,6 +1037,26 @@ export interface NtHelperBinding {
   resetPacketSequence(): number;
   /** 当前发包序号（诊断用）。 */
   currentPacketSequence(): number;
+
+  // --- 频道 turing 签名（pd.qq.com） ---
+  /**
+   * 生成 QQ 频道写接口需要的 `x-turing-signature`。
+   *
+   * `body` 必须与真正发出去的 HTTP body **逐字节一致**（字段顺序、转义、空白都
+   * 会影响 MD5）；`signToken` / `signKey` 来自频道网页的 TDID 存储，两者必须成对。
+   * 返回的 `header` 直接作为请求头的值。
+   *
+   * **可选**：老产物没有这个能力，调用方必须探测 `typeof nt.signTuring`。
+   */
+  signTuring?(
+    body: string,
+    signToken: string,
+    signKey: string,
+    nonce?: string | null,
+    timestamp?: number | null,
+  ): TuringSignatureOutput;
+  /** 计算 TDID SDK 的 localStorage salt：`murmur2_32("saas_" + channel + "_")` 的 hex。 */
+  turingStorageSalt?(channel: string): string;
 
   // --- 原生 SSO 会话（借 QQ 凭据发包） ---
   /**

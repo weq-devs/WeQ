@@ -23,6 +23,14 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
   trpc: {
     account: {
       guild: {
+        members: {
+          useQuery: () => ({
+            data: undefined,
+            isInitialLoading: false,
+            isError: false,
+            error: null,
+          }),
+        },
         comments: {
           useQuery: () => ({
             data: rpc.useQueryResult,
