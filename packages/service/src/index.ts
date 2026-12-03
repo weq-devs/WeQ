@@ -167,6 +167,7 @@ export type {
   AccountConfig,
   AccountConfigMetadata,
   AccountNoticeRead,
+  AccountTuringState,
   DownloadRkey,
   ClientKey,
 } from './account/user_config';
