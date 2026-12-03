@@ -4,6 +4,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type FormEvent,
   type ReactElement,
 } from 'react';
@@ -21,13 +22,16 @@ import {
   WifiOff,
 } from 'lucide-react';
 import type { inferRouterOutputs } from '@trpc/server';
+import { formatListTimestamp } from '@weq/time';
 import type { AppRouter } from '../../../shared/router';
 import { EmptyState } from '../components/EmptyState';
 import { FaceEmoji } from '../components/FaceEmoji';
 import { GuildCommentsDialog, type GuildCommentsTarget } from '../components/GuildCommentsDialog';
 import { GuildMessageList } from '../components/GuildMessageList';
 import { GuildVoiceRoomView } from '../components/GuildVoiceRoom';
+import { openMediaPreview } from '../components/mediaPreviewStore.shared';
 import { QqAvatar } from '../components/QqAvatar';
+import { TimeLabel } from '../components/TimeLabel';
 import { useQQReadActivity } from '../hooks/useQQAutoRefresh';
 import type { QQWriteBinding } from '../hooks/useQQWriteSession';
 import { openExternalLink } from '../lib/openExternalLink';
@@ -37,14 +41,69 @@ import '../styles/channel.css';
 type GuildOutput = inferRouterOutputs<AppRouter>['account']['guild'];
 type GuildInfo = GuildOutput['info'];
 type FeedCard = GuildOutput['feed']['items'][number];
+type FeedImage = FeedCard['images'][number];
 
-const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short' });
 const countFormat = new Intl.NumberFormat();
 const queryOptions = { staleTime: 30_000, cacheTime: 60_000, retry: false } as const;
 const emptyBinding = { expectedAccountUin: '', expectedAccountConfigId: '' };
 
+/** 单图按原比例缩进这个框；过长、过宽的图裁到 1:2 ~ 3:1。 */
+const SINGLE_IMAGE = { width: 320, height: 240 } as const;
+
 function officialUrl(guild: string) {
   return `https://pd.qq.com/g/${encodeURIComponent(guild)}`;
+}
+
+function postUrl(post: FeedCard) {
+  const url = `${officialUrl(post.guild)}/post/${encodeURIComponent(post.id)}`;
+  return post.channelId ? `${url}?subc=${encodeURIComponent(post.channelId)}` : url;
+}
+
+function singleImageStyle({ width, height }: FeedImage): CSSProperties | undefined {
+  if (!width || !height) return undefined;
+  const ratio = Math.min(Math.max(width / height, 1 / 2), 3);
+  return {
+    width: Math.round(Math.min(SINGLE_IMAGE.width, SINGLE_IMAGE.height * ratio)),
+    aspectRatio: ratio,
+  };
+}
+
+/** 单图保持比例，多图排成统一方格；超出展示上限的张数叠在最后一格。 */
+function FeedImages({ post }: { post: FeedCard }) {
+  const { images } = post;
+  if (!images.length) return null;
+  const hidden = post.imageCount - images.length;
+  const open = (initialIndex: number) =>
+    openMediaPreview({
+      items: images.map(({ url }) => ({ key: url, kind: 'image' as const, src: url })),
+      initialIndex,
+    });
+  return (
+    <div className="weq-channel-post-images" data-count={images.length}>
+      {images.map((image, index) => (
+        <button
+          key={image.url}
+          type="button"
+          aria-label={`查看第 ${index + 1} 张图片`}
+          style={images.length === 1 ? singleImageStyle(image) : undefined}
+          onClick={() => open(index)}
+        >
+          <img
+            src={image.url}
+            alt=""
+            loading="lazy"
+            draggable={false}
+            referrerPolicy="no-referrer"
+          />
+          {hidden > 0 && index === images.length - 1 && (
+            <span className="weq-channel-post-more" aria-hidden>
+              +{hidden}
+            </span>
+          )}
+        </button>
+      ))}
+    </div>
+  );
 }
 
 /** 帖子标题和正文共用的片段渲染：QQ 系统表情、@ 和普通文字。 */
@@ -96,9 +155,9 @@ function FeedPost({
             <span>{post.guildName}</span>
           ))}
         {post.timestamp && (
-          <time dateTime={new Date(post.timestamp).toISOString()}>
-            {dateFormat.format(post.timestamp)}
-          </time>
+          <TimeLabel value={post.timestamp} precision="minute">
+            {formatListTimestamp(post.timestamp)}
+          </TimeLabel>
         )}
       </header>
       {post.title.length > 0 && (
@@ -111,19 +170,7 @@ function FeedPost({
           <FeedSegments parts={post.content} idPrefix={post.id} />
         </p>
       )}
-      {post.images.length > 0 && (
-        <div className="weq-channel-post-images" data-count={post.images.length}>
-          {post.images.map((image) => (
-            <img
-              key={image}
-              src={image}
-              alt="帖子图片"
-              loading="lazy"
-              referrerPolicy="no-referrer"
-            />
-          ))}
-        </div>
-      )}
+      <FeedImages post={post} />
       <footer className="weq-channel-post-footer">
         {post.likeCount != null && (
           <span title="获赞数">
@@ -155,11 +202,7 @@ function FeedPost({
           <button
             className="weq-channel-text-button"
             type="button"
-            onClick={() =>
-              void openExternalLink(
-                `${officialUrl(post.guild)}/post/${encodeURIComponent(post.id)}${post.channelId ? `?subc=${encodeURIComponent(post.channelId)}` : ''}`,
-              )
-            }
+            onClick={() => void openExternalLink(postUrl(post))}
           >
             查看原帖
           </button>
@@ -392,11 +435,7 @@ export function ChannelView({
       guildId: post.guildId,
       feedId: post.id,
       title: plain(post.title) || plain(post.content),
-      webUrl: post.guild
-        ? `${officialUrl(post.guild)}/post/${encodeURIComponent(post.id)}${
-            post.channelId ? `?subc=${encodeURIComponent(post.channelId)}` : ''
-          }`
-        : undefined,
+      webUrl: post.guild ? postUrl(post) : undefined,
     });
   }
 
