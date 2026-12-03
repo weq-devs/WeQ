@@ -2,6 +2,19 @@
   "platforms": {
     "linux-arm64": [
       {
+        "version": "3.2.36",
+        "verifiedAt": "2026-12-03T19:55:52.346Z",
+        "sign": {
+          "ok": true,
+          "signCoreRva": 72031072,
+          "vmRva": 72884220,
+          "vmKind": "linux-vm-entry",
+          "pathUsed": "vm",
+          "signLength": 48,
+          "sampleSign": "3D335F515FAD8EAEE7F2B59D465C780AD8673C7A42789E5E969A478A42447A5622BF24D287673D2262498AFB5069D7B9"
+        }
+      },
+      {
         "version": "3.2.35",
         "verifiedAt": "2026-11-08T15:16:34.284Z",
         "sign": {
@@ -16,6 +29,19 @@
       }
     ],
     "linux-x64": [
+      {
+        "version": "3.2.36",
+        "verifiedAt": "2026-12-03T19:55:52.346Z",
+        "sign": {
+          "ok": true,
+          "signCoreRva": 110251468,
+          "vmRva": 116587997,
+          "vmKind": "linux-vm-entry",
+          "pathUsed": "vm",
+          "signLength": 48,
+          "sampleSign": "ECA05455D4DF20A23FAAAA2AF0F6B1350A14757691B38624C90D175686930F9F463A4A5ABA5A86A90A1A440B41113B73"
+        }
+      },
       {
         "version": "3.2.35",
         "verifiedAt": "2026-11-08T15:16:34.288Z",
@@ -32,6 +58,19 @@
     ],
     "macos-arm64": [
       {
+        "version": "7.0.5",
+        "verifiedAt": "2026-12-03T19:55:52.346Z",
+        "sign": {
+          "ok": true,
+          "signCoreRva": 45841808,
+          "vmRva": 46169192,
+          "vmKind": "macos-vm-dispatcher",
+          "pathUsed": "vm",
+          "signLength": 28,
+          "sampleSign": "7B2B871F4FFA1981561BABC77BF002FE03BECB0DA7265D05B12D0567"
+        }
+      },
+      {
         "version": "7.0.3",
         "verifiedAt": "2026-11-08T15:16:34.288Z",
         "sign": {
@@ -46,6 +85,19 @@
       }
     ],
     "macos-x64": [
+      {
+        "version": "7.0.5",
+        "verifiedAt": "2026-12-03T19:55:52.346Z",
+        "sign": {
+          "ok": true,
+          "signCoreRva": 51249255,
+          "vmRva": 51555609,
+          "vmKind": "macos-vm-dispatcher",
+          "pathUsed": "vm",
+          "signLength": 28,
+          "sampleSign": "EC17785AB18699824C745D2CECEA716613E11ECE9B615E8D1ADBE99F"
+        }
+      },
       {
         "version": "7.0.3",
         "verifiedAt": "2026-11-08T15:16:34.288Z",
@@ -62,6 +114,19 @@
     ],
     "windows-x64": [
       {
+        "version": "9.9.38",
+        "verifiedAt": "2026-12-03T19:55:52.346Z",
+        "sign": {
+          "ok": true,
+          "signCoreRva": 12912720,
+          "vmRva": 50052418,
+          "vmKind": "windows-vm-dispatcher",
+          "pathUsed": "vm",
+          "signLength": 28,
+          "sampleSign": "7EECC1F488E7BEA225DF89C57EA12891DDF3BB4F1702B4C553F66E24"
+        }
+      },
+      {
         "version": "9.9.37",
         "verifiedAt": "2026-11-08T15:16:34.288Z",
         "sign": {
@@ -76,36 +141,5 @@
       }
     ]
   },
-  "pending": [
-    {
-      "platform": "windows-x64",
-      "version": "9.9.38",
-      "url": "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/8742bdc3/QQ_9.9.38_261202_x64_01.exe",
-      "discoveredAt": "2026-12-03T19:49:45Z"
-    },
-    {
-      "platform": "linux-x64",
-      "version": "3.2.36",
-      "url": "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/94678ac2/QQ_3.2.36_261202_amd64_01.deb",
-      "discoveredAt": "2026-12-03T19:49:45Z"
-    },
-    {
-      "platform": "linux-arm64",
-      "version": "3.2.36",
-      "url": "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/94678ac2/QQ_3.2.36_261202_arm64_01.deb",
-      "discoveredAt": "2026-12-03T19:49:45Z"
-    },
-    {
-      "platform": "macos-x64",
-      "version": "7.0.5",
-      "url": "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/618e80d9/QQ_7.0.5_261202_01.dmg",
-      "discoveredAt": "2026-12-03T19:49:45Z"
-    },
-    {
-      "platform": "macos-arm64",
-      "version": "7.0.5",
-      "url": "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/618e80d9/QQ_7.0.5_261202_01.dmg",
-      "discoveredAt": "2026-12-03T19:49:45Z"
-    }
-  ]
+  "pending": []
 }
