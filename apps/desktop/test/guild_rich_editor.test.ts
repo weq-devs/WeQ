@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readGuildEditorContents } from '../src/renderer/src/components/GuildRichEditor';
+import { readGuildEditorContents } from '../src/renderer/src/lib/guildEditorContents';
 
 describe('频道编辑器正文还原', () => {
   it('保留 @、表情和块级换行，去掉首尾空白', () => {
