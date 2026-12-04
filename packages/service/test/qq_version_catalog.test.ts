@@ -10,8 +10,10 @@ import {
   compareVersions,
   diffLatest,
   mergeLatest,
+  pickFreshest,
   registerPending,
   type LatestFile,
+  type SourceConfig,
   type SupportedFile,
 } from '../src/bootstrap/qq_version_catalog';
 
@@ -66,6 +68,71 @@ describe('diffLatest', () => {
       { key: 'windows-x64', from: '9.9.37', to: '9.9.36', kind: 'regression' },
       { key: 'macos-x64', from: '7.0.2', to: '7.0.2', kind: 'url' },
     ]);
+  });
+});
+
+describe('pickFreshest', () => {
+  function source(
+    url: string,
+    versions: Record<string, string>,
+    overrides: Partial<SourceConfig['attempt']> = {},
+  ): SourceConfig {
+    const out: SourceConfig['versions'] = {};
+    for (const [key, version] of Object.entries(versions)) {
+      out[key] = { version, url: `${url}#${key}`, updateDate: '2026-12-02' };
+    }
+    return { url, attempt: { url, ok: true, ...overrides }, versions: out };
+  }
+
+  it('按平台取版本较高的一份，并记住取自哪个源', () => {
+    // 真实场景：美国 runner 上主源落在陈旧节点，网关源是新数据。
+    const gateway = source('https://im.qq.com/proxy/...', {
+      'windows-x64': '9.9.38',
+      'linux-x64': '3.2.36',
+    });
+    const cdn = source('https://qq-web.cdn-go.cn/...', {
+      'windows-x64': '9.9.37',
+      'linux-x64': '3.2.35',
+      'macos-arm64': '7.0.5',
+    });
+    const { versions } = pickFreshest([gateway, cdn]);
+    expect(versions['windows-x64'].version).toBe('9.9.38');
+    expect(versions['windows-x64'].origin).toBe('https://im.qq.com/proxy/...');
+    expect(versions['linux-x64'].version).toBe('3.2.36');
+    // 只有一个源有的平台照常保留。
+    expect(versions['macos-arm64'].version).toBe('7.0.5');
+    expect(versions['macos-arm64'].origin).toBe('https://qq-web.cdn-go.cn/...');
+  });
+
+  it('版本相同时保留排列靠前的源（不来回抖动）', () => {
+    const first = source('a', { 'windows-x64': '9.9.38' });
+    const second = source('b', { 'windows-x64': '9.9.38' });
+    expect(pickFreshest([first, second]).versions['windows-x64'].origin).toBe('a');
+    expect(pickFreshest([second, first]).versions['windows-x64'].origin).toBe('b');
+  });
+
+  it('某个源失败不影响其它源的结果，失败信息照常留档', () => {
+    const ok = source('ok', { 'windows-x64': '9.9.37' });
+    const failed: SourceConfig = {
+      url: 'down',
+      attempt: { url: 'down', ok: false, error: 'HTTP 500' },
+      versions: {},
+    };
+    const result = pickFreshest([ok, failed]);
+    expect(result.versions['windows-x64'].version).toBe('9.9.37');
+    expect(result.attempts).toEqual([ok.attempt, failed.attempt]);
+  });
+
+  it('版本号按数字段比较，不是字符串比较', () => {
+    const a = source('a', { 'linux-x64': '3.2.35' });
+    const b = source('b', { 'linux-x64': '3.2.9' });
+    // 字符串比较会误判 3.2.9 > 3.2.35。
+    expect(pickFreshest([a, b]).versions['linux-x64'].version).toBe('3.2.35');
+  });
+
+  it('全部源都没有版本时返回空结果', () => {
+    const empty = source('a', {});
+    expect(pickFreshest([empty]).versions).toEqual({});
   });
 });
 

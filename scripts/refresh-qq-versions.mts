@@ -2,22 +2,27 @@
  * 抓 QQ 官网的 PC 版本清单，写 `versions/latest.json`，并把新版本登记到
  * `versions/supported.json` 的「待验证」区。
  *
- * 数据源是官网下载页真正用的那个接口（不是 HTML 解析）：
+ * 数据源是官网下载页真正用的那个接口（不是 HTML 解析）。**两个源都要抓**：
  *
- *   https://qq-web.cdn-go.cn/im.qq.com_new/latest/rainbow/pcConfig.json
+ *   1. https://im.qq.com/proxy/domain/qq-web.cdn-go.cn/.../pcConfig.json
+ *      腾讯自家 TAPISIX 网关，不分区域，美国 runner 上也返回最新配置；
+ *   2. https://qq-web.cdn-go.cn/.../pcConfig.json
+ *      官网实际加载的主 CDN，**按 DNS 分区**：海外（含 GitHub Actions 的美国
+ *      runner）会解析到日本那批 `Lego Server` 节点，配置可能停在几周前。
  *
- * 官网 `assets/download.js` 里把它当主 CDN，`im.qq.com/proxy/domain/...` 当备用；
- * 两份返回同一份 JSON。结构（2026-11 实测）：
+ * 2026-12-03 实测：同一个 runner 里，源 2 返回 9.9.37，源 1 返回 9.9.38。
+ * 所以不能「第一个成功就用」，必须同时抓、按平台取较新的一份（见
+ * `pickFreshest`）。结构（2026-12 实测）：
  *
  * ```json
  * {
- *   "Windows": { "version": "9.9.37", "updateDate": "...",
+ *   "Windows": { "version": "9.9.38", "updateDate": "...",
  *                "ntDownloadX64Url": "...", "ntDownloadARMUrl": "..." },
- *   "Linux":   { "version": "3.2.35",
+ *   "Linux":   { "version": "3.2.36",
  *                "x64DownloadUrl": { "deb": "...", "rpm": "...", "appimage": "..." },
  *                "armDownloadUrl": { "deb": "...", ... } },
- *   "macOS":   { "version": "7.0.3 (Intel+Apple Silicon)",
- *                "downloadUrl": ".../QQ_7.0.3_261103_01.dmg" }
+ *   "macOS":   { "version": "7.0.5 (Intel+Apple Silicon)",
+ *                "downloadUrl": ".../QQ_7.0.5_261202_01.dmg" }
  * }
  * ```
  *
@@ -37,6 +42,7 @@ import { fileURLToPath } from 'node:url';
 import {
   diffLatest,
   mergeLatest,
+  pickFreshest,
   registerPending,
 } from '../packages/service/src/bootstrap/qq_version_catalog';
 
@@ -46,8 +52,12 @@ const LATEST_FILE = join(VERSIONS_DIR, 'latest.json');
 const SUPPORTED_FILE = join(VERSIONS_DIR, 'supported.json');
 
 const SOURCES = [
-  'https://qq-web.cdn-go.cn/im.qq.com_new/latest/rainbow/pcConfig.json',
+  // 腾讯自家 TAPISIX 网关：不分区域，实测从美国 runner 也返回最新配置。
+  // 放在第一位——版本相同时优先采用它给的下载地址。
   'https://im.qq.com/proxy/domain/qq-web.cdn-go.cn/im.qq.com_new/latest/rainbow/pcConfig.json',
+  // 官网实际使用的主 CDN。按 DNS 分区：海外（含 GitHub runner）会落到
+  // 日本那批 `Lego Server` 节点，配置可能停在几周前的版本，只能作为对照。
+  'https://qq-web.cdn-go.cn/im.qq.com_new/latest/rainbow/pcConfig.json',
 ];
 
 /**
@@ -101,27 +111,58 @@ async function fetchConfig(source) {
     signal: AbortSignal.timeout(30_000),
   });
   if (!res.ok) throw new Error(`${source} → HTTP ${res.status}`);
-  return res.json();
+  // 响应头留着诊断用：`server` 能分辨 CDN 节点与网关，
+  // `last-modified` 能看出这份配置对象在源站有多旧。
+  return {
+    json: await res.json(),
+    attempt: {
+      url: source,
+      ok: true,
+      server: res.headers.get('server'),
+      lastModified: res.headers.get('last-modified'),
+    },
+  };
 }
 
-async function loadConfig(explicitSource) {
+/**
+ * 同时抓所有源，逐源解析；全部失败才报错。
+ *
+ * 不能用「第一个成功就返回」：`qq-web.cdn-go.cn` 在海外解析到陈旧节点，
+ * 它**能成功返回**，只是内容旧，按顺序短路就永远看不到新数据。
+ */
+async function loadConfigs(explicitSource) {
   const sources = explicitSource ? [explicitSource] : SOURCES;
-  const errors = [];
-  for (const source of sources) {
-    try {
-      const json = await fetchConfig(source);
-      return { json, source };
-    } catch (error) {
-      errors.push(`${source}: ${error instanceof Error ? error.message : error}`);
-    }
+  const results = await Promise.all(
+    sources.map(async (source) => {
+      try {
+        const { json, attempt } = await fetchConfig(source);
+        return { url: source, attempt, versions: parseVersions(json) };
+      } catch (error) {
+        return {
+          url: source,
+          attempt: {
+            url: source,
+            ok: false,
+            error: error instanceof Error ? error.message : String(error),
+          },
+          versions: {},
+        };
+      }
+    }),
+  );
+  const usable = results.filter((r) => Object.keys(r.versions).length > 0);
+  if (!usable.length) {
+    throw new Error(
+      `拿不到 QQ 版本配置：\n${results.map((r) => `${r.url}: ${r.attempt.error}`).join('\n')}`,
+    );
   }
-  throw new Error(`拿不到 QQ 版本配置：\n${errors.join('\n')}`);
+  return results;
 }
 
-function buildLatest(config, source) {
+function parseVersions(config) {
   const versions = {};
   for (const target of TARGETS) {
-    const section = config[target.config];
+    const section = config?.[target.config];
     if (!section) continue;
     const version = normalizeVersion(section.version);
     if (!version) continue;
@@ -131,11 +172,18 @@ function buildLatest(config, source) {
       updateDate: section.updateDate ?? null,
     };
   }
+  return versions;
+}
+
+function buildLatest(sources) {
+  const { versions, attempts } = pickFreshest(sources);
   if (!Object.keys(versions).length) throw new Error('配置里没有识别出任何平台版本');
   return {
     // 抓取时间用 UTC；workflow 每晚跑，日期足够定位是哪一轮。
     fetchedAt: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
-    source,
+    // 保留「主源」字段给文档站与旧数据兼容；逐条的来源见 versions[].origin。
+    source: SOURCES[0],
+    sources: attempts,
     versions,
   };
 }
@@ -159,8 +207,8 @@ async function main() {
   const sourceIndex = args.indexOf('--source');
   const explicitSource = sourceIndex >= 0 ? args[sourceIndex + 1] : undefined;
 
-  const { json, source } = await loadConfig(explicitSource);
-  const fetched = buildLatest(json, source);
+  const sources = await loadConfigs(explicitSource);
+  const fetched = buildLatest(sources);
   const previous = readJson(LATEST_FILE, null);
   // 版本只允许前进：CDN 边缘节点不是同时更新的，某次抓到旧版本不能把已记录的
   // 新版本顶掉。
@@ -176,7 +224,23 @@ async function main() {
     .map(([platform, info]) => `  ${platform.padEnd(16)} ${info.version}`)
     .join('\n');
 
-  console.log(`QQ 版本清单（来源 ${source}）\n${summary}`);
+  // 每个源这次返回什么也打出来：多源不一致时这是唯一的现场。
+  const sourceLines = sources.map((s) => {
+    if (!s.attempt.ok) return `  ✗ ${s.url}\n      ${s.attempt.error}`;
+    const versions = Object.values(s.versions)
+      .map((v) => v.version)
+      .filter((v, i, all) => all.indexOf(v) === i)
+      .join(' / ');
+    const meta = [s.attempt.server, s.attempt.lastModified].filter(Boolean).join(' · ');
+    return `  ${s.attempt.server === 'TAPISIX/2.2.2' ? '✓' : '·'} ${s.url}\n      ${versions}${meta ? `  (${meta})` : ''}`;
+  });
+
+  console.log(`QQ 版本清单（合并 ${sources.length} 个源）\n${sourceLines.join('\n')}\n`);
+  console.log(`采用结果：\n${summary}`);
+  const origins = Object.entries(next.versions)
+    .map(([platform, info]) => `  ${platform.padEnd(16)} ← ${info.origin ?? '（沿用已记录版本）'}`)
+    .join('\n');
+  console.log(`\n各平台取自：\n${origins}`);
 
   const regressions = allChanges.filter((c) => c.kind === 'regression');
   if (regressions.length) {

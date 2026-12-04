@@ -8,14 +8,17 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, MessageCircle, RefreshCw, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, Loader2, MessageCircle, RefreshCw, Send, X } from 'lucide-react';
 import type { inferRouterOutputs } from '@trpc/server';
 import type { AppRouter } from '../../../shared/router';
 import { client, trpc } from '../trpc/client';
 import { openExternalLink } from '../lib/openExternalLink';
 import { openMediaPreview } from './mediaPreviewStore.shared';
+import { useToast } from './Toast.shared';
+import { uploadGuildImages } from '../lib/guildUpload';
 import { Modal } from './Dialog';
 import { FaceEmoji } from './FaceEmoji';
+import { GuildRichEditor, type GuildRichEditorHandle } from './GuildRichEditor';
 import { LoadingIndicator, PanelLoading } from './LoadingIndicator';
 import { QqAvatar } from './QqAvatar';
 import { formatRelativeTime } from '@weq/time';
@@ -32,6 +35,10 @@ export interface GuildCommentsTarget {
   title?: string;
   /** 帖子详情在网页上的地址。 */
   webUrl?: string;
+  /** 以下三项用于评论时的 referer 降级，缺省也能提交。 */
+  channelId?: string;
+  authorTinyId?: string;
+  createTime?: string;
 }
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short' });
@@ -264,6 +271,54 @@ export function GuildCommentsDialog({
     });
   }, [query.data, extra]);
   const total = query.data?.total ?? null;
+  const draft = useRef<GuildRichEditorHandle>(null);
+  const toast = useToast((state) => state.push);
+  const [busy, setBusy] = useState(false);
+  const [stage, setStage] = useState('');
+  const [error, setError] = useState('');
+
+  async function submitComment(): Promise<void> {
+    if (busy) return;
+    const body = draft.current?.read();
+    if (!body) return;
+    if (!body.contents.length && !body.images.length) {
+      setError('写点内容再评论。');
+      return;
+    }
+    if (body.text.length > 2000) {
+      setError('评论不能超过 2000 字。');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const images = await uploadGuildImages({
+        binding,
+        guildId: target.guildId,
+        files: body.images,
+        onProgress: (done, all) => setStage(`正在上传图片 ${done}/${all}`),
+      });
+      setStage('正在评论');
+      await client.account.guild.comment.mutate({
+        ...binding,
+        guildId: target.guildId,
+        feedId: target.feedId,
+        ...(target.channelId ? { channelId: target.channelId } : {}),
+        ...(target.authorTinyId ? { authorTinyId: target.authorTinyId } : {}),
+        ...(target.createTime ? { createTime: target.createTime } : {}),
+        contents: body.contents,
+        images,
+      });
+      draft.current?.clear();
+      toast({ tone: 'success', title: '评论已发布' });
+      await query.refetch();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
+      setStage('');
+    }
+  }
 
   async function loadMoreComments() {
     if (loadingMore) return;
@@ -377,6 +432,40 @@ export function GuildCommentsDialog({
             </>
           )}
         </div>
+        <footer className="weq-guild-comments-composer">
+          <GuildRichEditor
+            ref={draft}
+            binding={binding}
+            guildId={target.guildId}
+            maxImages={1}
+            placeholder="写评论…"
+            disabled={busy}
+            onSubmit={() => void submitComment()}
+          />
+          {error && (
+            <p className="weq-guild-compose-error" role="alert">
+              {error}
+            </p>
+          )}
+          <div className="weq-guild-comments-composer-bar">
+            <span className="weq-guild-compose-stage" role="status">
+              {stage}
+            </span>
+            <button
+              type="button"
+              className="weq-guild-comments-send"
+              disabled={busy}
+              onClick={() => void submitComment()}
+            >
+              {busy ? (
+                <Loader2 size={14} className="weq-spin" aria-hidden />
+              ) : (
+                <Send size={14} aria-hidden />
+              )}
+              {busy ? '正在评论…' : '评论'}
+            </button>
+          </div>
+        </footer>
       </div>
     </Modal>
   );

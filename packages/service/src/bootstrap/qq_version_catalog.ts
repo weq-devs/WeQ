@@ -15,6 +15,8 @@ export interface LatestVersionEntry {
   /** 官网给的下载地址；可能暂时 403（CDN 灰度），仍原样记录。 */
   url: string | null;
   updateDate: string | null;
+  /** 这一条取自哪个数据源（便于诊断多源不一致，见 {@link pickFreshest}）。 */
+  origin?: string;
   /** 官网这次返回了更旧的版本时留一句说明（见 {@link mergeLatest}）。 */
   stale?: string;
 }
@@ -24,6 +26,26 @@ export interface LatestFile {
   fetchedAt: string;
   /** pcConfig.json 的来源地址。 */
   source: string;
+  /** 本轮实际请求过的全部数据源（不论成败）。 */
+  sources?: SourceAttempt[];
+  versions: Record<string, LatestVersionEntry>;
+}
+
+/** 一次数据源抓取的结果。 */
+export interface SourceAttempt {
+  url: string;
+  /** `server` 响应头，用来分辨 CDN 与网关（`Lego Server` / `tencent-cos` / `TAPISIX`）。 */
+  server?: string | null;
+  /** `last-modified` 响应头，即这份配置对象在源站的时间。 */
+  lastModified?: string | null;
+  ok: boolean;
+  error?: string;
+}
+
+/** 一个数据源抓回来的配置，用于多源合并。 */
+export interface SourceConfig {
+  url: string;
+  attempt: SourceAttempt;
   versions: Record<string, LatestVersionEntry>;
 }
 
@@ -98,6 +120,36 @@ export function diffLatest(previous: LatestFile | null, next: LatestFile): Versi
       changes.push({ key, from: old.version, to: value.version, kind: 'url' });
   }
   return changes;
+}
+
+/**
+ * 从多个数据源里挑出每个平台**最新**的那一份。
+ *
+ * 为什么需要：`qq-web.cdn-go.cn` 是按 DNS 分区的 CDN。实测（2026-12-03，
+ * 见 `docs/develop/` 的版本看门记录）GitHub Actions 的美国 runner 会解析到
+ * 日本那批 `Lego Server` 节点，那份 `pcConfig.json` 停在 11-03 只能看到
+ * `9.9.37`；而 `im.qq.com/proxy` 走腾讯自家 TAPISIX 网关，同样出口返回的是
+ * `9.9.38`。抓取端只取「第一个成功的源」就会永远锁死在旧数据上。
+ *
+ * 所以这里把所有成功抓到的源按平台逐条比版本号，取较大的；版本相同时优先
+ * 取**排列靠前**的那个源（调用方把更权威的源放在前面），并保留它的下载地址。
+ * 全部源都失败的平台不出现在结果里。
+ */
+export function pickFreshest(sources: SourceConfig[]): {
+  versions: Record<string, LatestVersionEntry>;
+  attempts: SourceAttempt[];
+} {
+  const versions: Record<string, LatestVersionEntry> = {};
+  sources.forEach((source) => {
+    for (const [key, entry] of Object.entries(source.versions)) {
+      const current = versions[key];
+      // 只有严格更新才替换：版本相同时保留先出现的源。
+      if (!current || compareVersions(entry.version, current.version) > 0) {
+        versions[key] = { ...entry, origin: source.url };
+      }
+    }
+  });
+  return { versions, attempts: sources.map((s) => s.attempt) };
 }
 
 /**

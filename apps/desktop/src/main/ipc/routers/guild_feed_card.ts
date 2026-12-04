@@ -134,6 +134,122 @@ export function guildCommentTime(value: unknown): number | null {
 }
 
 /**
+ * 频道全局搜索的一条结果。服务端只给出一棵布局树（`layout_content` 解码后的
+ * `layout`），没有稳定的字段约定；这里按键名和路径做一遍容错提取，取不到就
+ * 退回空串，界面据此决定是否显示摘要/图片。
+ */
+export interface GuildSearchCard {
+  /** 列表 key：优先帖子 ID，其次频道 ID，最后用标题摘要。 */
+  id: string;
+  title: string;
+  snippet: string;
+  image: string;
+  author: string;
+  guildName: string;
+  /** 频道短号，用于打开频道页。 */
+  guildNumber: string;
+  guildId: string;
+  feedId: string;
+  channelId: string;
+}
+
+/** 布局树里的一个字符串值，`path` 是从根到该字段的键名（已归一化）。 */
+interface LayoutNode {
+  path: string[];
+  text: string;
+}
+
+function normalizeKey(key: string): string {
+  return key.toLowerCase().replace(/[_-]/g, '');
+}
+
+/** 深度优先收集布局树里的值；频道搜索结果都是小对象，限制深度和宽度防止异常结构。 */
+function layoutNodes(value: unknown, path: string[], depth: number, out: LayoutNode[]): void {
+  if (depth > 6 || out.length > 600) return;
+  if (typeof value === 'string') {
+    if (value.trim()) out.push({ path, text: value.trim() });
+    return;
+  }
+  if (typeof value === 'number' || typeof value === 'bigint') {
+    out.push({ path, text: String(value) });
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value.slice(0, 40)) layoutNodes(item, path, depth + 1, out);
+    return;
+  }
+  if (!value || typeof value !== 'object') return;
+  for (const [key, child] of Object.entries(value).slice(0, 60)) {
+    layoutNodes(child, [...path, normalizeKey(key)], depth + 1, out);
+  }
+}
+
+/** 搜索结果里的图片只放行频道 CDN 和头像域，避免渲染任意远程图片。 */
+function httpsImage(value: string): string {
+  const url = httpsUrl(value);
+  if (!url || url.port) return '';
+  const trusted =
+    url.hostname.endsWith('.qpic.cn') ||
+    url.hostname.endsWith('.qlogo.cn') ||
+    url.hostname === 'qqchannel-profile-1251316161.file.myqcloud.com';
+  return trusted ? url.href : '';
+}
+
+/** 在布局树里按键名（可选限定父级路径）取第一个非空值。 */
+function pickLayout(
+  nodes: readonly LayoutNode[],
+  keys: readonly string[],
+  parent?: string,
+): string {
+  for (const key of keys) {
+    const hit = nodes.find(
+      (node) => node.path.at(-1) === key && (!parent || node.path.includes(parent)),
+    );
+    if (hit) return hit.text;
+  }
+  return '';
+}
+
+/** 把搜索结果布局归一成界面卡片；字段缺失时逐级降级，不猜测结构。 */
+export function guildSearchCard(
+  item: Record<string, unknown> & { layout: unknown },
+  index: number,
+): GuildSearchCard {
+  const layout = record(item.layout);
+  const nodes: LayoutNode[] = [];
+  layoutNodes(layout.data ?? item, [], 0, nodes);
+  const feedId = pickLayout(nodes, ['feedid', 'id'], 'feed');
+  const guildId = pickLayout(nodes, ['guildid', 'id'], 'guild');
+  const channelId = pickLayout(nodes, ['channelid', 'id'], 'channel');
+  const title = pickLayout(nodes, ['feedtitle', 'posttitle', 'title', 'guildname', 'name']);
+  const snippet = pickLayout(nodes, [
+    'summary',
+    'subtitle',
+    'description',
+    'desc',
+    'content',
+    'text',
+  ]);
+  const image =
+    nodes.flatMap((node) => {
+      const url = httpsImage(node.text);
+      return url ? [url] : [];
+    })[0] ?? '';
+  return {
+    id: feedId || guildId || `${title}:${snippet}:${index}`,
+    title,
+    snippet: snippet === title ? '' : snippet,
+    image,
+    author: pickLayout(nodes, ['authorname', 'nick', 'nickname', 'username', 'postername']),
+    guildName: pickLayout(nodes, ['guildname', 'name'], 'guild'),
+    guildNumber: pickLayout(nodes, ['guildnumber', 'guildnum', 'guildno']),
+    guildId,
+    feedId,
+    channelId,
+  };
+}
+
+/**
  * 两种列表使用不同的帖子结构。只把主页需要的信息交给渲染进程。
  * 频道内列表传入当前频道的短号或 ID，帖子都属于它。
  */

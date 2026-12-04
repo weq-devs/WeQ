@@ -304,6 +304,123 @@
   background: var(--weq-bg-app);
 }
 
+/* ---- 顶部全局搜索 ---- */
+.weq-channel-search {
+  display: flex;
+  flex: 0 1 320px;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0 10px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 999px;
+  background: var(--weq-bg-app);
+  color: var(--weq-fg-muted);
+  transition: border-color var(--weq-motion-switch) var(--weq-motion-ease);
+}
+
+.weq-channel-search:focus-within {
+  border-color: var(--weq-accent-effective);
+  color: var(--weq-fg-secondary);
+}
+
+.weq-channel-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  padding: 6px 0;
+  background: transparent;
+  color: var(--weq-fg-primary);
+  font: inherit;
+  font-size: 13px;
+}
+
+.weq-channel-search input:focus-visible {
+  outline: none;
+}
+
+.weq-channel-search input:disabled {
+  cursor: default;
+}
+
+.weq-channel-search-clear {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--weq-fg-muted);
+  cursor: pointer;
+}
+
+/* ---- 搜索结果 ---- */
+.weq-channel-search-results {
+  display: grid;
+  gap: 8px;
+}
+
+.weq-channel-search-hit {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 10px;
+  background: var(--weq-bg-surface);
+  overflow-wrap: anywhere;
+  animation: weq-channel-reveal var(--weq-motion-enter) var(--weq-motion-ease) both;
+}
+
+.weq-channel-search-hit > img {
+  flex: none;
+  width: 64px;
+  height: 64px;
+  border-radius: 8px;
+  background: var(--weq-bg-app);
+  object-fit: cover;
+}
+
+.weq-channel-search-hit-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.weq-channel-search-hit-body h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.weq-channel-search-hit-body p {
+  display: -webkit-box;
+  margin: 3px 0 0;
+  overflow: hidden;
+  color: var(--weq-fg-secondary);
+  font-size: 13px;
+  line-height: 1.6;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.weq-channel-search-hit-body footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-top: 6px;
+  color: var(--weq-fg-muted);
+  font-size: 12px;
+}
+
+.weq-channel-search-hit > .weq-channel-button {
+  align-self: center;
+}
+
 .weq-channel-content > * {
   width: min(100%, 780px);
   margin-inline: auto;
@@ -317,6 +434,13 @@
   gap: 8px;
   margin-block: 14px 6px;
   color: var(--weq-fg-secondary);
+  overflow-anchor: none;
+}
+
+/* 消息流顶部的滚动哨兵：滚到附近就自动续旧消息，本身不占视觉空间。 */
+.weq-channel-messages-top {
+  height: 1px;
+  margin-top: -1px;
   overflow-anchor: none;
 }
 
@@ -530,8 +654,38 @@
   color: var(--weq-accent-ink, var(--weq-fg-primary));
 }
 
-.weq-channel-post-footer > button:not(.weq-channel-comment-button) {
+/* 点赞、评论靠左，分享与原帖入口靠右。 */
+.weq-channel-post-footer > .weq-channel-text-button {
   margin-inline-start: auto;
+}
+
+.weq-channel-post-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  border: 0;
+  border-radius: 5px;
+  padding: 2px 5px;
+  background: transparent;
+  color: var(--weq-fg-secondary);
+  font: inherit;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.weq-channel-post-action:hover:enabled {
+  background: var(--weq-control-selected-background);
+  color: var(--weq-accent-ink, var(--weq-fg-primary));
+}
+
+.weq-channel-post-action[aria-pressed='true'] {
+  color: var(--weq-accent-ink, var(--weq-accent-effective));
+}
+
+.weq-channel-post-action:disabled {
+  cursor: default;
 }
 
 @keyframes weq-channel-reveal {
@@ -547,6 +701,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .weq-channel-post,
+  .weq-channel-search-hit,
   .weq-channel-subchannels {
     animation: none;
   }
@@ -554,7 +709,13 @@
 
 @media (max-width: 620px) {
   .weq-channel-bar {
+    flex-wrap: wrap;
     padding-inline: 12px;
+  }
+
+  .weq-channel-search {
+    order: 3;
+    flex-basis: 100%;
   }
 
   .weq-channel-layout {
