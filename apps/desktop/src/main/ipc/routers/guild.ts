@@ -6,6 +6,7 @@ import {
   getGuildDynamicPage,
   getGuildFeedPage,
   getGuildInfo,
+  getGuildMemberPage,
   getGuildMessages,
   getGuildPostCommentPage,
   getGuildPostDetail,
@@ -73,6 +74,10 @@ const replyCursor = z.object({
   commentId: feedId,
   attachInfo: z.string().min(1).max(32768),
   previousIds: z.array(feedId).max(200),
+});
+const memberCursor = z.object({
+  index: id,
+  transBuf: z.string().max(32768),
 });
 const tab = z.enum(['hot', 'latest']);
 /** 点赞和分享共用一帖的定位信息；评论接口只认数字频道 ID。 */
@@ -395,6 +400,18 @@ export const guildRouter = router({
   share: procedure.input(source.extend({ target: postTarget })).query(async ({ input }) => ({
     url: await read(input, (credential) => getGuildPostShareUrl(credential, input.target)),
   })),
+  /** 频道成员浏览器，保留对应子频道的身份组和续页游标。 */
+  memberPage: procedure
+    .input(source.extend({ guild: id, channelId: id.optional(), cursor: memberCursor.nullish() }))
+    .query(({ input }) =>
+      read(input, (credential) =>
+        getGuildMemberPage(
+          credential,
+          { guildId: input.guild, channelId: input.channelId },
+          input.cursor ?? undefined,
+        ),
+      ),
+    ),
   /** 发帖面板的 @ 候选：无关键词取成员首页，有关键词走成员搜索。 */
   members: procedure
     .input(

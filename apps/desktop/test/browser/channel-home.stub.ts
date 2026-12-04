@@ -1,5 +1,7 @@
 /** 频道主页、发帖与评论夹具的 tRPC 替身。 */
 
+import { useInfiniteQuery } from '@tanstack/react-query';
+
 const now = Date.parse('2026-12-03T10:30:00+08:00');
 
 function picture(width: number, height: number, hue: number) {
@@ -73,6 +75,30 @@ const memberships = [
 ];
 const forum = { id: '2001', name: '摄影论坛', type: 7 };
 
+const memberCursor = { index: '3', transBuf: 'fixture' };
+const firstMembers = [
+  { tinyId: '1', name: '阿青', avatarUrl: '', identity: { kind: 'owner', name: '频道主' } },
+  { tinyId: '2', name: '北北', avatarUrl: '', identity: { kind: 'admin', name: '管理员' } },
+  { tinyId: '3', name: '小林', avatarUrl: '', identity: { kind: 'custom', name: '摄影师' } },
+  ...Array.from({ length: 12 }, (_, index) => ({
+    tinyId: String(index + 10),
+    name: `摄影社成员 ${index + 1}`,
+    avatarUrl: '',
+    identity: { kind: 'member', name: '普通成员' },
+  })),
+];
+const memberPages = [
+  { items: firstMembers, next: memberCursor },
+  {
+    items: [
+      firstMembers[0]!,
+      { tinyId: '4', name: '小季', avatarUrl: '', identity: { kind: 'member', name: '普通成员' } },
+    ],
+    next: null,
+  },
+];
+let nextPageFailed = false;
+
 function query<T>(data: T) {
   return {
     data,
@@ -112,6 +138,27 @@ export const trpc = {
       },
       members: {
         useQuery: () => query({ items: [{ tinyId: '100', name: '阿青', avatarUrl: '' }] }),
+      },
+      memberPage: {
+        useInfiniteQuery: (
+          input: { guild: string; channelId?: string },
+          options: {
+            getNextPageParam: (page: (typeof memberPages)[number]) => unknown;
+            retry: false;
+          },
+        ) =>
+          useInfiniteQuery({
+            ...options,
+            queryKey: ['memberPage', input],
+            queryFn: async ({ pageParam }) => {
+              if (!pageParam) return memberPages[0]!;
+              if (!nextPageFailed) {
+                nextPageFailed = true;
+                throw new Error('分页读取失败');
+              }
+              return memberPages[1]!;
+            },
+          }),
       },
       comments: { useQuery: () => query({ items: [], total: 0, next: null }) },
       voice: { useQuery: () => query(undefined) },

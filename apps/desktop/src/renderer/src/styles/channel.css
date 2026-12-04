@@ -464,6 +464,13 @@
   min-width: 0;
 }
 
+.weq-channel-heading-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-inline-start: auto;
+}
+
 .weq-channel-heading h2 {
   overflow-wrap: anywhere;
 }
