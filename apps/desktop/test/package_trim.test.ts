@@ -102,7 +102,7 @@ describe('独立 worker 的 chunks 闭包', () => {
       writeFileSync(join(directory, 'one.mjs'), 'import "./chunks/a.js";');
       writeFileSync(join(directory, 'two.mjs'), 'import("./chunks/c.js");');
       writeFileSync(join(chunks, 'a.js'), 'export * from "./b.js";');
-      writeFileSync(join(chunks, 'b.js'), 'import "./a.js"; import "external-package";');
+      writeFileSync(join(chunks, 'b.js'), 'import "./a.js"; import "node:path";');
       writeFileSync(
         join(chunks, 'c.js'),
         'loadChunk("./d.cjs"); new URL("./e.js", import.meta.url);',
@@ -119,9 +119,10 @@ describe('独立 worker 的 chunks 闭包', () => {
     });
   });
 
-  it('缺失依赖、计算式 import 或越界路径在删除前报错', () => {
+  it('缺失依赖、静态裸包导入、计算式 import 或越界路径在删除前报错', () => {
     for (const entry of [
       'import "./chunks/missing.js";',
+      'import "parse5";',
       'import(variable);',
       'import "../escape.js";',
       'import "/outside/chunk.js";',
@@ -135,6 +136,30 @@ describe('独立 worker 的 chunks 闭包', () => {
         expect(existsSync(join(directory, 'chunks/keep.js'))).toBe(true);
       });
     }
+  });
+
+  it('动态 import 拖入的延迟分块中的裸包导入不阻断启动路径，静态传递导入裸包则报错', () => {
+    fixture((directory) => {
+      const chunks = join(directory, 'chunks');
+      mkdirSync(chunks);
+      writeFileSync(
+        join(directory, 'worker.mjs'),
+        'export async function lazy() { return import("./chunks/lazy.js"); }',
+      );
+      writeFileSync(join(chunks, 'lazy.js'), 'import "semver"; export const ok = true;');
+      writeFileSync(join(chunks, 'unused.js'), 'unused');
+      expect(pruneWorkerChunks(directory)).toBe(Buffer.byteLength('unused'));
+      expect(existsSync(join(chunks, 'lazy.js'))).toBe(true);
+    });
+    fixture((directory) => {
+      const chunks = join(directory, 'chunks');
+      mkdirSync(chunks);
+      writeFileSync(join(directory, 'worker.mjs'), 'import "./chunks/shared.js";');
+      writeFileSync(join(chunks, 'shared.js'), 'import "parse5";');
+      writeFileSync(join(chunks, 'unused.js'), 'unused');
+      expect(() => pruneWorkerChunks(directory)).toThrow(/裸包导入.*parse5/);
+      expect(existsSync(join(chunks, 'unused.js'))).toBe(true);
+    });
   });
 
   it('没有 worker 入口时不清除 chunks', () => {

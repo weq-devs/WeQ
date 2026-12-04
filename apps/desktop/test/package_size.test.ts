@@ -144,6 +144,10 @@ describe('桌面发行包瘦身', () => {
       }
     };
     for (const name of libvips) walk(join(imgDirectory, name));
+    const detectLibcDir = findPackageDirectory(
+      realpathSync(createRequire(join(sharpDirectory, 'package.json')).resolve('detect-libc')),
+    );
+    walk(detectLibcDir);
     expect(files.filter((file) => !unpack(file, statSync(file)))).toEqual([]);
   });
   it('未知架构在修改产物前报错', () => {

@@ -230,6 +230,7 @@ import {
   setProxyMessageReadSharing,
   waitForUnreadWrites,
   formatDbHealthFailures,
+  configureDressIndexResources,
   writeDbHealthReport,
   updateRuntimeDiagnostics,
   getLogger,
@@ -260,7 +261,7 @@ import {
   ocrCacheFor,
   warmJiebaDict,
 } from '@weq/service';
-import { resolveResource, configureNativeDressResources } from '../resource';
+import { resolveResource } from '../resource';
 import { createDressNameResolver } from '../dress_names';
 import {
   openAccount,
@@ -1668,7 +1669,16 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
     state.cached = unavailableContext(null, files.error);
     return state.cached;
   }
-  configureNativeDressResources();
+  const dressManifest = resolveResource('dress', 'index-manifest.json');
+  const dressDir = resolveResource('dress');
+  if (dressManifest) {
+    configureDressIndexResources({
+      manifest: JSON.parse(readFileSync(dressManifest, 'utf8')),
+      legacyDirectory: process.env.NT_HELPER_DRESS_DIR ?? dressDir ?? undefined,
+    });
+  }
+  if (!process.env.NT_HELPER_DRESS_DIR && !process.env.WEQ_NATIVE_DIR && dressDir)
+    process.env.NT_HELPER_DRESS_DIR = dressDir;
   const nativeStartedAt = performance.now();
   const result = loadNativeSafe();
   const durationMs = Math.round(performance.now() - nativeStartedAt);

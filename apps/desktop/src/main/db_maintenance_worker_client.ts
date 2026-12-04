@@ -7,6 +7,7 @@ import {
   type RecoverProgress,
 } from '@weq/native';
 import {
+  getLogger,
   runOwnedChild,
   type BadPageScanReport,
   type DatabasePageLocation,
@@ -90,6 +91,16 @@ export async function runDatabaseMaintenanceWorker(
   );
   consume(pending);
   if (done.code !== 0 || !result) {
+    const stderr = done.stderr.trim().slice(0, 1000);
+    if (!error && (done.code !== 0 || done.signal || stderr)) {
+      getLogger().warn('database maintenance worker failed without structured error', {
+        scope: 'db-repair',
+        kind: request.kind,
+        code: done.code,
+        signal: done.signal,
+        ...(stderr ? { stderr } : {}),
+      });
+    }
     const message = error ?? '数据库维护进程未返回有效结果。';
     throw code === 'unsupported-source'
       ? new DatabaseScanUnsupportedError(message)
