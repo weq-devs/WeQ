@@ -17,6 +17,7 @@ export function QrDialog({
   avatarUrl,
   status,
   qrUrl,
+  qrImage = null,
   anonymous = false,
   onClose,
 }: {
@@ -24,7 +25,10 @@ export function QrDialog({
   name: string;
   avatarUrl: string | null;
   status: string;
+  /** 二维码内容（服务端 `QrUrl`）；与 `qrImage` 至少有一个。 */
   qrUrl: string | null;
+  /** 服务端直接下发的二维码 PNG（base64，不带 `data:` 前缀）。 */
+  qrImage?: string | null;
   /** Hide the account identity (avatar / nickname / uin) — used for the
    *  "登录新的账号" flow where the selected account is irrelevant. */
   anonymous?: boolean;
@@ -60,7 +64,18 @@ export function QrDialog({
         </header>
         <div className="weq-qr-dialog-body">
           <div className="weq-qr-frame">
-            {qrUrl ? (
+            {/* 优先用服务端直接给的 PNG：异常设备确认时 0x31 应答里的图就是
+                用户要扫的那张；没有图再用内容自己生成。 */}
+            {qrImage ? (
+              <img
+                className="weq-qr-bitmap"
+                data-privacy-sensitive
+                src={`data:image/png;base64,${qrImage}`}
+                alt="登录二维码"
+                width={154}
+                height={154}
+              />
+            ) : qrUrl ? (
               <QrImage url={qrUrl} size={154} />
             ) : (
               <Loader2

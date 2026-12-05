@@ -1632,6 +1632,9 @@ export interface QuickLoginResult {
  *
  * `kind`：`"state"`（阶段变化）/ `"qr-code"`（二维码）/ `"qr-state"`
  * （扫码状态）/ `"unusual-device"`（异常设备确认）/ `"info"`。
+ *
+ * 快登的异常设备确认路径同样可能推 `"qr-code"`：手机已登录该账号时用户只需
+ * 点「确认登录」，尚未登录时这张码就是「先扫码登录」的入口。
  */
 export interface QuickLoginEvent {
   kind: string;

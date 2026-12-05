@@ -41,6 +41,15 @@ html[data-theme] .weq-modal.weq-qr-modal {
   background: var(--weq-bg-elevated);
 }
 
+/* 服务端直出的 PNG：与 `QrImage` 生成的 SVG 保持同一尺寸与静区。 */
+.weq-qr-modal .weq-qr-bitmap {
+  display: block;
+  width: 154px;
+  height: 154px;
+  object-fit: contain;
+  image-rendering: pixelated;
+}
+
 .weq-qr-modal .weq-qr-profile {
   min-width: 0;
   border-color: var(--weq-border-subtle);

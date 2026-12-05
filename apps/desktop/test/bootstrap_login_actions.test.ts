@@ -15,6 +15,7 @@ const f = vi.hoisted(() => ({
   clearAuto: vi.fn(),
   unsubscribe: vi.fn(),
   qr: vi.fn(),
+  quick: vi.fn(),
   setCapability: vi.fn(),
   invalidate: vi.fn(),
   settings: { qqCapabilityMode: 'local' as QqCapabilityMode, startupReadOnly: false },
@@ -49,11 +50,35 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
           return { unsubscribe: f.unsubscribe };
         },
       },
+      quickLogin: {
+        subscribe: (_input: unknown, handlers: { onData(event: KeyEvent): void }) => {
+          f.quick();
+          f.event = handlers.onData;
+          return { unsubscribe: f.unsubscribe };
+        },
+      },
     },
   },
 }));
 vi.mock('../src/renderer/src/views/bootstrap/QrDialog', () => ({
-  QrDialog: ({ onClose }: { onClose(): void }) => h('button', { onClick: onClose }, '取消扫码'),
+  QrDialog: ({
+    qrUrl,
+    qrImage,
+    status,
+    onClose,
+  }: {
+    qrUrl: string | null;
+    qrImage?: string | null;
+    status: string;
+    onClose(): void;
+  }) =>
+    h(
+      'div',
+      { 'data-testid': 'qr-dialog' },
+      h('span', { 'data-testid': 'qr-src' }, qrImage ? 'png' : qrUrl ? 'url' : 'none'),
+      h('span', { 'data-testid': 'qr-status' }, status),
+      h('button', { onClick: onClose }, '取消扫码'),
+    ),
 }));
 const accounts: UiAccount[] = ['10001', '10002'].map((uin) => ({
   key: uin,
@@ -307,4 +332,31 @@ it('密钥验证异常也自动获取，获取的新密钥无效才显示输入�
   await act(async () => qrSuccess('10001'));
   expect(document.querySelector('.weq-key-recovery')?.textContent).toContain('合成新密钥无效');
   expect(f.open).not.toHaveBeenCalled();
+});
+it('快登异常设备期间下发的二维码直接展示（手机未登录该账号时先扫码）', async () => {
+  accounts[0]!.hasA1Key = true;
+  try {
+    await mount('new');
+    await click('打开账号');
+    expect(f.quick).toHaveBeenCalled();
+    act(() =>
+      f.event({
+        kind: 'qrcode',
+        url: 'https://qrcode.example/x',
+        image: 'iVBORw0KGgo=',
+        message: '手机 QQ 已登录该账号时点击“确认登录”；未登录时请先扫码登录',
+      }),
+    );
+    expect(document.querySelector('[data-testid="qr-src"]')?.textContent).toBe('png');
+    expect(document.querySelector('[data-testid="qr-status"]')?.textContent).toContain('扫码登录');
+    act(() => f.event({ kind: 'qrcode-state', state: 'waiting-confirm' }));
+    expect(document.querySelector('[data-testid="qr-status"]')?.textContent).toBe(
+      '已扫码，请在手机上确认',
+    );
+    act(() => f.event({ kind: 'result', result: { success: true, dbkey: 'abcdefghijklmnop' } }));
+    expect(document.querySelector('[data-testid="qr-dialog"]')).toBeNull();
+    expect(host.querySelector('.weq-open-state')?.textContent).toBe('密钥已就绪');
+  } finally {
+    delete accounts[0]!.hasA1Key;
+  }
 });
