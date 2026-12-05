@@ -11,6 +11,9 @@
  *   - quick login — account has an a1 (`a1Payload`). The server may decide the
  *     device is unusual (140022011): the native flow then walks the user
  *     through a **phone confirmation** (TransEmp31/12) and resumes by itself.
+ *     When the phone isn't logged in to that account yet, the same exchange
+ *     also returns a **QR code** for the user to scan first — the native side
+ *     now forwards it and we surface it as a `qrcode` event.
  *   - QR login   — account has no usable a1. Emits a `qrcode` to render and a
  *     stream of `qrcode-state` transitions.
  *
@@ -63,7 +66,17 @@ const PSKEY_DOMAINS = ['vip.qq.com', 'qzone.qq.com'];
 /** Events surfaced during a streaming flow. */
 export type KeyEvent =
   | { kind: 'state'; state: string; message: string }
-  | { kind: 'qrcode'; url: string }
+  /**
+   * 二维码。`url` 与 `image` 至少有一个：
+   *
+   * - `url`：二维码内容（服务端下发的 `QrUrl`），渲染层自己生成图；
+   * - `image`：服务端直接给的 PNG，base64（不带 `data:` 前缀）。**不能直接传
+   *   `Uint8Array`**：superjson 不支持 typed array，过 IPC 会坏掉。
+   *
+   * 异常设备确认（快登）也会带这张码：手机没登录该账号时，用户需要先扫码在
+   * 手机上登录，再回来确认。
+   */
+  | { kind: 'qrcode'; url?: string; image?: string; message?: string }
   | { kind: 'qrcode-state'; state: string; stateCode?: number; uin?: string }
   | { kind: 'result'; result: KeyResult };
 
@@ -145,7 +158,8 @@ export class KeyService {
    * Quick login: use the account's cached a1 + guid to fetch a2/d2/d2key and
    * (with key_meta) the dbkey in one native call. Yields `state` progress
    * events — including the phone-confirmation prompt when the server flags an
-   * unusual device — then a terminal `result`.
+   * unusual device, plus a `qrcode` when the phone isn't logged in yet — then
+   * a terminal `result`.
    */
   quickLoginStream(opts: QuickLoginStreamOptions): AsyncIterable<KeyEvent> {
     return this.stream('quick', opts.uin, opts.dbPath);
@@ -448,7 +462,18 @@ function mapEvent(ev: QuickLoginEvent): KeyEvent[] {
     case 'info':
       return [{ kind: 'state', state: 'info', message: ev.message ?? '' }];
     case 'qr-code':
-      return ev.qrUrl ? [{ kind: 'qrcode', url: ev.qrUrl }] : [];
+      // url 与 PNG 都是可用的二维码来源，有哪个给哪个；两个都没有时这一条
+      // 没有可展示的内容，直接丢弃（状态提示由 state / qr-state 承担）。
+      if (!ev.qrUrl && !ev.qrImage) return [];
+      return [
+        {
+          kind: 'qrcode',
+          ...(ev.qrUrl ? { url: ev.qrUrl } : {}),
+          // PNG 走 base64：superjson 过不了 typed array，渲染层用 data URL 直接显示。
+          ...(ev.qrImage ? { image: Buffer.from(ev.qrImage).toString('base64') } : {}),
+          ...(ev.message ? { message: ev.message } : {}),
+        },
+      ];
     case 'qr-state':
       return [
         {
