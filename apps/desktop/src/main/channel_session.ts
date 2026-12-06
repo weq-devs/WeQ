@@ -11,7 +11,7 @@ import { getAppContext } from './context/app_context';
 
 /** 频道网页地址（内置浏览器、webview 与签名凭据读取共用）。 */
 export const CHANNEL_URL = 'https://pd.qq.com/';
-/** 频道 p_skey 的固定域（`ptFetchCredentials` 的 domain 参数）。 */
+/** 频道 p_skey 的固定域。 */
 export const CHANNEL_PSKEY_DOMAIN = 'pd.qq.com';
 
 /**

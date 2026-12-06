@@ -1,7 +1,9 @@
 import { dirname } from 'node:path';
 import { loadNative, resolveNtHelperPath, type DatabaseProgress } from '@weq/native';
 import type { DatabaseMaintenanceWorkerRequest } from './db_maintenance_worker_types';
-import { mapBadPagesToObjects, probeDbLayout, type DatabasePageLocation } from '@weq/service';
+import type { DatabasePageLocation } from '@weq/service';
+import { mapBadPagesToObjects } from '@weq/service/bad-pages';
+import { probeDbLayout } from '@weq/service/db-layout';
 import { inspectDatabase } from './db_checkup_core';
 import { DatabaseScanUnsupportedError } from '@weq/service/db-checkup';
 

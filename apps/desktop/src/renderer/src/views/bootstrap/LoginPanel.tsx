@@ -2,7 +2,9 @@
  * 账号打开与密钥子功能，维护当前账号的密钥生命周期：
  *
  *   获取密钥 (new mode) — pure protocol, identical on all three platforms:
- *       has a1  → quick login   (unusual device ⇒ the user taps 确认 on the phone)
+ *       has a1  → quick login   (unusual device ⇒ the user taps 确认 on the phone;
+ *                                 if the phone isn't logged in yet, a QR shows
+ *                                 up inside the same flow — scan to log in first)
  *       no a1   → QR login      (scanned / confirmed on the phone)
  *       quick login fails → fall back to QR
  *   进入 — ALWAYS tests the key first (testDatabaseKey); a wrong key shows an
@@ -116,7 +118,10 @@ export function LoginPanel({
     name: string;
     avatarUrl: string | null;
     status: string;
+    /** 二维码内容（服务端 `QrUrl`）；与 `image` 至少有一个。 */
     url: string | null;
+    /** 服务端直接下发的 PNG（base64）；`url` 缺失时用它显示。 */
+    image: string | null;
     anonymous: boolean;
   } | null>(null);
   const subRef = useRef<Sub | null>(null);
@@ -177,6 +182,9 @@ export function LoginPanel({
     setStatus('正在快速登录…');
     closeSub();
     const id = request.current;
+    // 异常设备确认期间服务端可能下发二维码（手机没登录该账号时，用户要先扫码
+    // 登录再确认）。非空即弹扫码框，流程本身不受影响，收尾照旧。
+    let qrShown = false;
     subRef.current = client.bootstrap.quickLogin.subscribe(
       { uin: acc.uin },
       {
@@ -185,8 +193,26 @@ export function LoginPanel({
           if (event.kind === 'state') {
             // Progress, including the "confirm on your phone" prompt.
             setStatus(event.message || event.state);
+            if (qrShown) setQr((q) => (q ? { ...q, status: event.message || q.status } : q));
+          } else if (event.kind === 'qrcode' && (event.url || event.image)) {
+            qrShown = true;
+            setQr({
+              uin: acc.uin,
+              name: acc.name,
+              avatarUrl: acc.avatarUrl ?? null,
+              status: event.message || '手机未登录该账号时，请扫码后在手机上登录',
+              url: event.url ?? null,
+              image: event.image ?? null,
+              anonymous: false,
+            });
+          } else if (event.kind === 'qrcode-state') {
+            if (qrShown) {
+              setQr((q) => (q ? { ...q, status: formatQrState(event.state) } : q));
+            }
           } else if (event.kind === 'result') {
             closeSub();
+            // 成功 / 失败都要先关掉异常设备确认期间弹出的扫码框。
+            setQr(null);
             if (event.result.success && event.result.dbkey) {
               if (event.result.pskey) pskeyRef.current = event.result.pskey;
               setKey(event.result.dbkey);
@@ -218,6 +244,7 @@ export function LoginPanel({
       avatarUrl: acc?.avatarUrl ?? null,
       status: '正在获取二维码…',
       url: null,
+      image: null,
       anonymous,
     });
     closeSub();
@@ -233,7 +260,18 @@ export function LoginPanel({
         if (event.kind === 'state') {
           setQr((q) => (q ? { ...q, status: event.message || q.status } : q));
         } else if (event.kind === 'qrcode') {
-          setQr((q) => (q ? { ...q, url: event.url, status: '请使用手机 QQ 扫码' } : q));
+          // 快登异常设备也可能带二维码：手机没登录该账号时，先扫码登录再确认。
+          // `message` 是 native 给的那句提示（普通扫码 / 异常设备两种口径）。
+          setQr((q) =>
+            q
+              ? {
+                  ...q,
+                  url: event.url ?? q.url,
+                  image: event.image ?? q.image,
+                  status: event.message || '请使用手机 QQ 扫码',
+                }
+              : q,
+          );
         } else if (event.kind === 'qrcode-state') {
           if (event.uin) seenUin = event.uin;
           setQr((q) => (q ? { ...q, status: formatQrState(event.state) } : q));
@@ -603,6 +641,7 @@ export function LoginPanel({
           avatarUrl={qr.avatarUrl}
           status={qr.status}
           qrUrl={qr.url}
+          qrImage={qr.image}
           anonymous={qr.anonymous}
           onClose={cancelQr}
         />

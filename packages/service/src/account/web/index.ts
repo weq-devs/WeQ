@@ -15,7 +15,15 @@ import { setTimeout as wait } from 'node:timers/promises';
 import type { AccountSession } from '@weq/account';
 import { buildGiftMallBuyItemRequest } from '@weqbot/protocol';
 import { qzonePostBodyHasMore, qzonePostBodyLength } from '../../common/qzone_post_body';
-import { WebAuthError, WebCredentialProvider, withRetry, type WebNative } from './credential';
+import {
+  WebAuthError,
+  WebCredentialProvider,
+  withRetry,
+  type WebCredentialProviderOptions,
+  type WebCredential,
+  type WebNative,
+  type WebTokens,
+} from './credential';
 import { getFriendDress, type FriendDress } from './friend_dress';
 import {
   getGroupAlbumList,
@@ -198,9 +206,8 @@ export class WebQueryService {
   };
 
   /**
-   * @param loginPskey 登录时顺带收下的 p_skey（域 → p_skey）。seed 进来后第一次
-   *   cgi（如 qzone.qq.com 的说说/相册）就不必等一次 hook 往返。票据失效不影响
-   *   正确性：{@link withRetry} 会清掉它、走活 hook 重试。
+   * @param loginPskey 登录时通过 OIDB 收下的 p_skey（域 → p_skey）。seed 进来后第一次
+   *   cgi 不必重复请求 OIDB。票据失效时 {@link withRetry} 清掉该域缓存后重取。
    * @param onSeedInvalidated seed 的票据被判失效时调用（落盘那份一起删掉）。
    */
   constructor(
@@ -209,8 +216,15 @@ export class WebQueryService {
     resolvePid: () => number,
     loginPskey?: Record<string, string>,
     onSeedInvalidated?: (domain: string) => void,
+    credentialOptions?: WebCredentialProviderOptions,
   ) {
-    this.creds = new WebCredentialProvider(nt, session.context.uin, resolvePid, onSeedInvalidated);
+    this.creds = new WebCredentialProvider(
+      nt,
+      session.context.uin,
+      resolvePid,
+      onSeedInvalidated,
+      credentialOptions,
+    );
     if (nt.sendPacket) {
       this.mediaTypes = new QzoneMediaTypesService(
         { sendPacket: nt.sendPacket.bind(nt) },
@@ -218,6 +232,36 @@ export class WebQueryService {
       );
     }
     if (loginPskey) this.creds.seedPskey(loginPskey);
+  }
+
+  /** The account-scoped provider shared with startup and one-shot Web features. */
+  get credentialProvider(): WebCredentialProvider {
+    return this.creds;
+  }
+
+  /** Prime the account-wide skey after the QQ session becomes available. */
+  primeSkey(pid?: number, clientKey?: Parameters<WebCredentialProvider['primeSkey']>[1]) {
+    return this.creds.primeSkey(pid, clientKey);
+  }
+
+  getCredential(
+    domain: string,
+    options?: Parameters<WebCredentialProvider['forDomain']>[1],
+  ): Promise<WebCredential> {
+    return this.creds.forDomain(domain, options);
+  }
+
+  async getWebTokens(
+    domain: string,
+    { needSkey = false }: { needSkey?: boolean } = {},
+  ): Promise<WebTokens> {
+    if (needSkey) await this.creds.waitForSkey();
+    const credential = await this.creds.forDomain(domain);
+    return {
+      skey: needSkey ? credential.skey : '',
+      pskey: credential.pskey,
+      ...(credential.cookie ? { cookie: credential.cookie } : {}),
+    };
   }
 
   async getGroupNotice(groupCode: string): Promise<GroupNotice[]> {
@@ -1289,15 +1333,18 @@ export type {
 } from './qzone_publish';
 
 export {
-  fetchWebTokens,
   computeBkn,
   cookieHeader,
   WebAuthError,
   WebCredentialProvider,
   withRetry,
 } from './credential';
-export type { WebCredential } from './credential';
-export type { WebTokens } from './credential';
+export type {
+  WebCredential,
+  WebCredentialProviderOptions,
+  WebNative,
+  WebTokens,
+} from './credential';
 export { getFriendDress } from './friend_dress';
 export type { FriendDress, FriendDressItem } from './friend_dress';
 export { getSelfDress } from './self_dress';

@@ -461,7 +461,10 @@ export function AccountBasicsSection({
       )}
       {page === 'account' && (
         <>
-          <QqCapabilitySetup mode={settings.data?.qqCapabilityMode} />
+          <QqCapabilitySetup
+            mode={settings.data?.qqCapabilityMode}
+            ptLoginEnabled={settings.data?.ptLoginCredentialsEnabled}
+          />
           <QqSigningSettingsCard mode={settings.data?.qqSigningMode} />
           <QqStatusReminderSettings />
         </>

@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { guildRouter, setLegacyGuildTicketStore } from '../src/main/ipc/routers/guild';
 
 const fixture = vi.hoisted(() => ({
-  fetchWebTokens: vi.fn(),
+  getWebTokens: vi.fn(),
   feed: vi.fn(),
   home: vi.fn(),
   legacyRead: vi.fn(),
@@ -20,7 +20,6 @@ const fixture = vi.hoisted(() => ({
 vi.mock('electron', () => ({ BrowserWindow: class {} }));
 vi.mock('@weq/service', async () => ({
   ...(await import('../../../packages/service/src/common/operation_error')),
-  fetchWebTokens: fixture.fetchWebTokens,
 }));
 vi.mock('@weqbot/protocol/guild', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@weqbot/protocol/guild')>()),
@@ -37,6 +36,7 @@ vi.mock('../src/main/context/app_context', () => {
     bootstrap: { userConfig: { getSettings: () => ({ autoAttachQq: true }) } },
     platform: { native: { ntHelper: {} } },
     services: {
+      webQuery: { getWebTokens: fixture.getWebTokens },
       accountConfig: {
         getRecord: () => fixture.record,
         setLoginPskey: (tickets: Record<string, string>) => {
@@ -62,7 +62,7 @@ beforeEach(() => {
   fixture.record.loginPskey = {};
   fixture.feed.mockResolvedValue({ items: [], next: null });
   fixture.home.mockResolvedValue([]);
-  fixture.fetchWebTokens.mockResolvedValue({ pskey: 'fresh-test' });
+  fixture.getWebTokens.mockResolvedValue({ pskey: 'fresh-test' });
   setLegacyGuildTicketStore({ read: fixture.legacyRead, discard: fixture.legacyDiscard });
 });
 
@@ -76,7 +76,7 @@ it('复用旧 WebView 票据，QQ 进程变化后继续使用', async () => {
     'legacy-test',
     'legacy-test',
   ]);
-  expect(fixture.fetchWebTokens).not.toHaveBeenCalled();
+  expect(fixture.getWebTokens).not.toHaveBeenCalled();
 });
 
 it('SSR 解析失败后，只在 RPC 明确拒绝旧票据时换票', async () => {
@@ -84,7 +84,7 @@ it('SSR 解析失败后，只在 RPC 明确拒绝旧票据时换票', async () =
   const malformed = Object.assign(new Error('SSR 缺少频道列表'), { kind: 'decode' });
   fixture.home.mockRejectedValueOnce(malformed).mockRejectedValueOnce(malformed);
   await expect(caller.memberships(account)).rejects.toThrow('SSR 缺少频道列表');
-  expect(fixture.fetchWebTokens).not.toHaveBeenCalled();
+  expect(fixture.getWebTokens).not.toHaveBeenCalled();
   expect(fixture.record.loginPskey[domain]).toBe('expired-test');
 
   fixture.feed.mockRejectedValueOnce(new GuildRpcError('test', 4003, undefined, 'invalid pskey'));
@@ -93,7 +93,7 @@ it('SSR 解析失败后，只在 RPC 明确拒绝旧票据时换票', async () =
     account.expectedAccountConfigId,
     'expired-test',
   );
-  expect(fixture.fetchWebTokens).toHaveBeenCalledOnce();
+  expect(fixture.getWebTokens).toHaveBeenCalledOnce();
   expect(fixture.home.mock.lastCall?.[0].pskey).toBe('fresh-test');
 });
 
@@ -102,5 +102,5 @@ it('QQ 离线时停止频道读取，包括还有缓存票据的情况', async (
   fixture.record.loginPskey[domain] = 'cached-test';
   await expect(caller.feed({ ...account, tab: 'hot' })).rejects.toThrow('QQ 未在线');
   expect(fixture.feed).not.toHaveBeenCalled();
-  expect(fixture.fetchWebTokens).not.toHaveBeenCalled();
+  expect(fixture.getWebTokens).not.toHaveBeenCalled();
 });

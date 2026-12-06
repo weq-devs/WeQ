@@ -26,12 +26,13 @@ import type { AccountSession } from '@weq/account';
 import type { SessionMaterial } from '@weq/native';
 import type { Platform } from '@weq/platform';
 import { getGroupJoinEffects } from '@weqbot/protocol';
-import type { AccountConfig, AccountConfigService, DownloadRkey } from './user_config';
+import type { AccountConfig, AccountConfigService, ClientKey, DownloadRkey } from './user_config';
 import { rkeyExpiryMs, clientKeyExpiryMs } from './user_config';
 import { createDirectAttachHook, type AttachHook } from '../bootstrap/attach';
 import { registerSsoSessionInTurn, resolveSsoClientSnapshot } from './sso_session';
 import { queueSsoWork, ssoWorkState, type SsoWorkState } from './sso_lifecycle';
 import { fetchHomeDress, type HomeDressSnapshot } from './home_dress';
+import type { WebCredentialProvider } from './web/credential';
 import { fetchClientKey, fetchDownloadRkeys } from './online_ticket';
 import { getLogger, logErrorContext } from '../common/logger';
 import {
@@ -114,6 +115,9 @@ export class AccountMonitorService {
   } | null = null;
   /** 需要用户处理的凭据问题（目前是长期授权助手需要修复）；不阻塞在线状态轮询。 */
   private credentialIssueState: OnlineCredentialIssue | null = null;
+  private ptLoginCredentialAttempt: { pid: number; retryAt: number; complete: boolean } | null =
+    null;
+  private webSkeyAttempt: { pid: number; retryAt: number; complete: boolean } | null = null;
   private readonly ssoRegistrations = new Map<number, string>();
   private readonly ssoInflight = new Map<number, Promise<void>>();
   private readonly logger;
@@ -141,6 +145,10 @@ export class AccountMonitorService {
     private readonly onHomeDress?: (dress: HomeDressSnapshot) => Promise<void>,
     private readonly onCredentialsReady?: () => void,
     private readonly onGroupJoinEffectsChanged?: () => void,
+    private readonly onWebSkeyReady?: (pid: number, clientKey?: ClientKey) => void | Promise<void>,
+    private readonly shouldTryPtLoginCredentials: () => boolean = () => false,
+    private readonly onPtLoginSkeyReady?: (pid: number) => void | Promise<void>,
+    private readonly webCredentialProvider?: WebCredentialProvider,
   ) {
     this.logger = getLogger().child({
       scope: 'account-monitor',
@@ -196,6 +204,8 @@ export class AccountMonitorService {
     this.running = true;
     this.stopped = false;
     this.credentialIssueState = null;
+    this.ptLoginCredentialAttempt = null;
+    this.webSkeyAttempt = null;
     if (this.readAbort.signal.aborted) this.readAbort = new AbortController();
     this.generation += 1;
     this.logger.info('started account monitor', { event: 'monitor-start' });
@@ -304,6 +314,8 @@ export class AccountMonitorService {
     this.homeDressSynced = false;
     this.harvestRetry = null;
     this.credentialIssueState = null;
+    this.ptLoginCredentialAttempt = null;
+    this.webSkeyAttempt = null;
     this.ssoRegistrations.clear();
     this.logger.info('stopped account monitor', { event: 'monitor-stop' });
   }
@@ -349,6 +361,7 @@ export class AccountMonitorService {
     this.credentialIssueState = null;
     this.markOnline(pid);
     this.logger.info('account detected online', { event: 'account-online', pid });
+    void this.tryPtLoginCredentials(pid, generation);
     await this.harvest(pid, generation);
     if (this.isCurrent(generation)) this.schedulePidPoll(PID_POLL_MS);
   }
@@ -419,6 +432,8 @@ export class AccountMonitorService {
       this.unconfirmedSince = null;
       this.missingPidPolls = 0;
       this.markOffline();
+      this.ptLoginCredentialAttempt = null;
+      this.webSkeyAttempt = null;
       return this.scheduleLoginPoll(LOGIN_POLL_MS);
     }
 
@@ -435,6 +450,8 @@ export class AccountMonitorService {
       this.attachedPid = pid;
       this.harvestRetry = null;
       this.credentialIssueState = null;
+      this.ptLoginCredentialAttempt = null;
+      this.webSkeyAttempt = null;
       // 同步 config 里的 pid：发包那侧（`resolveOnlinePid`）就是读它拿 pid 的。
       // 不刷新的话它会一直用旧 pid 发包 → 原生 SSO 表里那个 pid 早被
       // `forgetSsoSession` 清掉了 → 报「pid X 还没有登记 SSO 会话」。
@@ -455,8 +472,70 @@ export class AccountMonitorService {
     }
 
     if (!this.isCurrent(generation, pid)) return;
+    void this.tryPtLoginCredentials(pid, generation);
     await this.harvestIfStale(pid, generation);
+    void this.preloadWebSkey(pid, generation);
     if (this.isCurrent(generation)) this.schedulePidPoll(PID_POLL_MS);
+  }
+
+  private async tryPtLoginCredentials(pid: number, generation: number): Promise<void> {
+    if (!this.isCurrent(generation, pid)) return;
+    let enabled = false;
+    try {
+      enabled = this.shouldTryPtLoginCredentials();
+    } catch (error) {
+      this.logger.warn('failed to read pt_login credential setting', {
+        event: 'pt-login-setting-read-failed',
+        pid,
+        ...logErrorContext(error),
+      });
+      return;
+    }
+    if (!enabled) {
+      this.ptLoginCredentialAttempt = null;
+      return;
+    }
+    const previous = this.ptLoginCredentialAttempt;
+    if (previous?.pid === pid && (previous.complete || Date.now() < previous.retryAt)) return;
+    if (!this.onPtLoginSkeyReady) return;
+
+    this.ptLoginCredentialAttempt = { pid, retryAt: Date.now() + 60_000, complete: false };
+    try {
+      await this.onPtLoginSkeyReady(pid);
+      if (!this.isCurrent(generation, pid)) return;
+      this.ptLoginCredentialAttempt = { pid, retryAt: Number.POSITIVE_INFINITY, complete: true };
+    } catch (error) {
+      if (!this.isCurrent(generation, pid)) return;
+      this.logger.warn('pt_login credential attempt failed', {
+        event: 'pt-login-credential-attempt-failed',
+        pid,
+        ...logErrorContext(error),
+      });
+    }
+  }
+
+  private async preloadWebSkey(
+    pid: number,
+    generation: number,
+    clientKey = this.accountConfig.getRecord()?.clientKey,
+  ): Promise<void> {
+    if (!this.onWebSkeyReady || !this.isCurrent(generation, pid) || !this.shouldAutoAttach())
+      return;
+    const previous = this.webSkeyAttempt;
+    if (previous?.pid === pid && (previous.complete || Date.now() < previous.retryAt)) return;
+    this.webSkeyAttempt = { pid, retryAt: Date.now() + 60_000, complete: false };
+    try {
+      await this.onWebSkeyReady(pid, clientKey);
+      if (!this.isCurrent(generation, pid)) return;
+      this.webSkeyAttempt = { pid, retryAt: Number.POSITIVE_INFINITY, complete: true };
+    } catch (error) {
+      if (!this.isCurrent(generation, pid)) return;
+      this.logger.warn('failed to preload Web skey', {
+        event: 'preload-web-skey-failed',
+        pid,
+        ...logErrorContext(error),
+      });
+    }
   }
 
   // ---- config writes ------------------------------------------------------
@@ -700,7 +779,9 @@ export class AccountMonitorService {
       }
       const key = await fetchClientKey(this.nt, pid, this.uin);
       this.assertCurrent(generation, pid);
-      this.accountConfig.setClientKey({ ...key, fetchedAt: Date.now() });
+      const storedKey = { ...key, fetchedAt: Date.now() };
+      this.accountConfig.setClientKey(storedKey);
+      void this.preloadWebSkey(pid, generation, storedKey);
       this.harvestRetry = null;
       this.logger.debug('harvested client key', {
         event: 'harvest-client-key',
@@ -715,6 +796,7 @@ export class AccountMonitorService {
         this.accountConfig.getRecord()?.loginPskey,
         // 落盘那份 seed 被 cgi 判失效时删掉：否则每次开账号都会先白失败一轮。
         (domain) => this.accountConfig.clearLoginPskey(domain),
+        this.webCredentialProvider,
       )
         .then(async (dress) => {
           if (!this.isCurrent(generation, pid)) return;

@@ -9,7 +9,7 @@ import { NumericText } from './NumericText';
  * QzoneAlbumDialog — 左栏「更多功能 → 空间相册」查看器（大灯箱卡片）。
  *
  * 读取自己的 QQ 空间相册（走 qzone web cgi，需要在线 QQ —— p_skey 可由
- * pt_login 本地快速登录兜底，无需注入）。未登录 / 完全离线时给出回退说明文案。
+ * 按能力档位和凭据设置获取。未登录 / 完全离线时给出回退说明文案。
  *
  * 展示逻辑：
  *   - 相册卡片（封面 + 名称 + 媒体数），点击进入内部媒体列表；

@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { loadNative } from '@weq/native';
 import { retireSearchIndex } from '@weq/service/search-index-retirement';
-import { runOwnedChild } from '@weq/service';
+import { runOwnedChild } from '@weq/service/owned-child';
 import { searchRetirementRequest } from './source_search_retirement_protocol';
 
 async function main() {

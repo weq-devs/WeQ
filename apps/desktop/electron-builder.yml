@@ -55,6 +55,10 @@ extraResources:
     to: out/main/dbMaintenanceLockWorker.mjs
   - from: out/main/storageCleanupWorker.mjs
     to: out/main/storageCleanupWorker.mjs
+  - from: out/main/sourceSearchWorker.mjs
+    to: out/main/sourceSearchWorker.mjs
+  - from: out/main/sourceSearchRetirementWorker.mjs
+    to: out/main/sourceSearchRetirementWorker.mjs
   # 独立清除助手与主进程共享纯文件系统模块；子进程不能从 asar 里解析相邻 chunks。
   - from: out/main/chunks
     to: out/main/chunks
@@ -114,6 +118,8 @@ asarUnpack:
   # `node_modules/.pnpm/<pkg>@<ver>/node_modules/<pkg>`，electron-builder 传给
   # asarUnpack 的路径是这一串，不带 `**/` 的 `node_modules/@img/**/*` 匹配不到。
   - "**/node_modules/@img/**/*"
+  # sharp 在独立 imageWorker 中从 app.asar.unpacked 直接加载，需一并解包其运行时依赖。
+  - "**/node_modules/detect-libc/**/*"
   # resvg 原生绑定在 asar 外加载；afterPack 移除非目标 Darwin 架构。
   - node_modules/@resvg/**/*
 

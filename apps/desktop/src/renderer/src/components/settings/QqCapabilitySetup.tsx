@@ -30,7 +30,7 @@ import { isQqProxyWaiting, qqProxySetupGuide, QQ_PROXY_WAITING } from '../QqProx
 import { AuthorizationForm } from '../RestrictedMode';
 import { RestrictedQqAction } from '../RestrictedQqAction';
 import { useTabActive } from '../RetainedTabs.shared';
-import { Card, Row, SettingsStatusBadge } from './controls';
+import { Card, Row, SettingsStatusBadge, Toggle } from './controls';
 
 const icons = { 'read-only': Eye, local: Database, online: Zap, complete: Network };
 const descriptions: Record<QqCapabilityMode, string> = {
@@ -67,10 +67,20 @@ function useQqCapabilityStatus(onlineEnabled: boolean) {
   return { active, uin, mac, sip, current, snapshot, reasons, ready, accessError: access.isError };
 }
 
-export function QqCapabilitySetup({ mode }: { mode?: QqCapabilityMode }) {
+export function QqCapabilitySetup({
+  mode,
+  ptLoginEnabled = false,
+}: {
+  mode?: QqCapabilityMode;
+  ptLoginEnabled?: boolean;
+}) {
   const id = useId();
   const { changing, error, select } = useQqCapabilityChange(mode);
+  const utils = trpc.useUtils();
+  const ptLoginMutation = trpc.bootstrap.setPtLoginCredentialsEnabled.useMutation();
+  const [ptLoginError, setPtLoginError] = useState<string | null>(null);
   const onlineEnabled = mode !== undefined && qqCapabilityAllowsOnline(mode);
+  const lowMode = mode === 'read-only' || mode === 'local';
   const status = useQqCapabilityStatus(onlineEnabled);
   let statusNote: string | undefined;
   if (onlineEnabled) {
@@ -80,6 +90,16 @@ export function QqCapabilitySetup({ mode }: { mode?: QqCapabilityMode }) {
       statusNote = status.accessError
         ? '暂时无法确认当前账号的 QQ 登录状态。'
         : '正在检查当前账号的 QQ 登录状态…';
+    }
+  }
+
+  async function setPtLoginCredentialsEnabled(enabled: boolean) {
+    setPtLoginError(null);
+    try {
+      await ptLoginMutation.mutateAsync({ enabled });
+      await utils.bootstrap.getSettings.invalidate();
+    } catch (error) {
+      setPtLoginError(error instanceof Error ? error.message : String(error));
     }
   }
 
@@ -157,6 +177,28 @@ export function QqCapabilitySetup({ mode }: { mode?: QqCapabilityMode }) {
           <p className="weq-set-note" role={status.snapshot ? undefined : 'status'}>
             {statusNote}
           </p>
+        )}
+        {lowMode && (
+          <>
+            <Row
+              settingId="pt-login-credentials"
+              label="检测本地 pt_login 端口"
+              desc="仅低于在线模式时尝试通过 QQ 本地端口获取 skey 与按域 p_skey。默认关闭。"
+              control={
+                <Toggle
+                  label="检测本地 pt_login 端口"
+                  checked={ptLoginEnabled}
+                  disabled={ptLoginMutation.isLoading}
+                  onChange={(enabled) => void setPtLoginCredentialsEnabled(enabled)}
+                />
+              }
+            />
+            {ptLoginError && (
+              <p className="weq-set-note weq-set-note-warn" role="alert">
+                {ptLoginError}
+              </p>
+            )}
+          </>
         )}
       </Card>
       {onlineEnabled && !status.snapshot && (

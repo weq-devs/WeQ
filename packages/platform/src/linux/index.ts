@@ -17,8 +17,9 @@
  *      as they would for a missing directory.
  */
 
-import type { NativeBundle } from '@weq/native';
-import { existsSync } from 'node:fs';
+import type { NativeBundle, QqRuntimeModules } from '@weq/native';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Platform } from '../types';
 import { weqAppDataRoot } from '../app_data_root';
 import { readLauncherCount, readQqVersion } from '../qq_meta';
@@ -73,6 +74,40 @@ export function createLinuxPlatform(
 
   const home = undefined; // let the helpers default to os.homedir()
 
+  // QQ hot-updates land in `<qqDataRoot>/versions/<ver>/` and the running
+  // process maps them from there, while `/opt/QQ/resources/app` keeps the
+  // install it shipped with. Every native image must come from the SAME build:
+  // a mixed pair yields a valid-looking signature with the wrong appid and the
+  // server rejects every OIDB call with `-10003`.
+  const runtimeModules = new Map<number, { expires: number; paths: QqRuntimeModules }>();
+  const modulesForPid = (pid: number): QqRuntimeModules => {
+    const cached = runtimeModules.get(pid);
+    if (cached && cached.expires > performance.now()) return cached.paths;
+    const resolve = native.ntHelper.resolveQqRuntimeModules;
+    const paths = typeof resolve === 'function' ? resolve(pid) : null;
+    if (!paths) throw new Error('无法确认运行中 QQ 的原生模块版本，请稍后重试。');
+    if (runtimeModules.size >= 64) runtimeModules.clear();
+    runtimeModules.set(pid, { expires: performance.now() + 5000, paths });
+    return paths;
+  };
+  /** A hot update is present but the process mapping could not be confirmed. */
+  const hotUpdateVersionDir = (): string | null => {
+    const root = pickQqRoot(home, override());
+    if (!root) return null;
+    try {
+      const config = JSON.parse(readFileSync(join(root, 'versions', 'config.json'), 'utf-8')) as {
+        curVersion?: unknown;
+        baseVersion?: unknown;
+      };
+      const cur = config.curVersion;
+      if (typeof cur !== 'string' || !cur || cur === config.baseVersion) return null;
+      const dir = join(root, 'versions', cur);
+      return existsSync(dir) ? dir : null;
+    } catch {
+      return null;
+    }
+  };
+
   // The account's database must be held by QQ itself.
   const probeQqPid = (uin: string): number | null => {
     const dbPath = findNtMsgDb(uid(uin), home, override());
@@ -117,15 +152,44 @@ export function createLinuxPlatform(
     videoDir: (u: string) => findVideoDir(uid(u), home, override()),
     fileDir: (u: string) => findFileDir(uid(u), home, override()),
     qqExePath: () => findQqExe(),
-    qqWrapperNodePath: () => {
+    prepareQqRuntimeModules: async (pid) => {
+      modulesForPid(pid);
+    },
+    qqWrapperNodePath: (pid) => {
+      // A confirmed pair from the running process wins: it is the only source
+      // that reflects a hot update.
+      if (pid !== undefined) {
+        try {
+          return modulesForPid(pid).wrapperPath;
+        } catch {
+          /* fall back to installed paths below */
+        }
+      }
+      const hot = hotUpdateVersionDir();
+      if (hot && existsSync(join(hot, 'wrapper.node'))) {
+        // Offline callers still need the build QQ is actually running; the
+        // installed tree may be older than the downloaded update.
+        return join(hot, 'wrapper.node');
+      }
       const exe = findQqExe();
       return exe ? findQqWrapperNode(exe) : null;
     },
-    qqMajorNodePath: () => {
+    qqMajorNodePath: (pid) => {
+      if (pid !== undefined) {
+        try {
+          return modulesForPid(pid).majorPath;
+        } catch {
+          /* fall back to installed paths below */
+        }
+      }
+      const hot = hotUpdateVersionDir();
+      if (hot && existsSync(join(hot, 'major.node'))) return join(hot, 'major.node');
       const exe = findQqExe();
       return exe ? findQqMajorNode(exe) : null;
     },
     qqVersion: () => {
+      const hot = hotUpdateVersionDir();
+      if (hot) return readQqVersion(join(hot, 'wrapper.node'));
       const exe = findQqExe();
       return readQqVersion(exe ? findQqWrapperNode(exe) : null);
     },

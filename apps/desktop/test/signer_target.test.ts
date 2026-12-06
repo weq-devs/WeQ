@@ -42,15 +42,22 @@ describe('签名预热目标', () => {
     f.resolveQqPidAsync.mockRejectedValueOnce(error);
     await expect(resolveSignerWrapper(f.platform, 'fixture')).rejects.toBe(error);
   });
-  it('同步进程探测兼容路径仍使用 PID，其他平台保留安装模块预热', async () => {
+  it('同步进程探测兼容路径仍使用 PID，Windows 保留安装模块预热', async () => {
     const f = fixture();
     f.platform.resolveQqPidAsync = undefined;
     expect(await resolveSignerWrapper(f.platform, 'fixture')).toBe('/hot-update/wrapper.node');
     expect(f.resolveQqPid).toHaveBeenCalledWith('fixture');
-    for (const kind of ['win32', 'linux']) {
-      const other = fixture(kind);
-      expect(await resolveSignerWrapper(other.platform)).toBe('/installed/wrapper.node');
-      expect(other.resolveQqPidAsync).not.toHaveBeenCalled();
-    }
+
+    const win32 = fixture('win32');
+    expect(await resolveSignerWrapper(win32.platform)).toBe('/installed/wrapper.node');
+    expect(win32.resolveQqPidAsync).not.toHaveBeenCalled();
+  });
+  it('Linux 与 macOS 一样优先使用运行中 QQ 的模块', async () => {
+    const f = fixture('linux');
+    expect(await resolveSignerWrapper(f.platform)).toBeNull();
+    expect(f.resolveQqPidAsync).not.toHaveBeenCalled();
+    expect(await resolveSignerWrapper(f.platform, 'fixture')).toBe('/hot-update/wrapper.node');
+    expect(f.resolveQqPidAsync).toHaveBeenCalledWith('fixture');
+    expect(f.qqWrapperNodePath).toHaveBeenCalledWith(42);
   });
 });

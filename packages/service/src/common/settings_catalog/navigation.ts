@@ -867,6 +867,13 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
     from: ['account'],
   },
   {
+    id: 'pt-login-credentials',
+    section: 'account',
+    label: '低档位 pt_login 凭据',
+    aliases: ['本地快速登录端口', 'pt_login 端口', '低档位 Web 凭据', '本地 p_skey'],
+    from: ['account'],
+  },
+  {
     id: 'qq-signing-mode',
     section: 'account',
     label: '签名方式',

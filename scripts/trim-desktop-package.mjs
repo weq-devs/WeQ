@@ -11,7 +11,7 @@ import {
   statSync,
   symlinkSync,
 } from 'node:fs';
-import { createRequire } from 'node:module';
+import { builtinModules, createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
 import { verifyPackagedRemoteNetwork } from './package-remote-network.mjs';
 import { verifyPackagedDressResources } from './dress-artifacts.mjs';
@@ -24,6 +24,10 @@ import {
 const require = createRequire(new URL('../apps/desktop/package.json', import.meta.url));
 const { Arch } = require('electron-builder');
 const ts = require('typescript');
+const NODE_BUILTINS = new Set([
+  ...builtinModules,
+  ...builtinModules.map((name) => (name.startsWith('node:') ? name : `node:${name}`)),
+]);
 
 /** 补裁 macOS Framework 内的语言包。 */
 export function pruneMacFrameworkLanguages(directory, languages) {
@@ -86,9 +90,10 @@ export function pruneWorkerChunks(mainDirectory) {
   const entries = readdirSync(root).filter((name) => /\.[cm]?js$/.test(name));
   if (entries.length === 0) return 0;
   const kept = new Set();
-  function visit(file) {
+  const staticVisited = new Set();
+  function visit(file, staticReachable = true) {
     if (!file.startsWith(`${root}${sep}`)) throw new Error(`worker 导入超出产物目录：${file}`);
-    if (kept.has(file)) return;
+    if (kept.has(file) && (!staticReachable || staticVisited.has(file))) return;
     const source = ts.createSourceFile(
       file,
       readFileSync(file, 'utf8'),
@@ -98,20 +103,28 @@ export function pruneWorkerChunks(mainDirectory) {
     );
     if (source.parseDiagnostics.length) throw new Error(`无法解析 worker 模块：${file}`);
     kept.add(file);
-    function follow(node) {
+    if (staticReachable) staticVisited.add(file);
+    function follow(node, isStaticEsm) {
       if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
         if (isAbsolute(node.text) || node.text.startsWith('file:'))
           throw new Error(`worker 导入不是包内相对路径：${node.text}`);
-        if (node.text.startsWith('.')) visit(resolve(dirname(file), node.text));
+        if (node.text.startsWith('.')) {
+          visit(resolve(dirname(file), node.text), staticReachable && isStaticEsm);
+        } else if (staticReachable && isStaticEsm && !NODE_BUILTINS.has(node.text)) {
+          // 独立 worker 运行在 app.asar 外的 extraResources，静态裸包导入在安装版无 node_modules 可解析。
+          throw new Error(
+            `独立 worker 含无法在 asar 外解析的裸包导入：${node.text}（${basename(file)}）`,
+          );
+        }
       } else {
         throw new Error(`worker 含计算式 import，无法安全裁剪：${file}`);
       }
     }
     function walk(node) {
       if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier)
-        follow(node.moduleSpecifier);
+        follow(node.moduleSpecifier, true);
       if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
-        if (node.expression.kind === ts.SyntaxKind.ImportKeyword) follow(node.arguments[0]);
+        if (node.expression.kind === ts.SyntaxKind.ImportKeyword) follow(node.arguments[0], false);
         else if (
           node.arguments?.[0] &&
           ts.isStringLiteral(node.arguments[0]) &&
@@ -119,13 +132,13 @@ export function pruneWorkerChunks(mainDirectory) {
             (node.arguments[0].text.startsWith('.') && /\.[cm]?js$/.test(node.arguments[0].text)))
         )
           // 也保留重命名加载器、new URL 等调用中显式提到的相对 JS 文件。
-          follow(node.arguments[0]);
+          follow(node.arguments[0], false);
       }
       ts.forEachChild(node, walk);
     }
     walk(source);
   }
-  for (const entry of entries) visit(join(root, entry));
+  for (const entry of entries) visit(join(root, entry), true);
   let saved = 0;
   function prune(directory) {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {

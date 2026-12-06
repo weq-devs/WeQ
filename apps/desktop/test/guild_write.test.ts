@@ -23,7 +23,6 @@ const fixture = vi.hoisted(() => ({
 vi.mock('electron', () => ({ BrowserWindow: class {} }));
 vi.mock('@weq/service', async () => ({
   ...(await import('../../../packages/service/src/common/operation_error')),
-  fetchWebTokens: vi.fn(),
 }));
 vi.mock('@weqbot/protocol/guild', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@weqbot/protocol/guild')>()),

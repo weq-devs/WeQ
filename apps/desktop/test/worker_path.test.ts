@@ -25,6 +25,11 @@ test.each([
   'transcribeWorker.mjs',
   'intentSenseWorker.mjs',
   'dbCheckupWorker.mjs',
+  'dbMaintenanceWorker.mjs',
+  'dbMaintenanceLockWorker.mjs',
+  'coverWorker.mjs',
+  'sourceSearchWorker.mjs',
+  'sourceSearchRetirementWorker.mjs',
   'analysisReportsWorker.mjs',
 ])('packaged %s resolves the physical extraResource rather than asar', (name) => {
   fixture((root, add) => {

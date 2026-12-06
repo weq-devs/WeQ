@@ -1209,6 +1209,13 @@ export const bootstrapRouter = router({
     .input(z.object({ mode: z.enum(QQ_CAPABILITY_MODES), disconnectProxy: z.boolean().optional() }))
     .mutation(({ input }) => setQqCapabilityMode(input.mode, input.disconnectProxy)),
 
+  setPtLoginCredentialsEnabled: procedure
+    .input(z.object({ enabled: z.boolean() }).strict())
+    .mutation(({ input }) => {
+      requireBootstrap().userConfig.setSettings({ ptLoginCredentialsEnabled: input.enabled });
+      return true;
+    }),
+
   setQqSigningMode: procedure
     .input(z.object({ mode: z.enum(['vm', 'sign_core']) }))
     .mutation(

@@ -71,8 +71,10 @@ export class CollectionService {
     private readonly session: AccountSession,
     private readonly resolvePid: () => number,
     historyRoot?: string,
+    credentialProvider?: WebCredentialProvider,
   ) {
-    this.creds = new WebCredentialProvider(nt, session.context.uin, resolvePid);
+    this.creds =
+      credentialProvider ?? new WebCredentialProvider(nt, session.context.uin, resolvePid);
     this.logger = getLogger().child({ scope: 'collection', accountUin: session.context.uin });
     if (historyRoot) {
       this.history = new CollectionHistoryStore(historyRoot, session.context.uin);

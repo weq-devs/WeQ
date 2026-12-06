@@ -37,7 +37,6 @@ export function configureDevelopmentLogging(development: boolean, processName: s
       'desktop-main',
       'app-context',
       'account-monitor',
-      'media-download',
       'mcp-server',
       'web',
       'renderer',

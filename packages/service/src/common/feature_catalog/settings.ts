@@ -23,7 +23,7 @@ const pageDetails: Partial<
     docs: ['guide/settings.md', 'guide/database-view.md'],
   },
   credentials: {
-    summary: '查看 QQ 会话凭据与在线能力相关配置。',
+    summary: '查看 QQ 会话凭据与在线能力相关配置，配置低档位 pt_login 凭据获取。',
     docs: ['guide/settings.md'],
     tools: ['get_web_tokens', 'get_client_key', 'get_download_rkeys', 'get_ptlogin_jump_url'],
   },

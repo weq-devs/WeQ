@@ -24,6 +24,7 @@ import {
   Search,
   Share2,
   ThumbsUp,
+  UsersRound,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -33,6 +34,7 @@ import type { AppRouter } from '../../../shared/router';
 import { EmptyState } from '../components/EmptyState';
 import { FaceEmoji } from '../components/FaceEmoji';
 import { GuildCommentsDialog, type GuildCommentsTarget } from '../components/GuildCommentsDialog';
+import { GuildMembersDialog } from '../components/GuildMembersDialog';
 import { GuildMessageList, type GuildMessage } from '../components/GuildMessageList';
 import { GuildPostComposer } from '../components/GuildPostComposer';
 import { GuildVoiceRoomView } from '../components/GuildVoiceRoom';
@@ -399,14 +401,16 @@ export function ChannelView({
   const [guildNumber, setGuildNumber] = useState('');
   const [guildNumberInvalid, setGuildNumberInvalid] = useState(false);
   const [commentsTarget, setCommentsTarget] = useState<GuildCommentsTarget | null>(null);
+  const [membersOpen, setMembersOpen] = useState(false);
   const [composerOpen, setComposerOpen] = useState(false);
   const [keyword, setKeyword] = useState('');
   const [searchKeyword, setSearchKeyword] = useState('');
-  // 面板被切走时收起评论弹窗，避免遮罩留在别的页面之上。
+  // 面板被切走时收起浮层，避免遮罩留在别的页面之上。
   useEffect(() => {
     if (!active) {
       setCommentsTarget(null);
       setComposerOpen(false);
+      setMembersOpen(false);
     }
   }, [active]);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -633,6 +637,7 @@ export function ChannelView({
     setFindGuild(false);
     setCommentsTarget(null);
     setComposerOpen(false);
+    setMembersOpen(false);
     setKeyword('');
     setSearchKeyword('');
   }
@@ -879,16 +884,32 @@ export function ChannelView({
                   )}
                 </div>
               </div>
-              {info.data && memberships.data && !joinedGuild && (
-                <button
-                  type="button"
-                  className="weq-channel-button"
-                  onClick={() => {
-                    if (info.data) void openExternalLink(officialUrl(info.data.number));
-                  }}
-                >
-                  在 QQ 网页加入
-                </button>
+              {info.data && (
+                <div className="weq-channel-heading-actions">
+                  {!searchKeyword && (
+                    <button
+                      type="button"
+                      className="weq-channel-button"
+                      aria-haspopup="dialog"
+                      title="查看成员列表"
+                      disabled={!enabled}
+                      onClick={() => setMembersOpen(true)}
+                    >
+                      <UsersRound size={15} aria-hidden /> 成员
+                    </button>
+                  )}
+                  {memberships.data && !joinedGuild && (
+                    <button
+                      type="button"
+                      className="weq-channel-button"
+                      onClick={() => {
+                        if (info.data) void openExternalLink(officialUrl(info.data.number));
+                      }}
+                    >
+                      在 QQ 网页加入
+                    </button>
+                  )}
+                </div>
               )}
             </div>
             {searchKeyword ? (
@@ -1191,6 +1212,18 @@ export function ChannelView({
           target={commentsTarget}
           binding={binding}
           onClose={() => setCommentsTarget(null)}
+        />
+      )}
+      {membersOpen && active && binding && info.data && (
+        <GuildMembersDialog
+          key={`${binding.expectedAccountConfigId}:${binding.expectedAccountUin}:${info.data.id}:${channelId ?? ''}`}
+          binding={binding}
+          guildId={info.data.id}
+          guildName={info.data.name}
+          channelId={subchannel?.id}
+          channelName={subchannel?.name}
+          enabled={enabled}
+          onClose={() => setMembersOpen(false)}
         />
       )}
       {composerOpen && binding && info.data && (

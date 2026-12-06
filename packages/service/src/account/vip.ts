@@ -7,8 +7,7 @@
  */
 
 import type { Privilege } from '@weq/db';
-import type { NtHelperBinding } from '@weq/native';
-import { WebCredentialProvider } from './web/credential';
+import { WebCredentialProvider, type WebNative } from './web/credential';
 import { fetchVipInfo } from './web/vip_info';
 
 /** 会员档位，从高到低：大会员 > 超级会员 > 普通会员。 */
@@ -82,7 +81,7 @@ export const VIP_PSKEY_DOMAIN = 'vip.qq.com';
 
 /** 抓一次会员信息需要的最小原生面与账号上下文。 */
 export interface FetchAccountVipOptions {
-  nt: Pick<NtHelperBinding, 'ptFetchCredentials'>;
+  nt: WebNative;
   uin: string;
   /**
    * 在线 QQ 的 pid；`0` 表示离线。离线时只能用 `seedPskey` 里那枚票据 ——
@@ -93,6 +92,8 @@ export interface FetchAccountVipOptions {
   seedPskey?: Record<string, string>;
   /** seed 票据被判失效时回调（让落盘那份也删掉）。 */
   onSeedInvalidated?: (domain: string) => void;
+  /** 账号服务共享的 Web 凭据缓存。 */
+  credentialProvider?: WebCredentialProvider;
   /** 现在（unix ms），仅测试用。 */
   now?: number;
   beforeRequest?: () => void;
@@ -101,11 +102,10 @@ export interface FetchAccountVipOptions {
 /**
  * 拿本账号的会员身份（在线优先，离线可只用 seed 票据）。不是会员返回 null。
  *
- * 换票策略与首页装扮一致：先用 seed（省一次 hook 往返，QQ 没开也能走），失败且
- * QQ 在线时丢掉 seed 走活 hook 重试一次。
+ * 换票策略与首页装扮一致：先用登录时通过 OIDB 收下的 seed，失效后再按当前档位取票。
  *
- * 抽在 service 层而不是桌面主进程：它只依赖 native 的 `ptFetchCredentials`，
- * 桌面端与 Web 端都能复用，主进程那边只剩「什么时候刷新」。
+ * 抽在 service 层而不是桌面主进程：凭据来源由共享的 `WebCredentialProvider` 管理，
+ * 主进程只负责选择刷新时机。
  */
 export async function fetchAccountVipInfo(
   options: FetchAccountVipOptions,
@@ -113,28 +113,26 @@ export async function fetchAccountVipInfo(
   const { nt, uin, pid, seedPskey, onSeedInvalidated, now } = options;
   const seed = seedPskey?.[VIP_PSKEY_DOMAIN];
 
-  const credential = (useSeed: boolean) => {
+  const provider =
+    options.credentialProvider ?? new WebCredentialProvider(nt, uin, () => pid, onSeedInvalidated);
+  if (!options.credentialProvider && seed) provider.seedPskey({ [VIP_PSKEY_DOMAIN]: seed });
+  const fetch = async () => {
     options.beforeRequest?.();
-    const provider = new WebCredentialProvider(nt, uin, () => pid, onSeedInvalidated);
-    if (useSeed && seed) provider.seedPskey({ [VIP_PSKEY_DOMAIN]: seed });
-    return provider.forDomain(VIP_PSKEY_DOMAIN);
-  };
-  const fetch = async (useSeed: boolean) => {
-    const value = await credential(useSeed);
+    const value = await provider.forDomain(VIP_PSKEY_DOMAIN);
     options.beforeRequest?.();
     return fetchVipInfo(value, now);
   };
 
   if (seed) {
     try {
-      return await fetch(true);
+      return await fetch();
     } catch (error) {
       options.beforeRequest?.();
       // 没在线实例时换不出新票，直接把这个错误交给调用方（离线 + 票据过期）。
       if (pid <= 0) throw error;
-      onSeedInvalidated?.(VIP_PSKEY_DOMAIN);
+      provider.invalidate(VIP_PSKEY_DOMAIN);
     }
   }
   if (pid <= 0) throw new Error('QQ 未在线，没有可用于会员信息的 Web 票据。');
-  return fetch(false);
+  return fetch();
 }

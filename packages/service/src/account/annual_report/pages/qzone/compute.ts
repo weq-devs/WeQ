@@ -46,7 +46,7 @@ export const qzonePage: ReportPageDefinition<QzoneMemoriesPageData> = {
     if (!(await q.qzone.canQuery())) {
       return {
         available: false,
-        reason: 'QQ 空间回忆需要当前账号的 QQ 在线（ptlogin 可兜底换取 p_skey）',
+        reason: 'QQ 空间回忆需要当前账号的 QQ 在线，并有可用的域名凭据',
       };
     }
     const { startSec, endSec } = reportYearUnixRange(year);

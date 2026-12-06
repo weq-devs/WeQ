@@ -25,8 +25,9 @@ import {
   WebAuthError,
   VIP_PSKEY_DOMAIN,
   type AccountConfigService,
+  type WebCredentialProvider,
+  type WebNative,
 } from '@weq/service';
-import type { NtHelperBinding } from '@weq/native';
 
 /** 会员信息变化后通知渲染层（由 ctx 接到 `accountEventBus`）。 */
 export type VipChangedHandler = () => void;
@@ -38,7 +39,7 @@ const MIN_REFRESH_GAP_MS = 60 * 1000;
 /** 失败后的重试间隔（网络抖动 / 票据刚失效）。 */
 const RETRY_DELAY_MS = 5 * 60 * 1000;
 
-type RefreshReason = 'start' | 'credentials-ready' | 'timer';
+type RefreshReason = 'start' | 'credentials-ready' | 'web-credentials-ready' | 'timer';
 
 export class VipBadgeService {
   private readonly logger;
@@ -52,7 +53,7 @@ export class VipBadgeService {
 
   constructor(
     private readonly uin: string,
-    private readonly nt: Pick<NtHelperBinding, 'ptFetchCredentials'>,
+    private readonly nt: WebNative,
     private readonly accountConfig: AccountConfigService,
     private readonly getReadyPid: () => number | null,
     /**
@@ -62,6 +63,7 @@ export class VipBadgeService {
     onCredentialsReady: (handler: () => void) => () => void,
     private readonly onChanged: VipChangedHandler,
     private readonly allowOnline: () => boolean = () => true,
+    private readonly credentialProvider?: WebCredentialProvider,
   ) {
     this.logger = getLogger().child({ scope: 'vip-badge', accountUin: uin });
     this.unsubscribe = onCredentialsReady(() => {
@@ -72,6 +74,10 @@ export class VipBadgeService {
   start(): void {
     // 登录时 seed 的 p_skey 可能还没过期 —— 这是「QQ 没开也能出徽标」的那条路。
     void this.refresh('start');
+  }
+
+  webCredentialsReady(): void {
+    void this.refresh('web-credentials-ready');
   }
 
   stop(): void {
@@ -87,7 +93,8 @@ export class VipBadgeService {
   /** 刷新一次；最小间隔挡住短时间内重复触发，同一时刻只跑一个。 */
   private async refresh(reason: RefreshReason): Promise<void> {
     // 就绪事件可能在离线票据请求期间到达，等它结束再决定是否补刷。
-    if (reason === 'credentials-ready' && this.inflight) await this.inflight;
+    if ((reason === 'credentials-ready' || reason === 'web-credentials-ready') && this.inflight)
+      await this.inflight;
     if (this.stopped || !this.allowOnline() || this.inflight) return;
     const pid = this.getReadyPid() ?? 0;
     if (!pid && reason !== 'start') return;
@@ -99,7 +106,8 @@ export class VipBadgeService {
     if (
       previous &&
       (previous.pid === pid || (previous.pid === 0 && previous.succeeded)) &&
-      now - previous.at < MIN_REFRESH_GAP_MS
+      now - previous.at < MIN_REFRESH_GAP_MS &&
+      reason !== 'web-credentials-ready'
     ) {
       return;
     }
@@ -124,6 +132,7 @@ export class VipBadgeService {
         uin: this.uin,
         pid,
         seedPskey: seed ? { [VIP_PSKEY_DOMAIN]: seed } : undefined,
+        credentialProvider: this.credentialProvider,
         beforeRequest: () => {
           if (!isCurrent()) throw new Error('QQ 会话已切换或当前来源未启用 QQ 在线能力');
         },

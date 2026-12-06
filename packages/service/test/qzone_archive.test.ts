@@ -16,7 +16,7 @@ const detail = (rawStatus: number | null, text = '空友爱看') => ({
 describe('普通说说空友状态', () => {
   it('入口及推开关使用实际能力回包，账号内多个动态共用查询', async () => {
     const service = new WebQueryService(
-      { sendPacket: vi.fn(), ptFetchCredentials: vi.fn() },
+      { sendPacket: vi.fn(), ptFetchOidbPskey: vi.fn() },
       { context: { uin: '10001' } } as unknown as AccountSession,
       () => 1,
     );

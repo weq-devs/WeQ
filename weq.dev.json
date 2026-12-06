@@ -1,6 +1,7 @@
 {
   "native": {
-    "mode": "release",
+    "mode": "local",
+    "source": "../nt_helper",
     "jobs": 2
   },
   "userDataDir": ".dev-profile"

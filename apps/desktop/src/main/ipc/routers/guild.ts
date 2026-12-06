@@ -1,4 +1,4 @@
-import { fetchWebTokens, OperationError } from '@weq/service';
+import { OperationError } from '@weq/service';
 import {
   createGuildPostComment,
   GuildRpcError,
@@ -6,6 +6,7 @@ import {
   getGuildDynamicPage,
   getGuildFeedPage,
   getGuildInfo,
+  getGuildMemberPage,
   getGuildMessages,
   getGuildPostCommentPage,
   getGuildPostDetail,
@@ -73,6 +74,10 @@ const replyCursor = z.object({
   commentId: feedId,
   attachInfo: z.string().min(1).max(32768),
   previousIds: z.array(feedId).max(200),
+});
+const memberCursor = z.object({
+  index: id,
+  transBuf: z.string().max(32768),
 });
 const tab = z.enum(['hot', 'latest']);
 /** 点赞和分享共用一帖的定位信息；评论接口只认数字频道 ID。 */
@@ -173,8 +178,7 @@ async function read<T>(
   assertAccountBinding(input);
   const ctx = getAppContext();
   const services = ctx.services;
-  const nt = ctx.platform?.native.ntHelper;
-  if (!services || !nt) throw offline();
+  if (!services) throw offline();
   const { accountConfig } = services;
   const uin = input.expectedAccountUin;
   const configId = input.expectedAccountConfigId;
@@ -196,7 +200,7 @@ async function read<T>(
       accountConfig.setLoginPskey({ ...latest.tickets, [domain]: legacy });
       return legacy;
     }
-    const { pskey } = await fetchWebTokens(nt, uin, latest.pid, domain);
+    const { pskey } = await services.webQuery.getWebTokens(domain);
     const current = online();
     if (current.tickets[domain]) return current.tickets[domain];
     if (current.pid !== latest.pid || !pskey)
@@ -395,6 +399,18 @@ export const guildRouter = router({
   share: procedure.input(source.extend({ target: postTarget })).query(async ({ input }) => ({
     url: await read(input, (credential) => getGuildPostShareUrl(credential, input.target)),
   })),
+  /** 频道成员浏览器，保留对应子频道的身份组和续页游标。 */
+  memberPage: procedure
+    .input(source.extend({ guild: id, channelId: id.optional(), cursor: memberCursor.nullish() }))
+    .query(({ input }) =>
+      read(input, (credential) =>
+        getGuildMemberPage(
+          credential,
+          { guildId: input.guild, channelId: input.channelId },
+          input.cursor ?? undefined,
+        ),
+      ),
+    ),
   /** 发帖面板的 @ 候选：无关键词取成员首页，有关键词走成员搜索。 */
   members: procedure
     .input(

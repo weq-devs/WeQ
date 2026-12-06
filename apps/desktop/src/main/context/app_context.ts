@@ -230,6 +230,7 @@ import {
   setProxyMessageReadSharing,
   waitForUnreadWrites,
   formatDbHealthFailures,
+  configureDressIndexResources,
   writeDbHealthReport,
   updateRuntimeDiagnostics,
   getLogger,
@@ -260,7 +261,7 @@ import {
   ocrCacheFor,
   warmJiebaDict,
 } from '@weq/service';
-import { resolveResource, configureNativeDressResources } from '../resource';
+import { resolveResource } from '../resource';
 import { createDressNameResolver } from '../dress_names';
 import {
   openAccount,
@@ -1668,7 +1669,16 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
     state.cached = unavailableContext(null, files.error);
     return state.cached;
   }
-  configureNativeDressResources();
+  const dressManifest = resolveResource('dress', 'index-manifest.json');
+  const dressDir = resolveResource('dress');
+  if (dressManifest) {
+    configureDressIndexResources({
+      manifest: JSON.parse(readFileSync(dressManifest, 'utf8')),
+      legacyDirectory: process.env.NT_HELPER_DRESS_DIR ?? dressDir ?? undefined,
+    });
+  }
+  if (!process.env.NT_HELPER_DRESS_DIR && !process.env.WEQ_NATIVE_DIR && dressDir)
+    process.env.NT_HELPER_DRESS_DIR = dressDir;
   const nativeStartedAt = performance.now();
   const result = loadNativeSafe();
   const durationMs = Math.round(performance.now() - nativeStartedAt);
@@ -2092,6 +2102,15 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         resolveOnlinePid,
         accountConfig.getRecord()?.loginPskey,
         (domain) => accountConfig.clearLoginPskey(domain),
+        {
+          getCapabilityMode: () => userConfig.getSetting('qqCapabilityMode'),
+          isPtLoginEnabled: () => userConfig.getSetting('ptLoginCredentialsEnabled'),
+          resolveClientKey: () => accountConfig.getRecord()?.clientKey,
+          resolvePid: () => {
+            const record = accountConfig.getRecord();
+            return record?.qqOnline ? (record.qqPid ?? 0) : 0;
+          },
+        },
       );
       // Shared instances also fed to the export manager's ChatLab deps (name /
       // role / profile resolution), so they're built before the services object.
@@ -2118,9 +2137,15 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         session,
         resolveOnlinePid,
         userConfig.cacheDir(join('collection-history', exportConfigId)),
+        webQuery.credentialProvider,
       );
       // 红包领取明细：查详情要在线注入（hook 发包），p_skey 按域缓存在服务里。
-      const redbagSvc = new RedBagService(platform.native.ntHelper, session, resolveOnlinePid);
+      const redbagSvc = new RedBagService(
+        platform.native.ntHelper,
+        session,
+        resolveOnlinePid,
+        webQuery.credentialProvider,
+      );
       // 个性装扮：新架构（cache/config 分离）。
       // 1. 迁移旧数据（如果存在旧 manifest.json）。
       const legacyDressDir = userConfig.cacheDir(join('dress', exportConfigId));
@@ -3066,6 +3091,17 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           startAccountOneBot(this, session);
         },
         () => accountEventBus.emit('groupJoinEffectsChanged'),
+        (pid, clientKey) =>
+          webQuery.primeSkey(pid, clientKey).then(() => state.vipBadge?.webCredentialsReady()),
+        () => {
+          const mode = userConfig.getSetting('qqCapabilityMode');
+          return (
+            (mode === 'read-only' || mode === 'local') &&
+            userConfig.getSetting('ptLoginCredentialsEnabled')
+          );
+        },
+        (pid) => webQuery.primeSkey(pid).then(() => state.vipBadge?.webCredentialsReady()),
+        webQuery.credentialProvider,
       );
       state.accountMonitor.start();
 
@@ -3076,13 +3112,24 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         String(session.context.uin),
         platform.native.ntHelper,
         accountConfig,
-        () => state.accountMonitor?.credentialsReadyPid ?? null,
+        () => {
+          const readyPid = state.accountMonitor?.credentialsReadyPid;
+          if (readyPid) return readyPid;
+          const record = accountConfig.getRecord();
+          const mode = userConfig.getSetting('qqCapabilityMode');
+          return (mode === 'read-only' || mode === 'local') &&
+            userConfig.getSetting('ptLoginCredentialsEnabled') &&
+            record?.qqOnline
+            ? (record.qqPid ?? null)
+            : null;
+        },
         (handler) => {
           accountEventBus.on('onlineCredentialsReady', handler);
           return () => accountEventBus.off('onlineCredentialsReady', handler);
         },
         () => accountEventBus.emit('vipChanged', { at: Date.now() }),
-        () => fullModeAllowed(this, session),
+        () => this.account === session,
+        webQuery.credentialProvider,
       );
       state.vipBadge.start();
 
@@ -3288,6 +3335,15 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         livePid,
         accountConfig.getRecord()?.loginPskey,
         (domain) => accountConfig.clearLoginPskey(domain),
+        {
+          getCapabilityMode: () => userConfig.getSetting('qqCapabilityMode'),
+          isPtLoginEnabled: () => userConfig.getSetting('ptLoginCredentialsEnabled'),
+          resolveClientKey: () => accountConfig.getRecord()?.clientKey,
+          resolvePid: () => {
+            const record = accountConfig.getRecord();
+            return record?.qqOnline ? (record.qqPid ?? 0) : 0;
+          },
+        },
       );
       // 静态账号默认离线：在线写操作会通过 `livePid` 抛错，读路径回退本地库。
       const groupInfo = new GroupInfoService(session);
@@ -3302,9 +3358,15 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         session,
         livePid,
         userConfig.cacheDir(join('collection-history', exportConfigId)),
+        webQuery.credentialProvider,
       );
       // 红包领取明细：静态账号下 onlinePid 会抛错，前端会先拦（需要在线注入）。
-      const redbagSvc = new RedBagService(platform.native.ntHelper, session, livePid);
+      const redbagSvc = new RedBagService(
+        platform.native.ntHelper,
+        session,
+        livePid,
+        webQuery.credentialProvider,
+      );
       // 个性装扮：新架构（cache/config 分离），静态账号也走全局共享缓存。
       // 迁移旧数据（如果存在旧 manifest.json）。
       const legacyDressDir = userConfig.cacheDir(join('dress', exportConfigId));
@@ -4019,6 +4081,17 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           mail.credentialsAvailable();
         },
         () => accountEventBus.emit('groupJoinEffectsChanged'),
+        (pid, clientKey) =>
+          webQuery.primeSkey(pid, clientKey).then(() => state.vipBadge?.webCredentialsReady()),
+        () => {
+          const mode = userConfig.getSetting('qqCapabilityMode');
+          return (
+            (mode === 'read-only' || mode === 'local') &&
+            userConfig.getSetting('ptLoginCredentialsEnabled')
+          );
+        },
+        (pid) => webQuery.primeSkey(pid).then(() => state.vipBadge?.webCredentialsReady()),
+        webQuery.credentialProvider,
       );
       state.accountMonitor.start();
 
@@ -4028,13 +4101,24 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         String(session.context.uin),
         platform.native.ntHelper,
         accountConfig,
-        () => state.accountMonitor?.credentialsReadyPid ?? null,
+        () => {
+          const readyPid = state.accountMonitor?.credentialsReadyPid;
+          if (readyPid) return readyPid;
+          const record = accountConfig.getRecord();
+          const mode = userConfig.getSetting('qqCapabilityMode');
+          return (mode === 'read-only' || mode === 'local') &&
+            userConfig.getSetting('ptLoginCredentialsEnabled') &&
+            record?.qqOnline
+            ? (record.qqPid ?? null)
+            : null;
+        },
         (handler) => {
           accountEventBus.on('onlineCredentialsReady', handler);
           return () => accountEventBus.off('onlineCredentialsReady', handler);
         },
         () => accountEventBus.emit('vipChanged', { at: Date.now() }),
-        () => fullModeAllowed(this, session),
+        () => this.account === session,
+        webQuery.credentialProvider,
       );
       state.vipBadge.start();
 
