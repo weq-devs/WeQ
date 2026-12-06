@@ -1,5 +1,10 @@
 // @vitest-environment node
-import { type AccountConfigService, fetchAccountVipInfo, WebAuthError } from '@weq/service';
+import {
+  type AccountConfigService,
+  type WebNative,
+  fetchAccountVipInfo,
+  WebAuthError,
+} from '@weq/service';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { VipBadgeService } from '../src/main/vip_badge';
 
@@ -30,7 +35,7 @@ function fixture(seed?: string) {
   };
   const service = new VipBadgeService(
     '10001',
-    { ptFetchCredentials: vi.fn() },
+    {} as unknown as WebNative,
     config as unknown as AccountConfigService,
     () => readyPid,
     (handler) => {

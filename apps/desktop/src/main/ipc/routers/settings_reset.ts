@@ -156,6 +156,8 @@ async function entries(ctx: RpcContext, selected: Set<SettingsResetCardId>): Pro
       });
       if (result.status === 'saved' && result.proxyError) throw new Error(result.proxyError);
     },
+    ptLoginCredentialsEnabled: () =>
+      b.setPtLoginCredentialsEnabled({ enabled: defaults.ptLoginCredentialsEnabled }),
     qqSigningMode: () => b.setQqSigningMode({ mode: defaults.qqSigningMode }),
     qqStatusIndicatorEnabled: () =>
       b.setQqStatusIndicatorEnabled({ enabled: defaults.qqStatusIndicatorEnabled }),

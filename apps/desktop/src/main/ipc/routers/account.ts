@@ -1193,7 +1193,7 @@ async function listGroupBulletinsWithWebFallback(
   const localPage = localWindow.slice(input.offset, input.offset + input.limit);
 
   const state = albumAccessState(services);
-  // 仅要求在线：qun.qq.com 的 skey/pskey 可由 pt_login 兜底，无需注入与 ClientKey。
+  // 仅要求在线：Web 凭据来源按 QQ 档位和低档位 pt_login 设置选择。
   if (!state.qqOnline) return localPage;
 
   try {
@@ -8660,7 +8660,7 @@ export const accountRouter = router({
     .input(groupAlbumInput.merge(exportAccountBindingInput))
     .query(async ({ input }) => {
       const { services, check } = groupAlbumReadScope(input);
-      // qzone.qq.com 的 p_skey 可由 ptlogin2 本地快速登录兜底，无需注入 / ClientKey。
+      // qzone.qq.com 的 p_skey 由凭据提供方按 QQ 档位和低档位设置选择来源。
       requireOnlineQqForWeb(services);
       const albums = await services.webQuery.getGroupAlbumList(input.groupCode, check);
       check();
@@ -8718,7 +8718,7 @@ export const accountRouter = router({
 
   /**
    * 某个 QQ 空间（自己或好友）的相册列表。走 qzone web cgi，需要在线 QQ ——
-   * p_skey 可由 ptlogin2 本地快速登录兜底，无需注入 / ClientKey。
+   * p_skey 由凭据提供方按 QQ 档位和低档位设置选择来源。
    */
   qzoneAlbumList: procedure.input(qzoneAlbumListInput).query(async ({ input }) => {
     const services = requireServices();

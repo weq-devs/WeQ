@@ -2,7 +2,7 @@
  * `account.giftMall.*` —— 私聊礼物商城(首页推荐 / 分类列表 / 搜索 / 详情 / 礼物墙 / 赠送)。
  *
  * 全部走 `club.vip.qq.com` 的 trpc JSON 接口(见 `@weqbot/protocol` 的 `web/gift-mall`),
- * 需要在线 QQ 实例去取 `vip.qq.com` / `qzone.qq.com` 的 p_skey;完全离线模式一律报错,
+ * 需要在线 QQ 实例通过 OIDB 取 `vip.qq.com` 的 p_skey;完全离线模式一律报错,
  * 不做静态兜底 —— 商城内容每天都在变,存一份假目录只会误导人。
  *
  * 收礼人一律传 QQ 号,不传 uid:渲染层手上只有会话对方的 uid,所以这里统一用

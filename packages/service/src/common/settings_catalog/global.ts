@@ -17,6 +17,7 @@ export const APP_SETTINGS_RESET_POLICY = {
   realtimeEnabled: 'preference',
   autoAttachQq: 'preference',
   qqCapabilityMode: 'preference',
+  ptLoginCredentialsEnabled: 'preference',
   qqSigningMode: 'preference',
   qqStatusIndicatorEnabled: 'preference',
   restrictedModeBannerEnabled: 'preference',

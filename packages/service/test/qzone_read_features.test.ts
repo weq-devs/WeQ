@@ -41,7 +41,7 @@ function mockBody(value: unknown) {
 function detailService() {
   vi.spyOn(WebCredentialProvider.prototype, 'forDomain').mockResolvedValue(cred);
   return new WebQueryService(
-    { ptFetchCredentials: vi.fn(), sendPacket: vi.fn() },
+    { ptFetchOidbPskey: vi.fn(), sendPacket: vi.fn() },
     { context: { uin: '10001' } } as unknown as AccountSession,
     () => 1,
   );

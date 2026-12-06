@@ -32,7 +32,7 @@ function setup(wrongMd5 = false, referencesOnly = false) {
   });
   const nt = {
     sendOidbPacket: forbidden,
-    ptFetchCredentials: forbidden,
+    ptFetchOidbPskey: forbidden,
   };
   const session = {
     context: { uin: '10001' },

@@ -91,13 +91,12 @@ export function EndPage({ page, data, active }: ReportPageProps<EndPageData>): R
   const pushToast = useToast((s) => s.push);
   const [busy, setBusy] = useState<ExportKind | null>(null);
   const [shareSlides, setShareSlides] = useState<ExportSlide[] | null>(null);
-  /** QQ 是否在线。分享走 qzone web cgi，需要在线实例（ptlogin2 可兜底取 p_skey）。 */
+  /** QQ 是否在线。分享走 qzone web cgi，需要在线实例和可用域名凭据。 */
   const [qqOnline, setQqOnline] = useState(false);
   const allTime = isAllTimeYear(year);
 
   /**
-   * 分享按钮只在能真拿到 qzone p_skey 时出现：有在线 QQ 实例即可（ptlogin
-   * 本地快速登录兜底，不要求自动读取已开启）。进入结尾页时现查一次，QQ 中途
+   * 分享按钮只在能真拿到 qzone p_skey 时出现。进入结尾页时现查一次，QQ 中途
    * 上线/下线要等下次回到这页再刷新。
    */
   useEffect(() => {

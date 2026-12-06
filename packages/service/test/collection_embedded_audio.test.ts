@@ -99,7 +99,7 @@ describe('detail-embedded collection audio', () => {
       bytes = silk();
     const native = {
       sendOidbPacket: vi.fn(),
-      ptFetchCredentials: vi.fn(),
+      ptFetchOidbPskey: vi.fn(),
     };
     const session = {
       context: { uin: '10001' },
@@ -122,7 +122,7 @@ describe('detail-embedded collection audio', () => {
     expect(entries[0]?.receipt).toMatchObject({ state: 'downloaded', role: 'unverified' });
     expect(readFileSync(join(output, entries[0]!.file!))).toEqual(bytes);
     expect(native.sendOidbPacket).not.toHaveBeenCalled();
-    expect(native.ptFetchCredentials).not.toHaveBeenCalled();
+    expect(native.ptFetchOidbPskey).not.toHaveBeenCalled();
   });
   it('honors cancellation before creating a media cache', async () => {
     const path = join(root(), 'cache'),

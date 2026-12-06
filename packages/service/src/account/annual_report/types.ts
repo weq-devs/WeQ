@@ -390,11 +390,11 @@ export type ReportQueries = {
   };
   /**
    * QQ 空间回忆 —— 唯一的在线页面。素材不在本地聊天库里，而是本账号的空间
-   * （走 qzone web cgi，需要在线 QQ 的 ptlogin/p_skey）。没有注入宿主能力时
+   * （走 qzone web cgi，需要在线 QQ 的域名 p_skey）。没有注入宿主能力时
    * availability 直接不通过，离线环境这页不会出现在 deck 里。
    */
   qzone: {
-    /** 在线实例探测（有 pid 即可；ptlogin 本地快速登录兜底换 p_skey）。 */
+    /** 在线实例探测（有 pid 即可；凭据来源由当前档位和设置决定）。 */
     canQuery(): Promise<boolean> | boolean;
     /**
      * 一个时间窗内自己的全部说说。按窗口记忆化：availability 探一次、compute

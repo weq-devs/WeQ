@@ -1,4 +1,4 @@
-import { fetchWebTokens, OperationError } from '@weq/service';
+import { OperationError } from '@weq/service';
 import {
   createGuildPostComment,
   GuildRpcError,
@@ -178,8 +178,7 @@ async function read<T>(
   assertAccountBinding(input);
   const ctx = getAppContext();
   const services = ctx.services;
-  const nt = ctx.platform?.native.ntHelper;
-  if (!services || !nt) throw offline();
+  if (!services) throw offline();
   const { accountConfig } = services;
   const uin = input.expectedAccountUin;
   const configId = input.expectedAccountConfigId;
@@ -201,7 +200,7 @@ async function read<T>(
       accountConfig.setLoginPskey({ ...latest.tickets, [domain]: legacy });
       return legacy;
     }
-    const { pskey } = await fetchWebTokens(nt, uin, latest.pid, domain);
+    const { pskey } = await services.webQuery.getWebTokens(domain);
     const current = online();
     if (current.tickets[domain]) return current.tickets[domain];
     if (current.pid !== latest.pid || !pskey)

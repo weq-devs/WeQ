@@ -191,8 +191,10 @@ export class RedBagService {
     private readonly nt: RedBagNative,
     private readonly session: AccountSession,
     resolvePid: () => number,
+    credentialProvider?: WebCredentialProvider,
   ) {
-    this.creds = new WebCredentialProvider(nt, session.context.uin, resolvePid);
+    this.creds =
+      credentialProvider ?? new WebCredentialProvider(nt, session.context.uin, resolvePid);
     this.logger = getLogger().child({ scope: 'redbag', accountUin: session.context.uin });
   }
 

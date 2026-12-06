@@ -1,180 +1,309 @@
 /**
- * WeQ 侧的 Web 凭据：**宿主注入的那一半**。
+ * QQ Web 凭据按作用域和来源分开管理。
  *
- * 业务逻辑（`computeBkn` / `cookieHeader` / `WebCredential` / `withRetry` /
- * `WebAuthError`）已收编进 `@weqbot/protocol`，这里直接 re-export，不再保留第二份
- * 实现。留下的是 WeQ 独有的能力：从**在线 QQ 进程**取 skey / p_skey
- * （`ptFetchCredentials`，即「免 attach、只走 pt_login」那条路）。
- *
- * 为什么不搬进 kernel：kernel 不加载 `.node`、也拿不到 QQ 的 pid，凭据必须由宿主
- * 注入（D18 的 `WebCredentialSource`）。独立 weqbot 走的是 OIDB `0x102a_1` 那条链，
- * 与这里互不依赖。
+ * skey 在账号会话内共享，由启动时的 OIDB ClientKey → 一次 Web 跳转预取。
+ * p_skey 按域读取，在线档位只走 OIDB `0x102a_0`。低于在线档位时，只有用户开启
+ * `ptLoginCredentialsEnabled` 才会探测本地端口并走独立 pt_login 流程。
+ * CookieJar 也按域缓存，QZone CookieJar 不会用于其它域。
  */
 
 import type { NtHelperBinding } from '@weq/native';
+import { qqCapabilityAllowsOnline, type QqCapabilityMode } from '../../common/qq_capability_mode';
 import { getLogger, logErrorContext } from '../../common/logger';
 import { createNativeSingleFlight } from '../../common/native_single_flight';
 import { OperationError } from '../../common/operation_error';
+import { fetchClientKey } from '../online_ticket';
 
 export { computeBkn, cookieHeader, WebAuthError, withRetry } from '@weqbot/protocol';
 export type { WebCredential, WebCredentialSource } from '@weqbot/protocol';
 import { cookieHeader, type WebCredential } from '@weqbot/protocol';
 
-/** Minimal native surface the web layer needs. */
-export type WebNative = Pick<NtHelperBinding, 'ptFetchCredentials'>;
+const QZONE_DOMAIN = 'qzone.qq.com';
 
-const credentialReads =
-  createNativeSingleFlight<Awaited<ReturnType<WebNative['ptFetchCredentials']>>>();
-const credentialKey = (pid: number, uin: string, domain: string) =>
-  JSON.stringify([pid, uin, domain]);
-function fetchCredentials(nt: WebNative, pid: number, uin: string, domain: string) {
-  return credentialReads.run(nt, credentialKey(pid, uin, domain), () =>
-    nt.ptFetchCredentials(pid, uin, domain),
+export type WebNative = Pick<
+  NtHelperBinding,
+  | 'ptFetchOidbPskey'
+  | 'ptFetchWebSkey'
+  | 'ptFetchClientKey'
+  | 'probePtLoginPort'
+  | 'ptFetchSkey'
+  | 'ptFetchPskey'
+>;
+
+export interface WebClientKey {
+  clientKey: string;
+  keyIndex: string;
+  ttlSeconds: number;
+  fetchedAt?: number;
+}
+
+export interface WebCredentialProviderOptions {
+  getCapabilityMode?: () => QqCapabilityMode;
+  isPtLoginEnabled?: () => boolean;
+  resolveClientKey?: () => WebClientKey | null | undefined;
+  resolvePid?: () => number;
+}
+
+const webSkeyReads = createNativeSingleFlight<Awaited<ReturnType<WebNative['ptFetchWebSkey']>>>();
+const oidbPskeyReads =
+  createNativeSingleFlight<Awaited<ReturnType<WebNative['ptFetchOidbPskey']>>>();
+const ptLoginPskeyReads =
+  createNativeSingleFlight<Awaited<ReturnType<WebNative['ptFetchPskey']>>>();
+const ptLoginSkeyReads = createNativeSingleFlight<Awaited<ReturnType<WebNative['ptFetchSkey']>>>();
+
+function nativeKey(pid: number, uin: string, domain = ''): string {
+  return JSON.stringify([pid, uin, domain]);
+}
+
+function pskeyFromOidb(nt: WebNative, pid: number, uin: string, domain: string) {
+  return oidbPskeyReads.run(nt, nativeKey(pid, uin, domain), () =>
+    nt.ptFetchOidbPskey(pid, domain),
   );
 }
 
-/** 窗口自动登录用的一次性 skey / p_skey。OIDB / clientKey jump 为主，本地 pt_login 兜底。 */
+function pskeyFromPtLogin(nt: WebNative, pid: number, uin: string, domain: string) {
+  return ptLoginPskeyReads.run(nt, nativeKey(pid, uin, domain), async () => {
+    const probe = nt.probePtLoginPort(pid);
+    if (!probe.success || probe.port <= 0)
+      return {
+        success: false,
+        msg: probe.msg || 'pt_login 端口不可用',
+        skey: '',
+        pskey: '',
+        cookie: '',
+      };
+    return nt.ptFetchPskey(probe.port, uin, domain);
+  });
+}
+
+function skeyFromPtLogin(nt: WebNative, pid: number, uin: string) {
+  return ptLoginSkeyReads.run(nt, nativeKey(pid, uin), async () => {
+    const probe = nt.probePtLoginPort(pid);
+    if (!probe.success || probe.port <= 0)
+      return { success: false, msg: probe.msg || 'pt_login 端口不可用', skey: '' };
+    return nt.ptFetchSkey(probe.port, uin);
+  });
+}
+
+function isFreshClientKey(
+  value: WebClientKey | null | undefined,
+  now = Date.now(),
+): value is WebClientKey {
+  if (!value?.clientKey || !value.keyIndex || !value.fetchedAt || value.ttlSeconds <= 0)
+    return false;
+  return value.fetchedAt + value.ttlSeconds * 1000 > now;
+}
+
+function replaceCookie(cookie: string, name: string, value: string): string {
+  const entries = cookie
+    .split(';')
+    .map((entry) => entry.trim())
+    .filter((entry) => {
+      const separator = entry.indexOf('=');
+      return separator >= 0 && entry.slice(0, separator).trim().toLowerCase() !== name;
+    });
+  if (value) entries.push(`${name}=${value}`);
+  return entries.join('; ');
+}
+
+function getCookie(cookie: string, name: string): string | null {
+  for (const entry of cookie.split(';')) {
+    const separator = entry.indexOf('=');
+    if (separator < 0 || entry.slice(0, separator).trim().toLowerCase() !== name) continue;
+    return entry.slice(separator + 1).trim();
+  }
+  return null;
+}
+
+function qzoneCookieHeader(cookie: string, credential: WebCredential): string {
+  let result = cookie;
+  if (credential.skey) result = replaceCookie(result, 'skey', credential.skey);
+  result = replaceCookie(result, 'p_skey', credential.pskey);
+  if (!getCookie(result, 'uin')) result += `${result ? '; ' : ''}uin=o${credential.uin}`;
+  if (!getCookie(result, 'p_uin')) result += `; p_uin=o${credential.uin}`;
+  return result;
+}
+
 export interface WebTokens {
   skey: string;
   pskey: string;
-  /**
-   * native 侧三级链都失败时的原因（含 OIDB / 本地端口各自的失败说明）。
-   * 成功时为空。调用方要展示「为什么打不开」时用它，不要只看 skey/pskey 是否为空。
-   */
+  cookie?: string;
   error?: string;
 }
 
-/**
- * 取某个在线 QQ 进程的 skey / p_skey（用于窗口自动登录等一次性场景）。
- * 实际换取逻辑在 native `ptFetchCredentials`；失败不抛错，返回空串 + `error`。
- * `seedPskey`（可选）：登录时收下的该域 p_skey，在 native 也拿不到时兜底。
- */
-export async function fetchWebTokens(
-  nt: WebNative,
-  uin: string,
-  pid: number,
-  domain: string,
-  opts: { needSkey?: boolean; seedPskey?: string } = {},
-): Promise<WebTokens> {
-  let error: string | undefined;
-  try {
-    const res = await fetchCredentials(nt, pid, uin, domain);
-    if (res.success && res.pskey) {
-      return { skey: opts.needSkey ? res.skey : '', pskey: res.pskey };
-    }
-    error = res.msg || 'native 未返回 p_skey';
-  } catch (e) {
-    error = e instanceof Error ? e.message : String(e);
-  }
-  // 登录时顺带收的 p_skey：可能已经过期，但总比空 jar 强，交给服务端判。
-  // 只有 p_skey、没有 skey —— qzone.qq.com 的 g_tk 用 p_skey 就能算，够用。
-  return { skey: '', pskey: opts.seedPskey ?? '', error };
-}
-
-/**
- * Resolves {@link WebCredential}s on demand from a attached QQ process.
- *
- * skey is fetched once and cached (it's domain-independent); p_skey is cached
- * per-domain. Both are short-lived server-side, so a cached bundle can go stale
- * while the provider is still alive — long-lived holders (see `WebQueryService`,
- * which lives for the whole account session) must call {@link invalidate} when a
- * cgi rejects the credentials, then retry. {@link withRetry} wraps that loop.
- *
- * We deliberately do NOT expire on a timer: p_skey's real server-side TTL isn't
- * documented anywhere we trust, and a wrong guess either wastes hook round-trips
- * or leaves the stale window open. Letting the cgi tell us is exact.
- *
- * `resolvePid` is called on every fetch so the provider tolerates the account's
- * QQ.exe being restarted (caller hands back the current pid).
- */
+/** Account-scoped provider for global skey, domain p_skey, and domain CookieJars. */
 export class WebCredentialProvider {
   private skey: string | null = null;
+  private skeyPid: number | null = null;
+  private skeySource: 'oidb-jump' | 'pt-login' | null = null;
+  private skeyTask: { pid: number; task: Promise<void> } | null = null;
   private readonly pskeyByDomain = new Map<string, string>();
   private readonly cookieByDomain = new Map<string, string>();
   private readonly seededDomains = new Set<string>();
   private readonly generations = new Map<string, number>();
   private lastPid: number | undefined;
+  private lastCapabilityMode: QqCapabilityMode | undefined;
   private readonly logger;
+  private readonly resolvePid: () => number;
 
   constructor(
     private readonly nt: WebNative,
     private readonly uin: string,
-    private readonly resolvePid: () => number,
-    /**
-     * 登录时收下的 seed 票据被判失效时的回调（见 {@link invalidate}）。传进来的是
-     * 「把落盘那份也删掉」的钩子（`AccountConfigService.clearLoginPskey`）；不传就只
-     * 丢弃本实例的缓存，下次开账号还会 seed 一遍同样的死票据。
-     */
+    resolvePid: () => number,
     private readonly onSeedInvalidated?: (domain: string) => void,
+    private readonly options: WebCredentialProviderOptions = {},
   ) {
+    this.resolvePid = options.resolvePid ?? resolvePid;
     this.logger = getLogger().child({ scope: 'web-credential', accountUin: this.uin });
   }
 
-  /**
-   * Pre-load p_skey harvested elsewhere (e.g. from a login flow that grabbed
-   * it while QQ was still up). Saves a hook round-trip, and works even after
-   * that process is gone.
-   *
-   * seed 进来的域会被记下来：cgi 判它失效时 {@link invalidate} 除了丢掉缓存，
-   * 还会让落盘那份一起删掉（见 `onSeedInvalidated`）。
-   */
   seedPskey(byDomain: Record<string, string>): void {
     for (const [domain, pskey] of Object.entries(byDomain)) {
-      if (pskey) {
-        this.invalidateRead(domain);
-        this.cookieByDomain.delete(domain);
-        this.pskeyByDomain.set(domain, pskey);
-        this.seededDomains.add(domain);
-      }
+      if (!pskey) continue;
+      this.invalidateRead(domain);
+      this.pskeyByDomain.set(domain, pskey);
+      this.seededDomains.add(domain);
     }
   }
 
-  /**
-   * Drop the cached tokens for `domain` so the next {@link forDomain} re-mints
-   * them. Call this when a cgi rejects the credentials — see {@link withRetry}.
-   *
-   * skey is cleared too: it's domain-independent, so a rejection on any domain
-   * is evidence it went stale, and re-fetching it is one cheap hook round-trip.
-   *
-   * The seeded p_skey (harvested at login, possibly hours ago) is the most
-   * likely thing to be stale, and once seeded it short-circuits the live hook
-   * path — so dropping it here is what actually unblocks the retry.
-   *
-   * 掉的是一个**登录时 seed 进来的**域时，还会通过 {@link onSeedInvalidated}
-   * 让落盘那份也被删掉：否则下次开账号又会 seed 同一个死票据，每个域每次请求都先
-   * 白失败一轮。
-   */
+  /** Preload the account-wide skey once after the current QQ session is ready. */
+  primeSkey(pid = this.resolvePid(), clientKey?: WebClientKey): Promise<void> {
+    if (pid <= 0)
+      return Promise.reject(new OperationError('QQ 未在线，无法预取 skey。', 'unavailable'));
+    this.trackPid(pid);
+    const mode = this.trackCapabilityMode();
+    const online = qqCapabilityAllowsOnline(mode);
+    if (!online && !this.options.isPtLoginEnabled?.())
+      return Promise.reject(new OperationError('低档位 pt_login 凭据选项未开启。', 'unavailable'));
+    const source = online ? 'oidb-jump' : 'pt-login';
+    if (this.skeyPid === pid && this.skey && this.skeySource === source) return Promise.resolve();
+    if (this.skeyTask?.pid === pid) return this.skeyTask.task;
+
+    const task = this.readSkey(pid, clientKey);
+    this.skeyTask = { pid, task };
+    void task.then(
+      () => {
+        if (this.skeyTask?.task === task) this.skeyTask = null;
+      },
+      () => {
+        if (this.skeyTask?.task === task) this.skeyTask = null;
+      },
+    );
+    return task;
+  }
+
+  async waitForSkey(): Promise<string> {
+    const pid = this.resolvePid();
+    this.trackPid(pid);
+    this.trackCapabilityMode();
+    if (this.skeyTask?.pid === pid) await this.skeyTask.task;
+    if (this.skeyPid !== pid || !this.skey)
+      throw new OperationError('全局 skey 尚未在 QQ 在线会话就绪时预取。', 'unavailable');
+    return this.skey;
+  }
+
   invalidate(domain: string): void {
     this.invalidateRead(domain);
     const wasSeeded = this.seededDomains.has(domain);
-    this.logger.info('invalidating cached web credential', {
+    this.logger.info('invalidating cached domain p_skey', {
       event: 'invalidate-web-credential',
       domain,
       wasSeeded,
     });
-    this.skey = null;
     this.pskeyByDomain.delete(domain);
     this.cookieByDomain.delete(domain);
     this.seededDomains.delete(domain);
     if (wasSeeded) this.dropSeededPskey(domain);
   }
 
-  private invalidateRead(domain: string): void {
-    this.generations.set(domain, (this.generations.get(domain) ?? 0) + 1);
-    if (this.lastPid !== undefined)
-      credentialReads.forget(this.nt, credentialKey(this.lastPid, this.uin, domain));
+  private trackPid(pid: number): void {
+    if (this.lastPid !== undefined && this.lastPid !== pid) {
+      this.skey = null;
+      this.skeyPid = null;
+      this.skeySource = null;
+      for (const key of this.pskeyByDomain.keys())
+        if (!this.seededDomains.has(key)) this.pskeyByDomain.delete(key);
+      this.cookieByDomain.clear();
+      for (const key of this.generations.keys()) this.invalidateRead(key);
+    }
+    this.lastPid = pid;
   }
 
-  /**
-   * 通知持有方（账号配置）把失效的 login p_skey 删掉。回调不该拖垮调用方 ——
-   * `invalidate` 在错误路径上跑，落盘失败只记日志。
-   */
+  private trackCapabilityMode(): QqCapabilityMode {
+    const mode = this.options.getCapabilityMode?.() ?? 'online';
+    if (this.lastCapabilityMode !== undefined && this.lastCapabilityMode !== mode) {
+      this.skey = null;
+      this.skeyPid = null;
+      this.skeySource = null;
+      this.cookieByDomain.clear();
+      for (const domain of this.pskeyByDomain.keys())
+        if (!this.seededDomains.has(domain)) this.pskeyByDomain.delete(domain);
+    }
+    this.lastCapabilityMode = mode;
+    return mode;
+  }
+
+  private async readSkey(pid: number, storedClientKey?: WebClientKey): Promise<void> {
+    try {
+      const mode = this.trackCapabilityMode();
+      if (qqCapabilityAllowsOnline(mode)) {
+        const resolvedClientKey = this.options.resolveClientKey?.();
+        const cached = isFreshClientKey(storedClientKey)
+          ? storedClientKey
+          : isFreshClientKey(resolvedClientKey)
+            ? resolvedClientKey
+            : undefined;
+        const key = cached ?? (await fetchClientKey(this.nt, pid, this.uin));
+        const requestKey = JSON.stringify([pid, this.uin]);
+        const result = await webSkeyReads.run(this.nt, requestKey, () =>
+          this.nt.ptFetchWebSkey(this.uin, key.clientKey, key.keyIndex),
+        );
+        if (this.trackCapabilityMode() !== mode)
+          throw new OperationError('QQ 能力档位已变化，已丢弃旧 skey。', 'expected');
+        if (!result.success || !result.skey)
+          throw new OperationError(result.msg || '获取全局 skey 失败。', 'unavailable');
+        if (this.resolvePid() !== pid)
+          throw new OperationError('在线来源已变化，已丢弃旧 skey。', 'expected');
+        this.skey = result.skey;
+        this.skeyPid = pid;
+        this.skeySource = 'oidb-jump';
+        if (result.cookie) this.cookieByDomain.set(QZONE_DOMAIN, result.cookie);
+      } else {
+        if (!this.options.isPtLoginEnabled?.())
+          throw new OperationError('低档位 pt_login 凭据选项未开启。', 'unavailable');
+        const result = await skeyFromPtLogin(this.nt, pid, this.uin);
+        if (this.trackCapabilityMode() !== mode)
+          throw new OperationError('QQ 能力档位已变化，已丢弃旧 skey。', 'expected');
+        if (!result.success || !result.skey)
+          throw new OperationError(result.msg || 'pt_login 未返回 skey。', 'unavailable');
+        if (this.resolvePid() !== pid)
+          throw new OperationError('在线来源已变化，已丢弃旧 skey。', 'expected');
+        this.skey = result.skey;
+        this.skeyPid = pid;
+        this.skeySource = 'pt-login';
+      }
+    } catch (error) {
+      this.logger[error instanceof OperationError ? 'debug' : 'error'](
+        'failed to preload account skey',
+        { event: 'preload-web-skey-failed', pid, ...logErrorContext(error) },
+      );
+      throw error;
+    }
+  }
+
+  private invalidateRead(domain: string): void {
+    this.generations.set(domain, (this.generations.get(domain) ?? 0) + 1);
+    if (this.lastPid === undefined || this.lastPid <= 0) return;
+    oidbPskeyReads.forget(this.nt, nativeKey(this.lastPid, this.uin, domain));
+    ptLoginPskeyReads.forget(this.nt, nativeKey(this.lastPid, this.uin, domain));
+  }
+
   private dropSeededPskey(domain: string): void {
     if (!this.onSeedInvalidated) return;
     try {
       this.onSeedInvalidated(domain);
     } catch (error) {
-      this.logger.warn('failed to drop invalid login pskey', {
+      this.logger.warn('failed to drop invalid login p_skey', {
         event: 'drop-seeded-pskey-failed',
         domain,
         ...logErrorContext(error),
@@ -182,81 +311,91 @@ export class WebCredentialProvider {
     }
   }
 
-  /** Credential bundle for `domain` (e.g. 'qun.qq.com', 'qzone.qq.com'). */
-  async forDomain(domain: string, { requireFullCookie = false } = {}): Promise<WebCredential> {
+  private async readPskey(pid: number, domain: string) {
+    const mode = this.trackCapabilityMode();
+    const result = qqCapabilityAllowsOnline(mode)
+      ? await pskeyFromOidb(this.nt, pid, this.uin, domain)
+      : this.options.isPtLoginEnabled?.()
+        ? await pskeyFromPtLogin(this.nt, pid, this.uin, domain)
+        : null;
+    if (!result) throw new OperationError('低档位 pt_login 凭据选项未开启。', 'unavailable');
+    if (this.trackCapabilityMode() !== mode)
+      throw new OperationError('QQ 能力档位已变化，已丢弃旧 p_skey。', 'expected');
+    if (!result.success || !result.pskey)
+      throw new OperationError(result.msg || `获取 ${domain} 的 p_skey 失败。`, 'unavailable');
+    return result;
+  }
+
+  private async fullCookieIfRequired(
+    pid: number,
+    domain: string,
+    requireFullCookie: boolean,
+  ): Promise<string | undefined> {
+    if (!requireFullCookie) return undefined;
+    if (domain !== QZONE_DOMAIN)
+      throw new OperationError('该域没有可用的完整 CookieJar。', 'unavailable');
+    if (this.skeyTask?.pid === pid) await this.skeyTask.task;
+    const cookie = this.cookieByDomain.get(domain);
+    if (!cookie) throw new OperationError('QZone 完整 CookieJar 尚未预取。', 'unavailable');
+    return cookie;
+  }
+
+  async forDomain(
+    domain: string,
+    { requireFullCookie = false }: { requireFullCookie?: boolean } = {},
+  ): Promise<WebCredential> {
     const pid = this.resolvePid();
-    if (this.lastPid !== undefined && this.lastPid !== pid) {
-      for (const key of this.generations.keys()) this.invalidateRead(key);
-      for (const key of this.pskeyByDomain.keys()) {
-        if (!this.seededDomains.has(key)) this.pskeyByDomain.delete(key);
-      }
-      this.cookieByDomain.clear();
-      this.skey = null;
-    }
-    this.lastPid = pid;
+    this.trackPid(pid);
+    this.trackCapabilityMode();
     const generation = this.generations.get(domain) ?? 0;
     this.generations.set(domain, generation);
-    this.logger.info('resolving web credential', {
+    this.logger.info('resolving Web domain credential', {
       event: 'resolve-web-credential',
       pid,
       domain,
-      hasSkeyCache: this.skey !== null,
-      hasPskeyCache: this.pskeyByDomain.has(domain),
-      hasCookieCache: this.cookieByDomain.has(domain),
+      hasSkey: this.skeyPid === pid && Boolean(this.skey),
+      hasPskey: this.pskeyByDomain.has(domain),
+      hasDomainCookie: this.cookieByDomain.has(domain),
     });
 
     try {
-      let skey = this.skey;
       let pskey = this.pskeyByDomain.get(domain);
-      let cookie = this.cookieByDomain.get(domain);
-
-      // 已有 p_skey（live 或登录时 seed）时不再要求 skey：离线只剩 seed 票据
-      // 的场景仍能用 p_skey 算 g_tk，四字段 Cookie 也足够多数 cgi 使用。
-      if (!pskey || (requireFullCookie && (!skey || !cookie))) {
-        const res = await fetchCredentials(this.nt, pid, this.uin, domain);
+      if (!pskey || requireFullCookie) {
+        if (pid <= 0)
+          throw new OperationError('QQ 未在线，且没有可用的登录 p_skey。', 'unavailable');
+        const result = await this.readPskey(pid, domain);
+        pskey = result.pskey;
         if (this.resolvePid() !== pid)
-          throw new OperationError('在线来源已变化，已丢弃旧 Web 凭据', 'expected');
+          throw new OperationError('在线来源已变化，已丢弃旧 p_skey。', 'expected');
         if (this.generations.get(domain) !== generation)
           throw new OperationError('Web 凭据已失效，请重新获取。', 'expected');
-        if (!res.success || !res.pskey)
-          throw new OperationError(res.msg || '获取 Web 凭据失败', 'unavailable');
-        if (requireFullCookie && (!res.skey || !res.cookie))
-          throw new OperationError(
-            '未取得完整的 QQ 空间网页登录态，请重新连接 QQ。',
-            'unavailable',
-          );
-        skey = res.skey;
-        pskey = res.pskey;
-        cookie = res.cookie || undefined;
-        this.seededDomains.delete(domain);
-        this.skey = skey;
         this.pskeyByDomain.set(domain, pskey);
-        if (cookie) this.cookieByDomain.set(domain, cookie);
-        this.logger.info('fetched web credential via native', {
-          event: 'fetch-web-credential',
-          pid,
-          domain,
-          hasSkey: Boolean(skey),
-          hasCookie: Boolean(cookie),
-        });
+        this.seededDomains.delete(domain);
+        if (result.cookie) this.cookieByDomain.set(domain, result.cookie);
+        if (result.skey) {
+          this.skey = result.skey;
+          this.skeyPid = pid;
+          this.skeySource = 'pt-login';
+        }
       }
+      if (!pskey) throw new OperationError(`没有 ${domain} 的 p_skey。`, 'unavailable');
 
-      return {
-        uin: this.uin,
-        skey: skey ?? '',
-        pskey,
-        cookie: cookie ?? cookieHeader({ uin: this.uin, skey: skey ?? '', pskey }),
-      };
+      const skeyTask = this.skeyTask?.pid === pid ? this.skeyTask.task : null;
+      if (skeyTask) await skeyTask.catch(() => undefined);
+
+      const requiredCookieJar = await this.fullCookieIfRequired(pid, domain, requireFullCookie);
+      const cookieJar = requiredCookieJar ?? this.cookieByDomain.get(domain);
+      const skey =
+        (this.skeyPid === pid ? this.skey : null) ??
+        (cookieJar ? getCookie(cookieJar, 'skey') : null) ??
+        '';
+      const base: WebCredential = { uin: this.uin, skey, pskey };
+      if (cookieJar) return { ...base, cookie: qzoneCookieHeader(cookieJar, base) };
+      return { ...base, cookie: cookieHeader(base) };
     } catch (error) {
-      // 预期失败由请求或后台任务边界统一告警，底层仅保留诊断，避免重复计错。
       this.logger[error instanceof OperationError ? 'debug' : 'error'](
-        'failed to resolve web credential',
-        {
-          event: 'resolve-web-credential-failed',
-          pid,
-          domain,
-          ...logErrorContext(error),
-        },
+        'failed to resolve Web domain credential',
+        { event: 'resolve-web-credential-failed', pid, domain, ...logErrorContext(error) },
       );
       throw error;
     }

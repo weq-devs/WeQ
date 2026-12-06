@@ -238,7 +238,7 @@ export function requireFreshClientKeyForAlbum(services: AccountServices): void {
 
 /**
  * 仅要求在线 QQ 实例（不要求注入 / ClientKey）—— 走 Web CGI 的接口用：
- * qzone.qq.com / qun.qq.com 的 p_skey 可经 ptlogin2 本地快速登录兜底获取。
+ * p_skey 获取按 QQ 能力档位与低档位 pt_login 设置选择来源。
  */
 export function requireOnlineQqForWeb(services: AccountServices): void {
   const state = albumAccessState(services);

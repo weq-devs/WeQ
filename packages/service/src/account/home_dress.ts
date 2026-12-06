@@ -158,6 +158,7 @@ export async function fetchHomeDress(
   pid: number,
   seedPskey?: Record<string, string>,
   onSeedInvalidated?: (domain: string) => void,
+  credentialProvider?: WebCredentialProvider,
 ): Promise<HomeDressSnapshot> {
   const logger = getLogger().child({ scope: 'home-dress', accountUin: session.context.uin });
   const uin = session.context.uin;
@@ -169,7 +170,9 @@ export async function fetchHomeDress(
   // 不按时间戳判过期 —— p_skey 的真实 TTL 没有可靠依据，宁可多一次往返也别硬编码猜测值。
   let self: Awaited<ReturnType<typeof getSelfDress>>;
   try {
-    self = await getSelfDress(await resolveCred(nt, uin, pid, seedPskey, onSeedInvalidated));
+    self = await getSelfDress(
+      await resolveCred(nt, uin, pid, seedPskey, onSeedInvalidated, credentialProvider),
+    );
   } catch (e) {
     if (!seedPskey) throw e;
     logger.warn('self dress failed with seeded pskey; retrying via live hook', {
@@ -180,8 +183,11 @@ export async function fetchHomeDress(
     // 既然这份 seed 用不了就把落盘那份也删掉（见 `clearLoginPskey`）—— 这里的 cgi 不
     // 会报 `WebAuthError`，所以 provider 的失效回调不会触发，得自己删。留着只会让下次
     // 开账号又先白失败一轮；代价是以后多打一次 hook 而已。
-    if (seedPskey[VIP_DOMAIN]) dropSeededDomain(onSeedInvalidated, VIP_DOMAIN);
-    self = await getSelfDress(await resolveCred(nt, uin, pid, undefined, onSeedInvalidated));
+    if (credentialProvider) credentialProvider.invalidate(VIP_DOMAIN);
+    else if (seedPskey[VIP_DOMAIN]) dropSeededDomain(onSeedInvalidated, VIP_DOMAIN);
+    self = await getSelfDress(
+      await resolveCred(nt, uin, pid, undefined, onSeedInvalidated, credentialProvider),
+    );
   }
 
   const pick = (appId: number) => self.items.find((i) => i.appId === appId);
@@ -300,9 +306,11 @@ async function resolveCred(
   pid: number,
   seedPskey: Record<string, string> | undefined,
   onSeedInvalidated?: (domain: string) => void,
+  credentialProvider?: WebCredentialProvider,
 ) {
-  const creds = new WebCredentialProvider(nt, uin, () => pid, onSeedInvalidated);
-  if (seedPskey) creds.seedPskey(seedPskey);
+  const creds =
+    credentialProvider ?? new WebCredentialProvider(nt, uin, () => pid, onSeedInvalidated);
+  if (seedPskey && !credentialProvider) creds.seedPskey(seedPskey);
   return creds.forDomain(VIP_DOMAIN);
 }
 

@@ -286,20 +286,21 @@ export interface PtFetchSkeyResult {
 export interface PtFetchPskeyResult {
   success: boolean;
   msg: string;
+  skey: string;
   pskey: string;
+  /** 登录该域时取得的域专用 CookieJar。OIDB 获取不返回 Cookie。 */
+  cookie: string;
 }
 
-/** 完整 Web 凭据：skey / p_skey / Cookie 头。 */
-export interface PtCredentialsResult {
+/** clientKey Web 跳转返回的全局 skey 与 QZone 专用 CookieJar。 */
+export interface PtFetchWebSkeyResult {
   success: boolean;
   msg: string;
   skey: string;
-  pskey: string;
   cookie: string;
-  errorKind: string;
 }
 
-/** 本地快速登录或 OIDB 兜底拿到的 clientKey。 */
+/** 通过 OIDB `0x102a_1` 获取的 clientKey。 */
 export interface PtClientKeyResult {
   success: boolean;
   msg: string;
@@ -853,12 +854,11 @@ export interface NtHelperBinding {
    * 仅支持已验证的四域：qun.qq.com / qzone.qq.com / pd.qq.com / vip.qq.com。
    */
   ptFetchPskey(port: number, uin: string, domain: string): Promise<PtFetchPskeyResult>;
-  /**
-   * 完整 Web 凭据：固定四域 / 邮箱走本机 ptlogin2，其他域走 clientKey jump，
-   * 失败回退 OIDB 0x102a_0。所有 HTTP 跳转与 Cookie 处理都在 native 内完成。
-   */
-  ptFetchCredentials(pid: number, uin: string, domain: string): Promise<PtCredentialsResult>;
-  /** 本地快速登录或 OIDB 兜底获取 clientKey（不注入 hook）。 */
+  /** 仅通过 OIDB `0x102a_0` 获取指定域的 p_skey。 */
+  ptFetchOidbPskey(pid: number, domain: string): Promise<PtFetchPskeyResult>;
+  /** 使用一次 clientKey Web 跳转获取全局 skey 和 QZone 专用 CookieJar。 */
+  ptFetchWebSkey(uin: string, clientKey: string, keyIndex: string): Promise<PtFetchWebSkeyResult>;
+  /** 仅通过 OIDB `0x102a_1` 获取 clientKey（不注入 hook）。 */
   ptFetchClientKey(pid: number, uin: string): Promise<PtClientKeyResult>;
   /** 生成 ptlogin2 免登录跳转 URL。`landingUrl` 必须是 https。 */
   ptFetchJumpUrl(pid: number, uin: string, landingUrl: string): Promise<PtJumpUrlResult>;
@@ -1608,8 +1608,8 @@ export interface QuickLoginOptions {
   /**
    * 登录成功后顺带取这些域名的 `p_skey`（OIDB `0x102a_0`）。**一域一轮请求**
    * （服务端一轮只回一个域）；空 / 缺省则一轮都不发；取不到不是致命错误，
-   * 也不会让登录失败。WeQ 侧默认要 `vip.qq.com`（首页装扮）与
-   * `qzone.qq.com`（QQ 空间 Web cgi / 空间窗口）。
+   * 也不会让登录失败。WeQ 侧默认要 `vip.qq.com`（首页装扮）、`qzone.qq.com`
+   * （QQ 空间 Web CGI）与 `pd.qq.com`（QQ 频道）。
    */
   pskeyDomains?: string[];
 }

@@ -84,7 +84,6 @@ import {
   DressAppId,
   fetchClientKey,
   fetchDownloadRkeys,
-  fetchWebTokens,
   getDressIndexStore,
   getHost,
   requireDevelopmentDressTools,
@@ -203,6 +202,22 @@ function onlinePid(): number {
   }
   if (!fullModeAllowed(ctx)) {
     throw new Error('已开启完全离线模式（自动读取 QQ 内存 已关闭），本工具不可用。');
+  }
+  return record.qqPid;
+}
+
+/** QQ PID for Web credentials, respecting the separate low-mode pt_login option. */
+function webCredentialPid(): number {
+  const ctx = toolContext();
+  const record = services().accountConfig.getRecord();
+  if (!record?.qqOnline || !record.qqPid) throw new Error('需要先登录该账号的 QQ 客户端。');
+  const mode = ctx.bootstrap?.userConfig.getSetting('qqCapabilityMode');
+  const lowMode = mode === 'read-only' || mode === 'local';
+  if (lowMode) {
+    if (!ctx.bootstrap?.userConfig.getSetting('ptLoginCredentialsEnabled'))
+      throw new Error('请在 QQ 能力档位中开启低档位 pt_login 凭据获取。');
+  } else if (!fullModeAllowed(ctx)) {
+    throw new Error('本次运行尚未启用 QQ 在线能力。');
   }
   return record.qqPid;
 }
@@ -4401,7 +4416,7 @@ export const AI_TOOLS: AiTool[] = [
     name: 'get_web_tokens',
     description:
       '获取当前账号在指定域的 web 凭据（skey / p_skey + bkn）。domain 可选 qzone.qq.com / qun.qq.com / ti.qq.com / vip.qq.com / pd.qq.com。' +
-      '已注入时走 hook 实时取（秒回），未注入时自动回退 ptlogin2 本地快速登录。' +
+      'skey 在 QQ 在线会话就绪时预取一次；在线档位的 p_skey 只走 OIDB，低档位只有开启设置后才尝试本地 pt_login。' +
       'skey 与域无关；p_skey 按域缓存。⚠️ 返回的是登录凭据，不要泄露、不要写入日志。需要在线 QQ。',
     input: z.object({
       domain: z
@@ -4410,14 +4425,14 @@ export const AI_TOOLS: AiTool[] = [
       needSkey: z.boolean().default(false).describe('是否同时取 skey（默认只要 p_skey）'),
     }),
     run: async ({ domain, needSkey }) => {
-      const pid = onlinePid();
+      webCredentialPid();
       const uin = currentUin();
-      const tokens = await fetchWebTokens(ntHelper(), uin, pid, domain, { needSkey });
+      const tokens = await services().webQuery.getWebTokens(domain, { needSkey });
       if (!tokens.pskey && !tokens.skey) {
         return {
           ok: false,
           domain,
-          error: '凭据获取失败（QQ 可能刚重启、票据过期或该域不支持兜底登录）。',
+          error: '凭据获取失败（QQ 可能刚重启、票据过期或当前档位没有可用的凭据来源）。',
         };
       }
       return {
@@ -5084,7 +5099,7 @@ export const AI_TOOLS: AiTool[] = [
     name: 'get_group_honor',
     description:
       '查询某个群的【群荣誉榜单】（qun.qq.com 荣誉页）：type=talkative 龙王/群聊之火, performer 群聊炽焰, legend 群聊传说, emotion 快乐源泉。' +
-      '返回每名：uin、nickname、desc 荣誉描述。需要在线 QQ（凭证可 pt_login 兜底）。',
+      '返回每名：uin、nickname、desc 荣誉描述。在线档位走 OIDB，低档位需开启 pt_login 凭据选项。',
     input: z.object({
       groupCode: z.string().min(1).describe('群号（纯数字，find_contact 可解析群名）'),
       type: z

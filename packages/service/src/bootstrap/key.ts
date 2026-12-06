@@ -56,12 +56,11 @@ export interface KeyResult {
  * Domains the login flow harvests a `p_skey` for — **one `0x102a_0` request
  * each**, because the server only answers for a single domain per request.
  *
- * `vip.qq.com` is what the home-dress fetch (`zb.vip.qq.com`) needs (the one the
- * old ninebird `collectPskey` grabbed); `qzone.qq.com` is what the QZone web cgi
- * (`WebQueryService`) and the 空间窗口 / 内嵌 webview (`main/qzone.ts`) need.
- * Both are best-effort: a missing one never fails the login.
+ * `vip.qq.com` is what home dress needs; `qzone.qq.com` is for QZone Web CGI and its
+ * embedded browser; `pd.qq.com` is for QQ Channel.
+ * All three are best-effort: a missing one never fails the login.
  */
-const PSKEY_DOMAINS = ['vip.qq.com', 'qzone.qq.com'];
+const PSKEY_DOMAINS = ['vip.qq.com', 'qzone.qq.com', 'pd.qq.com'];
 
 /** Events surfaced during a streaming flow. */
 export type KeyEvent =

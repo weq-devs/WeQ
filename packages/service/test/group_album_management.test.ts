@@ -280,7 +280,7 @@ describe('群相册管理 Web 请求', () => {
     });
     const fetcher = respond({ code: 0 });
     const service = new WebQueryService(
-      { ptFetchCredentials: vi.fn() },
+      { ptFetchOidbPskey: vi.fn() },
       { context: { uin: credential.uin } } as unknown as AccountSession,
       () => 101,
     );
@@ -302,7 +302,7 @@ describe('群相册管理 Web 请求', () => {
       .mockResolvedValue(credential);
     const fetcher = respond({ code: -3000 });
     const service = new WebQueryService(
-      { ptFetchCredentials: vi.fn() },
+      { ptFetchOidbPskey: vi.fn() },
       { context: { uin: credential.uin } } as unknown as AccountSession,
       () => 101,
     );

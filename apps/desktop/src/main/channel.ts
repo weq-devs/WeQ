@@ -24,7 +24,7 @@
 import { accountIpc } from './window_account_runtime';
 import { labelPerformanceWindow } from './performance_process_labels';
 import { BrowserWindow, nativeTheme, session } from 'electron';
-import { fetchWebTokens, getLogger, logErrorContext } from '@weq/service';
+import { getLogger, logErrorContext } from '@weq/service';
 import { getAppContext } from './context/app_context';
 import { setChannelTuringCookieReader } from './guild_turing';
 import { windowDecorationOptions, installWindowControls } from './window_controls';
@@ -63,9 +63,9 @@ const channelWindows = new Map<string, BrowserWindow>();
 async function injectAutoLoginCookies(partition: string): Promise<void> {
   const ctx = getAppContext();
   const uin = ctx.account?.context.uin;
-  const nt = ctx.platform?.native.ntHelper;
-  const record = ctx.services?.accountConfig.getRecord();
-  if (!uin || !nt || !record?.qqOnline || !record.qqPid) return;
+  const services = ctx.services;
+  const record = services?.accountConfig.getRecord();
+  if (!uin || !services || !record?.qqOnline || !record.qqPid) return;
 
   // 固定域由 native 的 ptlogin2 流程换取；TS 不再自己发 xlogin / jump。
   const ses = session.fromPartition(partition);
@@ -75,15 +75,13 @@ async function injectAutoLoginCookies(partition: string): Promise<void> {
     cookies.some(({ name, value }) => name === 'p_skey' && value)
   )
     return;
-  const pskey =
-    record.loginPskey?.[CHANNEL_PSKEY_DOMAIN] ||
-    (await fetchWebTokens(nt, String(uin), record.qqPid, CHANNEL_PSKEY_DOMAIN)).pskey;
+  const { pskey } = await services.webQuery.getWebTokens(CHANNEL_PSKEY_DOMAIN);
   if (!pskey) return;
 
   const pUin = `o${uin}`;
-  // Domain-scoped to .qq.com so the cookies ride along to every pd.qq.com page;
+  // Domain-scoped to .pd.qq.com so these channel cookies stay within QQ Channel;
   // url must match the domain for Electron to accept a domain cookie.
-  const base = { url: 'https://pd.qq.com', domain: '.qq.com', path: '/' } as const;
+  const base = { url: 'https://pd.qq.com', domain: '.pd.qq.com', path: '/' } as const;
   await Promise.all([
     ses.cookies.set({ ...base, name: 'uin', value: pUin }),
     ses.cookies.set({ ...base, name: 'p_uin', value: pUin }),

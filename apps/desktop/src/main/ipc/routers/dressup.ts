@@ -90,7 +90,7 @@ function qqOnline(services = requireServices()): boolean {
   return fullModeAllowed(getAppContext());
 }
 
-/** 仅要求在线 QQ 实例（不要求注入）—— 走 Web CGI 的接口用（pt_login 可兜底）。 */
+/** 仅要求在线 QQ 实例（不要求注入）—— Web 凭据来源按 QQ 档位和设置选择。 */
 function webQqOnline(services = requireServices()): boolean {
   const record = services.accountConfig.getRecord();
   return Boolean(record?.qqOnline && record.qqPid);

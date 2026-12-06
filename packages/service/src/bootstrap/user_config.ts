@@ -952,6 +952,8 @@ export interface AppSettings {
    */
   autoAttachQq: boolean;
   qqCapabilityMode: QqCapabilityMode;
+  /** 仅在低于在线模式且用户明确开启时，尝试通过 QQ 本地 pt_login 端口取 Web 凭据。 */
+  ptLoginCredentialsEnabled: boolean;
   qqSigningMode: QqSigningMode;
   /** 当前账号在线能力或代理需要关注时显示窗口提示。 */
   qqStatusIndicatorEnabled: boolean;
@@ -1340,6 +1342,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   // WELCOME_POLICY_VERSION / planWelcomePolicyMigration。
   autoAttachQq: false,
   qqCapabilityMode: 'local',
+  ptLoginCredentialsEnabled: false,
   qqSigningMode: 'vm',
   restrictedModeBannerEnabled: true,
   qqStatusIndicatorEnabled: true,
@@ -2278,6 +2281,7 @@ export class UserConfigService {
           : d.exportSaveMode,
       autoAttachQq,
       qqCapabilityMode,
+      ptLoginCredentialsEnabled: s?.ptLoginCredentialsEnabled === true,
       qqSigningMode: s?.qqSigningMode === 'sign_core' ? 'sign_core' : d.qqSigningMode,
       qqStatusIndicatorEnabled: qqStatusIndicatorPreference(s) ?? d.qqStatusIndicatorEnabled,
       restrictedModeBannerEnabled: s?.restrictedModeBannerEnabled !== false,
@@ -2520,6 +2524,8 @@ export class UserConfigService {
       realtimeEnabled: patch.realtimeEnabled ?? current.realtimeEnabled,
       autoAttachQq,
       qqCapabilityMode,
+      ptLoginCredentialsEnabled:
+        patch.ptLoginCredentialsEnabled ?? current.ptLoginCredentialsEnabled,
       qqSigningMode: patch.qqSigningMode ?? current.qqSigningMode,
       qqStatusIndicatorEnabled: patch.qqStatusIndicatorEnabled ?? current.qqStatusIndicatorEnabled,
       restrictedModeBannerEnabled:

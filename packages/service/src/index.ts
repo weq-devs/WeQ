@@ -839,7 +839,6 @@ export {
   WebQueryService,
   HonorType,
   computeBkn,
-  fetchWebTokens,
   fetchVipInfo,
   normalizeVipPayload,
   parseExpireTime,
@@ -892,6 +891,9 @@ export type {
   QzoneCommentResult,
   HonorMember,
   WebCredential,
+  WebCredentialProviderOptions,
+  WebNative,
+  WebTokens,
   FriendMutualMark,
   FriendMarkCategory,
   FriendMark,
@@ -904,6 +906,7 @@ export type {
   QzonePublicJson,
   QzonePublicUser,
 } from './account/web';
+export { WebCredentialProvider } from './account/web';
 export type {
   GiftMallGift,
   GiftMallVipInfo,
