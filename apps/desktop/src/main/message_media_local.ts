@@ -254,8 +254,7 @@ async function verifyDiskFile(
 }
 
 function completedMediaTasks(services: AccountServices): SavedMediaTask[] {
-  return services.exportManager
-    .listTasks()
+  return (services.exportManager?.listTasks?.() ?? [])
     .filter((task) => task.status === 'completed' && task.resource?.kind === 'media')
     .sort((a, b) => (b.save?.savedAt ?? b.createdAt) - (a.save?.savedAt ?? a.createdAt));
 }
