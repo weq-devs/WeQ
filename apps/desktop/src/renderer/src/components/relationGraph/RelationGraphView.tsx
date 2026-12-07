@@ -134,6 +134,12 @@ const MODE_OPTIONS: Array<{ value: GraphMode; label: string; icon: JSX.Element }
   { value: 'matrix', label: '重叠矩阵', icon: <Table2 size={13} /> },
 ];
 
+const GROUP_FILTER_MODE_OPTIONS: Array<{ value: GroupFilterMode; label: string }> = [
+  { value: 'all', label: '全部' },
+  { value: 'whitelist', label: '白名单' },
+  { value: 'blacklist', label: '黑名单' },
+];
+
 const COMMON_THRESHOLD_RANGES: Record<
   'people' | 'groups',
   { min: number; max: number; label: string }
@@ -329,6 +335,12 @@ export function RelationGraphView({
   );
   const graph = model?.graph;
   const overlap = model?.overlap;
+
+  useEffect(() => {
+    if (!pair || !overlap) return;
+    const visible = new Set(overlap.groups.map((group) => group.code));
+    if (!visible.has(pair.a) || !visible.has(pair.b)) setPair(null);
+  }, [overlap, pair, setPair]);
   const selectedGroup = data?.groups.find((group) => group.code === groupCardId);
   const knownGroup = directory?.real?.find(
     (conversation) => conversation.type === 'group' && conversation.id === groupCardId,
@@ -673,6 +685,12 @@ export function RelationGraphView({
                   { value: 'name', label: '群名' },
                 ]}
               />
+              <Segmented
+                small
+                value={settings.groupFilterMode}
+                onChange={(next) => patch({ groupFilterMode: next as GroupFilterMode })}
+                options={GROUP_FILTER_MODE_OPTIONS}
+              />
               <GroupFilterButton
                 active={filterActive}
                 count={settings.groupFilter.length}
@@ -777,17 +795,13 @@ export function RelationGraphView({
                 small
                 value={settings.groupFilterMode}
                 onChange={(next) => patch({ groupFilterMode: next as GroupFilterMode })}
-                options={[
-                  { value: 'all', label: '全部' },
-                  { value: 'whitelist', label: '白名单' },
-                  { value: 'blacklist', label: '黑名单' },
-                ]}
+                options={GROUP_FILTER_MODE_OPTIONS}
               />
               <GroupFilterButton
                 active={filterActive}
                 count={settings.groupFilter.length}
                 onClick={() => setPickerOpen(true)}
-                disabled={!filterActive || groupOptions.length === 0}
+                disabled={groupOptions.length === 0}
               />
             </div>
           </>
@@ -801,7 +815,15 @@ export function RelationGraphView({
           value={settings.groupFilter}
           onClose={() => setPickerOpen(false)}
           onConfirm={(codes) => {
-            patch({ groupFilter: codes });
+            patch(
+              codes.length === 0
+                ? { groupFilterMode: 'all', groupFilter: [] }
+                : {
+                    groupFilterMode:
+                      settings.groupFilterMode === 'all' ? 'whitelist' : settings.groupFilterMode,
+                    groupFilter: codes,
+                  },
+            );
             setPickerOpen(false);
           }}
         />
