@@ -430,7 +430,13 @@ export class GroupInfoService {
   private operationGuard?: () => void;
   private operationStates = new Map<
     string,
-    { at: number; pid: number; value: GroupOperationInfo | null }
+    {
+      at: number;
+      expiresAt: number;
+      failures: number;
+      pid: number;
+      value: GroupOperationInfo | null;
+    }
   >();
   private operationReads = new Map<string, Promise<GroupOperationInfo | null>>();
 
@@ -1142,16 +1148,21 @@ export class GroupInfoService {
     }
     const key = String(groupId);
     const cached = this.operationStates.get(key);
-    if (!refresh && cached?.pid === pid && Date.now() - cached.at < 15_000) return cached.value;
+    if (!refresh && cached?.pid === pid && Date.now() < cached.expiresAt) return cached.value;
     const readKey = `${pid}:${key}`;
     const previous = this.operationReads.get(readKey);
     if (previous) return previous;
     const task = GetGroupOperationInfo.invoke(this.online.nt, pid, { groupId: Number(groupId) })
-      .catch(() => null)
-      .then((value) => {
+      .then((value) => ({ ok: true as const, value }))
+      .catch(() => ({ ok: false as const, value: null }))
+      .then(({ ok, value }) => {
         this.operationGuard?.();
         if (this.online!.resolvePid() !== pid) throw new Error('QQ 运行时已切换');
-        this.operationStates.set(key, { pid, value, at: Date.now() });
+        const now = Date.now();
+        const priorFailures = cached?.pid === pid ? cached.failures : 0;
+        const failures = ok ? 0 : priorFailures + 1;
+        const ttlMs = ok ? 15_000 : Math.min(300_000, 30_000 * 2 ** (failures - 1));
+        this.operationStates.set(key, { pid, value, at: now, failures, expiresAt: now + ttlMs });
         if (this.operationStates.size > 64)
           this.operationStates.delete(this.operationStates.keys().next().value!);
         return value;

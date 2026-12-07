@@ -2908,6 +2908,10 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             'qqshow.json',
           ),
           ttlMinutes: () => userConfig.getSetting('qqShowCacheMinutes'),
+          isOnline: () => {
+            const record = accountConfig.getRecord();
+            return fullModeAllowed(this, session) && Boolean(record?.qqOnline && record.qqPid);
+          },
           fetchShow: (uin) =>
             new PeerStatsService(platform.native.ntHelper, session, resolveOnlinePid).getQqShow(
               uin,
@@ -3916,6 +3920,10 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             'qqshow.json',
           ),
           ttlMinutes: () => userConfig.getSetting('qqShowCacheMinutes'),
+          isOnline: () => {
+            const record = accountConfig.getRecord();
+            return fullModeAllowed(this, session) && Boolean(record?.qqOnline && record.qqPid);
+          },
           fetchShow: (uin) =>
             new PeerStatsService(platform.native.ntHelper, session, livePid).getQqShow(uin),
         }),

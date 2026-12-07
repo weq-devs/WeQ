@@ -9,7 +9,9 @@
  *  - 没有 QQ 秀（hasShow=false）也落一条空记录，避免对同一个人反复空查；
  *  - 最多同时发 {@link QQ_SHOW_FETCH_CONCURRENCY} 个请求，其余排队；
  *  - 同一个 uin 的并发请求合并成一次；失败不清掉旧记录，过期记录仍可在离线时兜底展示
- *    （图片代理另按同一有效期刷新字节，离线保留旧图）。
+ *    （图片代理另按同一有效期刷新字节，离线保留旧图）；
+ *  - 批量查询在离线时直接返回本地记录；在线发包连续失败时按指数退避冷却并熔断同批剩余项，
+ *    避免超时失败把单次请求拉长或持续循环刷慢请求。
  *
  * 这份映射同时供「个性主页」使用：路由里的 peerQqShow 先读缓存，再决定要不要联网。
  * 存储文件按账号放在 `config/accounts/<accountId>/qqshow.json`。
@@ -23,6 +25,11 @@ export const QQ_SHOW_CACHE_MIN_MINUTES = 1;
 export const QQ_SHOW_CACHE_MAX_MINUTES = 365 * 24 * 60;
 /** 同时向 QQ 发的 OIDB 包上限。 */
 export const QQ_SHOW_FETCH_CONCURRENCY = 1;
+/** 首次失败后的重试间隔与指数退避上限。 */
+export const QQ_SHOW_FAILURE_BACKOFF_BASE_MS = 30_000;
+export const QQ_SHOW_FAILURE_BACKOFF_MAX_MS = 600_000;
+/** 明确离线时给过期兜底记录的刷新间隔，避免高频空转。 */
+const OFFLINE_STALE_RETRY_MS = 60_000;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** 过期记录只为离线兜底保留，超过 4 个有效期就清掉，避免文件无限长。 */
@@ -50,6 +57,8 @@ export interface ChatQqShowOptions {
   ttlMinutes: () => number;
   /** 实际发包；由账号上下文注入，测试里可用假实现。 */
   fetchShow: (uin: string) => Promise<QqShowResolved>;
+  /** 批量查询前的快速在线检查；返回 false 时直接走本地缓存与过期兜底。 */
+  isOnline?: () => boolean;
   now?: () => number;
 }
 
@@ -62,6 +71,8 @@ export class ChatQqShowService {
   private readonly pending = new Map<string, Promise<QqShowResolved>>();
   private dirty = false;
   private tail: Promise<unknown> = Promise.resolve();
+  private consecutiveFailures = 0;
+  private retryAfter = 0;
 
   constructor(private readonly opts: ChatQqShowOptions) {
     this.load();
@@ -78,28 +89,57 @@ export class ChatQqShowService {
 
   /**
    * 批量解析（聊天消息里的可见成员）。命中的直接返回，未命中的串行补查；
-   * 查询失败但有旧记录时返回旧记录，否则从结果里省略。
+   * 离线或处于失败冷却期时直接返回过期兜底，单批出现失败后立即熔断剩余发包。
    */
   async resolve(uins: string[]): Promise<Record<string, QqShowCached>> {
     const unique = [...new Set(uins.filter(validUin))];
     const out: Record<string, QqShowCached> = {};
-    const tasks: Array<() => Promise<void>> = [];
+    const misses: string[] = [];
     for (const uin of unique) {
       const cached = this.cached(uin);
       if (cached) {
         out[uin] = cached;
         continue;
       }
-      tasks.push(async () => {
-        try {
-          await this.fetchOne(uin);
-          out[uin] = this.withExpiry(this.entries.get(uin)!);
-        } catch {
-          const stale = this.entries.get(uin);
-          if (stale) out[uin] = this.withExpiry(stale, this.now() + 30_000);
-        }
-      });
+      misses.push(uin);
     }
+    if (misses.length === 0) return out;
+
+    const fillStale = (targets: string[], expiresAt: number) => {
+      for (const uin of targets) {
+        const stale = this.entries.get(uin);
+        if (stale) out[uin] = this.withExpiry(stale, expiresAt);
+      }
+    };
+
+    if (this.opts.isOnline && !this.opts.isOnline()) {
+      fillStale(misses, this.now() + OFFLINE_STALE_RETRY_MS);
+      return out;
+    }
+
+    const now = this.now();
+    if (now < this.retryAfter) {
+      fillStale(misses, this.retryAfter);
+      return out;
+    }
+
+    let aborted = false;
+    const tasks = misses.map((uin) => async () => {
+      if (aborted) {
+        const stale = this.entries.get(uin);
+        if (stale) out[uin] = this.withExpiry(stale, this.retryAfter);
+        return;
+      }
+      try {
+        await this.fetchOne(uin);
+        out[uin] = this.withExpiry(this.entries.get(uin)!);
+      } catch {
+        aborted = true;
+        const retryAt = this.recordFailure();
+        const stale = this.entries.get(uin);
+        if (stale) out[uin] = this.withExpiry(stale, retryAt);
+      }
+    });
     await this.runLimited(tasks);
     this.flush();
     return out;
@@ -115,11 +155,21 @@ export class ChatQqShowService {
       return this.withExpiry(this.entries.get(uin)!);
     } catch (error) {
       const stale = this.entries.get(uin);
-      if (stale) return this.withExpiry(stale, this.now() + 30_000);
+      if (stale) return this.withExpiry(stale, this.now() + QQ_SHOW_FAILURE_BACKOFF_BASE_MS);
       throw error;
     } finally {
       this.flush();
     }
+  }
+
+  private recordFailure(): number {
+    this.consecutiveFailures += 1;
+    const backoffMs = Math.min(
+      QQ_SHOW_FAILURE_BACKOFF_MAX_MS,
+      QQ_SHOW_FAILURE_BACKOFF_BASE_MS * 2 ** (this.consecutiveFailures - 1),
+    );
+    this.retryAfter = this.now() + backoffMs;
+    return this.retryAfter;
   }
 
   private async fetchOne(uin: string): Promise<QqShowResolved> {
@@ -136,6 +186,8 @@ export class ChatQqShowService {
           url: info.hasShow ? info.url : '',
         };
         this.entries.set(uin, { ...resolved, fetchedAt: this.now() });
+        this.consecutiveFailures = 0;
+        this.retryAfter = 0;
         this.dirty = true;
         return resolved;
       })

@@ -24,12 +24,14 @@ afterEach(() => {
 
 function harness(options: {
   fetchShow: (uin: string) => Promise<QqShowResolved>;
+  isOnline?: () => boolean;
   now?: () => number;
   ttlMinutes?: () => number;
 }) {
   return new ChatQqShowService({
     storePath,
     fetchShow: options.fetchShow,
+    isOnline: options.isOnline,
     now: options.now,
     ttlMinutes: options.ttlMinutes ?? (() => DEFAULT_QQ_SHOW_CACHE_MINUTES),
   });
@@ -169,5 +171,83 @@ describe('ChatQqShowService', () => {
     const missing = await service.resolve(['50002']);
     expect(missing['50002']).toBeUndefined();
     await expect(service.resolveOne('50002')).rejects.toThrow('QQ 离线');
+  });
+
+  it('批量查询失败后熔断同批剩余发包并按指数退避，恢复后立即重置', async () => {
+    let now = Date.UTC(2026, 9, 1);
+    let fail = false;
+    const calls: string[] = [];
+    const service = harness({
+      now: () => now,
+      ttlMinutes: () => 1,
+      fetchShow: async (uin) => {
+        calls.push(uin);
+        if (fail) throw new Error('timeout');
+        return show(uin);
+      },
+    });
+    await service.resolve(['60001', '60002']);
+    calls.length = 0;
+
+    now += 2 * 60_000;
+    fail = true;
+    // 首个 uin 失败即熔断同批剩余项，退避 30s。
+    const first = await service.resolve(['60001', '60002', '60003']);
+    expect(calls).toEqual(['60001']);
+    expect(first['60001']?.expiresAt).toBe(now + 30_000);
+    expect(first['60002']?.expiresAt).toBe(now + 30_000);
+    expect(first['60003']).toBeUndefined();
+
+    // 冷却期内不再发包。
+    now += 29_999;
+    const duringCooldown = await service.resolve(['60001', '60002']);
+    expect(calls).toEqual(['60001']);
+    expect(duringCooldown['60001']?.expiresAt).toBe(now + 1);
+
+    // 冷却结束第二次失败，退避翻倍至 60s。
+    now += 1;
+    const second = await service.resolve(['60001']);
+    expect(calls).toEqual(['60001', '60001']);
+    expect(second['60001']?.expiresAt).toBe(now + 60_000);
+
+    // 恢复成功后重置连续失败计数，下次再次失败回到 30s。
+    now += 60_000;
+    fail = false;
+    const recovered = await service.resolve(['60001']);
+    expect(recovered['60001']?.expiresAt).toBe(now + 60_000);
+
+    now += 60_000;
+    fail = true;
+    const afterRecovery = await service.resolve(['60001']);
+    expect(afterRecovery['60001']?.expiresAt).toBe(now + 30_000);
+  });
+
+  it('明确离线时批量查询直接返回本地兜底，不发包也不累计失败退避', async () => {
+    let now = Date.UTC(2026, 9, 1);
+    let online = true;
+    let calls = 0;
+    const service = harness({
+      now: () => now,
+      ttlMinutes: () => 1,
+      isOnline: () => online,
+      fetchShow: async (uin) => {
+        calls += 1;
+        return show(uin);
+      },
+    });
+    await service.resolve(['70001']);
+    expect(calls).toBe(1);
+
+    now += 2 * 60_000;
+    online = false;
+    const offline = await service.resolve(['70001', '70002']);
+    expect(calls).toBe(1);
+    expect(offline['70001']).toMatchObject({ ...show('70001'), expiresAt: now + 60_000 });
+    expect(offline['70002']).toBeUndefined();
+
+    online = true;
+    const backOnline = await service.resolve(['70001']);
+    expect(calls).toBe(2);
+    expect(backOnline['70001']?.expiresAt).toBe(now + 60_000);
   });
 });

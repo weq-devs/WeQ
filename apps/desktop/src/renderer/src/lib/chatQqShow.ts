@@ -22,12 +22,22 @@ interface QqShowValue {
 }
 let emptyEntry: QqShowValue = { hasShow: false, url: '', expiresAt: 0 };
 
+const FAILURE_BACKOFF_BASE_MS = 30_000;
+const FAILURE_BACKOFF_MAX_MS = 600_000;
+
 const entries = new Map<string, QqShowValue>();
+const failureCounts = new Map<string, number>();
 const pending = new Set<string>();
 const queued = new Set<string>();
 const listeners = new Set<() => void>();
 let timer: ReturnType<typeof setTimeout> | null = null;
 let generation = 0;
+
+function nextFailureBackoffMs(uin: string): number {
+  const count = (failureCounts.get(uin) ?? 0) + 1;
+  failureCounts.set(uin, count);
+  return Math.min(FAILURE_BACKOFF_MAX_MS, FAILURE_BACKOFF_BASE_MS * 2 ** (count - 1));
+}
 
 function uinKey(uin: string | null | undefined): string {
   return uin && /^\d{5,20}$/.test(uin) ? uin : '';
@@ -64,7 +74,17 @@ async function flush(): Promise<void> {
     if (owner !== generation) return;
     for (const uin of batch) {
       const value = result[uin];
-      entries.set(uin, value ?? { hasShow: false, url: '', expiresAt: Date.now() + 30_000 });
+      if (value) {
+        failureCounts.delete(uin);
+        entries.set(uin, value);
+      } else {
+        const old = entries.get(uin);
+        entries.set(uin, {
+          hasShow: old?.hasShow ?? false,
+          url: old?.url ?? '',
+          expiresAt: Date.now() + nextFailureBackoffMs(uin),
+        });
+      }
     }
   } catch {
     if (owner !== generation) return;
@@ -73,7 +93,7 @@ async function flush(): Promise<void> {
       entries.set(uin, {
         hasShow: old?.hasShow ?? false,
         url: old?.url ?? '',
-        expiresAt: Date.now() + 30_000,
+        expiresAt: Date.now() + nextFailureBackoffMs(uin),
       });
     }
   } finally {
@@ -152,6 +172,7 @@ export function resetChatQqShowCache(): void {
   generation += 1;
   emptyEntry = { hasShow: false, url: '', expiresAt: 0 };
   entries.clear();
+  failureCounts.clear();
   pending.clear();
   queued.clear();
   if (timer !== null) {
