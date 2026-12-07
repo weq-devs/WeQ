@@ -648,7 +648,7 @@ export function RelationGraphView({
             </div>
 
             <div className="weq-graph-col">
-              <span className="weq-graph-col-label">看哪种重叠</span>
+              <span className="weq-graph-col-label">交集显示</span>
               <Segmented
                 small
                 value={settings.overlapDirection}
@@ -656,13 +656,13 @@ export function RelationGraphView({
                 options={[
                   {
                     value: 'large',
-                    label: '大重叠',
+                    label: '多交集',
                     title: '只看共同成员达到阈值的群对，找出同一批人常在的群',
                   },
                   {
                     value: 'small',
-                    label: '小重叠',
-                    title: '只看共同成员不超过阈值的群对（含 0 人重合），找出彼此几乎没交集的群',
+                    label: '少交集',
+                    title: '只看共同成员不超过阈值的群对（含 0 人交集），找出彼此几乎没交集的群',
                   },
                 ]}
               />
