@@ -2681,6 +2681,14 @@ export const bootstrapRouter = router({
         .strict(),
     )
     .mutation(({ input }) => requireBootstrap().agentLabConfig.setDefaultVisionModel(input.ref)),
+  getDefaultVisionReasoningEffort: procedure.query(() =>
+    requireBootstrap().agentLabConfig.getDefaultVisionReasoningEffort(),
+  ),
+  setDefaultVisionReasoningEffort: procedure
+    .input(z.object({ effort: z.string().trim().min(1).max(64) }).strict())
+    .mutation(({ input }) =>
+      requireBootstrap().agentLabConfig.setDefaultVisionReasoningEffort(input.effort),
+    ),
   getDefaultEmbeddingModel: procedure.query(() =>
     requireBootstrap().agentLabConfig.getDefaultEmbeddingModelStatus(),
   ),

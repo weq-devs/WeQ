@@ -2,7 +2,7 @@ import { FormSelect } from '../FormSelect';
 import { trpc } from '../../trpc/client';
 import { SegmentedControl } from '../SegmentedControl';
 import { Row, Toggle, QueryError } from './controls';
-import { ApiModelRow } from './ApiModelSelect';
+import { ApiModelRow, ApiReasoningEffortRow } from './ApiModelSelect';
 import { IntentTuningPanel } from './IntentTuningPanel';
 import { EnhancementPacksLink } from './RecognitionSettingsSection';
 import { AiFeatureSettingsLayout } from './AiFeatureSettingsLayout';
@@ -91,15 +91,26 @@ export function InteractionProfileSection() {
             }
           />
           {status.data?.profileEngine === 'api' ? (
-            <ApiModelRow
-              settingId="profile-api-model"
-              indent
-              label="互动画像 API 模型"
-              description="推断 MBTI 倾向、互动风格和话题。"
-              value={status.data.profileProviderRef}
-              disabled={disabled}
-              onChange={(profileProviderRef) => void patch({ profileProviderRef })}
-            />
+            <>
+              <ApiModelRow
+                settingId="profile-api-model"
+                indent
+                label="互动画像 API 模型"
+                description="推断 MBTI 倾向、互动风格和话题。"
+                value={status.data.profileProviderRef}
+                disabled={disabled}
+                onChange={(profileProviderRef) => void patch({ profileProviderRef })}
+              />
+              <ApiReasoningEffortRow
+                settingId="profile-api-effort"
+                indent
+                ariaLabel="互动画像思考强度"
+                model={status.data.profileProviderRef}
+                effort={status.data.profileReasoningEffort ?? 'off'}
+                disabled={disabled}
+                onChange={(profileReasoningEffort) => void patch({ profileReasoningEffort })}
+              />
+            </>
           ) : null}
           {status.data?.profileEngine === 'local' ? (
             <Row

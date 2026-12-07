@@ -1482,6 +1482,7 @@ export class AssistantService {
       ...this.resolveTaskEndpoint(),
       kind: 'chat',
       feature: 'assistant-title',
+      reasoningEffort: 'lowest',
       onUsage: (u) =>
         this.usage.record({ ...u, ts: u.startedAt ?? Date.now(), scope: 'assistant' }),
     };

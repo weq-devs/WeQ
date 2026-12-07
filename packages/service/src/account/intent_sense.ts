@@ -161,10 +161,16 @@ export interface IntentSenseConfig extends IntentTuning {
   engine: 'api' | 'local';
   /** api 引擎用的 provider 引用（与 agentlab provider 目录同一套）。 */
   providerRef: AgentLabModelSelection | null;
+  /** 意图感知思考强度（'off' = 跟随模型）。 */
+  analysisReasoningEffort: string;
   /** 推荐回复独立使用的 API 模型，不跟随分析引擎或本地模型。 */
   suggestionProviderRef: AgentLabModelSelection | null;
+  /** 推荐回复思考强度（'off' = 跟随模型）。 */
+  suggestionReasoningEffort: string;
   profileEngine: 'api' | 'local' | 'heuristic';
   profileProviderRef: AgentLabModelSelection | null;
+  /** 互动画像思考强度（'off' = 跟随模型）。 */
+  profileReasoningEffort: string;
   profileLocalModelId: 'auto' | 'laya-multilingual' | 'QWeQ-NineBird-v1';
   /** 回复建议开关；生成式回复使用 API，失败时保留规则候选兜底。 */
   suggestionsEnabled: boolean;
@@ -217,9 +223,12 @@ const DEFAULT_CONFIG: IntentSenseConfig = {
   enabled: false,
   engine: 'api',
   providerRef: { useDefault: true },
+  analysisReasoningEffort: 'off',
   suggestionProviderRef: { useDefault: true },
+  suggestionReasoningEffort: 'off',
   profileEngine: 'api',
   profileProviderRef: { useDefault: true },
+  profileReasoningEffort: 'off',
   profileLocalModelId: 'auto',
   suggestionsEnabled: false,
   analyzeAfterSelf: true,
@@ -592,6 +601,15 @@ export interface EnsureStats {
   error?: string;
 }
 
+const SUGGESTION_ANCHOR_TTL_MS = 10 * 60_000;
+const SUGGESTION_ANCHOR_MAX_CONVS = 128;
+
+function normalizeReasoningEffort(value: unknown): string {
+  if (typeof value !== 'string') return 'off';
+  const trimmed = value.trim();
+  return trimmed && trimmed.length <= 64 ? trimmed : 'off';
+}
+
 export function normalizeIntentSenseConfig(
   raw: unknown,
   legacyLocalModelId?: string,
@@ -622,8 +640,10 @@ export function normalizeIntentSenseConfig(
     enabled: p.enabled === true,
     engine: p.engine === 'local' ? 'local' : 'api',
     providerRef: ref == null ? { useDefault: true } : normalizeModelSelection(ref),
+    analysisReasoningEffort: normalizeReasoningEffort(p.analysisReasoningEffort),
     suggestionProviderRef:
       suggestionRef == null ? { useDefault: true } : normalizeModelSelection(suggestionRef),
+    suggestionReasoningEffort: normalizeReasoningEffort(p.suggestionReasoningEffort),
     suggestionsEnabled: p.suggestionsEnabled === true && (!migrateFeatures || p.enabled === true),
     profileEngine:
       p.profileEngine === 'api' || p.profileEngine === 'local' || p.profileEngine === 'heuristic'
@@ -635,6 +655,7 @@ export function normalizeIntentSenseConfig(
       (migrateProfile && follows ? ref : p.profileProviderRef) == null
         ? { useDefault: true }
         : normalizeModelSelection(migrateProfile && follows ? ref : p.profileProviderRef),
+    profileReasoningEffort: normalizeReasoningEffort(p.profileReasoningEffort),
     profileLocalModelId:
       p.profileLocalModelId === 'laya-multilingual' || p.profileLocalModelId === 'QWeQ-NineBird-v1'
         ? p.profileLocalModelId
@@ -709,6 +730,19 @@ export class IntentSenseService {
   >();
   /** 回复建议在途任务（去重并发，防止相同会话重复调用 API）。 */
   private readonly suggestionInFlight = new Map<string, Promise<ReplySuggestion[]>>();
+  /** 当前在途推荐请求的目标消息 ID（用于判断是否需要排队续跑而不中途打断旧请求）。 */
+  private readonly suggestionInFlightTargets = new Map<string, string | null>();
+  /** 已有在途请求时，后到的更新目标在此串行排队合并，等在途自然完成后再针对最新消息续跑。 */
+  private readonly suggestionQueued = new Map<string, Promise<ReplySuggestion[]>>();
+  private readonly suggestionQueuedOptions = new Map<
+    string,
+    { refresh?: boolean; targetId?: string | null; unsentMessages?: SuggestionUnsentMessage[] }
+  >();
+  /** 活跃会话的窗口起点锚定：攒到缓冲上限再整体滚窗，提升 prompt cache 命中率。 */
+  private readonly suggestionWindowAnchors = new Map<
+    string,
+    { startMsgId: string; touchedAt: number }
+  >();
   /** 结果与请求绑定；下一轮覆盖会话缓存时，旧请求仍返回自己的轮次。 */
   private readonly suggestionRounds = new WeakMap<
     Promise<ReplySuggestion[]>,
@@ -884,6 +918,8 @@ export class IntentSenseService {
         patch.profileProviderRef === null
           ? { useDefault: true }
           : normalizeModelSelection(patch.profileProviderRef);
+    if (patch.profileReasoningEffort !== undefined)
+      next.profileReasoningEffort = normalizeReasoningEffort(patch.profileReasoningEffort);
     if (
       next.profileSamples > next.profileMessages ||
       next.profileMinSamples > next.profileSamples
@@ -899,12 +935,16 @@ export class IntentSenseService {
           ? { useDefault: true }
           : normalizeModelSelection(patch.providerRef);
     }
+    if (patch.analysisReasoningEffort !== undefined)
+      next.analysisReasoningEffort = normalizeReasoningEffort(patch.analysisReasoningEffort);
     if (patch.suggestionProviderRef !== undefined) {
       next.suggestionProviderRef =
         patch.suggestionProviderRef === null
           ? { useDefault: true }
           : normalizeModelSelection(patch.suggestionProviderRef);
     }
+    if (patch.suggestionReasoningEffort !== undefined)
+      next.suggestionReasoningEffort = normalizeReasoningEffort(patch.suggestionReasoningEffort);
     if (typeof patch.suggestionsEnabled === 'boolean') {
       next.suggestionsEnabled = patch.suggestionsEnabled;
     }
@@ -936,6 +976,7 @@ export class IntentSenseService {
       next.analysisTemperature !== this.config.analysisTemperature ||
       next.engine !== this.config.engine ||
       modelSelectionKey(next.providerRef) !== modelSelectionKey(this.config.providerRef) ||
+      next.analysisReasoningEffort !== this.config.analysisReasoningEffort ||
       next.contextGapMinutes !== this.config.contextGapMinutes ||
       next.contextSpanMinutes !== this.config.contextSpanMinutes ||
       next.analysisContextMessages !== this.config.analysisContextMessages ||
@@ -953,6 +994,7 @@ export class IntentSenseService {
       next.suggestionsEnabled !== this.config.suggestionsEnabled ||
       modelSelectionKey(next.suggestionProviderRef) !==
         modelSelectionKey(this.config.suggestionProviderRef) ||
+      next.suggestionReasoningEffort !== this.config.suggestionReasoningEffort ||
       next.suggestionContextMessages !== this.config.suggestionContextMessages ||
       next.suggestAfterSelf !== this.config.suggestAfterSelf ||
       next.suggestionTemperature !== this.config.suggestionTemperature ||
@@ -966,6 +1008,10 @@ export class IntentSenseService {
       this.suggestionRevision++;
       this.suggestionCache.clear();
       this.suggestionInFlight.clear();
+      this.suggestionInFlightTargets.clear();
+      this.suggestionQueued.clear();
+      this.suggestionQueuedOptions.clear();
+      this.suggestionWindowAnchors.clear();
     }
     if (analysisChanged || next.enabled !== previous.enabled) {
       this.apiCooldownUntil = 0;
@@ -1025,6 +1071,10 @@ export class IntentSenseService {
     this.analysisStores.clear();
     this.suggestionCache.clear();
     this.suggestionInFlight.clear();
+    this.suggestionInFlightTargets.clear();
+    this.suggestionQueued.clear();
+    this.suggestionQueuedOptions.clear();
+    this.suggestionWindowAnchors.clear();
     this.suggestionDetails.clear();
     this.apiCooldownUntil = 0;
     this.lastApiError = null;
@@ -1718,6 +1768,7 @@ export class IntentSenseService {
       '3. 反语、敷衍与阴阳怪气：「好好好/行行行/啊对对对/你开心就好/我真的会谢/栓Q」判为 intent="perfunctory" 或 "vent", emotion="irony" 或 "anger", sentiment<0。\n' +
       '4. 炫耀、吹捧、吃瓜、撒娇：明确秀战绩/晒抽卡/凡尔赛才判为 boast；狂吹大佬/捧哏才判为 flattery；尊嘟假嘟/求细说/蹲后续判为 gossip；求带/呜呜呜/贴贴判为 coquetry。\n' +
       'intensity 0-100（情绪强度），sentiment -100..100（消极到积极），confidence 0..1。' +
+      '若正文包含图片编号，对应输入中同编号的图片，请结合图片内容理解该消息。' +
       '只输出 JSON：{"results":[{"i":序号,"intent":"...","emotion":"...","intensity":0,"sentiment":0,"confidence":0}]}，不要输出其它内容。';
     const signal = AbortSignal.timeout(this.config.apiTimeoutSeconds * 1000);
     const newest = messages.toReversed();
@@ -1758,24 +1809,33 @@ export class IntentSenseService {
         }),
         messages,
       });
-      const instruction = images.length
-        ? `${system}\n正文中的图片编号对应输入中同编号的图片，结合图片内容理解该消息。`
-        : system;
       return requestApiJson<{
         choices?: Array<{ message?: { content?: string; reasoning_content?: string } }>;
-      }>({ ...endpoint, baseUrl, feature: 'intent-analysis' }, '/chat/completions', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', authorization: `Bearer ${endpoint.apiKey}` },
-        body: JSON.stringify({
-          model: endpoint.model,
-          temperature: this.config.analysisTemperature,
-          messages: [
-            { role: 'system', content: instruction },
-            { role: 'user', content: imageRequestContent(userContent, images) },
-          ],
-        }),
-        signal,
-      });
+      }>(
+        {
+          ...endpoint,
+          baseUrl,
+          feature: 'intent-analysis',
+          reasoningEffort: this.config.analysisReasoningEffort,
+        },
+        '/chat/completions',
+        {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            authorization: `Bearer ${endpoint.apiKey}`,
+          },
+          body: JSON.stringify({
+            model: endpoint.model,
+            temperature: this.config.analysisTemperature,
+            messages: [
+              { role: 'system', content: system },
+              { role: 'user', content: imageRequestContent(userContent, images) },
+            ],
+          }),
+          signal,
+        },
+      );
     };
     try {
       let body: Awaited<ReturnType<typeof request>>;
@@ -2024,7 +2084,11 @@ export class IntentSenseService {
   getSuggestionRound(
     kind: IntentConversationKind,
     conv: string,
-    options: { refresh?: boolean; unsentMessages?: SuggestionUnsentMessage[] } = {},
+    options: {
+      refresh?: boolean;
+      targetId?: string | null;
+      unsentMessages?: SuggestionUnsentMessage[];
+    } = {},
   ): Promise<ReplySuggestionHistoryEntry | null> {
     const task = this.getSuggestions(kind, conv, options);
     return task.then(() => this.suggestionRounds.get(task)?.round ?? null);
@@ -2067,10 +2131,71 @@ export class IntentSenseService {
     return entry;
   }
 
+  private touchSuggestionAnchor(key: string, startMsgId: string, now: number): void {
+    this.suggestionWindowAnchors.delete(key);
+    this.suggestionWindowAnchors.set(key, { startMsgId, touchedAt: now });
+    while (this.suggestionWindowAnchors.size > SUGGESTION_ANCHOR_MAX_CONVS) {
+      const oldest = this.suggestionWindowAnchors.keys().next().value;
+      if (oldest === undefined) break;
+      this.suggestionWindowAnchors.delete(oldest);
+    }
+  }
+
+  /**
+   * 活跃会话的窗口起点锚定：
+   * 短时间内连续触发时固定首条消息下标，允许窗口按缓冲上限逐步追加以复用 prompt cache 前缀；
+   * 超出上限或锚点消息不可见时整体滚窗回 `contextMessages + 1` 条并重新锚定。
+   */
+  private async loadAnchoredSuggestionRows(
+    kind: IntentConversationKind,
+    conv: string,
+    key: string,
+    contextMessages: number,
+  ): Promise<SenseRow[]> {
+    const baseCount = contextMessages + 1;
+    const extraAllowance =
+      contextMessages > 0 ? Math.min(16, Math.max(4, Math.floor(baseCount / 2))) : 0;
+    const maxWindow = Math.min(MAX_INTENT_CONTEXT_MESSAGES + 1, baseCount + extraAllowance);
+    const now = Date.now();
+    const existingAnchor = this.suggestionWindowAnchors.get(key);
+    const activeAnchor =
+      existingAnchor && now - existingAnchor.touchedAt <= SUGGESTION_ANCHOR_TTL_MS
+        ? existingAnchor
+        : null;
+    const fetchLimit = activeAnchor && extraAllowance > 0 ? maxWindow : baseCount;
+    const fetchedRows = await this.loadMessages(
+      kind,
+      conv,
+      fetchLimit,
+      undefined,
+      undefined,
+      'suggestions',
+    );
+    if (fetchedRows.length === 0) return [];
+    if (activeAnchor && extraAllowance > 0) {
+      const anchorIdx = fetchedRows.findIndex((row) => row.msgId === activeAnchor.startMsgId);
+      if (anchorIdx >= 0) {
+        this.touchSuggestionAnchor(key, activeAnchor.startMsgId, now);
+        return fetchedRows.slice(anchorIdx);
+      }
+    }
+    const windowRows = fetchedRows.slice(-baseCount);
+    if (extraAllowance > 0 && windowRows[0]) {
+      this.touchSuggestionAnchor(key, windowRows[0].msgId, now);
+    } else {
+      this.suggestionWindowAnchors.delete(key);
+    }
+    return windowRows;
+  }
+
   getSuggestions(
     kind: IntentConversationKind,
     conv: string,
-    options: { refresh?: boolean; unsentMessages?: SuggestionUnsentMessage[] } = {},
+    options: {
+      refresh?: boolean;
+      targetId?: string | null;
+      unsentMessages?: SuggestionUnsentMessage[];
+    } = {},
   ): Promise<ReplySuggestion[]> {
     this.syncDefaultModels();
     if (
@@ -2082,10 +2207,57 @@ export class IntentSenseService {
       return Promise.resolve([]);
     const revision = this.suggestionRevision;
     const manualRefresh = options.refresh === true;
+    const requestedTarget = options.targetId ?? null;
     const key = conversationKey(kind, conv);
     const inFlightKey = `${key}:${revision}`;
     const running = this.suggestionInFlight.get(inFlightKey);
-    if (running && !this.suggestionControllers.get(inFlightKey)?.signal.aborted) return running;
+    if (running && !this.suggestionControllers.get(inFlightKey)?.signal.aborted) {
+      const runningTarget = this.suggestionInFlightTargets.get(inFlightKey) ?? null;
+      // 同目标或未指定新目标时直接复用在途任务；明确有更新的 targetId 时不中途打断旧请求，
+      // 改为串行排队合并，等旧请求自然完成后再针对最新消息续跑一轮。
+      if (!requestedTarget || runningTarget === requestedTarget) {
+        return running;
+      }
+      const prevQueuedOptions = this.suggestionQueuedOptions.get(inFlightKey);
+      this.suggestionQueuedOptions.set(inFlightKey, {
+        ...options,
+        refresh: manualRefresh || prevQueuedOptions?.refresh === true,
+      });
+      const existingQueued = this.suggestionQueued.get(inFlightKey);
+      if (existingQueued) return existingQueued;
+      const queuedResult: { round?: ReplySuggestionHistoryEntry } = {};
+      let queued!: Promise<ReplySuggestion[]>;
+      queued = (async (): Promise<ReplySuggestion[]> => {
+        try {
+          await running;
+        } catch {
+          /* 旧请求失败不影响后续针对最新消息的补跑。 */
+        } finally {
+          if (this.suggestionQueued.get(inFlightKey) === queued) {
+            this.suggestionQueued.delete(inFlightKey);
+          }
+        }
+        const latestOptions = this.suggestionQueuedOptions.get(inFlightKey);
+        this.suggestionQueuedOptions.delete(inFlightKey);
+        if (!latestOptions || revision !== this.suggestionRevision) return [];
+        const finishedRound = this.suggestionRounds.get(running)?.round;
+        if (
+          latestOptions.refresh !== true &&
+          latestOptions.targetId &&
+          finishedRound?.target.msgId === latestOptions.targetId
+        ) {
+          queuedResult.round = finishedRound;
+          return finishedRound.suggestions;
+        }
+        const nextTask = this.getSuggestions(kind, conv, latestOptions);
+        const nextSuggestions = await nextTask;
+        queuedResult.round = this.suggestionRounds.get(nextTask)?.round;
+        return nextSuggestions;
+      })();
+      this.suggestionQueued.set(inFlightKey, queued);
+      this.suggestionRounds.set(queued, queuedResult);
+      return queued;
+    }
     const controller = new AbortController();
     const unwatch = manualRefresh
       ? undefined
@@ -2123,17 +2295,13 @@ export class IntentSenseService {
           this.config.conversationOverrides[key] !== false
         );
       };
-      const inputRows = await this.loadMessages(
-        kind,
-        conv,
-        contextMessages + 1,
-        undefined,
-        undefined,
-        'suggestions',
-      );
+      const inputRows = await this.loadAnchoredSuggestionRows(kind, conv, key, contextMessages);
       if (!current()) return [];
       const last = inputRows.at(-1);
       if (!last) return [];
+      if (this.suggestionControllers.get(inFlightKey) === controller) {
+        this.suggestionInFlightTargets.set(inFlightKey, last.msgId);
+      }
       const self = { uid: this.session.selfUid, uin: this.session.context.uin?.toString() };
       const target = inputRows.findLast((row) => !row.status);
       if (!target) return [];
@@ -2328,6 +2496,7 @@ export class IntentSenseService {
             ...endpoint,
             baseUrl,
             feature: 'reply-suggestion',
+            reasoningEffort: this.config.suggestionReasoningEffort,
             onOutput: (output) => {
               if (!currentRevision() || !output.channel || !output.text) return;
               const stage = output.channel === 'content' ? '模型正文' : '推理输出';
@@ -2474,12 +2643,14 @@ export class IntentSenseService {
           );
         if (this.suggestionInFlight.get(inFlightKey) === task) {
           this.suggestionInFlight.delete(inFlightKey);
+          this.suggestionInFlightTargets.delete(inFlightKey);
         }
         if (this.suggestionControllers.get(inFlightKey) === controller)
           this.suggestionControllers.delete(inFlightKey);
       });
 
     this.suggestionInFlight.set(inFlightKey, task);
+    this.suggestionInFlightTargets.set(inFlightKey, requestedTarget);
     this.suggestionRounds.set(task, result);
     return task;
   }
@@ -2488,11 +2659,18 @@ export class IntentSenseService {
   stopSuggestions(kind: IntentConversationKind, conv: string): boolean {
     const prefix = `${conversationKey(kind, conv)}:`;
     let stopped = false;
+    for (const key of [...this.suggestionQueued.keys()]) {
+      if (!key.startsWith(prefix)) continue;
+      this.suggestionQueued.delete(key);
+      this.suggestionQueuedOptions.delete(key);
+      stopped = true;
+    }
     for (const [key, controller] of this.suggestionControllers) {
       if (!key.startsWith(prefix)) continue;
       controller.abort();
       this.suggestionControllers.delete(key);
       this.suggestionInFlight.delete(key);
+      this.suggestionInFlightTargets.delete(key);
       stopped = true;
     }
     return stopped;

@@ -142,6 +142,16 @@ export function validateWeqAccountPreference(name: WeqAccountSettingFile, value:
         if (typeof ref.providerId !== 'string' || typeof ref.model !== 'string')
           fail(`${name}.${key}`);
       }
+    for (const key of [
+      'analysisReasoningEffort',
+      'suggestionReasoningEffort',
+      'profileReasoningEffort',
+    ])
+      if (
+        input[key] !== undefined &&
+        (typeof input[key] !== 'string' || !input[key].trim() || input[key].trim().length > 64)
+      )
+        fail(`${name}.${key}`);
     if (input.conversationOverrides !== undefined)
       for (const enabled of Object.values(record(input.conversationOverrides, name)))
         if (typeof enabled !== 'boolean') fail(name);

@@ -3485,4 +3485,135 @@ describe('IntentSenseService', () => {
     expect(single).toMatchObject({ msgId: '1', intent: 'chat', engine: 'api' });
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it('活跃窗口锚定起点以复用消息前缀，超出缓冲上限后整体滚窗，并透传思考强度', async () => {
+    const msgs = Array.from({ length: 4 }, (_, index) =>
+      textMsg(BigInt(index + 1), 'u_peer', `消息${index + 1}`, 1000 + index * 10),
+    );
+    const sentBodies: Array<Record<string, unknown>> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: unknown, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+        sentBodies.push(body);
+        return new Response(
+          `data: ${JSON.stringify({
+            choices: [
+              {
+                delta: {
+                  content: JSON.stringify({
+                    summary: 'ok',
+                    replies: [{ text: '收到' }],
+                  }),
+                },
+              },
+            ],
+          })}\n\ndata: [DONE]\n\n`,
+          { status: 200, headers: { 'content-type': 'text/event-stream' } },
+        );
+      }),
+    );
+
+    const svc = new IntentSenseService(makeSession(msgs), dir, {
+      resolveEndpoint: (ref) => ({
+        baseUrl: 'http://api',
+        apiKey: 'k',
+        model: ref.model,
+        reasoningEfforts: ['low', 'medium', 'high'],
+      }),
+    });
+    await svc.setConfig({
+      suggestionsEnabled: true,
+      suggestionProviderRef: { providerId: 'p', model: 'm' },
+      suggestionContextMessages: 3,
+      suggestionReasoningEffort: 'low',
+    });
+
+    // 第 1 次：基础窗口 4 条 [1..4]，锚定起点为 1
+    await svc.getSuggestionRound('c2c', 'u_peer', { targetId: '4' });
+    // 第 2 次：追加 2 条到 6 条（缓冲上限 base 4 + extra 4 = 8），仍从起点 1 开始
+    msgs.push(textMsg(5n, 'u_peer', '消息5', 1050), textMsg(6n, 'u_peer', '消息6', 1060));
+    await svc.getSuggestionRound('c2c', 'u_peer', { targetId: '6' });
+    // 第 3 次：再追加 3 条到 9 条，超出缓冲上限 8，触发整体滚窗回 4 条 [6..9]
+    msgs.push(
+      textMsg(7n, 'u_peer', '消息7', 1070),
+      textMsg(8n, 'u_peer', '消息8', 1080),
+      textMsg(9n, 'u_peer', '消息9', 1090),
+    );
+    await svc.getSuggestionRound('c2c', 'u_peer', { targetId: '9' });
+
+    expect(sentBodies.map((body) => body.reasoning_effort)).toEqual(['low', 'low', 'low']);
+    const userMessages = sentBodies.map((body) => {
+      const messages = body.messages as Array<{ role: string; content: string }>;
+      return JSON.parse(messages[1]!.content).messages.map((item: { id: string }) => item.id);
+    });
+    expect(userMessages).toEqual([
+      ['1', '2', '3', '4'],
+      ['1', '2', '3', '4', '5', '6'],
+      ['6', '7', '8', '9'],
+    ]);
+  });
+
+  it('新消息到来时不中途停止在途推荐请求，等旧请求自然完成后再串行续跑最新消息', async () => {
+    const msgs = [textMsg(1n, 'u_peer', '第一条', 1000)];
+    let releaseFirst!: () => void;
+    const firstSignals: boolean[] = [];
+    let callCount = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: unknown, init?: RequestInit) => {
+        const currentCall = ++callCount;
+        if (currentCall === 1) {
+          await new Promise<void>((resolve) => {
+            releaseFirst = resolve;
+          });
+          firstSignals.push(Boolean(init?.signal?.aborted));
+        }
+        return new Response(
+          `data: ${JSON.stringify({
+            choices: [
+              {
+                delta: {
+                  content: JSON.stringify({
+                    summary: `round-${currentCall}`,
+                    replies: [{ text: `回复${currentCall}` }],
+                  }),
+                },
+              },
+            ],
+          })}\n\ndata: [DONE]\n\n`,
+          { status: 200, headers: { 'content-type': 'text/event-stream' } },
+        );
+      }),
+    );
+
+    const svc = new IntentSenseService(makeSession(msgs), dir, {
+      resolveEndpoint: (ref) => ({ baseUrl: 'http://api', apiKey: 'k', model: ref.model }),
+    });
+    await svc.setConfig({
+      suggestionsEnabled: true,
+      suggestionProviderRef: { providerId: 'p', model: 'm' },
+    });
+
+    const firstPromise = svc.getSuggestionRound('c2c', 'u_peer', { targetId: '1' });
+    await vi.waitFor(() => expect(callCount).toBe(1));
+    // 在途期间连续来了第 2 条与第 3 条消息：绝不中断第 1 次，且第 2、3 条合并成同一轮后续请求
+    msgs.push(textMsg(2n, 'u_peer', '第二条', 1010));
+    const secondPromise = svc.getSuggestionRound('c2c', 'u_peer', { targetId: '2' });
+    msgs.push(textMsg(3n, 'u_peer', '第三条', 1020));
+    const thirdPromise = svc.getSuggestionRound('c2c', 'u_peer', { targetId: '3' });
+
+    releaseFirst();
+    const [firstRound, secondRound, thirdRound] = await Promise.all([
+      firstPromise,
+      secondPromise,
+      thirdPromise,
+    ]);
+
+    expect(firstSignals).toEqual([false]);
+    expect(callCount).toBe(2);
+    expect(firstRound?.target.msgId).toBe('1');
+    expect(secondRound?.target.msgId).toBe('3');
+    expect(thirdRound?.target.msgId).toBe('3');
+  });
 });

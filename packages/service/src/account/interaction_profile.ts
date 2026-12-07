@@ -132,19 +132,31 @@ export class InteractionProfileService {
     try {
       const body = await requestApiJson<{
         choices?: Array<{ message?: { content?: string; reasoning_content?: string } }>;
-      }>({ ...endpoint, baseUrl, feature: 'intent-profile' }, '/chat/completions', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', authorization: `Bearer ${endpoint.apiKey}` },
-        body: JSON.stringify({
-          model: endpoint.model,
-          temperature: this.config.profileTemperature,
-          messages: [
-            { role: 'system', content: system },
-            { role: 'user', content: sample },
-          ],
-        }),
-        signal: AbortSignal.timeout(this.config.profileApiTimeoutSeconds * 1000),
-      });
+      }>(
+        {
+          ...endpoint,
+          baseUrl,
+          feature: 'intent-profile',
+          reasoningEffort: this.config.profileReasoningEffort,
+        },
+        '/chat/completions',
+        {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            authorization: `Bearer ${endpoint.apiKey}`,
+          },
+          body: JSON.stringify({
+            model: endpoint.model,
+            temperature: this.config.profileTemperature,
+            messages: [
+              { role: 'system', content: system },
+              { role: 'user', content: sample },
+            ],
+          }),
+          signal: AbortSignal.timeout(this.config.profileApiTimeoutSeconds * 1000),
+        },
+      );
       const parsed = extractJsonBlock(
         pickMessageText(body.choices?.[0]?.message),
       ) as ProfileHints | null;

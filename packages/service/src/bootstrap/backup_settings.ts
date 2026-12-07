@@ -856,6 +856,7 @@ export function validateWeqApiSettings(
       [
         'defaultModel',
         'defaultVisionModel',
+        'defaultVisionReasoningEffort',
         'defaultEmbeddingModel',
         'defaultContextWindowTokens',
         'defaultMaxOutputTokens',
@@ -865,6 +866,11 @@ export function validateWeqApiSettings(
       number(agent.defaultContextWindowTokens, 'api.agentLab.defaultContextWindowTokens', 1);
     if (agent.defaultMaxOutputTokens != null)
       number(agent.defaultMaxOutputTokens, 'api.agentLab.defaultMaxOutputTokens', 1);
+    if (agent.defaultVisionReasoningEffort !== undefined) {
+      string(agent.defaultVisionReasoningEffort, 'api.agentLab.defaultVisionReasoningEffort', true);
+      if (String(agent.defaultVisionReasoningEffort).length > 64)
+        fail('api.agentLab.defaultVisionReasoningEffort');
+    }
     if (agent.defaultVisionModel !== undefined && agent.defaultVisionModel !== null) {
       const ref = fields(agent.defaultVisionModel, 'api.agentLab.defaultVisionModel', [
         'providerId',

@@ -165,6 +165,10 @@
   overflow-wrap: anywhere;
 }
 
+.weq-usage-io small {
+  display: block;
+}
+
 .weq-usage-scope p,
 .weq-usage-retention p {
   margin: 0;

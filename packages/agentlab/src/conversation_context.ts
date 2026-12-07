@@ -113,7 +113,12 @@ export class ConversationContextCompactor {
       if (window >= 512) {
         try {
           const response = await requestApiJson<{ choices?: { message?: { content?: string } }[] }>(
-            { ...endpoint, feature: options.feature, timeoutMs: endpoint.timeoutMs ?? 90_000 },
+            {
+              ...endpoint,
+              feature: options.feature,
+              reasoningEffort: endpoint.reasoningEffort ?? 'lowest',
+              timeoutMs: endpoint.timeoutMs ?? 90_000,
+            },
             '/chat/completions',
             {
               method: 'POST',

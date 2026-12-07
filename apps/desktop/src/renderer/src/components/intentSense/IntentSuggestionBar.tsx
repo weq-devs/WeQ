@@ -103,7 +103,46 @@ export function IntentSuggestionBar({
   const [stopped, setStopped] = useState<string | null>(null);
   const [stopping, setStopping] = useState(false);
   const [actionHovered, setActionHovered] = useState(false);
+  const [pageVisible, setPageVisible] = useState(
+    () => typeof document === 'undefined' || document.visibilityState !== 'hidden',
+  );
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const update = () => setPageVisible(document.visibilityState !== 'hidden');
+    document.addEventListener('visibilitychange', update);
+    return () => document.removeEventListener('visibilitychange', update);
+  }, []);
   const messageContext = JSON.stringify([scope, latestMessageId, replyTargetId]);
+  const debounceMs = Math.max(
+    0,
+    Math.round(
+      (status.data?.suggestionDebounceSeconds ?? INTENT_TUNING.suggestionDebounceSeconds.default) *
+        1000,
+    ),
+  );
+  const latestMessageAt = useMemo(() => {
+    if (!messages?.length) return null;
+    for (let index = messages.length - 1; index >= 0; index--) {
+      const item = messages[index]!;
+      if (item.optimistic === 'failed' || item.optimisticRejected) continue;
+      const parsed = Date.parse(item.createdAt);
+      return Number.isFinite(parsed) ? parsed : null;
+    }
+    return null;
+  }, [messages]);
+  const [settledContext, setSettledContext] = useState<string | null>(null);
+  const remainingDebounceMs = useMemo(() => {
+    if (debounceMs <= 0 || latestMessageAt === null) return 0;
+    const ageMs = Math.max(0, Date.now() - latestMessageAt);
+    return ageMs < debounceMs ? debounceMs - ageMs : 0;
+  }, [debounceMs, latestMessageAt, messageContext]);
+  useEffect(() => {
+    if (!active || manual || !replyAllowed || !tabActive || !pageVisible) return;
+    if (remainingDebounceMs <= 0) return;
+    const timer = setTimeout(() => setSettledContext(messageContext), remainingDebounceMs);
+    return () => clearTimeout(timer);
+  }, [active, manual, replyAllowed, tabActive, pageVisible, remainingDebounceMs, messageContext]);
+  const debounceReady = remainingDebounceMs <= 0 || settledContext === messageContext;
   const history = trpc.account.intentSense.getSuggestionHistory.useQuery(
     { kind, conv },
     { enabled: active, refetchOnWindowFocus: false, staleTime: 0, cacheTime: 0, retry: false },
@@ -124,6 +163,9 @@ export function IntentSuggestionBar({
     {
       enabled:
         active &&
+        tabActive &&
+        pageVisible &&
+        debounceReady &&
         !manual &&
         replyAllowed &&
         !history.isLoading &&

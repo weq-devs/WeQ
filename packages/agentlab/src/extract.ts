@@ -53,7 +53,7 @@ async function chatCompletion(
       '\n[图片内容]段是对图片的识别或解读，仅供理解上下文；不要把它当成本人的措辞风格、口头禅或直接自述。';
   if (endpoint.onOutput) {
     return extractStream(
-      { ...endpoint, feature },
+      { ...endpoint, feature, reasoningEffort: endpoint.reasoningEffort ?? 'lowest' },
       {
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: `Bearer ${endpoint.apiKey}` },
@@ -72,21 +72,25 @@ async function chatCompletion(
   }
   const data = await requestApiJson<{
     choices?: Array<{ message?: { content?: string; reasoning_content?: string } }>;
-  }>({ ...endpoint, feature }, '/chat/completions', {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      authorization: `Bearer ${endpoint.apiKey}`,
+  }>(
+    { ...endpoint, feature, reasoningEffort: endpoint.reasoningEffort ?? 'lowest' },
+    '/chat/completions',
+    {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${endpoint.apiKey}`,
+      },
+      body: JSON.stringify({
+        model: endpoint.model,
+        temperature,
+        messages: [
+          { role: 'system', content: system },
+          { role: 'user', content: prompt },
+        ],
+      }),
     },
-    body: JSON.stringify({
-      model: endpoint.model,
-      temperature,
-      messages: [
-        { role: 'system', content: system },
-        { role: 'user', content: prompt },
-      ],
-    }),
-  });
+  );
   return pickMessageText(data.choices?.[0]?.message);
 }
 
@@ -123,7 +127,11 @@ async function visionCompletion(
       ],
     }),
   };
-  const target = { ...endpoint, feature: 'sticker-description' };
+  const target = {
+    ...endpoint,
+    feature: 'sticker-description',
+    reasoningEffort: endpoint.reasoningEffort ?? 'lowest',
+  };
   if (endpoint.onOutput) return extractStream(target, request);
   const data = await requestApiJson<{
     choices?: Array<{ message?: { content?: string; reasoning_content?: string } }>;

@@ -35,6 +35,82 @@ export function ApiModelRow({
   );
 }
 
+/** 复用模型元数据里的思考强度档位，缺省或未声明时显示「跟随模型」。 */
+export function ApiReasoningEffortRow({
+  settingId,
+  indent,
+  label = '思考强度',
+  ariaLabel,
+  model,
+  capability = 'chat',
+  effort,
+  disabled = false,
+  onChange,
+}: {
+  settingId?: string;
+  indent?: boolean;
+  label?: string;
+  ariaLabel?: string;
+  model: AgentLabModelSelection | null;
+  capability?: 'chat' | 'vision';
+  effort: string;
+  disabled?: boolean;
+  onChange: (value: string) => void;
+}) {
+  const active = useTabActive();
+  const providers = trpc.bootstrap.listAgentLabProviders.useQuery(undefined, {
+    enabled: active,
+    refetchOnWindowFocus: false,
+  });
+  const defaultModel = useDefaultApiModel(capability, true);
+  const ref = !model || isDefaultModelSelection(model) ? defaultModel.data?.ref : model;
+  const selectedModel =
+    ref &&
+    providers.data
+      ?.find((provider) => provider.id === ref.providerId)
+      ?.models.find(
+        (item) => item.id === ref.model && item.capabilities?.includes(capability) !== false,
+      );
+  const declared = selectedModel?.reasoningEfforts;
+  const efforts = [...new Set(['off', ...(declared ?? [])])];
+  const value = effort || 'off';
+  const storedEffort = !efforts.includes(value);
+  const usesStoredEffort = Boolean(selectedModel && declared === undefined);
+
+  return (
+    <Row
+      settingId={settingId}
+      indent={indent}
+      label={label}
+      desc={
+        selectedModel && efforts.length === 1 && !(storedEffort && usesStoredEffort)
+          ? '此模型未配置可选档位。'
+          : undefined
+      }
+      control={
+        <FormSelect
+          className="weq-set-input"
+          aria-label={ariaLabel ?? label}
+          value={value}
+          disabled={disabled || providers.isLoading || (efforts.length === 1 && !storedEffort)}
+          onChange={(event) => onChange(event.target.value)}
+        >
+          {efforts.map((item) => (
+            <option value={item} key={item}>
+              {item === 'off' ? '跟随模型' : item}
+            </option>
+          ))}
+          {storedEffort ? (
+            <option value={value} disabled>
+              {value}（{usesStoredEffort || !selectedModel ? '已保存' : '当前不适用'}）
+            </option>
+          ) : null}
+        </FormSelect>
+      }
+    />
+  );
+}
+
 export function ApiModelSelect({
   value,
   onChange,

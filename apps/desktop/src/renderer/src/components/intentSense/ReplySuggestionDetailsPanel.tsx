@@ -222,12 +222,36 @@ export function ReplySuggestionDetailsPanel({
                       <NumericText>{generation.usage.promptTokens ?? '未记录'}</NumericText>
                     </dd>
                   </div>
+                  {generation.usage.cachedTokens != null ? (
+                    <div>
+                      <dt>缓存读 Token</dt>
+                      <dd>
+                        <NumericText>{generation.usage.cachedTokens}</NumericText>
+                      </dd>
+                    </div>
+                  ) : null}
+                  {generation.usage.cacheWriteTokens != null ? (
+                    <div>
+                      <dt>缓存写 Token</dt>
+                      <dd>
+                        <NumericText>{generation.usage.cacheWriteTokens}</NumericText>
+                      </dd>
+                    </div>
+                  ) : null}
                   <div>
                     <dt>输出 Token</dt>
                     <dd>
                       <NumericText>{generation.usage.completionTokens ?? '未记录'}</NumericText>
                     </dd>
                   </div>
+                  {generation.usage.reasoningTokens != null ? (
+                    <div>
+                      <dt>思考 Token</dt>
+                      <dd>
+                        <NumericText>{generation.usage.reasoningTokens}</NumericText>
+                      </dd>
+                    </div>
+                  ) : null}
                   <div>
                     <dt>总 Token</dt>
                     <dd>

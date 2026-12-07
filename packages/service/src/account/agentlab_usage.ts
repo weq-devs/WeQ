@@ -49,6 +49,10 @@ export interface TokenStats {
   /** 累计输入（prompt）/ 输出（completion）token，用于输入输出占比展示。 */
   promptTokens: number;
   completionTokens: number;
+  /** 累计缓存读 / 缓存写 / 思考 token（仅统计上游明确返回的分项）。 */
+  cachedTokens: number;
+  cacheWriteTokens: number;
+  reasoningTokens: number;
   byModel: Array<
     UsageBucket & {
       key: string;
@@ -107,6 +111,9 @@ function normalizeRecord(raw: unknown): TokenUsageRecord | null {
     promptTokens: tokenCount(value.promptTokens),
     completionTokens: tokenCount(value.completionTokens),
     totalTokens: tokenCount(value.totalTokens),
+    cachedTokens: tokenCount(value.cachedTokens),
+    cacheWriteTokens: tokenCount(value.cacheWriteTokens),
+    reasoningTokens: tokenCount(value.reasoningTokens),
     status:
       value.status === 'pending' ||
       value.status === 'failed' ||
@@ -165,6 +172,9 @@ export class TokenUsageStore {
           prompt_tokens INTEGER,
           completion_tokens INTEGER,
           total_tokens INTEGER,
+          cached_tokens INTEGER,
+          cache_write_tokens INTEGER,
+          reasoning_tokens INTEGER,
           status TEXT NOT NULL,
           writer_pid INTEGER
         );
@@ -200,15 +210,35 @@ export class TokenUsageStore {
           PRIMARY KEY (source, fingerprint)
         );
       `);
+      const columns = new Set(
+        (db.prepare('PRAGMA table_info(api_usage)').all() as Array<{ name: string }>).map(
+          (column) => column.name,
+        ),
+      );
+      for (const column of ['cached_tokens', 'cache_write_tokens', 'reasoning_tokens']) {
+        if (!columns.has(column)) db.exec(`ALTER TABLE api_usage ADD COLUMN ${column} INTEGER`);
+      }
       this.upsert = db.prepare(`
-        INSERT INTO api_usage VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO api_usage (
+          id, ts, model, kind, scope, feature, persona_id, provider_id, provider_name,
+          prompt_tokens, completion_tokens, total_tokens,
+          cached_tokens, cache_write_tokens, reasoning_tokens,
+          status, writer_pid
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           scope = CASE WHEN excluded.writer_pid IS NULL THEN api_usage.scope ELSE excluded.scope END,
           feature = COALESCE(excluded.feature, api_usage.feature),
           persona_id = COALESCE(excluded.persona_id, api_usage.persona_id),
           provider_id = COALESCE(excluded.provider_id, api_usage.provider_id),
           provider_name = COALESCE(excluded.provider_name, api_usage.provider_name),
-          ${['prompt_tokens', 'completion_tokens', 'total_tokens']
+          ${[
+            'prompt_tokens',
+            'completion_tokens',
+            'total_tokens',
+            'cached_tokens',
+            'cache_write_tokens',
+            'reasoning_tokens',
+          ]
             .map(
               (column) => `
             ${column} = CASE
@@ -255,6 +285,9 @@ export class TokenUsageStore {
       value.promptTokens,
       value.completionTokens,
       value.totalTokens,
+      value.cachedTokens ?? null,
+      value.cacheWriteTokens ?? null,
+      value.reasoningTokens ?? null,
       value.status ?? 'success',
       writerPid,
     );
@@ -438,6 +471,9 @@ export class TokenUsageStore {
         ${COUNTS},
         COALESCE(SUM(prompt_tokens), 0) AS promptTokens,
         COALESCE(SUM(completion_tokens), 0) AS completionTokens,
+        COALESCE(SUM(cached_tokens), 0) AS cachedTokens,
+        COALESCE(SUM(cache_write_tokens), 0) AS cacheWriteTokens,
+        COALESCE(SUM(reasoning_tokens), 0) AS reasoningTokens,
         COUNT(*) - COUNT(prompt_tokens) AS promptUnknownCalls,
         COUNT(*) - COUNT(completion_tokens) AS completionUnknownCalls,
         COUNT(CASE WHEN status = 'failed' THEN 1 END) AS failedCalls,
@@ -451,6 +487,9 @@ export class TokenUsageStore {
         TokenStats,
         | 'promptTokens'
         | 'completionTokens'
+        | 'cachedTokens'
+        | 'cacheWriteTokens'
+        | 'reasoningTokens'
         | 'promptUnknownCalls'
         | 'completionUnknownCalls'
         | 'failedCalls'

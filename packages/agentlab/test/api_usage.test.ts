@@ -1,8 +1,16 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { beginApiUsage, parseApiUsage, requestApiJson } from '../src/api_usage';
+import {
+  beginApiUsage,
+  parseApiUsage,
+  requestApiJson,
+  resetUnsupportedReasoningModels,
+} from '../src/api_usage';
 import type { AgentLabEndpoint, AgentLabUsage } from '../src/types';
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  resetUnsupportedReasoningModels();
+});
 
 function fixture() {
   const updates: AgentLabUsage[] = [];
@@ -21,25 +29,152 @@ it('usage 缺失与部分字段保持未知，只有完整分项才计算总量'
     promptTokens: null,
     completionTokens: null,
     totalTokens: null,
+    cachedTokens: null,
+    cacheWriteTokens: null,
+    reasoningTokens: null,
   });
   expect(parseApiUsage({ usage: { prompt_tokens: 5 } })).toEqual({
     promptTokens: 5,
     completionTokens: null,
     totalTokens: null,
+    cachedTokens: null,
+    cacheWriteTokens: null,
+    reasoningTokens: null,
   });
   expect(parseApiUsage({ usage: { prompt_tokens: 5, completion_tokens: 0 } })).toEqual({
     promptTokens: 5,
     completionTokens: 0,
     totalTokens: 5,
+    cachedTokens: null,
+    cacheWriteTokens: null,
+    reasoningTokens: null,
   });
   expect(parseApiUsage({ usage: { input_tokens: 5, output_tokens: 0 } })).toEqual({
     promptTokens: 5,
     completionTokens: 0,
     totalTokens: 5,
+    cachedTokens: null,
+    cacheWriteTokens: null,
+    reasoningTokens: null,
   });
   expect(
     parseApiUsage({ usage: { prompt_tokens: -1, completion_tokens: NaN, total_tokens: '7' } }),
-  ).toEqual({ promptTokens: null, completionTokens: null, totalTokens: null });
+  ).toEqual({
+    promptTokens: null,
+    completionTokens: null,
+    totalTokens: null,
+    cachedTokens: null,
+    cacheWriteTokens: null,
+    reasoningTokens: null,
+  });
+});
+
+it('解析缓存读、缓存写与思考 token，兼容 OpenAI/Gemini/DeepSeek/Anthropic 风格字段', () => {
+  expect(
+    parseApiUsage({
+      usage: {
+        prompt_tokens: 1000,
+        completion_tokens: 400,
+        total_tokens: 1400,
+        prompt_tokens_details: { cached_tokens: 600, cache_write_tokens: 200 },
+        completion_tokens_details: { reasoning_tokens: 320 },
+      },
+    }),
+  ).toEqual({
+    promptTokens: 1000,
+    completionTokens: 400,
+    totalTokens: 1400,
+    cachedTokens: 600,
+    cacheWriteTokens: 200,
+    reasoningTokens: 320,
+  });
+  expect(
+    parseApiUsage({
+      usage: {
+        input_tokens: 800,
+        output_tokens: 120,
+        cache_read_input_tokens: 500,
+        cache_creation_input_tokens: 300,
+        output_tokens_details: { reasoning_tokens: 50 },
+      },
+    }),
+  ).toEqual({
+    promptTokens: 800,
+    completionTokens: 120,
+    totalTokens: 920,
+    cachedTokens: 500,
+    cacheWriteTokens: 300,
+    reasoningTokens: 50,
+  });
+  expect(
+    parseApiUsage({
+      usage: {
+        prompt_tokens: 500,
+        completion_tokens: 100,
+        prompt_cache_hit_tokens: 450,
+        prompt_cache_miss_tokens: 50,
+      },
+    }),
+  ).toEqual({
+    promptTokens: 500,
+    completionTokens: 100,
+    totalTokens: 600,
+    cachedTokens: 450,
+    cacheWriteTokens: null,
+    reasoningTokens: null,
+  });
+});
+
+it('公共请求层自动注入 reasoning_effort、支持 lowest 最低档并在 400 不支持时去参重试并记忆', async () => {
+  const { endpoint } = fixture();
+  const sent: Array<Record<string, unknown>> = [];
+  const calls = vi.fn(async (_url: unknown, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+    sent.push(body);
+    if (body.model === 'reject-effort' && 'reasoning_effort' in body) {
+      return new Response(
+        JSON.stringify({
+          error: {
+            code: 'unsupported_parameter',
+            param: 'reasoning_effort',
+            message: 'Unsupported parameter: reasoning_effort',
+          },
+        }),
+        { status: 400 },
+      );
+    }
+    return new Response(JSON.stringify({ choices: [] }));
+  });
+  vi.stubGlobal('fetch', calls);
+
+  await requestApiJson(
+    { ...endpoint, reasoningEffort: 'lowest', reasoningEfforts: ['low', 'medium', 'high'] },
+    '/chat/completions',
+    { method: 'POST', body: JSON.stringify({ model: endpoint.model, messages: [] }) },
+  );
+  await requestApiJson(
+    { ...endpoint, reasoningEffort: 'lowest', reasoningEfforts: ['none', 'low', 'medium'] },
+    '/chat/completions',
+    { method: 'POST', body: JSON.stringify({ model: endpoint.model, messages: [] }) },
+  );
+  await requestApiJson(
+    { ...endpoint, model: 'reject-effort', reasoningEffort: 'low' },
+    '/chat/completions',
+    { method: 'POST', body: JSON.stringify({ model: 'reject-effort', messages: [] }) },
+  );
+  await requestApiJson(
+    { ...endpoint, model: 'reject-effort', reasoningEffort: 'low' },
+    '/chat/completions',
+    { method: 'POST', body: JSON.stringify({ model: 'reject-effort', messages: [] }) },
+  );
+
+  expect(sent.map((item) => item.reasoning_effort)).toEqual([
+    'low',
+    'none',
+    'low',
+    undefined,
+    undefined,
+  ]);
 });
 
 it('流式重复 usage 和结束回执复用同一 ID，不把缺失字段覆盖成零', () => {

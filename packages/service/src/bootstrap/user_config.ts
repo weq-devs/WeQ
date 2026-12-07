@@ -828,9 +828,16 @@ export interface AgentLabSettings {
   providers: AgentLabProviderConfig[];
   defaultModel: AgentLabModelRef | null;
   defaultVisionModel: AgentLabModelRef | null;
+  defaultVisionReasoningEffort: string;
   defaultEmbeddingModel: AgentLabModelRef | null;
   defaultContextWindowTokens: number;
   defaultMaxOutputTokens: number | null;
+}
+
+function normalizeReasoningEffortValue(value: unknown): string {
+  if (typeof value !== 'string') return 'off';
+  const trimmed = value.trim();
+  return trimmed && trimmed.length <= 64 ? trimmed : 'off';
 }
 
 function modelTokenCount(value: unknown): number | undefined {
@@ -1380,6 +1387,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
     providers: [],
     defaultModel: null,
     defaultVisionModel: null,
+    defaultVisionReasoningEffort: 'off',
     defaultEmbeddingModel: null,
     defaultContextWindowTokens: DEFAULT_MODEL_CONTEXT_WINDOW_TOKENS,
     defaultMaxOutputTokens: DEFAULT_MODEL_MAX_OUTPUT_TOKENS,
@@ -2426,6 +2434,9 @@ export class UserConfigService {
         providers: normalizeAgentLabProviders(s?.agentLab?.providers) ?? d.agentLab.providers,
         defaultModel: normalizeAgentLabDefaultModel(s?.agentLab?.defaultModel),
         defaultVisionModel: normalizeAgentLabDefaultModel(s?.agentLab?.defaultVisionModel),
+        defaultVisionReasoningEffort: normalizeReasoningEffortValue(
+          s?.agentLab?.defaultVisionReasoningEffort,
+        ),
         defaultEmbeddingModel: normalizeAgentLabDefaultModel(s?.agentLab?.defaultEmbeddingModel),
         defaultContextWindowTokens:
           modelTokenCount(s?.agentLab?.defaultContextWindowTokens) ??
@@ -2717,6 +2728,10 @@ export class UserConfigService {
           patch.agentLab?.defaultVisionModel !== undefined
             ? normalizeAgentLabDefaultModel(patch.agentLab.defaultVisionModel)
             : current.agentLab.defaultVisionModel,
+        defaultVisionReasoningEffort:
+          patch.agentLab?.defaultVisionReasoningEffort !== undefined
+            ? normalizeReasoningEffortValue(patch.agentLab.defaultVisionReasoningEffort)
+            : current.agentLab.defaultVisionReasoningEffort,
         defaultEmbeddingModel:
           patch.agentLab?.defaultEmbeddingModel !== undefined
             ? normalizeAgentLabDefaultModel(patch.agentLab.defaultEmbeddingModel)

@@ -2,13 +2,18 @@ import { networkFetch } from '@weq/network';
 import { randomUUID } from 'node:crypto';
 import type { AgentLabEndpoint, AgentLabUsage } from './types';
 import {
+  isUnsupportedReasoningEffort,
   isUnsupportedTemperature,
   readParameterRejection,
+  withoutReasoningEffort,
   withoutTemperature,
 } from './temperature_fallback';
 import { record } from './model_metadata';
 
 export const DEFAULT_API_TIMEOUT_MS = 3_600_000;
+const LOWEST_REASONING_EFFORTS = ['none', 'minimal', 'low'] as const;
+/** 进程内记住拒绝 reasoning_effort 的模型端点，避免后续请求反复触发 400。 */
+const unsupportedReasoningModels = new Set<string>();
 
 export class ApiHttpError extends Error {
   constructor(
@@ -31,22 +36,72 @@ function count(value: unknown): number | null {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
+function endpointModelKey(endpoint: AgentLabEndpoint): string {
+  return endpoint.modelIdentity ?? JSON.stringify([endpoint.baseUrl, endpoint.model]);
+}
+
+export function resolveReasoningEffort(endpoint: AgentLabEndpoint): string | null {
+  const raw = typeof endpoint.reasoningEffort === 'string' ? endpoint.reasoningEffort.trim() : '';
+  if (!raw || raw === 'off' || unsupportedReasoningModels.has(endpointModelKey(endpoint)))
+    return null;
+  const declared = endpoint.reasoningEfforts;
+  if (raw === 'lowest') {
+    if (!declared?.length) return null;
+    return LOWEST_REASONING_EFFORTS.find((level) => declared.includes(level)) ?? null;
+  }
+  if (declared && !declared.includes(raw)) return null;
+  return raw;
+}
+
+export function resetUnsupportedReasoningModels(): void {
+  unsupportedReasoningModels.clear();
+}
+
 /** 不估算缺失的分项；仅两个分项都已知时才可求和。 */
 export function parseApiUsage(
   raw: unknown,
-): Pick<AgentLabUsage, 'promptTokens' | 'completionTokens' | 'totalTokens'> {
+): Pick<
+  AgentLabUsage,
+  | 'promptTokens'
+  | 'completionTokens'
+  | 'totalTokens'
+  | 'cachedTokens'
+  | 'cacheWriteTokens'
+  | 'reasoningTokens'
+> {
   const candidate = raw && typeof raw === 'object' && 'usage' in raw ? raw.usage : null;
-  const usage = candidate && typeof candidate === 'object' ? candidate : {};
-  const promptTokens =
-    count('prompt_tokens' in usage ? usage.prompt_tokens : undefined) ??
-    count('input_tokens' in usage ? usage.input_tokens : undefined);
-  const completionTokens =
-    count('completion_tokens' in usage ? usage.completion_tokens : undefined) ??
-    count('output_tokens' in usage ? usage.output_tokens : undefined);
-  const total = count('total_tokens' in usage ? usage.total_tokens : undefined);
+  const usage = record(candidate);
+  const promptDetails = record(usage.prompt_tokens_details);
+  const inputDetails = record(usage.input_tokens_details);
+  const completionDetails = record(usage.completion_tokens_details);
+  const outputDetails = record(usage.output_tokens_details);
+  const promptTokens = count(usage.prompt_tokens) ?? count(usage.input_tokens);
+  const completionTokens = count(usage.completion_tokens) ?? count(usage.output_tokens);
+  const total = count(usage.total_tokens);
   const sum =
     promptTokens !== null && completionTokens !== null ? promptTokens + completionTokens : null;
-  return { promptTokens, completionTokens, totalTokens: total ?? count(sum) };
+  const cachedTokens =
+    count(promptDetails.cached_tokens) ??
+    count(inputDetails.cached_tokens) ??
+    count(usage.prompt_cache_hit_tokens) ??
+    count(usage.cache_read_input_tokens);
+  const cacheWriteTokens =
+    count(promptDetails.cache_write_tokens) ??
+    count(promptDetails.cache_creation_tokens) ??
+    count(usage.cache_creation_input_tokens) ??
+    count(usage.cache_write_tokens);
+  const reasoningTokens =
+    count(completionDetails.reasoning_tokens) ??
+    count(outputDetails.reasoning_tokens) ??
+    count(usage.reasoning_tokens);
+  return {
+    promptTokens,
+    completionTokens,
+    totalTokens: total ?? count(sum),
+    cachedTokens,
+    cacheWriteTokens,
+    reasoningTokens,
+  };
 }
 
 export function isApiCancellation(error: unknown, signal?: AbortSignal | null): boolean {
@@ -83,6 +138,9 @@ export function beginApiUsage(endpoint: AgentLabEndpoint, stream = false) {
     promptTokens: null,
     completionTokens: null,
     totalTokens: null,
+    cachedTokens: null,
+    cacheWriteTokens: null,
+    reasoningTokens: null,
   };
   const emit = () => {
     if (record.source === 'local') return;
@@ -98,11 +156,17 @@ export function beginApiUsage(endpoint: AgentLabEndpoint, stream = false) {
       const changed =
         (next.promptTokens !== null && next.promptTokens !== record.promptTokens) ||
         (next.completionTokens !== null && next.completionTokens !== record.completionTokens) ||
-        (next.totalTokens !== null && next.totalTokens !== record.totalTokens);
+        (next.totalTokens !== null && next.totalTokens !== record.totalTokens) ||
+        (next.cachedTokens !== null && next.cachedTokens !== record.cachedTokens) ||
+        (next.cacheWriteTokens !== null && next.cacheWriteTokens !== record.cacheWriteTokens) ||
+        (next.reasoningTokens !== null && next.reasoningTokens !== record.reasoningTokens);
       if (!changed) return;
       record.promptTokens = next.promptTokens ?? record.promptTokens;
       record.completionTokens = next.completionTokens ?? record.completionTokens;
       record.totalTokens = next.totalTokens ?? record.totalTokens;
+      record.cachedTokens = next.cachedTokens ?? record.cachedTokens;
+      record.cacheWriteTokens = next.cacheWriteTokens ?? record.cacheWriteTokens;
+      record.reasoningTokens = next.reasoningTokens ?? record.reasoningTokens;
       emit();
     },
     finish(status: Exclude<NonNullable<AgentLabUsage['status']>, 'pending'>) {
@@ -121,7 +185,13 @@ function applyModelProperties(endpoint: AgentLabEndpoint, path: string, init: Re
     (/^https:\/\/api\.openai\.com(?:\/|$)/i.test(endpoint.baseUrl)
       ? 'max_completion_tokens'
       : undefined);
-  if (!properties?.maxOutputTokens && properties?.temperatureSupported !== false && !tokenParameter)
+  const effort = resolveReasoningEffort(endpoint);
+  if (
+    !properties?.maxOutputTokens &&
+    properties?.temperatureSupported !== false &&
+    !tokenParameter &&
+    !effort
+  )
     return init;
   let body: Record<string, unknown>;
   try {
@@ -132,6 +202,10 @@ function applyModelProperties(endpoint: AgentLabEndpoint, path: string, init: Re
   let changed = false;
   if (properties?.temperatureSupported === false && Object.hasOwn(body, 'temperature')) {
     delete body.temperature;
+    changed = true;
+  }
+  if (effort && !Object.hasOwn(body, 'reasoning_effort')) {
+    body.reasoning_effort = effort;
     changed = true;
   }
   const current = Object.hasOwn(body, 'max_completion_tokens')
@@ -173,16 +247,29 @@ export async function fetchApi(
   try {
     const response = await networkFetch(`${endpoint.baseUrl}${path}`, init);
     const mayRejectParameter = [400, 422].includes(response.status);
-    const fallback = mayRejectParameter ? withoutTemperature(path, init) : null;
-    if (fallback) {
+    const temperatureFallback = mayRejectParameter ? withoutTemperature(path, init) : null;
+    const reasoningFallback = mayRejectParameter ? withoutReasoningEffort(path, init) : null;
+    if (temperatureFallback || reasoningFallback) {
       const rejection = await readParameterRejection(response);
       init.signal?.throwIfAborted();
-      if (isUnsupportedTemperature(rejection, response.status)) {
+      if (temperatureFallback && isUnsupportedTemperature(rejection, response.status)) {
         usage.report(rejection);
         usage.finish('failed');
         await response.body?.cancel().catch(() => {});
-        const retry = await fetchApi(endpoint, path, fallback, stream);
+        const retry = await fetchApi(endpoint, path, temperatureFallback, stream);
         return { ...retry, temperatureOmitted: true };
+      }
+      if (reasoningFallback && isUnsupportedReasoningEffort(rejection, response.status)) {
+        unsupportedReasoningModels.add(endpointModelKey(endpoint));
+        usage.report(rejection);
+        usage.finish('failed');
+        await response.body?.cancel().catch(() => {});
+        return await fetchApi(
+          { ...endpoint, reasoningEffort: 'off' },
+          path,
+          reasoningFallback,
+          stream,
+        );
       }
     }
     return {
@@ -256,15 +343,27 @@ async function requestApiJsonWithinDeadline<T>(
     init.signal?.throwIfAborted();
     usage.report(data);
     const temperatureRejected = isUnsupportedTemperature(data, response.status);
+    const reasoningRejected = isUnsupportedReasoningEffort(data, response.status);
     const error =
-      apiErrorMessage(data) ?? (temperatureRejected ? apiErrorMessage({ error: data }) : null);
-    if (error || temperatureRejected) {
-      const fallback = temperatureOmitted ? null : withoutTemperature(path, init);
-      if (fallback && temperatureRejected) {
+      apiErrorMessage(data) ??
+      (temperatureRejected || reasoningRejected ? apiErrorMessage({ error: data }) : null);
+    if (error || temperatureRejected || reasoningRejected) {
+      const tempFallback = temperatureOmitted ? null : withoutTemperature(path, init);
+      if (tempFallback && temperatureRejected) {
         usage.finish('failed');
-        return await requestApiJsonWithinDeadline<T>(endpoint, path, fallback);
+        return await requestApiJsonWithinDeadline<T>(endpoint, path, tempFallback);
       }
-      throw new Error(`模型服务错误：${error ?? '模型不支持温度参数'}`);
+      const effortFallback = withoutReasoningEffort(path, init);
+      if (effortFallback && reasoningRejected) {
+        unsupportedReasoningModels.add(endpointModelKey(endpoint));
+        usage.finish('failed');
+        return await requestApiJsonWithinDeadline<T>(
+          { ...endpoint, reasoningEffort: 'off' },
+          path,
+          effortFallback,
+        );
+      }
+      throw new Error(`模型服务错误：${error ?? '模型不支持请求参数'}`);
     }
     usage.finish('success');
     return data as T;

@@ -1,4 +1,5 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -430,4 +431,51 @@ it('旧记录与未知功能不猜业务来源，已知用途归类，未知名�
   ]);
   expect(stats.byCategory.find((row) => row.category === 'settings')).toMatchObject({ calls: 1 });
   expect(JSON.parse(readFileSync(f.legacyFile, 'utf8'))[0].feature).toBeUndefined();
+});
+
+it('记录并汇总 cachedTokens、cacheWriteTokens 与 reasoningTokens，并兼容旧表自动迁列', () => {
+  const f = fixture();
+  const { DatabaseSync } = createRequire(import.meta.url)(
+    'node:sqlite',
+  ) as typeof import('node:sqlite');
+  const legacyDb = new DatabaseSync(f.path);
+  legacyDb.exec(`
+    CREATE TABLE api_usage (
+      id TEXT PRIMARY KEY NOT NULL,
+      ts INTEGER NOT NULL,
+      model TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      scope TEXT NOT NULL,
+      feature TEXT,
+      persona_id TEXT,
+      provider_id TEXT,
+      provider_name TEXT,
+      prompt_tokens INTEGER,
+      completion_tokens INTEGER,
+      total_tokens INTEGER,
+      status TEXT NOT NULL,
+      writer_pid INTEGER
+    );
+  `);
+  legacyDb.close();
+
+  f.store.record({
+    ...entry,
+    requestId: 'detailed',
+    status: 'success',
+    promptTokens: 1000,
+    completionTokens: 400,
+    totalTokens: 1400,
+    cachedTokens: 700,
+    cacheWriteTokens: 150,
+    reasoningTokens: 310,
+  });
+  expect(f.store.getStats()).toMatchObject({
+    promptTokens: 1000,
+    completionTokens: 400,
+    totalTokens: 1400,
+    cachedTokens: 700,
+    cacheWriteTokens: 150,
+    reasoningTokens: 310,
+  });
 });

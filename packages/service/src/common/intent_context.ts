@@ -142,6 +142,14 @@ export const INTENT_TUNING = {
     min: 5,
     max: 120,
   },
+  suggestionDebounceSeconds: {
+    group: 'suggestions',
+    label: '连发消息合并等待（秒）',
+    default: 2,
+    min: 0,
+    max: 10,
+    step: 0.5,
+  },
   apiCooldownSeconds: {
     group: 'advanced',
     label: 'API 失败冷却（秒）',
@@ -211,6 +219,8 @@ export const INTENT_TUNING_HELP: Partial<Record<IntentTuningKey, string>> = {
   apiBatchMessages: '单次请求实际分析的目标数，与补齐范围、每条上文数量独立。',
   apiTimeoutSeconds: '意图分析的单次时限；与服务商时限取较短值。',
   suggestionApiTimeoutSeconds: '只限制推荐生成；与服务商时限取较短值。',
+  suggestionDebounceSeconds:
+    '会话内收到新消息后等待合并连发消息的时长；0 表示不等待，首次进入已有会话与手动刷新不受影响。',
   profileTemperature: '用于推断 MBTI 倾向、互动风格和话题。逐条情绪分析使用意图感知的设置。',
   profileApiTimeoutSeconds: '互动风格推断的单次时限；与服务商时限取较短值。',
   profileApiCooldownSeconds: '互动风格推断失败后的等待时长；情绪补齐沿用意图感知的冷却。',
