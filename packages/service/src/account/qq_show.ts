@@ -3,7 +3,7 @@
  *
  * QQ 秀 URL 走 OIDB 0xFE1_3（见 protocol 的 GetQqShowUrl），必须在线实例发包；
  * 同一个人短时间内被反复看到（滚动消息、切换会话、开个性主页）不该每次都发一次包。
- * 所以这里维护一份 `uin → { hasShow, url, fetchedAt }` 的本地映射：
+ * 所以这里维护一份 `uin → { hasShow, url, displayStatus, fetchedAt }` 的本地映射：
  *
  *  - 有效期由设置里的「QQ 秀缓存有效期」决定（默认 5 分钟），过期后才重新查询；
  *  - 没有 QQ 秀（hasShow=false）也落一条空记录，避免对同一个人反复空查；
@@ -39,6 +39,8 @@ const MAX_ENTRIES = 5000;
 export interface QqShowResolved {
   hasShow: boolean;
   url: string;
+  /** 47237 的原始数值，服务端未返回时为 null，旧缓存没有这一字段。 */
+  displayStatus?: number | null;
 }
 
 export interface QqShowCached extends QqShowResolved {
@@ -97,7 +99,8 @@ export class ChatQqShowService {
     const misses: string[] = [];
     for (const uin of unique) {
       const cached = this.cached(uin);
-      if (cached) {
+      // 旧缓存的 URL 仍可用于主页，聊天查询时补取展示状态。
+      if (cached?.displayStatus !== undefined) {
         out[uin] = cached;
         continue;
       }
@@ -174,7 +177,7 @@ export class ChatQqShowService {
 
   private async fetchOne(uin: string): Promise<QqShowResolved> {
     const cached = this.cached(uin);
-    if (cached) return cached;
+    if (cached?.displayStatus !== undefined) return cached;
     const running = this.pending.get(uin);
     if (running) return running;
     // 所有批次和个性主页共用队列，避免多个调用各自限流后叠加并发。
@@ -184,6 +187,7 @@ export class ChatQqShowService {
         const resolved: QqShowResolved = {
           hasShow: Boolean(info.hasShow && info.url),
           url: info.hasShow ? info.url : '',
+          displayStatus: info.displayStatus ?? null,
         };
         this.entries.set(uin, { ...resolved, fetchedAt: this.now() });
         this.consecutiveFailures = 0;
@@ -229,7 +233,8 @@ export class ChatQqShowService {
   }
 
   private withExpiry(entry: QqShowEntry, expiresAt = entry.fetchedAt + this.ttlMs()): QqShowCached {
-    return { hasShow: entry.hasShow, url: entry.url, expiresAt };
+    const { fetchedAt: _, ...show } = entry;
+    return { ...show, expiresAt };
   }
 
   private load(): void {
@@ -248,10 +253,12 @@ export class ChatQqShowService {
         const url = typeof row.url === 'string' ? row.url : '';
         const fetchedAt = Number(row.fetchedAt);
         const hasShow = row.hasShow === true && url !== '' && /^https:\/\//i.test(url);
+        const displayStatus = row.displayStatus;
         if (!Number.isFinite(fetchedAt) || fetchedAt <= 0) continue;
         this.entries.set(uin, {
           hasShow,
           url: hasShow ? url : '',
+          ...(displayStatus === null || Number.isInteger(displayStatus) ? { displayStatus } : {}),
           fetchedAt,
         });
       }

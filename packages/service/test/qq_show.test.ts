@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -40,6 +40,7 @@ function harness(options: {
 const show = (uin: string): QqShowResolved => ({
   hasShow: true,
   url: `https://images.qqshow.gtimg.com/images/${uin}/102.png`,
+  displayStatus: 1,
 });
 
 describe('ChatQqShowService', () => {
@@ -104,13 +105,13 @@ describe('ChatQqShowService', () => {
         return show(uin);
       },
     });
-    await first.resolve(['30001']);
+    expect((await first.resolve(['30001']))['30001']).toMatchObject(show('30001'));
     expect(calls).toBe(1);
 
     const saved = JSON.parse(readFileSync(storePath, 'utf-8')) as {
-      entries: Record<string, { url: string }>;
+      entries: Record<string, QqShowResolved>;
     };
-    expect(saved.entries['30001']?.url).toBe(show('30001').url);
+    expect(saved.entries['30001']).toMatchObject(show('30001'));
 
     const reopened = harness({
       now: () => now,
@@ -131,6 +132,34 @@ describe('ChatQqShowService', () => {
     const refreshed = await reopened.resolve(['30001']);
     expect(calls).toBe(2);
     expect(refreshed['30001']).toMatchObject({ hasShow: false, url: '' });
+  });
+
+  it('主页可读取旧缓存 URL，聊天首次在线读取时补查展示状态', async () => {
+    const now = Date.UTC(2026, 9, 1);
+    const url = show('30001').url;
+    writeFileSync(
+      storePath,
+      JSON.stringify({ version: 1, entries: { '30001': { hasShow: true, url, fetchedAt: now } } }),
+    );
+    let online = false;
+    let calls = 0;
+    const service = harness({
+      now: () => now,
+      isOnline: () => online,
+      fetchShow: async () => {
+        calls += 1;
+        return { hasShow: true, url, displayStatus: 2 };
+      },
+    });
+    expect(await service.resolveOne('30001')).toMatchObject({ url });
+    expect((await service.resolve(['30001']))['30001']?.displayStatus).toBeUndefined();
+    expect(calls).toBe(0);
+
+    online = true;
+    expect((await service.resolve(['30001']))['30001']).toMatchObject({ url, displayStatus: 2 });
+    expect((await service.resolve(['30001']))['30001']).toMatchObject({ url, displayStatus: 2 });
+    expect(await service.resolveOne('30001')).toMatchObject({ url, displayStatus: 2 });
+    expect(calls).toBe(1);
   });
 
   it('有效期按设置读取，缩短后立即生效', async () => {

@@ -19,7 +19,7 @@ const fixture = vi.hoisted(() => ({
     showHitokoto: true,
     blockedWords: [] as string[],
   },
-  qqShow: { hasShow: false, url: '', expiresAt: 1 },
+  qqShow: { hasShow: false, url: '', displayStatus: 0, expiresAt: 1 },
   qqShowEnabled: false,
   save: vi.fn(),
   invalidate: vi.fn(),
@@ -67,7 +67,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   fixture.home = { ...DEFAULT_HOME_SETTINGS, blockedWords: [] };
-  fixture.qqShow = { hasShow: false, url: '', expiresAt: 1 };
+  fixture.qqShow = { ...fixture.qqShow, hasShow: false, url: '', displayStatus: 0 };
   fixture.save.mockReset().mockImplementation(async (patch) => {
     fixture.home = { ...fixture.home, ...patch };
     return fixture.home;
@@ -182,9 +182,11 @@ describe('主页显示与偏好', () => {
       settingId: 'home-prefer-qqshow',
     });
   });
-  it('QQ 秀加载前保留头像，加载后在原标签环中央展示，关闭后恢复头像', () => {
+  it('主页有 QQ 秀 URL 就展示，加载前和关闭后显示头像', () => {
     fixture.qqShow = {
+      ...fixture.qqShow,
       hasShow: true,
+      displayStatus: 2,
       url: 'https://images.qqshow.gtimg.com/fixture.png',
       expiresAt: 1,
     };
@@ -213,6 +215,7 @@ describe('主页显示与偏好', () => {
     try {
       expect(view.host.querySelector('.weq-chathome-qqshow')).toBeNull();
       fixture.qqShow = {
+        ...fixture.qqShow,
         hasShow: true,
         url: 'https://images.qqshow.gtimg.com/one.png',
         expiresAt: 1,

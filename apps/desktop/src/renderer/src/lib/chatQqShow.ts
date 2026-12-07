@@ -18,6 +18,7 @@ export const DEFAULT_CHAT_QQ_SHOW_MINUTES = 5;
 interface QqShowValue {
   hasShow: boolean;
   url: string;
+  displayStatus?: number | null;
   expiresAt: number;
 }
 let emptyEntry: QqShowValue = { hasShow: false, url: '', expiresAt: 0 };
@@ -80,8 +81,7 @@ async function flush(): Promise<void> {
       } else {
         const old = entries.get(uin);
         entries.set(uin, {
-          hasShow: old?.hasShow ?? false,
-          url: old?.url ?? '',
+          ...(old ?? emptyEntry),
           expiresAt: Date.now() + nextFailureBackoffMs(uin),
         });
       }
@@ -91,8 +91,7 @@ async function flush(): Promise<void> {
     for (const uin of batch) {
       const old = entries.get(uin);
       entries.set(uin, {
-        hasShow: old?.hasShow ?? false,
-        url: old?.url ?? '',
+        ...(old ?? emptyEntry),
         expiresAt: Date.now() + nextFailureBackoffMs(uin),
       });
     }
@@ -122,7 +121,7 @@ export function requestChatQqShows(uins: Array<string | null | undefined>): void
   if (added) schedule();
 }
 
-/** 头像真正进入可视区域后才查询，到期时只刷新仍可见的头像。 */
+/** 头像进入视口后查询，到期时刷新。仅返回满足聊天展示条件的 QQ 秀。 */
 export function useChatQqShow(
   uin: string | null | undefined,
   enabled: boolean,
@@ -164,7 +163,7 @@ export function useChatQqShow(
     scheduleRefresh();
     return () => clearTimeout(refresh);
   }, [key, visible, entry]);
-  return entry;
+  return entry?.displayStatus === 1 && entry.url ? entry : undefined;
 }
 
 /** 测试 / 账号切换用：清空本次会话的请求状态。 */
