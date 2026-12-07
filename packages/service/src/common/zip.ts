@@ -13,6 +13,7 @@ import { OperationError } from './operation_error';
  */
 
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
+import { closeSync, openSync, readSync } from 'node:fs';
 import { link, open, unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 
@@ -526,4 +527,100 @@ export function isRenderableSfnt(buf: Buffer): boolean {
     return buf.readUInt16BE(tableOffset + 52) === 0; // glyphDataFormat,标准恒为 0
   }
   return false; // 没有 head 表,肯定不是能渲染的字体
+}
+
+const SFNT_VERSIONS = new Set([0x00010000, 0x4f54544f, 0x74727565, 0x74797031]);
+
+function sfntLineHeightRatio(
+  unitsPerEm: number,
+  ascent: number,
+  descent: number,
+  lineGap: number,
+): number | null {
+  if (unitsPerEm <= 0) return null;
+  const total = ascent - descent + lineGap;
+  if (total <= 0) return null;
+  return Math.round((total / unitsPerEm) * 10000) / 10000;
+}
+
+/** 从内存中的 SFNT 字体读取 `hhea` 行高与 `unitsPerEm` 的比值。 */
+export function readSfntLineHeightEm(buf: Buffer): number | null {
+  if (buf.length < 12) return null;
+  if (!SFNT_VERSIONS.has(buf.readUInt32BE(0))) return null;
+  const numTables = buf.readUInt16BE(4);
+  if (numTables === 0 || numTables > 128) return null;
+  const dirEnd = 12 + numTables * 16;
+  if (buf.length < dirEnd) return null;
+
+  let headOff = -1;
+  let headLen = 0;
+  let hheaOff = -1;
+  let hheaLen = 0;
+  for (let i = 0; i < numTables; i += 1) {
+    const off = 12 + i * 16;
+    const tag = buf.toString('latin1', off, off + 4);
+    if (tag === 'head') {
+      headOff = buf.readUInt32BE(off + 8);
+      headLen = buf.readUInt32BE(off + 12);
+    } else if (tag === 'hhea') {
+      hheaOff = buf.readUInt32BE(off + 8);
+      hheaLen = buf.readUInt32BE(off + 12);
+    }
+  }
+  if (headOff < 0 || hheaOff < 0 || headLen < 20 || hheaLen < 10) return null;
+  if (headOff + 20 > buf.length || hheaOff + 10 > buf.length) return null;
+  return sfntLineHeightRatio(
+    buf.readUInt16BE(headOff + 18),
+    buf.readInt16BE(hheaOff + 4),
+    buf.readInt16BE(hheaOff + 6),
+    buf.readInt16BE(hheaOff + 8),
+  );
+}
+
+/** 仅按偏移读取磁盘 SFNT 的 `head` / `hhea` 度量，不把整份大字体读进内存。 */
+export function readSfntFileLineHeightEm(filePath: string): number | null {
+  let fd: number | null = null;
+  try {
+    fd = openSync(filePath, 'r');
+    const header = Buffer.alloc(12);
+    if (readSync(fd, header, 0, 12, 0) !== 12) return null;
+    if (!SFNT_VERSIONS.has(header.readUInt32BE(0))) return null;
+    const numTables = header.readUInt16BE(4);
+    if (numTables === 0 || numTables > 128) return null;
+    const dirBytes = numTables * 16;
+    const dir = Buffer.alloc(dirBytes);
+    if (readSync(fd, dir, 0, dirBytes, 12) !== dirBytes) return null;
+
+    let headOff = -1;
+    let headLen = 0;
+    let hheaOff = -1;
+    let hheaLen = 0;
+    for (let i = 0; i < numTables; i += 1) {
+      const off = i * 16;
+      const tag = dir.toString('latin1', off, off + 4);
+      if (tag === 'head') {
+        headOff = dir.readUInt32BE(off + 8);
+        headLen = dir.readUInt32BE(off + 12);
+      } else if (tag === 'hhea') {
+        hheaOff = dir.readUInt32BE(off + 8);
+        hheaLen = dir.readUInt32BE(off + 12);
+      }
+    }
+    if (headOff < 0 || hheaOff < 0 || headLen < 20 || hheaLen < 10) return null;
+
+    const head = Buffer.alloc(20);
+    const hhea = Buffer.alloc(10);
+    if (readSync(fd, head, 0, 20, headOff) !== 20) return null;
+    if (readSync(fd, hhea, 0, 10, hheaOff) !== 10) return null;
+    return sfntLineHeightRatio(
+      head.readUInt16BE(18),
+      hhea.readInt16BE(4),
+      hhea.readInt16BE(6),
+      hhea.readInt16BE(8),
+    );
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) closeSync(fd);
+  }
 }

@@ -229,7 +229,7 @@ export function injectFontCss(fontId: number, font: FontDerived | null, staticOn
 
     const fxSkin = toFontFxSkin(font);
     const rules = [
-      fontTextRules(fontSel(fontId), family),
+      fontTextRules(fontSel(fontId), family, font?.lineHeightEm),
       // 炫彩：规则一直都在，挂不挂属性由渲染侧量完气泡尺寸决定。
     ];
     resource.append(rules.filter(Boolean).join('\n'));

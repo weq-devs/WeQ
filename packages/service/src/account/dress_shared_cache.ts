@@ -60,14 +60,18 @@ import {
   extractFromZip,
   isRenderableSfnt,
   pngSize,
+  readSfntFileLineHeightEm,
+  readSfntLineHeightEm,
 } from '../common/zip';
 import {
   BUBBLE_GEOMETRY_VERSION,
   argbToCss,
   bubbleConfigMetadata,
   buildLocalBubbleSkin,
+  readBubbleFrameInsets,
   readBubbleGeometry,
   readBubbleTransparentInsets,
+  type BubbleFrameInsets,
   type BubbleGeometry,
   type BubbleSkin,
   type BubbleTransparentInsets,
@@ -124,6 +128,8 @@ export interface FontSidecar {
   fontPipeline?: number;
   /** 炫彩帧分组；字体里没有 `eimg` 表（绝大多数款）时缺席。 */
   fx?: FontFx;
+  /** SFNT `hhea` 行高与 `unitsPerEm` 的比值（用于对齐 Android Paint 行高下限）。 */
+  lineHeightEm?: number;
 }
 
 /** `fonts/.sweep.json` —— {@link DressSharedCache.refreshAllFonts} 的进度戳。 */
@@ -154,12 +160,15 @@ export interface FontDerived {
    */
   deriveVersion: number;
   fx: FontFx | null;
+  /** SFNT `hhea` 行高与 `unitsPerEm` 的比值；缺失时按浏览器 `normal` 渲染。 */
+  lineHeightEm?: number;
 }
 
 /** 气泡元数据 sidecar。 */
 export interface BubbleSidecar extends BubbleGeometry {
   itemId: number;
   transparentInsets?: BubbleTransparentInsets | null;
+  frameInsets?: BubbleFrameInsets | null;
   textColor: string;
   linkColor?: string;
   zoomPoint?: [number, number];
@@ -183,6 +192,7 @@ export interface PendantSidecar {
 }
 
 const fontInstalls = new Map<string, Promise<FontDerived>>();
+const fontLineHeightCache = new Map<string, number | null>();
 
 /**
  * 装扮共享缓存服务。
@@ -242,10 +252,30 @@ export class DressSharedCache {
           transparentInsets: meta.animationFrameCount ? null : readBubbleTransparentInsets(png),
         };
       }
-      if (persistGeometry || saved.transparentInsets === undefined) {
+      const needsFrameInsets = Boolean(meta.animationFrameCount && meta.frameInsets === undefined);
+      if (needsFrameInsets) {
+        const framePng = await readFile(join(this.bubblesDir, `${itemId}-frame-1.png`)).catch(
+          () => null,
+        );
+        meta = {
+          ...meta,
+          frameInsets: framePng
+            ? readBubbleFrameInsets(framePng, {
+                slice: meta.slice,
+                imageSize: meta.imageSize,
+                configuredPatch: meta.configuredPatch,
+              })
+            : null,
+        };
+      }
+      if (persistGeometry || saved.transparentInsets === undefined || needsFrameInsets) {
         const updated = persistGeometry
           ? meta
-          : { ...saved, transparentInsets: meta.transparentInsets };
+          : {
+              ...saved,
+              transparentInsets: meta.transparentInsets,
+              ...(needsFrameInsets ? { frameInsets: meta.frameInsets } : {}),
+            };
         await writeFileAtomic(sidecarPath, JSON.stringify(updated, null, 2)).catch(() => {});
       }
       const skin: MessageBubbleSkin = {
@@ -254,6 +284,7 @@ export class DressSharedCache {
         imageSize: meta.imageSize,
         configuredPatch: meta.configuredPatch,
         transparentInsets: meta.transparentInsets,
+        ...(meta.animationFrameCount ? { frameInsets: meta.frameInsets } : {}),
         textColor: meta.textColor,
         linkColor: meta.linkColor,
         localFile: join(this.bubblesDir, `${itemId}.png`),
@@ -368,12 +399,24 @@ export class DressSharedCache {
         if (!refreshed) return null;
         sidecar = refreshed;
       }
+      let frameInsets = sidecar.frameInsets;
+      if (sidecar.animationFrameCount && frameInsets === undefined) {
+        const framePath = join(this.bubblesDir, `${itemId}-frame-1.png`);
+        frameInsets = existsSync(framePath)
+          ? readBubbleFrameInsets(readFileSync(framePath), {
+              slice: sidecar.slice,
+              imageSize: sidecar.imageSize,
+              configuredPatch: sidecar.configuredPatch,
+            })
+          : null;
+      }
       return {
         itemId,
         slice: sidecar.slice,
         imageSize: sidecar.imageSize,
         configuredPatch: sidecar.configuredPatch,
         transparentInsets: sidecar.transparentInsets,
+        ...(sidecar.animationFrameCount ? { frameInsets } : {}),
         textColor: sidecar.textColor,
         linkColor: sidecar.linkColor,
         localFile,
@@ -523,6 +566,7 @@ export class DressSharedCache {
       linkColor: config?.linkColor,
       zoomPoint: config?.zoomPoint,
       animation,
+      framePngPath: animation ? join(this.bubblesDir, `${itemId}-frame-1.png`) : undefined,
     });
     if (!skin) {
       // 不支持或破损的几何不进入渲染缓存。
@@ -536,6 +580,7 @@ export class DressSharedCache {
       imageSize: skin.imageSize,
       configuredPatch: skin.configuredPatch,
       transparentInsets: skin.transparentInsets,
+      ...(skin.animationFrameCount ? { frameInsets: skin.frameInsets } : {}),
       textColor: skin.textColor,
       linkColor: skin.linkColor,
       zoomPoint: config?.zoomPoint,
@@ -868,9 +913,11 @@ export class DressSharedCache {
     try {
       await writeFile(input, ttf);
       const result = await convertNativeFont(this.ntHelper, input, file, { assetsDir });
-      if (!isRenderableSfnt(await readFile(file))) {
+      const rendered = await readFile(file);
+      if (!isRenderableSfnt(rendered)) {
         throw new Error('该字体用了非标准的压缩/加密格式，无法直接喂给浏览器渲染');
       }
+      const lineHeightEm = readSfntLineHeightEm(rendered) ?? undefined;
       await rm(input);
       const fx = readFontFx(assetsDir);
       const sidecar: FontSidecar = {
@@ -879,6 +926,7 @@ export class DressSharedCache {
         deriveVersion: DRESS_DERIVE_VERSION,
         fontPipeline: this.fontPipelineVersion(),
         ...(fx ? { fx } : {}),
+        ...(lineHeightEm ? { lineHeightEm } : {}),
       };
 
       // 发布入口只有 sidecar；切换前旧字体和全部帧仍可读。
@@ -1085,12 +1133,22 @@ export class DressSharedCache {
 
   /** 由已解析出的文件路径 + sidecar 拼出 {@link FontDerived}（省一次重复读）。 */
   private derivedFrom(itemId: number, file: string, sidecar: FontSidecar | null): FontDerived {
+    let lineHeightEm = sidecar?.lineHeightEm;
+    if (lineHeightEm === undefined) {
+      let cached = fontLineHeightCache.get(file);
+      if (cached === undefined) {
+        cached = readSfntFileLineHeightEm(file);
+        fontLineHeightCache.set(file, cached);
+      }
+      if (cached !== null) lineHeightEm = cached;
+    }
     return {
       itemId,
       family: fontFamilyFor(itemId),
       file,
       deriveVersion: fontRenderStamp(sidecar),
       fx: sidecar?.fx ?? null,
+      ...(lineHeightEm !== undefined ? { lineHeightEm } : {}),
     };
   }
 
