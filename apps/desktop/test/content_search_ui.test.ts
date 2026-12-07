@@ -70,6 +70,9 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
           };
         },
       },
+      mediaResource: {
+        groupFileLocations: { useQuery: () => ({ data: [], refetch: async () => ({}) }) },
+      },
       qqActions: {
         albumPermissions: { useQuery: () => ({ data: undefined }) },
         fileSummary: { useQuery: () => ({ data: undefined }) },

@@ -586,9 +586,10 @@ it('重启后按原消息打开下载文件，只将成功打开的任务标为�
       savePolicy: { mode: 'before', filePath: join(root, 'same-name-other-conversation.txt') },
     }),
   );
+  manager = new ExportTaskManager({} as MsgService, join(root, 'tasks'));
   const services = {
     ...state.services,
-    exportManager: new ExportTaskManager({} as MsgService, join(root, 'tasks')),
+    exportManager: manager,
     fileSearch: { findFile: vi.fn(async () => ({ source: null, thumb: null })) },
     mediaDownload: { cachedFile: vi.fn(() => null) },
   } as AccountServices;
@@ -611,7 +612,10 @@ it('重启后按原消息打开下载文件，只将成功打开的任务标为�
     expect.objectContaining({ kind: 'saved', path: task.save?.path, available: true }),
   ]);
   expect(await messageMediaLocations(services, { ...target, token: 'another-token' })).toEqual([]);
-  expect(await messageMediaLocations(services, { ...target, msgId: '43' })).toEqual([]);
+  expect(await messageMediaLocations(services, { ...target, conv: '125' })).toEqual([]);
+  expect(await messageMediaLocations(services, { ...target, msgId: '43' })).toEqual([
+    expect.objectContaining({ kind: 'saved', path: task.save?.path, available: true }),
+  ]);
   const media = mediaResourceRouter.createCaller({});
   const fileInput = { ...binding, target, location: locations[0]! };
   const account = boundClientState(binding);
@@ -732,4 +736,238 @@ it('已完成媒体不被停止操作改成取消，完整结果保持可保存'
   expect(manager.cancelTask(task.id)).toBe(false);
   expect(task.status).toBe('completed');
   expect(readFileSync(task.filePath!)).toEqual(Buffer.from(png));
+});
+
+it('群文件列表与群聊消息互认已保存副本，且再次保存直接复用本地文件不联网', async () => {
+  const payload = 'group-file-shared-bytes';
+  state.response = () => new Response(payload, { headers: { 'content-type': 'text/plain' } });
+  const groupSource = {
+    kind: 'group-file' as const,
+    groupCode: '123',
+    fileId: '/group-uuid-1',
+    fileName: 'deck.pdf',
+    busId: 102,
+  };
+  const savedTask = await completed(
+    await api().save({
+      ...binding,
+      source: groupSource,
+      savePolicy: { mode: 'before', directory: root },
+    }),
+  );
+  expect(state.groupUrl).toHaveBeenCalledTimes(1);
+  expect(state.fetch).toHaveBeenCalledTimes(1);
+
+  manager = new ExportTaskManager({} as MsgService, join(root, 'tasks'));
+  const services = {
+    ...state.services,
+    exportManager: manager,
+    fileSearch: { findFile: vi.fn(async () => ({ source: null, thumb: null })) },
+    mediaDownload: { cachedFile: vi.fn(() => null) },
+  } as AccountServices;
+  state.services = services;
+
+  // 1. 群聊里同一 fileId 的消息直接定位到群文件列表保存的副本
+  const chatTarget = {
+    kind: 'file' as const,
+    t: 1,
+    name: 'deck.pdf',
+    token: '/group-uuid-1',
+    md5: '',
+    fileSize: payload.length,
+    msgId: '88',
+    conv: '123',
+    pack: '',
+    hash: '',
+    label: 'deck.pdf',
+  };
+  expect(await messageMediaLocations(services, chatTarget, true)).toEqual([
+    expect.objectContaining({ kind: 'saved', path: savedTask.save?.path, available: true }),
+  ]);
+
+  // 2. 重启后群文件列表批量查询也能直接查到并打开
+  const media = mediaResourceRouter.createCaller({});
+  const groupLocs = await media.groupFileLocations({
+    ...binding,
+    groupCode: '123',
+    files: [{ fileId: '/group-uuid-1', fileName: 'deck.pdf', fileSize: payload.length }],
+  });
+  expect(groupLocs).toEqual([
+    expect.objectContaining({ fileId: '/group-uuid-1', available: true }),
+  ]);
+  await expect(
+    media.openGroupFile({
+      ...binding,
+      groupCode: '123',
+      fileId: '/group-uuid-1',
+      fileName: 'deck.pdf',
+      fileSize: payload.length,
+      key: groupLocs[0]!.key,
+    }),
+  ).resolves.toBe(true);
+  expect(state.open).toHaveBeenLastCalledWith(savedTask.save?.path);
+
+  // 3. 在群聊或群文件列表再次另存到新位置，直接从本地副本复制，不重新向 QQ 下载
+  state.find.mockResolvedValue({
+    element: {
+      kind: 'file',
+      fileToken: '/group-uuid-1',
+      fileName: 'deck.pdf',
+      fileSize: payload.length,
+    },
+    conv: 'group',
+  });
+  const copyPath = join(root, 'deck-copy.pdf');
+  const copyTask = await completed(
+    await api().save({
+      ...binding,
+      source: {
+        kind: 'chat-file',
+        msgId: '88',
+        conv: '123',
+        token: '/group-uuid-1',
+        name: 'deck.pdf',
+      },
+      savePolicy: { mode: 'before', filePath: copyPath },
+    }),
+  );
+  expect(readFileSync(copyTask.save!.path!, 'utf8')).toBe(payload);
+  expect(state.fileUrl).not.toHaveBeenCalled();
+  expect(state.groupUrl).toHaveBeenCalledTimes(1);
+  expect(state.fetch).toHaveBeenCalledTimes(1);
+});
+
+it('私聊右键菜单与文件卡片 conv 口径一致，跨会话同内容按 MD5+大小复用且防篡改', async () => {
+  const { createHash } = await import('node:crypto');
+  const payload = 'private-shared-content-12345';
+  const md5 = createHash('md5').update(payload).digest('hex');
+  state.response = () => new Response(payload, { headers: { 'content-type': 'text/plain' } });
+  state.find.mockResolvedValue({
+    element: {
+      kind: 'file',
+      fileToken: 'c2c-token-1',
+      fileName: 'notes.txt',
+      fileSize: payload.length,
+      md5,
+    },
+    conv: 'c2c',
+  });
+
+  // 从右键菜单保存（带私聊对方 uid 作为 conv）
+  const savedTask = await completed(
+    await api().save({
+      ...binding,
+      source: {
+        kind: 'chat-file',
+        msgId: '101',
+        conv: 'u_peer_1',
+        token: 'c2c-token-1',
+        name: 'notes.txt',
+      },
+      savePolicy: { mode: 'before', directory: root },
+    }),
+  );
+  expect(state.fetch).toHaveBeenCalledTimes(1);
+
+  const services = {
+    ...state.services,
+    fileSearch: { findFile: vi.fn(async () => ({ source: null, thumb: null })) },
+    mediaDownload: { cachedFile: vi.fn(() => null) },
+  } as AccountServices;
+  state.services = services;
+
+  // 文件卡片查同一消息（私聊 ConvContext 为空字符串）应命中同一份已保存文件
+  expect(
+    await messageMediaLocations(
+      services,
+      {
+        kind: 'file',
+        t: 1,
+        name: 'notes.txt',
+        token: 'c2c-token-1',
+        md5: '',
+        msgId: '101',
+        conv: '',
+        pack: '',
+        hash: '',
+        label: 'notes.txt',
+      },
+      true,
+    ),
+  ).toEqual([
+    expect.objectContaining({ kind: 'saved', path: savedTask.save?.path, available: true }),
+  ]);
+
+  // 另一个群／另一条消息里拥有不同 token 但相同 MD5 + 大小的文件也直接命中并免重下
+  expect(
+    await messageMediaLocations(
+      services,
+      {
+        kind: 'file',
+        t: 2,
+        name: 'renamed.txt',
+        token: '/other-group-file-id',
+        md5,
+        fileSize: payload.length,
+        msgId: '202',
+        conv: '999',
+        pack: '',
+        hash: '',
+        label: 'renamed.txt',
+      },
+      true,
+    ),
+  ).toEqual([
+    expect.objectContaining({ kind: 'saved', path: savedTask.save?.path, available: true }),
+  ]);
+
+  state.find.mockResolvedValue({
+    element: {
+      kind: 'file',
+      fileToken: '/other-group-file-id',
+      fileName: 'renamed.txt',
+      fileSize: payload.length,
+      md5,
+    },
+    conv: 'group',
+  });
+  const secondCopy = join(root, 'renamed.txt');
+  await completed(
+    await api().save({
+      ...binding,
+      source: {
+        kind: 'chat-file',
+        msgId: '202',
+        conv: '999',
+        token: '/other-group-file-id',
+        name: 'renamed.txt',
+      },
+      savePolicy: { mode: 'before', filePath: secondCopy },
+    }),
+  );
+  expect(readFileSync(secondCopy, 'utf8')).toBe(payload);
+  expect(state.fetch).toHaveBeenCalledTimes(1);
+
+  // 如果已保存文件被用户改写致大小变化，跨入口不再把它当作原文件复用
+  writeFileSync(savedTask.save!.path!, 'modified');
+  writeFileSync(secondCopy, 'modified');
+  expect(
+    await messageMediaLocations(
+      services,
+      {
+        kind: 'file',
+        t: 3,
+        name: 'third.txt',
+        token: '/third-token',
+        md5,
+        fileSize: payload.length,
+        msgId: '303',
+        conv: '888',
+        pack: '',
+        hash: '',
+        label: 'third.txt',
+      },
+      true,
+    ),
+  ).toEqual([]);
 });

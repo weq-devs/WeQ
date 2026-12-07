@@ -54,11 +54,14 @@ const state = vi.hoisted(() => ({
   accepted: vi.fn(),
   open: vi.fn(),
   locations: [] as { kind: 'local' | 'cache'; key: string; available: boolean }[],
+  groupFileLocations: [] as { fileId: string; key: string; available: boolean }[],
   locationsFetching: false,
   localMessageId: '',
   refetchLocations: vi.fn(async () => {}),
+  refetchGroupLocations: vi.fn(async () => {}),
   transferListeners: new Set<(value: ActiveTransfer[]) => void>(),
   openMessageFile: vi.fn(async (_input: unknown) => false),
+  openGroupFile: vi.fn(async (_input: unknown) => true),
   transcribe: vi.fn(),
   cacheEntries: [] as unknown[],
   files: vi.fn(async (_input: unknown) => ({
@@ -170,7 +173,10 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
       },
       getExportOutputReceipt: { query: state.receipt },
       exportTaskDownload: { mutate: state.download },
-      mediaResource: { openMessageFile: { mutate: state.openMessageFile } },
+      mediaResource: {
+        openMessageFile: { mutate: state.openMessageFile },
+        openGroupFile: { mutate: state.openGroupFile },
+      },
       fileResource: { download: { open: { mutate: state.open } } },
     },
   },
@@ -231,6 +237,13 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
       ocrChatImage: { useMutation: () => ({ mutateAsync: vi.fn() }) },
       fileResource: { download: { open: { useMutation: () => ({ mutate: state.open }) } } },
       mediaResource: {
+        groupFileLocations: {
+          useQuery: () => ({
+            data: state.groupFileLocations,
+            isFetched: true,
+            refetch: state.refetchGroupLocations,
+          }),
+        },
         messageLocations: {
           useQuery: ({ target }: { target: { msgId: string } }) => ({
             data:
@@ -268,11 +281,14 @@ beforeEach(() => {
   state.accepted.mockClear();
   state.open.mockClear();
   state.locations = [];
+  state.groupFileLocations = [];
   state.locationsFetching = false;
   state.localMessageId = '';
   state.refetchLocations.mockReset();
+  state.refetchGroupLocations.mockReset();
   state.transferListeners.clear();
   state.openMessageFile.mockReset().mockResolvedValue(false);
+  state.openGroupFile.mockReset().mockResolvedValue(true);
   state.transcribe.mockClear();
 });
 afterEach(() => {
@@ -838,6 +854,23 @@ it('语音消息不显示保存按钮，也不自动保存、播放或转写', a
   expect(state.save).not.toHaveBeenCalled();
   expect(play).not.toHaveBeenCalled();
   expect(state.transcribe).not.toHaveBeenCalled();
+});
+it('群文件列表对已保存过的文件直接提供打开入口，不重复触发下载', async () => {
+  state.groupFileLocations = [{ fileId: 'file-a', key: 'saved-key-a', available: true }];
+  const view = await mount(
+    h(GroupFileDialog, { groupCode: '123', groupName: '合成群', onClose: vi.fn() }),
+  );
+  await click(view.host, '打开已保存文件');
+  expect(state.openGroupFile).toHaveBeenCalledWith(
+    expect.objectContaining({
+      expectedAccountConfigId: 'source-a',
+      groupCode: '123',
+      fileId: 'file-a',
+      fileName: 'report.txt',
+      key: 'saved-key-a',
+    }),
+  );
+  expect(state.save).not.toHaveBeenCalled();
 });
 it('群文件列表单个保存固定文件身份，不交给未经保存策略的直接链接', async () => {
   const view = await mount(

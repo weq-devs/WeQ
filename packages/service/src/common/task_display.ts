@@ -118,7 +118,11 @@ export function mediaSaveKindFromProtocol(url: URL): MediaSaveKind | undefined {
 function legacyMediaSaveKind(task: DisplaySource): MediaSaveKind | undefined {
   const resource = task.resource;
   if (resource?.kind !== 'media' || task.display?.category) return;
-  if (resource.source?.kind === 'group-files' || task.display?.action === '保存群文件')
+  if (
+    resource.source?.kind === 'group-files' ||
+    resource.sourceKey?.startsWith('["group-file",') ||
+    task.display?.action === '保存群文件'
+  )
     return 'group-file';
   if (resource.sourceKey?.startsWith('["chat-file",')) return 'chat-file';
   if (resource.resume?.type === 'media-file') {

@@ -448,6 +448,10 @@ export interface ExportTask {
     directDownload?: boolean;
     /** 原始资源身份，用于从消息定位已保存的文件，不能仅按同名文件匹配。 */
     sourceKey?: string;
+    /** 跨入口复用已保存文件的稳定标识（群文件 ID、文件 token、内容哈希等）。 */
+    fileKeys?: string[];
+    /** 单文件成品落盘时的字节数，用于复核本机文件未被改写。 */
+    savedSize?: number;
     /** 仅保留进度关联用的短标识，字节计数不随任务持久化。 */
     transferTargets?: string[];
   };
@@ -546,6 +550,8 @@ export interface ResourceExportSummary {
   onPublished?(directory: string, taskId: string): void;
   metadata?: ResourceDirectoryEntry[];
   fileName?: string;
+  fileKeys?: string[];
+  fileSize?: number;
   total: number;
   ok: number;
   failed: Array<{ fileName: string; error: string }>;
@@ -2223,6 +2229,7 @@ export class ExportTaskManager extends EventEmitter {
     /** 先选目录，待资源生成后用实际文件名与扩展名保存。 */
     fileNameFromResult?: boolean;
     sourceKey?: string;
+    fileKeys?: string[];
     source?: ExportResourceSource;
     transferTarget?: string | readonly string[];
     run(context: ResourceExportRunContext): Promise<ResourceExportSummary>;
@@ -2271,6 +2278,7 @@ export class ExportTaskManager extends EventEmitter {
           ? { directDownload: true }
           : {}),
         ...(opts.sourceKey ? { sourceKey: opts.sourceKey } : {}),
+        ...(opts.fileKeys?.length ? { fileKeys: [...new Set(opts.fileKeys.filter(Boolean))] } : {}),
         ...(opts.transferTarget?.length
           ? {
               transferTargets:
@@ -2431,12 +2439,21 @@ export class ExportTaskManager extends EventEmitter {
               : '单文件资源未成功生成，不能作为完整文件发布。',
           );
         const entries = readdirSync(directory);
-        if (
-          entries.length !== 1 ||
-          entries[0] !== summary.fileName ||
-          !lstatSync(join(directory, summary.fileName)).isFile()
-        )
-          throw new Error('单文件资源缺失或包含额外产物，未发布结果。');
+        const stagedStat =
+          entries.length === 1 && entries[0] === summary.fileName
+            ? lstatSync(join(directory, summary.fileName))
+            : null;
+        if (!stagedStat?.isFile()) throw new Error('单文件资源缺失或包含额外产物，未发布结果。');
+        const resolvedSize =
+          typeof summary.fileSize === 'number' && Number.isSafeInteger(summary.fileSize)
+            ? summary.fileSize
+            : stagedStat.size;
+        if (resolvedSize >= 0) task.resource!.savedSize = resolvedSize;
+        if (summary.fileKeys?.length) {
+          task.resource!.fileKeys = [
+            ...new Set([...(task.resource!.fileKeys ?? []), ...summary.fileKeys.filter(Boolean)]),
+          ];
+        }
         if (fileNameFromResult) {
           const actual = this.getOutputShape({
             kind: 'file',

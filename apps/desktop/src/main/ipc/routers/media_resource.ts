@@ -13,7 +13,7 @@ import { z } from 'zod/v3';
 import { getAppContext, requirePlatform, type AccountServices } from '../../context/app_context';
 import type { TranscribeResult } from '../../transcribe/engine';
 import { procedure, router } from '../trpc';
-import { messageMediaLocations } from '../../message_media_local';
+import { groupFileLocalLocations, messageMediaLocations } from '../../message_media_local';
 import { messageMediaLocationMissing } from '../../../shared/message_media';
 import { forwardCacheKindInput } from '../../../shared/forward_cache';
 import { exportTaskResult } from '../../../shared/export_task_result';
@@ -30,7 +30,7 @@ const logger = getLogger().child({ scope: 'media-resource' });
 
 function acknowledgeSavedMessageMedia(
   services: AccountServices,
-  selected: Awaited<ReturnType<typeof messageMediaLocations>>[number],
+  selected: Pick<Awaited<ReturnType<typeof messageMediaLocations>>[number], 'path' | 'download'>,
 ) {
   const context = getAppContext();
   const { download } = selected;
@@ -134,6 +134,8 @@ const messageMediaInput = resourceSourceInput.extend({
     name: z.string(),
     token: z.string(),
     md5: z.string(),
+    sha1: z.string().optional(),
+    fileSize: z.number().nonnegative().optional(),
     msgId: z.string(),
     conv: z.string(),
     fwdMsgId: z.string().optional(),
@@ -151,6 +153,54 @@ const locationInput = z.object({
 });
 
 export const mediaResourceRouter = router({
+  groupFileLocations: procedure
+    .input(
+      resourceSourceInput.extend({
+        groupCode: z.string().regex(/^\d+$/),
+        files: z
+          .array(
+            z.object({
+              fileId: z.string().min(1),
+              fileName: z.string().min(1),
+              fileSize: z.number().nonnegative().optional(),
+            }),
+          )
+          .max(2000),
+      }),
+    )
+    .query(async ({ input }) => {
+      const services = requireResourceSource(input);
+      const locations = await groupFileLocalLocations(services, input.groupCode, input.files);
+      assertResourceSource(services, input);
+      return locations.map(({ fileId, key }) => ({ fileId, key, available: true }));
+    }),
+  openGroupFile: procedure
+    .input(
+      resourceSourceInput.extend({
+        groupCode: z.string().regex(/^\d+$/),
+        fileId: z.string().min(1),
+        fileName: z.string().min(1),
+        fileSize: z.number().nonnegative().optional(),
+        key: z.string().min(1).optional(),
+      }),
+    )
+    .mutation(async ({ input }) => {
+      const host = getHost();
+      if (!host.canReveal || host.remoteClient) throw new Error('当前环境不支持打开本机文件');
+      const services = requireResourceSource(input);
+      const locations = await groupFileLocalLocations(services, input.groupCode, [
+        { fileId: input.fileId, fileName: input.fileName, fileSize: input.fileSize },
+      ]);
+      assertResourceSource(services, input);
+      const selected = input.key ? locations.find((item) => item.key === input.key) : locations[0];
+      if (!selected) {
+        if (input.key) throw new Error('本地文件已移动或删除，请重新保存');
+        return false;
+      }
+      await host.revealPath(selected.path);
+      acknowledgeSavedMessageMedia(services, selected);
+      return true;
+    }),
   messageLocations: procedure
     .input(messageMediaInput.extend({ exactFile: z.boolean().optional() }))
     .query(async ({ input }) => {

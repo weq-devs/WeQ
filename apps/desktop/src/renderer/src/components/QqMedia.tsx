@@ -905,6 +905,12 @@ export function QqFile({
   const name = str(data, 'fileName'),
     size = num(data, 'fileSize'),
     token = str(data, 'fileToken');
+  const contentHash = str(data, 'contentHash');
+  const md5 =
+    str(data, 'md5Bytes2') ||
+    str(data, 'md5') ||
+    (/^[a-f0-9]{32}$/i.test(contentHash) ? contentHash : '');
+  const sha1 = /^[a-f0-9]{40}$/i.test(contentHash) ? contentHash : undefined;
   const ownHasMessage = /^\d+$/.test(msgId) || Boolean(fwd?.fwdResId);
   const linkedChatFile =
     !ownHasMessage && data.chatFile
@@ -946,7 +952,9 @@ export function QqFile({
       t: sendTimeMs,
       name,
       token: effectiveToken,
-      md5: '',
+      md5,
+      ...(sha1 ? { sha1 } : {}),
+      ...(size > 0 ? { fileSize: size } : {}),
       msgId: source.kind === 'chat-file' ? source.msgId : effectiveMsgId,
       conv: effectiveConv,
       ...(source.kind === 'chat-file'

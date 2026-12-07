@@ -77,7 +77,11 @@ import { redPackSkinField, resourceSkinCover } from './redpack_catalog';
 import { CallRecordingStore, recordingsRootFor } from './call_recording_store';
 import { videoPreviewResponse } from './video_preview_response';
 import { videoPreviewSource } from './video_preview_source';
-import { resolveRecordedChatFile } from './message_media_local';
+import {
+  elementFileMeta,
+  resolveRecordedChatFile,
+  resolveSavedMediaFile,
+} from './message_media_local';
 import { isMovFileName } from '@weq/service/message-filter';
 import { taskMessageSourceInput } from './task_message_source';
 import { observeDownload, transferIdInput } from './ipc/routers/transfer_progress';
@@ -1180,12 +1184,19 @@ async function routeMediaRequest(request: Request, cacheVideo?: boolean): Promis
               (token && file.element.fileToken !== token)
             )
               return notFound('video attachment not found');
-            const local = await resolveRecordedChatFile(
-              services,
-              { kind: 'chat-file', msgId, name, token, conv, fwdMsgId, fwdKind, fwdResId },
-              file,
-              { exact: true },
-            );
+            const chatSource = {
+              kind: 'chat-file' as const,
+              msgId,
+              name,
+              token,
+              conv,
+              fwdMsgId,
+              fwdKind,
+              fwdResId,
+            };
+            const local =
+              (await resolveRecordedChatFile(services, chatSource, file, { exact: true })) ??
+              (await resolveSavedMediaFile(services, chatSource, elementFileMeta(file.element)));
             checkPlayback();
             if (local) return movPlaybackResponse(await fileResponse(local.path));
           }

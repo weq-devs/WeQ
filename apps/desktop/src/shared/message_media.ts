@@ -6,6 +6,8 @@ export type MessageMediaTarget = {
   name: string;
   token: string;
   md5: string;
+  sha1?: string;
+  fileSize?: number;
   msgId: string;
   conv: string;
   fwdMsgId?: string;

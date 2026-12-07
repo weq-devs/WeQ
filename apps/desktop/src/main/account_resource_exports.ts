@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, join } from 'node:path';
 import { z } from 'zod/v3';
 import { albumMediaTransferTarget, mediaTransferTarget } from '../shared/transfer_progress';
@@ -21,6 +21,7 @@ import { getAppContext, requireBootstrap, type AccountServices } from './context
 import { fullModeAllowed } from './context/full_mode';
 import { resolveLocalOcrModel, resolveLocalOcrFilterModel } from './ocr/local';
 import { exportAccountBindingInput } from './ipc/routers/export_save';
+import { resolveSavedMediaFile } from './message_media_local';
 
 export const groupAlbumInput = z.object({
   groupCode: z.string().min(1),
@@ -936,6 +937,20 @@ export async function exportGroupFiles(
       try {
         const download = async () => {
           context?.check?.();
+          const saved = await resolveSavedMediaFile(services, {
+            kind: 'group-file',
+            groupCode: input.groupCode,
+            fileId: item.fileId,
+            fileName: item.fileName,
+            busId: item.busId,
+          });
+          context?.signal.throwIfAborted();
+          context?.check?.();
+          if (saved) {
+            await copyFile(saved.path, item.targetPath);
+            context?.check?.();
+            return true;
+          }
           const url = await services.mediaUrl.getGroupFileUrl(
             Number(input.groupCode),
             item.fileId,
