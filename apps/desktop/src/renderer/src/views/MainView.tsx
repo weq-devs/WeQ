@@ -8270,7 +8270,13 @@ function MainWorkspace(): ReactElement {
   async function repeatMessage(message: Message, conversation: Conversation): Promise<void> {
     const context = conversation.id;
     if (repeatContext.current !== context) throw new Error('会话已切换，未发送。');
-    const elements = (message as Message & { qqElements?: RepeatElement[] }).qqElements ?? [];
+    const sourceFile = singleChatFile(message);
+    const elements = ((message as Message & { qqElements?: RepeatElement[] }).qqElements ?? []).map(
+      (element) =>
+        sourceFile && element.type === 'file'
+          ? { ...element, data: { ...element.data, chatFile: sourceFile } }
+          : element,
+    );
     await sendMessage(messageBody(elements), undefined, {
       elements,
       plan: () =>
@@ -8459,7 +8465,15 @@ function MainWorkspace(): ReactElement {
           afterSeq: outgoingAfterSeq(target.id),
           body: message.body,
           elements: [
-            { type: 'file', data: { fileName: file.name, fileSize: element?.data?.fileSize } },
+            {
+              type: 'file',
+              data: {
+                fileName: file.name,
+                fileSize: element?.data?.fileSize,
+                ...(file.token ? { fileToken: file.token } : {}),
+                chatFile: file,
+              },
+            },
           ],
           state: 'sending',
           at: Date.now(),
@@ -8687,6 +8701,38 @@ function MainWorkspace(): ReactElement {
     return font;
   }
 
+  /** 无本机路径的文件附件在发送期间也保留浏览器 Blob 地址，待回读接管后随预览释放。 */
+  function withOutgoingFilePreviews(
+    optimisticId: string,
+    body: string,
+    locals: LocalMediaRef[] | undefined,
+  ): LocalMediaRef[] | undefined {
+    if (!locals?.length) return locals;
+    const fileKeys = new Set<string>();
+    for (const element of composerTextToElements(body) as Record<string, unknown>[]) {
+      if (element.kind !== 'file') continue;
+      const key = localKeyOf(element);
+      if (key) fileKeys.add(key);
+    }
+    if (!fileKeys.size) return locals;
+    const created: string[] = [];
+    const next = locals.map((local) => {
+      if (!fileKeys.has(local.key) || local.path || local.previewUrl) return local;
+      const blob =
+        local.file ?? (local.bytes?.length ? new Blob([new Uint8Array(local.bytes)]) : undefined);
+      if (!blob) return local;
+      const previewUrl = URL.createObjectURL(blob);
+      created.push(previewUrl);
+      return { ...local, previewUrl };
+    });
+    if (created.length) {
+      const releases = composerPreviewReleases.current.get(optimisticId) ?? [];
+      for (const url of created) releases.push(() => releaseObjectUrl(url));
+      composerPreviewReleases.current.set(optimisticId, releases);
+    }
+    return created.length ? next : locals;
+  }
+
   async function sendComposerMessage(
     body: string,
     locals?: LocalMediaRef[],
@@ -8706,7 +8752,12 @@ function MainWorkspace(): ReactElement {
     };
     let render = { body: '消息未发送', elements: [] as unknown[] };
     try {
-      render = buildOptimisticRender({ body, locals: locals ?? [], superStickers: new Map() });
+      const renderLocals = withOutgoingFilePreviews(submission.id, body, locals);
+      render = buildOptimisticRender({
+        body,
+        locals: renderLocals ?? [],
+        superStickers: new Map(),
+      });
     } catch {
       // 原稿仍交给发送计划校验，失败时保留编辑和重试入口。
     }
@@ -8728,8 +8779,11 @@ function MainWorkspace(): ReactElement {
     const urls = new Set(
       submission.pictures?.urls.filter((url): url is string => Boolean(url?.startsWith('blob:'))),
     );
-    if (urls.size)
-      composerPreviewReleases.current.set(submission.id, [...urls].map(retainObjectUrl));
+    if (urls.size) {
+      const releases = composerPreviewReleases.current.get(submission.id) ?? [];
+      releases.push(...[...urls].map(retainObjectUrl));
+      composerPreviewReleases.current.set(submission.id, releases);
+    }
     setOptimisticMessages((current) => [
       ...current,
       {
@@ -8875,7 +8929,11 @@ function MainWorkspace(): ReactElement {
       ? undefined
       : repeated
         ? { body, elements: repeated.elements }
-        : buildOptimisticRender({ body, locals: locals ?? [], superStickers: new Map() });
+        : buildOptimisticRender({
+            body,
+            locals: withOutgoingFilePreviews(optimisticId, body, locals) ?? [],
+            superStickers: new Map(),
+          });
     if (render) {
       mediaSend = outgoingMediaSend(
         render.elements,
@@ -8912,6 +8970,22 @@ function MainWorkspace(): ReactElement {
     const patchOptimistic = (next: Partial<OptimisticMessage>): void => {
       setOptimisticMessages((current) =>
         current.map((item) => (item.id === optimisticId ? { ...item, ...next } : item)),
+      );
+    };
+    const patchOptimisticFilePath = (path: string): void => {
+      if (!path) return;
+      setOptimisticMessages((current) =>
+        current.map((item) => {
+          if (item.id !== optimisticId) return item;
+          let changed = false;
+          const elements = item.elements.map((raw) => {
+            const element = raw as { type?: string; data?: Record<string, unknown> };
+            if (element?.type !== 'file' || element.data?.localPath) return raw;
+            changed = true;
+            return { ...element, data: { ...element.data, localPath: path } };
+          });
+          return changed ? { ...item, elements } : item;
+        }),
       );
     };
     const registerRequestRandom = () => {
@@ -9019,9 +9093,12 @@ function MainWorkspace(): ReactElement {
             reportToHost,
           );
           if (!isCurrent()) throw new Error('账号或会话已切换，未发送文件');
+          if (!IS_WEB) patchOptimisticFilePath(staged.path);
           outcome = await sendFile({ path: staged.path });
-        } else if (plan.path !== undefined) outcome = await sendFile({ path: plan.path });
-        else {
+        } else if (plan.path !== undefined) {
+          if (!IS_WEB) patchOptimisticFilePath(plan.path);
+          outcome = await sendFile({ path: plan.path });
+        } else {
           if (!expectedAccountConfigId) throw new Error('账号来源未就绪，请重新打开会话');
           outcome = await withBrowserFile(
             client.account,

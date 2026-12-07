@@ -63,6 +63,7 @@ import {
 } from '@renderer/lib/cdn';
 import { useMediaSave } from './MediaSaveControls.shared';
 import type { MediaSaveSource } from '../../../shared/media_save';
+import { chatFileForwardInput } from '../../../shared/chat_file_forward';
 import { useVoiceTranscription } from '../hooks/useVoiceTranscription';
 import { WebAvatarScope } from '../hooks/useAvatarImage';
 import { sharedAccountScope } from '../lib/remoteCacheBridge';
@@ -900,23 +901,43 @@ export function QqFile({
   fwd?: ForwardRef;
 }) {
   const active = useTabActive();
+  const ownerDocument = useRenderDocument();
   const name = str(data, 'fileName'),
     size = num(data, 'fileSize'),
     token = str(data, 'fileToken');
-  const previewPath = !msgId && !fwd?.fwdResId ? str(data, 'localPath') : '';
+  const ownHasMessage = /^\d+$/.test(msgId) || Boolean(fwd?.fwdResId);
+  const linkedChatFile =
+    !ownHasMessage && data.chatFile
+      ? chatFileForwardInput.safeParse(data.chatFile).data
+      : undefined;
+  const effectiveMsgId = ownHasMessage ? msgId : (linkedChatFile?.msgId ?? msgId);
+  const effectiveConv = ownHasMessage ? conv : (linkedChatFile?.conv ?? conv);
+  const effectiveToken = token || linkedChatFile?.token || '';
+  const effectiveFwd =
+    fwd ??
+    (linkedChatFile && (linkedChatFile.fwdKind || linkedChatFile.fwdResId)
+      ? {
+          fwdMsgId: linkedChatFile.fwdMsgId ?? '',
+          fwdKind: linkedChatFile.fwdKind ?? 'c2c',
+          fwdResId: linkedChatFile.fwdResId,
+        }
+      : undefined);
+  const hasMessage = ownHasMessage || Boolean(linkedChatFile);
+  const previewPath = !ownHasMessage ? str(data, 'localPath') : '';
+  const rawPreviewUrl = !ownHasMessage && !previewPath ? str(data, 'localPreviewUrl') : '';
+  const previewUrl = rawPreviewUrl.startsWith('blob:') ? rawPreviewUrl : '';
   const mediaSave = useMediaSave({ foreground: true, ownerKey: `${active}:${conv}:${msgId}` });
   const chatFile = chatFileSaveSource({
-    msgId,
+    msgId: effectiveMsgId,
     name,
-    token,
-    conv,
-    ...fwd,
+    token: effectiveToken,
+    conv: effectiveConv,
+    ...effectiveFwd,
   });
   const source: MediaSaveSource = previewPath
     ? { kind: 'url', url: localFileUrl(previewPath), name, mediaKind: 'file' }
     : chatFile;
   const canOpenHere = IS_ELECTRON;
-  const hasMessage = /^\d+$/.test(msgId) || Boolean(fwd?.fwdResId);
   const hasDownloadAction = hasMessage || (!canOpenHere && Boolean(previewPath));
   const lookup = {
     ...mediaSave.binding,
@@ -924,10 +945,10 @@ export function QqFile({
       kind: 'file' as const,
       t: sendTimeMs,
       name,
-      token,
+      token: effectiveToken,
       md5: '',
-      msgId: source.kind === 'chat-file' ? source.msgId : msgId,
-      conv,
+      msgId: source.kind === 'chat-file' ? source.msgId : effectiveMsgId,
+      conv: effectiveConv,
       ...(source.kind === 'chat-file'
         ? { fwdMsgId: source.fwdMsgId, fwdKind: source.fwdKind, fwdResId: source.fwdResId }
         : {}),
@@ -936,7 +957,7 @@ export function QqFile({
       label: name,
     },
   };
-  const checkLocal = canOpenHere && hasMessage;
+  const checkLocal = canOpenHere && hasMessage && !previewPath;
   const locations = trpc.account.mediaResource.messageLocations.useQuery(
     { ...lookup, exactFile: true },
     {
@@ -998,6 +1019,16 @@ export function QqFile({
             })
           )
             return;
+        }
+        if (previewUrl) {
+          action = 'save';
+          const link = ownerDocument.createElement('a');
+          link.href = previewUrl;
+          link.download = name || 'download';
+          ownerDocument.body.append(link);
+          link.click();
+          link.remove();
+          return;
         }
         if (!hasMessage && !previewPath) throw new Error('文件定位信息不足');
         action = 'save';

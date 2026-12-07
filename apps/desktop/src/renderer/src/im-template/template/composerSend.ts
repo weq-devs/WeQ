@@ -798,6 +798,7 @@ function renderElementOf(
           fileName: element.fileName,
           fileSize: element.fileSize,
           ...(local?.path ? { localPath: local.path } : {}),
+          ...(local?.previewUrl ? { localPreviewUrl: local.previewUrl } : {}),
         },
         text: `[文件]${String(element.fileName ?? '')}`,
       };
