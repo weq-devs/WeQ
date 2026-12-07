@@ -677,6 +677,8 @@ export type {
   RelatedEmojiKeyword,
   RelatedEmojiPage,
 } from './account/related_emoji_resource';
+export { MemeSuggestService } from './account/meme_suggest';
+export type { MemeSuggestResult } from './account/meme_suggest';
 export { FileResourceService, FILE_CATEGORIES, classifyFile } from './account/file_resource';
 export type {
   FileCategory,

@@ -214,6 +214,7 @@ import { sysEmojiRouter } from './sys_emoji';
 import { marketEmojiRouter } from './market_emoji';
 import { customEmojiRouter } from './custom_emoji';
 import { relatedEmojiRouter } from './related_emoji';
+import { memeSuggestRouter } from './meme_suggest';
 import { emojiPanelRouter } from './emoji_panel';
 import { emojiPackRouter } from './emoji_export';
 import { fileResourceRouter } from './file_resource';
@@ -1840,6 +1841,8 @@ export const accountRouter = router({
   customEmoji: customEmojiRouter,
   // ---- related-emoji (keyword → gif) cache browser ----
   relatedEmoji: relatedEmojiRouter,
+  // ---- 输入框关键词联想梗图（PicSearchSvr.PullPics）----
+  memeSuggest: memeSuggestRouter,
   // ---- 消息输入框表情面板（系统/字符/最近/收藏/商城/GIF）----
   emojiPanel: emojiPanelRouter,
   // ---- 导出中心 · 导出表情包（自己的 / 收到的）----

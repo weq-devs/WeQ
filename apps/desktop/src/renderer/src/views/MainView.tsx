@@ -250,6 +250,7 @@ import {
 import { avatarFromGroupCode, avatarFromUin, resolveAvatar } from '../lib/avatarResolver';
 import { cachedAvatarUrl } from '../lib/avatarCache';
 import { isMineMessage } from '../lib/messageDirection';
+import type { MemeSendItem } from '../components/memeSuggest/types';
 import {
   messageSender,
   optimisticMessageSender,
@@ -9267,6 +9268,50 @@ function MainWorkspace(): ReactElement {
     return outcome;
   }
 
+  /**
+   * 输入联想梗图：点一张直接发送（不进输入框、不参与 composer 草稿）。
+   *
+   * 主进程收到 CDN 直链后自己按 URL 有界下载再作为动画表情上传，所以这里只传
+   * 目标和宽高。成功后 QQ 会正常同步回一条 pic 消息，落到会话里。
+   */
+  async function sendMeme(conversation: Conversation, item: MemeSendItem): Promise<void> {
+    const target = sendTargetOf(conversation);
+    const pushToast = sourceToastPush(conversationNotificationSource(conversation));
+    if (!target) {
+      pushToast({
+        tone: 'warning',
+        message: '这个会话不支持发送表情',
+        durationKind: 'success',
+      });
+      throw new Error('unsupported conversation');
+    }
+    if (!sendAccess.data?.qqOnline || !sendAccess.data.attachEnabled) {
+      pushToast({
+        tone: 'warning',
+        message: 'QQ 未在线或处于完全离线模式',
+        detail: '发送表情需要在线 QQ 实例，请先登录 QQ 并退出完全离线模式后重试。',
+      });
+      throw new Error('qq offline');
+    }
+    try {
+      await client.account.memeSuggest.send.mutate({
+        peerType: target.peerType,
+        targetId: target.targetId,
+        ...(target.tempGroupCode ? { tempGroupCode: target.tempGroupCode } : {}),
+        url: item.url,
+        width: item.width,
+        height: item.height,
+      });
+    } catch (error) {
+      pushToast({
+        tone: 'error',
+        message: '表情发送失败',
+        detail: composerSendError(error),
+      });
+      throw error;
+    }
+  }
+
   /** 发起通话。群聊先选择邀请对象。 */
   async function startVoiceCall(
     conversation: Extract<Conversation, { type: 'direct' | 'group' }>,
@@ -12558,6 +12603,7 @@ function MainWorkspace(): ReactElement {
                             profileLoading={groupDetail.isLoading}
                             sendAvailable={sendAvailable}
                             onSend={sendComposerMessage}
+                            onSendMeme={sendMeme}
                             onStartOutgoingMessage={(message) => {
                               if (
                                 message.conversationId === selectedConversation?.id &&

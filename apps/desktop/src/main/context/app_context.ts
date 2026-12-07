@@ -199,6 +199,7 @@ import {
   MarketEmojiResourceService,
   CustomEmojiResourceService,
   RelatedEmojiResourceService,
+  MemeSuggestService,
   FileResourceService,
   MediaResourceService,
   ComposeImageService,
@@ -1394,6 +1395,8 @@ export interface AccountServices {
   customEmoji: CustomEmojiResourceService;
   /** Browse the account's related-emoji cache (keyword → gif). */
   relatedEmoji: RelatedEmojiResourceService;
+  /** 输入框关键词联想梗图（`PicSearchSvr.PullPics`，需在线 QQ）。 */
+  memeSuggest: MemeSuggestService;
   /** Browse the account's File 目录 (nt_data/File/Ori) + 下载文件 (file_assistant.db). */
   fileResource: FileResourceService;
   /** Browse the account's local media caches (PhotoWall / Qzone / Pic / Video). */
@@ -2844,6 +2847,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         marketEmoji: new MarketEmojiResourceService(session, platform),
         customEmoji: new CustomEmojiResourceService(session, platform),
         relatedEmoji: new RelatedEmojiResourceService(session, platform),
+        memeSuggest: new MemeSuggestService(platform.native.ntHelper, resolveOnlinePid),
         fileResource: favoriteImportFiles,
         mediaResource: new MediaResourceService(session, platform),
         composeImage: new ComposeImageService(session, platform),
@@ -3860,6 +3864,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         marketEmoji: new MarketEmojiResourceService(session, staticPlatform),
         customEmoji: new CustomEmojiResourceService(session, staticPlatform),
         relatedEmoji: new RelatedEmojiResourceService(session, staticPlatform),
+        memeSuggest: new MemeSuggestService(platform.native.ntHelper, livePid),
         fileResource: favoriteImportFiles,
         mediaResource: new MediaResourceService(session, staticPlatform),
         composeImage: new ComposeImageService(session, staticPlatform),

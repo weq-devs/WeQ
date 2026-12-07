@@ -177,6 +177,7 @@ export const CLIENT_SETTING_FIELDS = (
     ['quote-replies', 'backspaceRemovesQuote', 'quote-backspace-remove', '按退格键移除引用'],
     ['emoji-shortcuts', 'slashEmojiEnabled', 'slash-emoji-input', '斜杠表情快捷输入'],
     ['emoji-shortcuts', 'slashEmojiAutoReplace', 'slash-emoji-auto-replace', '无需回车即自动替换'],
+    ['emoji-shortcuts', 'memeSuggestEnabled', 'meme-suggest', '输入联想表情'],
     ['application-badge', 'applicationBadge', 'application-unread-badge', '应用图标未读角标'],
     ['navigation-badges', ...CONTACT_NAVIGATION_BADGE_SETTING],
     ['contact-badges', ...CONTACT_REQUEST_BADGE_SETTING],
