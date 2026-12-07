@@ -654,8 +654,16 @@ export function RelationGraphView({
                 value={settings.overlapDirection}
                 onChange={(direction) => patch({ overlapDirection: direction as OverlapDirection })}
                 options={[
-                  { value: 'large', label: '大重叠' },
-                  { value: 'small', label: '小重叠' },
+                  {
+                    value: 'large',
+                    label: '大重叠',
+                    title: '只看共同成员达到阈值的群对，找出同一批人常在的群',
+                  },
+                  {
+                    value: 'small',
+                    label: '小重叠',
+                    title: '只看共同成员不超过阈值的群对（含 0 人重合），找出彼此几乎没交集的群',
+                  },
                 ]}
               />
               <Toggle
@@ -697,9 +705,6 @@ export function RelationGraphView({
                 onClick={() => setPickerOpen(true)}
                 disabled={groupOptions.length === 0}
               />
-              <p className="weq-graph-hint">
-                大重叠找「同一批人在哪几个群」，小重叠找「几乎不挨着、但人群相投」的群。
-              </p>
             </div>
           </>
         ) : (
@@ -1149,7 +1154,7 @@ function Segmented({ value, onChange, options, small }) {
           type="button"
           className={option.value === value ? 'is-active' : ''}
           onClick={() => onChange(option.value)}
-          title={option.label}
+          title={option.title ?? option.label}
         >
           {option.icon}
           {option.label}
