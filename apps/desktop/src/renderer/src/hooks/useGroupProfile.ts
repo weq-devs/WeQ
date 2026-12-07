@@ -31,6 +31,7 @@ export function previewMemberView(row: MemberWire, owner?: string): GroupMember 
     memberLevel: row.memberLevel,
     levelName: row.memberLevel > 0 ? `Lv${row.memberLevel}` : null,
     memberFlag: row.memberFlag,
+    titleDisplay: row.titleDisplay ?? null,
     customTitle: row.customTitle,
   };
 }

@@ -13,8 +13,17 @@
  *   64010  adminFlag       (INTEGER) - 0: member, 1: admin
  *   64015  field64015      (INTEGER)
  *   64016  memberFlag      (INTEGER) - 0 or NULL: active member, 1: left
+ *   64022  titleDisplay    (INTEGER) - 成员头衔展示策略，见下方说明
  *   64023  customTitle     (TEXT) - Custom title/rank
  *   64035  memberLevel     (INTEGER)
+ *
+ * `64022` 是 QQ 自己的「这个人在群里该显示哪类头衔」配置：
+ *   - `300`/`301` 强制显示群主 / 管理员，忽略专属头衔；
+ *   - `332`–`335` 是校园身份（班主任 / 老师 / 家长 / 学生），同样忽略专属头衔；
+ *   - 其余 `3xx` 未识别，行为上等同「只显示等级头衔」；
+ *   - `10000` 以上（`10315` 是默认值）与缺失值走自动：专属 > 群主/管理员 > 等级。
+ * 这里只保留原始数字，语义由渲染层的 `groupTitleDisplay` 解释，避免把这份
+ * 经验规则散进查询层。
  */
 
 import type { DatabaseAlgorithms, NtHelperBinding, SqlRow, SqlValue } from '@weq/native';
@@ -33,6 +42,8 @@ export interface GroupMember {
   muteUntil: number;
   adminFlag: number;
   memberFlag: number;
+  /** `64022` 原始值；`null` = 本库没有该列或该行未写入，按自动策略展示。 */
+  titleDisplay: number | null;
   customTitle: string;
   memberLevel: number;
 }
@@ -65,6 +76,7 @@ const MEMBER_COLUMNS = [
   '64009',
   '64010',
   '64016',
+  '64022',
   '64023',
   '64035',
 ];
@@ -103,7 +115,7 @@ export class GroupMemberDb {
   private async selectColumns(alias = 'group_member3'): Promise<string> {
     const columns = await this.getColumns();
     return MEMBER_COLUMNS.map((column) =>
-      (column === '64023' || column === '64035') && !columns.has(column)
+      (column === '64022' || column === '64023' || column === '64035') && !columns.has(column)
         ? 'NULL'
         : `${alias}."${column}"`,
     ).join(',');
@@ -626,9 +638,17 @@ function rowToMember(row: SqlRow): GroupMember {
     muteUntil: Number(row[7] ?? 0),
     adminFlag: Number(row[8] ?? 0),
     memberFlag: Number(row[9] ?? 0),
-    customTitle: String(row[10] ?? ''),
-    memberLevel: Number(row[11] ?? 0),
+    titleDisplay: toOptionalNumber(row[10]),
+    customTitle: String(row[11] ?? ''),
+    memberLevel: Number(row[12] ?? 0),
   };
+}
+
+/** 缺列时查询会填 `NULL`，不能把它当成 `0`（`0` 有「全部不显示」的语义）。 */
+function toOptionalNumber(v: SqlValue | undefined): number | null {
+  if (v === undefined || v === null) return null;
+  const value = Number(v);
+  return Number.isFinite(value) ? value : null;
 }
 
 function toBigint(v: SqlValue | undefined): bigint {

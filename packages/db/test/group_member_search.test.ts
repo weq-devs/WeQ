@@ -41,15 +41,15 @@ function createFixture(rows: Row[], groupCode = GROUP): void {
   sql.exec(
     `CREATE TABLE group_member3 ("60001" INTEGER, "1000" TEXT, "1002" INTEGER, "64003" TEXT,
       "20002" TEXT, "64007" INTEGER, "64008" INTEGER, "64009" INTEGER, "64010" INTEGER,
-      "64016" INTEGER, "64023" TEXT, "64035" INTEGER)`,
+      "64016" INTEGER, "64022" INTEGER, "64023" TEXT, "64035" INTEGER)`,
   );
   const insert = sql.prepare(
     `INSERT INTO group_member3
-      ("60001","1000","1002","64003","20002","64007","64008","64009","64010","64016","64023","64035")
-     VALUES (?,?,?,?,?,0,0,0,0,?,'',0)`,
+      ("60001","1000","1002","64003","20002","64007","64008","64009","64010","64016","64022","64023","64035")
+     VALUES (?,?,?,?,?,0,0,0,0,?,?,'',0)`,
   );
   for (const [uid, uin, card, nick, left] of rows) {
-    insert.run(groupCode, uid, uin, card, nick, left ? 1 : 0);
+    insert.run(groupCode, uid, uin, card, nick, left ? 1 : 0, null);
   }
   db = new GroupMemberDb(createSqliteStub(), { dbPath });
 }
@@ -84,8 +84,8 @@ function fixtureWithOtherGroup(): void {
   sql
     .prepare(
       `INSERT INTO group_member3
-        ("60001","1000","1002","64003","20002","64007","64008","64009","64010","64016","64023","64035")
-       VALUES (?,?,?,?,?,0,0,0,0,0,'',0)`,
+        ("60001","1000","1002","64003","20002","64007","64008","64009","64010","64016","64022","64023","64035")
+       VALUES (?,?,?,?,?,0,0,0,0,0,NULL,'',0)`,
     )
     .run(OTHER_GROUP, 'u_other', 99999, '阿狸', 'Alice-other');
 }
