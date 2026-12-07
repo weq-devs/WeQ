@@ -189,7 +189,22 @@ export async function callCapability({
     if (!capability) throw new Error('当前会话未提供此能力。');
     assertAccountToolScope();
     signal?.throwIfAborted();
-    value = await capability.run(args);
+    try {
+      value = await capability.run(args);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        const detail = error.issues
+          .map(
+            (issue) =>
+              `${issue.path.length ? issue.path.join('.') : 'arguments'}: ${issue.message}`,
+          )
+          .join('；');
+        throw new Error(
+          `能力「${name}」参数无效（可先调用 get_capability 查看 schema）：${detail}`,
+        );
+      }
+      throw error;
+    }
   }
   assertAccountToolScope();
   signal?.throwIfAborted();

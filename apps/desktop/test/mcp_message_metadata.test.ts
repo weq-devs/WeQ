@@ -105,6 +105,8 @@ vi.mock('../src/main/context/app_context', async () => {
       profile: {
         getSelfProfile: profileRead,
         getCachedSelfProfile: profileCache.read,
+        getProfileByUin: async (uin: bigint) =>
+          uin === 123456n ? { uid: 'u_peer', uin: 123456n, nick: 'Peer' } : null,
         nicksByUids: async () => ({}),
         profilesByUids: async () => [],
       },
@@ -402,4 +404,48 @@ it('本人资料返回原字段，切换账号后拒绝旧读取结果', async (
   } finally {
     profileCache.switched = false;
   }
+});
+
+it('get_message_details supports msgSeq lookup and c2c uin resolution', async () => {
+  const tool = AI_TOOLS.find((item) => item.name === 'get_message_details')!;
+  const parse = (input: Record<string, unknown>) => tool.run(tool.input.parse(input));
+
+  // Single match by msgSeq in group
+  detailRows.groupBySeq.mockResolvedValueOnce([detailRows.groupOriginal]);
+  const single = await parse({ kind: 'group', conv: '123', msgSeq: '1', includeMedia: false });
+  expect(single).toMatchObject({
+    found: true,
+    kind: 'group',
+    conv: '123',
+    msgId: String(detailRows.groupOriginal.msgId),
+    msgSeq: '1',
+  });
+
+  // Multiple rows sharing the same msgSeq return candidates
+  const second = { ...detailRows.groupOriginal, msgId: detailRows.groupOriginal.msgId + 1n };
+  detailRows.groupBySeq.mockResolvedValueOnce([detailRows.groupOriginal, second]);
+  const multi = await parse({ kind: 'group', conv: '123', msgSeq: '1', includeMedia: false });
+  expect(multi).toMatchObject({
+    found: false,
+    ambiguous: true,
+    candidates: [
+      expect.objectContaining({ msgId: String(detailRows.groupOriginal.msgId) }),
+      expect.objectContaining({ msgId: String(second.msgId) }),
+    ],
+  });
+
+  // C2C accepts numeric QQ uin and resolves to uid before querying
+  detailRows.c2cBySeq.mockResolvedValueOnce([detailRows.c2cOriginal]);
+  const byUin = await parse({ kind: 'c2c', conv: '123456', msgSeq: '120', includeMedia: false });
+  expect(byUin).toMatchObject({
+    found: true,
+    kind: 'c2c',
+    conv: 'u_peer',
+    msgSeq: '120',
+  });
+
+  // Neither msgId nor msgSeq throws readable error
+  await expect(parse({ kind: 'group', conv: '123', includeMedia: false })).rejects.toThrow(
+    '请提供 msgId 或 msgSeq',
+  );
 });
