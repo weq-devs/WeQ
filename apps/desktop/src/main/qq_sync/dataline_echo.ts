@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { decode, message } from '@weqbot/protocol';
+import { decode, message } from '@weqbot/protocol/protobuf';
 
 const DATALINE_PUSH_HEAD = message([
   { name: 'msgType', tag: 1, type: 'uint32' },
