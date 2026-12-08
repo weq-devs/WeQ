@@ -7139,18 +7139,17 @@ export const accountRouter = router({
     );
     if (getAppContext().services !== services) throw new Error('账号已切换，请重新检查在线状态。');
     const attachEnabled = fullModeAllowed(getAppContext());
+    const voiceOnlineBackendReady =
+      Boolean(getAppContext().platform) &&
+      (probeCaptureBackend().available ||
+        Boolean(record?.uin && (await onlineTranscriber.canUseQqSync(record.uin))));
     return {
       ...access,
       attachEnabled,
       hasUid: Boolean(record?.uid),
       needsMemoryRead,
       ssoReady: attachEnabled && ssoReady,
-      voiceOnlineAvailable: Boolean(
-        access.qqOnline &&
-          attachEnabled &&
-          getAppContext().platform &&
-          probeCaptureBackend().available,
-      ),
+      voiceOnlineAvailable: Boolean(access.qqOnline && attachEnabled && voiceOnlineBackendReady),
       credentialsPending: getAppContext().onlineCredentialsPending(),
       credentialsIssue: getAppContext().onlineCredentialsIssue(),
     };
@@ -10491,12 +10490,15 @@ export const accountRouter = router({
         const recognizeOnline = async (): Promise<TranscribeResult> => {
           checkSource();
           const record = services.accountConfig.getRecord();
+          const backendReady =
+            probeCaptureBackend().available ||
+            Boolean(record?.uin && (await onlineTranscriber.canUseQqSync(record.uin)));
           if (
             !record?.uin ||
             !record.qqOnline ||
             !record.qqPid ||
             !fullModeAllowed(ctx) ||
-            !probeCaptureBackend().available
+            !backendReady
           )
             return { success: false, error: 'QQ 在线转写未就绪' };
           if (msgId === null) return { success: false, error: '此语音可用本地模型转写' };

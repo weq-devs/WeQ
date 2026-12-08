@@ -1,9 +1,19 @@
 // @vitest-environment node
 import { beforeEach, expect, it, vi } from 'vitest';
-import { C2C_PTT_TRANS_CMD } from '@weqbot/protocol';
-import { OnlineVoiceTranscriber } from '../src/main/online_transcribe';
+import {
+  C2C_PTT_TRANS_CMD,
+  CONTENT_HEAD,
+  encode,
+  GROUP_PTT_TRANS_CMD,
+  message,
+  PTT_TRANS_PUSH,
+  PTT_TRANS_PUSH_MSG_TYPE,
+  PTT_TRANS_PUSH_SUB_TYPE,
+} from '@weqbot/protocol';
+import { OnlineVoiceTranscriber, type QqSyncPushSource } from '../src/main/online_transcribe';
 
 const f = vi.hoisted(() => ({
+  prepare: vi.fn(),
   start: vi.fn(),
   stop: vi.fn(),
   read: vi.fn(),
@@ -11,12 +21,14 @@ const f = vi.hoisted(() => ({
   send: vi.fn(),
 }));
 vi.mock('../src/main/capture_session', () => ({
+  prepareCaptureSession: f.prepare,
   startAccountCapture: f.start,
   stopAccountCapture: f.stop,
   takeAccountFrames: f.read,
   isAccountCaptureCurrent: f.current,
 }));
 vi.mock('../src/main/context/app_context', () => ({
+  getAppContext: () => ({}),
   requirePlatform: () => ({ native: { ntHelper: { sendPacket: f.send } } }),
 }));
 vi.mock('@weq/service', () => ({ getLogger: () => ({ child: () => ({ info: vi.fn() }) }) }));
@@ -28,7 +40,64 @@ const handle = {
   hasD2Key: true,
   session: {},
 };
+const syntheticPushSchema = message([
+  {
+    name: 'message',
+    tag: 1,
+    type: message([
+      { name: 'contentHead', tag: 2, type: CONTENT_HEAD },
+      { name: 'body', tag: 3, type: message([{ name: 'msgContent', tag: 2, type: 'bytes' }]) },
+    ]),
+  },
+]);
+function encodeVoicePush(msgId: bigint, text: string): Buffer {
+  const msgContent = encode(PTT_TRANS_PUSH, {
+    field1: 1,
+    item: { msgId, text, senderUin: 10002n, receiverUin: 10001n },
+  });
+  return Buffer.from(
+    encode(syntheticPushSchema, {
+      message: {
+        contentHead: {
+          msgType: PTT_TRANS_PUSH_MSG_TYPE,
+          subType: PTT_TRANS_PUSH_SUB_TYPE,
+        },
+        body: { msgContent },
+      },
+    }),
+  );
+}
+function createFakeQqSync(): {
+  source: QqSyncPushSource;
+  emit: (body: Buffer) => void;
+  close: () => void;
+  listenerCount: () => number;
+} {
+  let connected = true;
+  const listeners = new Set<{ onPush: (body: Buffer) => void; onClosed?: () => void }>();
+  return {
+    source: {
+      isLiveConnected: () => connected,
+      addLivePushListener(onPush, onClosed) {
+        const entry = { onPush, onClosed };
+        listeners.add(entry);
+        return () => {
+          listeners.delete(entry);
+        };
+      },
+    },
+    emit(body) {
+      for (const listener of [...listeners]) listener.onPush(body);
+    },
+    close() {
+      connected = false;
+      for (const listener of [...listeners]) listener.onClosed?.();
+    },
+    listenerCount: () => listeners.size,
+  };
+}
 beforeEach(() => {
+  f.prepare.mockReset().mockResolvedValue({ pid: 42, d2Key: '22'.repeat(16) });
   f.start.mockReset().mockResolvedValue(handle);
   f.stop.mockReset().mockResolvedValue(null);
   f.read.mockReset().mockResolvedValue({ frames: [], nextCursor: 7, dropped: 0 });
@@ -96,4 +165,98 @@ it('转写拉帧始终带原会话 ID，被工具窗口替换后回退而不读�
   );
   expect(result).toEqual({ texts: {}, missing: ['synthetic.amr'] });
   await transcriber.disarm();
+});
+
+it('QQ 同步代理实时推送在线时直接复用 MsgPush，不启动网卡抓包且兼容早于 ack 到达的推送', async () => {
+  const fakeSync = createFakeQqSync();
+  const transcriber = new OnlineVoiceTranscriber(async (uin) =>
+    uin === '10001' ? fakeSync.source : null,
+  );
+  f.send.mockImplementationOnce(async () => {
+    fakeSync.emit(encodeVoicePush(99001n, '早到推送文本'));
+    return Buffer.alloc(0);
+  });
+  const text1 = await transcriber.transcribeOne(
+    '10001',
+    {
+      fileName: 'early.amr',
+      msgId: '99001',
+      senderUin: '10002',
+      peerUin: '20001',
+      isGroup: true,
+      uuid: 'synthetic-early',
+      md5: 'a'.repeat(32),
+      duration: 2,
+      size: 1234,
+      format: 1,
+      eventType: 0,
+      fileId: 0,
+    },
+    () => {},
+  );
+  expect(text1).toBe('早到推送文本');
+  expect(f.prepare).toHaveBeenCalledWith('10001');
+  expect(f.start).not.toHaveBeenCalled();
+  expect(f.stop).not.toHaveBeenCalled();
+  expect(f.send).toHaveBeenCalledWith(42, GROUP_PTT_TRANS_CMD, expect.any(Buffer), false, 3);
+  expect(fakeSync.listenerCount()).toBe(0);
+
+  f.send.mockImplementationOnce(async () => {
+    queueMicrotask(() => fakeSync.emit(encodeVoicePush(99002n, '异步推送文本')));
+    return Buffer.alloc(0);
+  });
+  const text2 = await transcriber.transcribeOne(
+    '10001',
+    {
+      fileName: 'async.amr',
+      msgId: '99002',
+      senderUin: '10002',
+      peerUin: '20001',
+      isGroup: true,
+      uuid: 'synthetic-async',
+      md5: 'b'.repeat(32),
+      duration: 2,
+      size: 1234,
+      format: 1,
+      eventType: 0,
+      fileId: 0,
+    },
+    () => {},
+  );
+  expect(text2).toBe('异步推送文本');
+  expect(fakeSync.listenerCount()).toBe(0);
+});
+
+it('QQ 同步代理实时推送中途断开时立即结束等待并标记 missing，不卡满超时', async () => {
+  const fakeSync = createFakeQqSync();
+  const transcriber = new OnlineVoiceTranscriber(async () => fakeSync.source);
+  f.send.mockImplementationOnce(async () => {
+    queueMicrotask(() => fakeSync.close());
+    return Buffer.alloc(0);
+  });
+  await transcriber.arm('10001');
+  const started = Date.now();
+  const result = await transcriber.transcribeFor('10001')(
+    [
+      {
+        fileName: 'dropped.amr',
+        msgId: '99003',
+        senderUin: '10002',
+        peerUin: '20001',
+        isGroup: true,
+        uuid: 'synthetic-drop',
+        md5: 'c'.repeat(32),
+        duration: 2,
+        size: 1234,
+        format: 1,
+        eventType: 0,
+        fileId: 0,
+      },
+    ],
+    1,
+  );
+  expect(Date.now() - started).toBeLessThan(2000);
+  expect(result).toEqual({ texts: {}, missing: ['dropped.amr'] });
+  expect(transcriber.isArmed()).toBe(false);
+  expect(fakeSync.listenerCount()).toBe(0);
 });

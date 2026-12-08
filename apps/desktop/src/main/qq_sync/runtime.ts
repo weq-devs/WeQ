@@ -222,6 +222,7 @@ export async function subscribeQqLive(
   generation: string,
   signal: AbortSignal,
   onPush: (body: Buffer) => void,
+  onConnected?: () => void,
 ): Promise<void> {
   if (signal.aborted) return;
   const config = await ensureQqSyncProxy(root);
@@ -233,6 +234,7 @@ export async function subscribeQqLive(
     socket.once('close', resolve);
     socket.once('connect', () => {
       socket.write(`${JSON.stringify({ op: 'live', token: config.token, uin, generation })}\n`);
+      onConnected?.();
     });
     socket.setEncoding('utf8');
     socket.on('data', (data: string) => {
