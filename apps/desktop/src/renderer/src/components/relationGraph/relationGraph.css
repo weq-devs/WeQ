@@ -866,14 +866,6 @@
   background: #0a8fee;
 }
 
-.weq-graph-hint {
-  max-width: 236px;
-  margin: 0;
-  color: #8090a0;
-  font-size: 11.5px;
-  line-height: 1.5;
-}
-
 /* ---- dark ---- */
 /* embed/stage intentionally NOT overridden here: both modes now share the
  * themed --chat-surface gradient (set on the base rules above), so the graph

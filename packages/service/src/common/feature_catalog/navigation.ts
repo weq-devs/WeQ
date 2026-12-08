@@ -123,7 +123,7 @@ export const NAVIGATION_FEATURES = {
     'groups.intersection',
     'groups',
     '群交集',
-    ['群成员重合', '关系图谱'],
+    ['群成员重合', '关系图谱', '群友圈子', '群聊网络'],
     {
       context: ['account'],
       navigation: 'search',

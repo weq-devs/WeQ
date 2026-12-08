@@ -94,6 +94,7 @@ export interface BubbleSkinCss {
   imageSize: { w: number; h: number };
   configuredPatch?: true;
   transparentInsets?: BubbleSkin['transparentInsets'];
+  frameInsets?: BubbleSkin['frameInsets'];
   textColor: string;
   linkColor?: string;
   /**
@@ -125,6 +126,8 @@ export interface FontSkinCss {
   deriveVersion: number;
   /** `eimg` 炫彩帧（按画布尺寸分好组）；没有这个表的字体为 null。 */
   fx: FontFx | null;
+  /** SFNT `hhea` 行高与 `unitsPerEm` 的比值。 */
+  lineHeightEm?: number;
 }
 
 // 组合出作者集合，保持单个选择器，便于气泡九宫格规则为它追加伪元素。
@@ -558,8 +561,18 @@ export function bubbleMetrics(skin: BubbleSkinCss, mobileClient = isMobileClient
       )
       .join(' '),
     rightPad: px(inlinePadding),
-    topPad: px(blockPadding),
-    bottomPad: px(blockPadding),
+    topPad: px(
+      Math.max(
+        blockPadding,
+        skin.animationFrameCount && skin.frameInsets?.top ? skin.frameInsets.top * scale : 0,
+      ),
+    ),
+    bottomPad: px(
+      Math.max(
+        blockPadding,
+        skin.animationFrameCount && skin.frameInsets?.bottom ? skin.frameInsets.bottom * scale : 0,
+      ),
+    ),
     minWidth:
       skin.configuredPatch === true
         ? '0px'
@@ -904,6 +917,7 @@ export function fontRules(font: FontSkinCss, scope: DressScope, animated = true)
     fontTextRules(
       `${bubbleLineSelector(scope, 'font')} ${BUBBLE_CONTENT}`,
       fontFamilyFor(font.itemId),
+      font.lineHeightEm,
     ),
     // 炫彩帧:属性挂在**行**上(渲染侧量完气泡尺寸才挂)。帧图层按我方/对方挑不同的
     // 绘制层(见 fontFxRules)。转发记录统一左对齐，自己发出的记录也用左侧的绘制层。
@@ -919,20 +933,35 @@ export function fontRules(font: FontSkinCss, scope: DressScope, animated = true)
 }
 
 /**
+ * Android QQ 9.3.85 ETDrawable / mixlayout.h.j 使用系统 Paint 的
+ * `descent - ascent + leading` 作为装扮字体的行高下限（手机 17sp 样本实测约 1.19em）。
+ * 低于此值的字体按该下限抬升行高，高于此值的字体继续保留自身 `normal` 行度量。
+ */
+export const ANDROID_FONT_MIN_LINE_HEIGHT = 1.2;
+
+/**
  * 装扮文字使用当前布局的默认正文尺寸；不缩放整个内容盒，避免改变引用及媒体尺寸。
  * ETDrawable 在 padding.top 放置文字位图，不能再均分最小高度多出的垂直空间。
- * normal 保留多行间距；位图字体的首行去掉 em 上方多出的半份行间留白。
+ * 低 `hhea` 行高字体按 Android Paint 下限保底，且不再把首行向上拉（mixlayout.h.c 将
+ * `H - blockHeight` 留在行顶）；其余字体保留 `normal` 行度量与既有首行偏移。
  * 系统文字路径不做这项近似，否则普通 TextView 字体也会被上移。
  * 保留真实字形、颜色、缺字回退与 DOM 选择，不靠合成粗斜体改变字体笔画。
  */
-export function fontTextRules(sel: string, family: string): string {
-  return `${sel} {
+export function fontTextRules(sel: string, family: string, lineHeightEm?: number): string {
+  const clamped =
+    typeof lineHeightEm === 'number' &&
+    Number.isFinite(lineHeightEm) &&
+    lineHeightEm > 0 &&
+    lineHeightEm < ANDROID_FONT_MIN_LINE_HEIGHT;
+  const base = `${sel} {
   font-family: "${family}", var(--im-font-body, Inter), ui-sans-serif, system-ui, sans-serif;
   --weq-dress-content-alignment: start;
   align-content: var(--weq-dress-content-alignment);
-  line-height: normal;
+  line-height: ${clamped ? ANDROID_FONT_MIN_LINE_HEIGHT : 'normal'};
   font-synthesis: none;
-}
+}`;
+  if (clamped) return base;
+  return `${base}
 ${appendToSelectors(sel, ':not([data-weq-system-font] *) > .qq-message-body:has(> .qq-text-run:first-child)')} {
   margin-block-start: calc((1em - 1lh) / 2);
 }`;

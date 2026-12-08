@@ -16,6 +16,7 @@ type MediaSaveOptions = {
   label?: string;
   iconOnly?: boolean;
   statusTarget?: HTMLElement | null;
+  existingSaved?: { open: () => void | Promise<void> };
 };
 
 export function MediaSaveControls({
@@ -25,6 +26,7 @@ export function MediaSaveControls({
   label = '保存媒体',
   iconOnly = false,
   statusTarget,
+  existingSaved,
 }: MediaSaveOptions & {
   save: ReturnType<typeof useMediaSave>;
   source: MediaSaveSource;
@@ -33,7 +35,11 @@ export function MediaSaveControls({
   const working = save.isBusy(source);
   const record = save.recordFor?.(source);
   const paused = !working && record?.status === 'paused';
-  const saved = !working && (record?.status === 'saved' || record?.status === 'downloaded');
+  const saved =
+    !working &&
+    (record?.status === 'saved' ||
+      record?.status === 'downloaded' ||
+      (!IS_WEB && Boolean(existingSaved)));
   const progress =
     saved || paused
       ? undefined
@@ -69,7 +75,7 @@ export function MediaSaveControls({
           className={className}
           title={IS_WEB ? '下载到此设备' : '打开已保存文件'}
           aria-label={IS_WEB ? '下载到此设备' : '打开已保存文件'}
-          onClick={() => void save.control(source, 'open')}
+          onClick={() => void (record ? save.control(source, 'open') : existingSaved?.open())}
         >
           {IS_WEB ? <Download size={15} /> : <Check size={15} />}
           {iconOnly ? null : <ToolbarLabel>{IS_WEB ? '再次下载' : '打开已保存文件'}</ToolbarLabel>}

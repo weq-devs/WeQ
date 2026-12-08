@@ -66,6 +66,7 @@ function activeSkins(manifest: DressManifest) {
           imageSize: bubble.imageSize,
           configuredPatch: bubble.configuredPatch,
           transparentInsets: bubble.transparentInsets,
+          frameInsets: bubble.frameInsets,
           textColor: bubble.textColor,
           linkColor: bubble.linkColor,
           localFile: bubble.localFile,
@@ -91,6 +92,7 @@ function fontSkinCss(font: InstalledFont) {
     fontUrl: dressFontUrl(font.itemId, font.deriveVersion),
     deriveVersion: font.deriveVersion,
     fx: font.fx ?? null,
+    lineHeightEm: font.lineHeightEm,
   };
 }
 

@@ -1,6 +1,10 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { bubbleMetrics } from '../src/renderer/src/lib/dressSkin';
+import {
+  ANDROID_FONT_MIN_LINE_HEIGHT,
+  bubbleMetrics,
+  fontTextRules,
+} from '../src/renderer/src/lib/dressSkin';
 
 describe('手机装扮气泡的内容与图像几何分离', () => {
   it.each([
@@ -50,4 +54,45 @@ it('桌面气泡四边等比绘制，并按横向外扩后的范围量测', () =
   expect([metrics.topPad, metrics.rightPad, metrics.bottomPad]).toEqual(['11px', '10px', '11px']);
   expect(metrics.minWidth).toBe('30px');
   expect(metrics.minHeight).toBe('37px');
+});
+
+describe('动效前景帧净空与低行高装扮字体', () => {
+  it('前景帧边框深于默认留白时抬高上下 padding，静态或薄框气泡不受影响', () => {
+    const animated = {
+      itemId: 2100561,
+      slice: { left: 64, right: 63, top: 59, bottom: 52 },
+      imageSize: { w: 128, h: 112 },
+      configuredPatch: true as const,
+      frameInsets: { top: 39, bottom: 36 },
+      animationFrameCount: 24,
+      animationFrameTimeMs: 100,
+      animationRepeat: 100,
+      textColor: 'rgb(75 127 151)',
+      localFile: null,
+    };
+    const desktop = bubbleMetrics(animated, false);
+    expect([desktop.topPad, desktop.bottomPad]).toEqual(['13px', '12px']);
+    const mobile = bubbleMetrics(animated, true);
+    expect([mobile.topPad, mobile.bottomPad]).toEqual(['19.5px', '18px']);
+
+    const shallow = bubbleMetrics({ ...animated, frameInsets: { top: 24, bottom: 24 } }, false);
+    expect([shallow.topPad, shallow.bottomPad]).toEqual(['11px', '11px']);
+
+    const staticBubble = bubbleMetrics({ ...animated, animationFrameCount: undefined }, false);
+    expect([staticBubble.topPad, staticBubble.bottomPad]).toEqual(['11px', '11px']);
+  });
+
+  it('低 hhea 行高字体按 Android 下限保底且不再上拉首行，高行高字体保留原有规则', () => {
+    const low = fontTextRules('.msg', 'weq-dress-57103', 1.0625);
+    expect(low).toContain(`line-height: ${ANDROID_FONT_MIN_LINE_HEIGHT};`);
+    expect(low).not.toContain('margin-block-start');
+
+    const high = fontTextRules('.msg', 'weq-dress-10014', 1.2773);
+    expect(high).toContain('line-height: normal;');
+    expect(high).toContain('margin-block-start: calc((1em - 1lh) / 2);');
+
+    const unknown = fontTextRules('.msg', 'weq-dress-unknown');
+    expect(unknown).toContain('line-height: normal;');
+    expect(unknown).toContain('margin-block-start: calc((1em - 1lh) / 2);');
+  });
 });

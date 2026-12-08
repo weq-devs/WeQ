@@ -55,7 +55,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
       getAccountConfig: {
         useQuery: () => ({ data: mocks.account }),
       },
-      listConversationsWithCount: {
+      listConversations: {
         useQuery: (...args: unknown[]) => {
           mocks.conversationQuery(...args);
           return { data: mocks.conversations, error: mocks.conversationError };

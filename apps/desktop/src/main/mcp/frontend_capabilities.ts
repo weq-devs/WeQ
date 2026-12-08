@@ -38,7 +38,11 @@ async function qzone() {
   };
 }
 
-const hostUin = z.string().regex(/^[1-9]\d{4,19}$/);
+const hostUin = z
+  .string()
+  .regex(/^[1-9]\d{4,19}$/)
+  .optional()
+  .describe('空间所有者 QQ 号；省略时默认查当前账号自己');
 const offset = z.number().int().min(0).max(100_000).default(0);
 const page = z.number().int().min(1).max(100_000).default(1);
 const tid = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);
@@ -95,7 +99,7 @@ export const FRONTEND_CAPABILITIES = [
     { hostUin },
     async (input) => {
       const { api, account } = await qzone();
-      return api.stats({ ...account, ...input });
+      return api.stats({ ...account, ...input, hostUin: input.hostUin ?? account.selfUin });
     },
   ),
   frontendCapability(
@@ -105,7 +109,7 @@ export const FRONTEND_CAPABILITIES = [
     { hostUin, offset },
     async (input) => {
       const { api, account } = await qzone();
-      return api.posts({ ...account, ...input });
+      return api.posts({ ...account, ...input, hostUin: input.hostUin ?? account.selfUin });
     },
   ),
   frontendCapability(
@@ -115,7 +119,7 @@ export const FRONTEND_CAPABILITIES = [
     { hostUin, tid, time: z.number().int().positive().optional() },
     async (input) => {
       const { api, account } = await qzone();
-      return api.detail({ ...account, ...input });
+      return api.detail({ ...account, ...input, hostUin: input.hostUin ?? account.selfUin });
     },
   ),
   frontendCapability(
@@ -145,7 +149,7 @@ export const FRONTEND_CAPABILITIES = [
     'list_qzone_albums',
     'qzone.self-albums',
     '按空间所有者读取相册，可省略以查看自己的相册。',
-    { hostUin: hostUin.optional(), offset },
+    { hostUin, offset },
     async (input) => {
       const { api, account } = await qzone();
       return api.albumPage({
@@ -162,7 +166,7 @@ export const FRONTEND_CAPABILITIES = [
     { hostUin, page },
     async (input) => {
       const { api, account } = await qzone();
-      return api.visitors({ ...account, ...input });
+      return api.visitors({ ...account, ...input, hostUin: input.hostUin ?? account.selfUin });
     },
   ),
   frontendCapability(
@@ -172,7 +176,7 @@ export const FRONTEND_CAPABILITIES = [
     { hostUin, offset },
     async (input) => {
       const { api, account } = await qzone();
-      return api.guestbook({ ...account, ...input });
+      return api.guestbook({ ...account, ...input, hostUin: input.hostUin ?? account.selfUin });
     },
   ),
   frontendCapability(
@@ -182,7 +186,7 @@ export const FRONTEND_CAPABILITIES = [
     { hostUin, offset },
     async (input) => {
       const { api, account } = await qzone();
-      return api.blogs({ ...account, ...input });
+      return api.blogs({ ...account, ...input, hostUin: input.hostUin ?? account.selfUin });
     },
   ),
   frontendCapability(
@@ -192,7 +196,7 @@ export const FRONTEND_CAPABILITIES = [
     { hostUin, blogId: z.string().regex(/^[1-9]\d{0,15}$/) },
     async (input) => {
       const { api, account } = await qzone();
-      return api.blog({ ...account, ...input });
+      return api.blog({ ...account, ...input, hostUin: input.hostUin ?? account.selfUin });
     },
   ),
   frontendCapability(
@@ -210,7 +214,7 @@ export const FRONTEND_CAPABILITIES = [
     },
     async (input) => {
       const { api, account } = await qzone();
-      return api.shares({ ...account, ...input });
+      return api.shares({ ...account, ...input, hostUin: input.hostUin ?? account.selfUin });
     },
   ),
   frontendCapability(
@@ -220,7 +224,7 @@ export const FRONTEND_CAPABILITIES = [
     { hostUin, offset },
     async (input) => {
       const { api, account } = await qzone();
-      return api.videos({ ...account, ...input });
+      return api.videos({ ...account, ...input, hostUin: input.hostUin ?? account.selfUin });
     },
   ),
   frontendCapability(
@@ -274,7 +278,7 @@ export const FRONTEND_CAPABILITIES = [
     { hostUin, tid, time: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) },
     async (input) => {
       const { api, account } = await qzone();
-      return api.interactions({ ...account, ...input });
+      return api.interactions({ ...account, ...input, hostUin: input.hostUin ?? account.selfUin });
     },
   ),
   frontendCapability(
@@ -284,7 +288,7 @@ export const FRONTEND_CAPABILITIES = [
     { hostUin, topicId: z.string().min(1).max(1024), picKey: z.string().min(1).max(4096) },
     async (input) => {
       const { api, account } = await qzone();
-      return api.albumDetail({ ...account, ...input });
+      return api.albumDetail({ ...account, ...input, hostUin: input.hostUin ?? account.selfUin });
     },
   ),
 ];

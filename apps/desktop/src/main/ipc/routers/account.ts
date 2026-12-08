@@ -43,6 +43,7 @@ import {
   uniqueFilename,
 } from '../../account_resource_exports';
 import { recordAccountTask } from '../../account_task_receipts';
+import { autoOcrController } from '../../ocr/auto_ocr';
 import { runResumableExport } from '../../resumable_exports';
 import { backgroundTasks, taskError } from '../../background_tasks';
 import type { BackgroundTaskScope } from '../../../shared/background_task';
@@ -214,6 +215,7 @@ import { sysEmojiRouter } from './sys_emoji';
 import { marketEmojiRouter } from './market_emoji';
 import { customEmojiRouter } from './custom_emoji';
 import { relatedEmojiRouter } from './related_emoji';
+import { memeSuggestRouter } from './meme_suggest';
 import { emojiPanelRouter } from './emoji_panel';
 import { emojiPackRouter } from './emoji_export';
 import { fileResourceRouter } from './file_resource';
@@ -646,6 +648,8 @@ const convInput = z.object({
   /** Conversation key: peer uid (c2c) or group code (group). */
   conv: z.string().min(1),
 });
+/** 群临时会话的来源群号（会话行 60001）；与 `MessageSendService` 的 `GroupTempSource` 一致。 */
+const tempGroupCodeInput = z.union([z.string().min(1), z.number()]).optional();
 const recordedSenderNamesInput = exportAccountBindingInput.required().extend({
   msgIds: z
     .array(z.string().regex(/^-?\d{1,20}$/))
@@ -1840,6 +1844,8 @@ export const accountRouter = router({
   customEmoji: customEmojiRouter,
   // ---- related-emoji (keyword → gif) cache browser ----
   relatedEmoji: relatedEmojiRouter,
+  // ---- 输入框关键词联想梗图（PicSearchSvr.PullPics）----
+  memeSuggest: memeSuggestRouter,
   // ---- 消息输入框表情面板（系统/字符/最近/收藏/商城/GIF）----
   emojiPanel: emojiPanelRouter,
   // ---- 导出中心 · 导出表情包（自己的 / 收到的）----
@@ -5361,7 +5367,28 @@ export const accountRouter = router({
         requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId) !== services
       )
         throw new Error('账号或数据源已切换，请重新读取群成员');
-      return { ...result, members: result.members.map(groupMemberToWire) };
+      const uids = [...new Set(result.members.map((member) => member.uid).filter(Boolean))];
+      const profiles = new Map(
+        (uids.length ? await services.profile.profilesByUids(uids).catch(() => []) : []).map(
+          (profile) => [profile.uid, profile],
+        ),
+      );
+      if (
+        requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId) !== services
+      )
+        throw new Error('账号或数据源已切换，请重新读取群成员');
+      return {
+        ...result,
+        members: result.members.map((member) => {
+          const profile = profiles.get(member.uid);
+          const wire = groupMemberToWire(member);
+          return {
+            ...wire,
+            nick: wire.nick?.trim() || profile?.nick?.trim() || '',
+            ...(profile?.remark ? { remark: profile.remark } : {}),
+          };
+        }),
+      };
     }),
 
   groupMemberRoster: procedure
@@ -6523,6 +6550,7 @@ export const accountRouter = router({
         expectedAccountConfigId: z.string().min(1).optional(),
         peerType: z.enum(['c2c', 'group']),
         targetId: z.string().min(1),
+        tempGroupCode: tempGroupCodeInput,
         title: z.string().optional(),
         nodes: z.array(z.any()).min(1),
       }),
@@ -6536,6 +6564,7 @@ export const accountRouter = router({
       return services.messageSend.sendForward({
         peerType: input.peerType,
         targetId: input.targetId,
+        ...(input.tempGroupCode !== undefined ? { tempGroupCode: input.tempGroupCode } : {}),
         title: input.title,
         nodes: input.nodes as never,
       });
@@ -6547,6 +6576,7 @@ export const accountRouter = router({
       browserFileBinding.extend({
         peerType: z.enum(['c2c', 'group']),
         targetId: z.string().min(1),
+        tempGroupCode: tempGroupCodeInput,
         confirmed: z.array(z.string().max(12000)).max(500).default([]),
         content: z.discriminatedUnion('mode', [
           z.object({ mode: z.literal('single'), source: chatFileForwardInput }),
@@ -7110,18 +7140,17 @@ export const accountRouter = router({
     );
     if (getAppContext().services !== services) throw new Error('账号已切换，请重新检查在线状态。');
     const attachEnabled = fullModeAllowed(getAppContext());
+    const voiceOnlineBackendReady =
+      Boolean(getAppContext().platform) &&
+      (probeCaptureBackend().available ||
+        Boolean(record?.uin && (await onlineTranscriber.canUseQqSync(record.uin))));
     return {
       ...access,
       attachEnabled,
       hasUid: Boolean(record?.uid),
       needsMemoryRead,
       ssoReady: attachEnabled && ssoReady,
-      voiceOnlineAvailable: Boolean(
-        access.qqOnline &&
-          attachEnabled &&
-          getAppContext().platform &&
-          probeCaptureBackend().available,
-      ),
+      voiceOnlineAvailable: Boolean(access.qqOnline && attachEnabled && voiceOnlineBackendReady),
       credentialsPending: getAppContext().onlineCredentialsPending(),
       credentialsIssue: getAppContext().onlineCredentialsIssue(),
     };
@@ -7264,6 +7293,53 @@ export const accountRouter = router({
       : { hit: false, source: null as 'oidb' | 'local' | null, at: null as number | null };
   }),
 
+  /** 预览触发的静默自动 OCR：不弹窗、不阻塞，按全局自动 OCR 配置入队并写入共享缓存。 */
+  ocrChatImageAuto: procedure
+    .input(
+      z.object({
+        peerType: z.enum(['c2c', 'group']),
+        fileToken: z.string().min(1),
+        width: z.number().int().positive(),
+        height: z.number().int().positive(),
+        md5: z.string().optional(),
+        fileSize: z.number().int().nonnegative().optional(),
+        expiresAt: z.number().int().nonnegative().optional(),
+        isSticker: z.boolean().optional(),
+        src: z.string().optional(),
+        originalSrc: z.string().optional(),
+      }),
+    )
+    .mutation(async ({ input }) => {
+      requireServices();
+      let fileName: string | undefined;
+      let sendTimeMs: number | undefined;
+      const rawSrc = input.originalSrc ?? input.src;
+      if (rawSrc) {
+        const { toProtocolAssetUrl } = await import('../../protocol_asset_url');
+        const raw = toProtocolAssetUrl(rawSrc);
+        const url = raw ? URL.parse(raw) : null;
+        if (url?.protocol === 'weq-media:' && url.hostname === 'pic') {
+          const name = url.searchParams.get('name')?.trim();
+          if (name) fileName = name;
+          const tMs = Number(url.searchParams.get('t') ?? '0');
+          if (Number.isFinite(tMs) && tMs > 0) sendTimeMs = tMs;
+        }
+      }
+      const queued = autoOcrController.enqueuePreview({
+        peerType: input.peerType,
+        fileToken: input.fileToken,
+        width: input.width,
+        height: input.height,
+        md5: input.md5,
+        fileName,
+        fileSize: input.fileSize,
+        expiresAt: input.expiresAt,
+        isSticker: input.isSticker,
+        sendTimeMs,
+      });
+      return { queued };
+    }),
+
   // ---- 加入交流群引导（分享码 → authKey → 入群申请 / 深链接 / 浏览器） ----
 
   isProjectGroupJoined: procedure
@@ -7330,7 +7406,7 @@ export const accountRouter = router({
       z.object({
         peerType: z.enum(['c2c', 'group']),
         targetId: z.string().min(1),
-        tempGroupCode: z.string().min(1).optional(),
+        tempGroupCode: tempGroupCodeInput,
         expectedAccountUin: z.string().min(1),
         expectedAccountConfigId: z.string().min(1).optional(),
       }),
@@ -7355,7 +7431,7 @@ export const accountRouter = router({
       z.object({
         peerType: z.enum(['c2c', 'group']),
         targetId: z.string().min(1),
-        tempGroupCode: z.string().min(1).optional(),
+        tempGroupCode: tempGroupCodeInput,
         expectedAccountUin: z.string().min(1),
         expectedAccountConfigId: z.string().min(1).optional(),
         hasText: z.boolean(),
@@ -7384,17 +7460,21 @@ export const accountRouter = router({
         expectedAccountConfigId: z.string().min(1).optional(),
         transferId: transferIdInput,
         random: z.number().int().positive().max(0x7fff_ffff).optional(),
-        tempGroupCode: z.string().min(1).optional(),
+        tempGroupCode: tempGroupCodeInput,
         elements: z.array(z.any()).min(1),
         dress: z.any().optional(),
         preparedChatFont: z
           .object({
-            fontId: z.number().int().positive().max(0xffff),
+            fontId: z.number().int().nonnegative().max(0xffff),
             fontId2Raw: z.number().int().positive().max(0xffff_ffff),
+            fontSizeRaw: z.literal(2000).optional(),
           })
           .refine(
             (font) =>
-              font.fontId === (((font.fontId2Raw & 0xff) << 8) | ((font.fontId2Raw >>> 8) & 0xff)),
+              font.fontId ===
+                (((font.fontId2Raw & 0xff) << 8) | ((font.fontId2Raw >>> 8) & 0xff)) &&
+              (font.fontId > 0 || font.fontSizeRaw === 2000 || font.fontId2Raw >>> 24 === 1) &&
+              !(font.fontSizeRaw === 2000 && font.fontId2Raw >>> 24 === 1),
           )
           .nullable()
           .optional(),
@@ -7430,7 +7510,7 @@ export const accountRouter = router({
         services.messageSend.sendElements({
           peerType: input.peerType,
           targetId: input.targetId,
-          ...(input.tempGroupCode ? { tempGroupCode: input.tempGroupCode } : {}),
+          ...(input.tempGroupCode !== undefined ? { tempGroupCode: input.tempGroupCode } : {}),
           elements: elements as never,
           random: input.random,
           isStagedSource: (path) => pickedBrowserFiles.ownsCompletePath(services, path),
@@ -7502,6 +7582,7 @@ export const accountRouter = router({
         .object({
           peerType: z.enum(['c2c', 'group']),
           targetId: z.string().min(1),
+          tempGroupCode: tempGroupCodeInput,
           expectedAccountUin: z.string().min(1).optional(),
           expectedAccountConfigId: z.string().min(1).optional(),
           transferId: transferIdInput,
@@ -7544,6 +7625,7 @@ export const accountRouter = router({
           services.messageSend.sendFile({
             peerType: input.peerType,
             targetId: input.targetId,
+            ...(input.tempGroupCode !== undefined ? { tempGroupCode: input.tempGroupCode } : {}),
             path: staged?.path ?? path,
             ...(input.fileName ? { fileName: input.fileName } : {}),
             ...(input.folderId ? { folderId: input.folderId } : {}),
@@ -7612,7 +7694,7 @@ export const accountRouter = router({
       z.object({
         peerType: z.enum(['c2c', 'group']),
         targetId: z.string().min(1),
-        tempGroupCode: z.string().min(1).optional(),
+        tempGroupCode: tempGroupCodeInput,
         wav: z.any(),
         random: z.number().int().positive().max(0x7fff_ffff).optional(),
         durationSec: z.number().min(0).max(3600).optional(),
@@ -7645,7 +7727,7 @@ export const accountRouter = router({
         const outcome = await services.messageSend.sendMedia({
           peerType: input.peerType,
           targetId: input.targetId,
-          ...(input.tempGroupCode ? { tempGroupCode: input.tempGroupCode } : {}),
+          ...(input.tempGroupCode !== undefined ? { tempGroupCode: input.tempGroupCode } : {}),
           kind: 'record',
           random: input.random,
           source: silk.silk,
@@ -7680,7 +7762,7 @@ export const accountRouter = router({
         peerType: z.enum(['c2c', 'group']),
         targetId: z.string().min(1),
         fileSetId: z.string().trim().min(1),
-        tempGroupCode: z.string().min(1).optional(),
+        tempGroupCode: tempGroupCodeInput,
         expectedAccountUin: z.string().min(1),
         expectedAccountConfigId: z.string().min(1).optional(),
       }),
@@ -7725,6 +7807,7 @@ export const accountRouter = router({
       z.object({
         peerType: z.enum(['c2c', 'group']),
         targetId: z.string().min(1),
+        tempGroupCode: tempGroupCodeInput,
         files: z
           .array(z.object({ path: z.string().min(1), name: z.string().optional() }))
           .min(1)
@@ -7759,6 +7842,7 @@ export const accountRouter = router({
         files: input.files,
         peerType: input.peerType,
         targetId: input.targetId,
+        ...(input.tempGroupCode !== undefined ? { tempGroupCode: input.tempGroupCode } : {}),
         ...(input.name?.trim() ? { name: input.name.trim() } : {}),
         ...(coverPath ? { thumbPath: coverPath } : {}),
         onUpload: (fileset, phase, received, total, shareUrl) => {
@@ -7847,6 +7931,7 @@ export const accountRouter = router({
       z.object({
         peerType: z.enum(['c2c', 'group']),
         targetId: z.string().min(1),
+        tempGroupCode: tempGroupCodeInput,
         expectedAccountUin: z.string().min(1).optional(),
         expectedAccountConfigId: z.string().min(1).optional(),
         arkData: z.string().min(1).max(200_000),
@@ -7926,6 +8011,7 @@ export const accountRouter = router({
       z.object({
         peerType: z.enum(['c2c', 'group']),
         targetId: z.string().min(1),
+        tempGroupCode: tempGroupCodeInput,
         kind: z.enum(['qq', 'group']),
         contactId: z.number().int().positive(),
         phoneNumber: z.string().optional(),
@@ -8140,6 +8226,7 @@ export const accountRouter = router({
         scene: z.enum(['c2c', 'group']),
         /** 私聊：对端 QQ 号。群聊：群号。 */
         targetId: z.string().min(1),
+        tempGroupCode: tempGroupCodeInput,
       }),
     )
     .mutation(async ({ input }) => {
@@ -8151,6 +8238,7 @@ export const accountRouter = router({
       return services.messageSend.sendElements({
         peerType: input.scene === 'group' ? 'group' : 'c2c',
         targetId: input.targetId,
+        ...(input.tempGroupCode !== undefined ? { tempGroupCode: input.tempGroupCode } : {}),
         elements: buildShareLocationElements(input.scene) as never,
       });
     }),
@@ -9421,71 +9509,39 @@ export const accountRouter = router({
 
   // ---- export ----
 
+  /** 轻量全量会话清单（供会话选择器与目标列表使用；跳过消息计数与 40051 预览解码）。 */
+  listConversations: procedure.query(async () => {
+    const services = requireServices();
+    const contacts = await withDatabasePriority('interactive', () =>
+      services.recentContacts.getRecentContact(-1, 0, { summaryOnly: true }),
+    );
+    return contacts.filter((c) => c.targetUid).map((c) => recentContactToWire(c));
+  }),
+
+  /** 后台批量统计全量会话本地消息数（供导出页与漫游补拉异步回填，不阻塞选择器首屏）。 */
+  listConversationCounts: procedure.query(async () => {
+    const services = requireServices();
+    return withDatabasePriority('background', async () => {
+      const contacts = (
+        await services.recentContacts.getRecentContact(-1, 0, { summaryOnly: true })
+      ).filter((c) => c.targetUid);
+      return countConversationMessages(contacts);
+    });
+  }),
+
   /** List conversations with message counts (batch query). */
   listConversationsWithCount: procedure.query(async () => {
     const services = requireServices();
     // 空 targetUid 的系统/占位会话既不能当消息分区键，也不是可导出目标 —— 直接剔除。
     // SQLite 的 LIMIT -1 读取全部会话；计数分批，避免超过绑定参数上限。
-    const contacts = (await services.recentContacts.getRecentContact(-1)).filter(
-      (c) => c.targetUid,
-    );
-
-    // 分类是收集查询集和计数分流的唯一依据，两处必须共用，否则会出现
-    // 「归到 c2c 计数、却没被 countByUids 查过」的会话恒显示 0 条 —— 公众号
-    // (KCHATTYPETEMPPUBLICACCOUNT=103) 等枚举名不含 'C2C' 的临时会话就是这样：
-    // 消息其实在 c2c_msg_table，只是没进查询集。dataline 走独立表单独计数，
-    // 其余一切都按 c2c 归类（能查到就显示真实条数，查不到才是 0）。
-    //
-    // 用 codec 的 classifyChatType 严格分类，不能按子串猜：群聊发起的临时会话
-    // KCHATTYPETEMPC2CFROMGROUP（100）名字里含 'GROUP'，按子串判会被丢进 group
-    // 查询集，而它的消息其实在 c2c_msg_table —— 于是恒显示 0 条、类型显示成
-    // 群聊、导出走群消息表导空。
-    const kindOf = (chatType: string | number): 'group' | 'dataline' | 'c2c' => {
-      const kind = classifyChatType(chatType);
-      if (kind === 'group') return 'group';
-      if (kind === 'dataline') return 'dataline';
-      return 'c2c';
-    };
-
-    const groupCodes = contacts
-      .filter((c) => kindOf(c.chatType) === 'group')
-      .map((c) => c.targetUid);
-    const c2cUids = contacts.filter((c) => kindOf(c.chatType) === 'c2c').map((c) => c.targetUid);
-    const datalineUids = contacts
-      .filter((c) => kindOf(c.chatType) === 'dataline')
-      .map((c) => c.targetUid);
-
-    const account = getAppContext().account;
-    async function countBatches(
-      ids: string[],
-      fetch: (batch: string[]) => Promise<Record<string, number>>,
-    ) {
-      const counts: Record<string, number> = {};
-      for (let offset = 0; offset < ids.length; offset += 500) {
-        Object.assign(counts, await fetch(ids.slice(offset, offset + 500)));
-      }
-      return counts;
-    }
-    const [groupCounts, c2cCounts, datalineCounts] = await Promise.all([
-      countBatches(
-        groupCodes,
-        (batch) => account?.groupMsgs.countByGroups(batch) ?? Promise.resolve({}),
-      ),
-      countBatches(c2cUids, (batch) => account?.c2cMsgs.countByUids(batch) ?? Promise.resolve({})),
-      countBatches(
-        datalineUids,
-        (batch) => account?.datalineMsgs.countByUids(batch) ?? Promise.resolve({}),
-      ),
-    ]);
+    const contacts = (
+      await services.recentContacts.getRecentContact(-1, 0, { summaryOnly: true })
+    ).filter((c) => c.targetUid);
+    const counts = await countConversationMessages(contacts);
 
     return contacts.map((c) => {
-      const kind = kindOf(c.chatType);
-      const messageCount =
-        kind === 'group'
-          ? (groupCounts[c.targetUid] ?? 0)
-          : kind === 'dataline'
-            ? (datalineCounts[c.targetUid] ?? 0)
-            : (c2cCounts[c.targetUid] ?? 0);
+      const key = `${conversationCountKind(c.chatType)}:${c.targetUid}`;
+      const messageCount = counts[key] ?? 0;
       return { ...recentContactToWire(c), messageCount };
     });
   }),
@@ -10454,12 +10510,15 @@ export const accountRouter = router({
         const recognizeOnline = async (): Promise<TranscribeResult> => {
           checkSource();
           const record = services.accountConfig.getRecord();
+          const backendReady =
+            probeCaptureBackend().available ||
+            Boolean(record?.uin && (await onlineTranscriber.canUseQqSync(record.uin)));
           if (
             !record?.uin ||
             !record.qqOnline ||
             !record.qqPid ||
             !fullModeAllowed(ctx) ||
-            !probeCaptureBackend().available
+            !backendReady
           )
             return { success: false, error: 'QQ 在线转写未就绪' };
           if (msgId === null) return { success: false, error: '此语音可用本地模型转写' };
@@ -10721,6 +10780,73 @@ function generatedDirectoryReadState<T extends { ts: number }>(
       unreadCount: Math.max(count, reads[directoryUnreadKey(key)] ? 1 : 0),
     };
   };
+}
+
+// 分类是收集查询集和计数分流的唯一依据，两处必须共用，否则会出现
+// 「归到 c2c 计数、却没被 countByUids 查过」的会话恒显示 0 条 —— 公众号
+// (KCHATTYPETEMPPUBLICACCOUNT=103) 等枚举名不含 'C2C' 的临时会话就是这样：
+// 消息其实在 c2c_msg_table，只是没进查询集。dataline 走独立表单独计数，
+// 其余一切都按 c2c 归类（能查到就显示真实条数，查不到才是 0）。
+//
+// 用 codec 的 classifyChatType 严格分类，不能按子串猜：群聊发起的临时会话
+// KCHATTYPETEMPC2CFROMGROUP（100）名字里含 'GROUP'，按子串判会被丢进 group
+// 查询集，而它的消息其实在 c2c_msg_table —— 于是恒显示 0 条、类型显示成
+// 群聊、导出走群消息表导空。
+function conversationCountKind(chatType: string | number): 'group' | 'dataline' | 'c2c' {
+  const kind = classifyChatType(chatType);
+  if (kind === 'group') return 'group';
+  if (kind === 'dataline') return 'dataline';
+  return 'c2c';
+}
+
+async function countConversationMessages(
+  contacts: ReadonlyArray<{ chatType: string | number; targetUid: string }>,
+): Promise<Record<string, number>> {
+  const groupCodes = contacts
+    .filter((c) => conversationCountKind(c.chatType) === 'group')
+    .map((c) => c.targetUid);
+  const c2cUids = contacts
+    .filter((c) => conversationCountKind(c.chatType) === 'c2c')
+    .map((c) => c.targetUid);
+  const datalineUids = contacts
+    .filter((c) => conversationCountKind(c.chatType) === 'dataline')
+    .map((c) => c.targetUid);
+
+  const account = getAppContext().account;
+  async function countBatches(
+    ids: string[],
+    fetch: (batch: string[]) => Promise<Record<string, number>>,
+  ) {
+    const counts: Record<string, number> = {};
+    for (let offset = 0; offset < ids.length; offset += 500) {
+      Object.assign(counts, await fetch(ids.slice(offset, offset + 500)));
+    }
+    return counts;
+  }
+  const [groupCounts, c2cCounts, datalineCounts] = await Promise.all([
+    countBatches(
+      groupCodes,
+      (batch) => account?.groupMsgs.countByGroups(batch) ?? Promise.resolve({}),
+    ),
+    countBatches(c2cUids, (batch) => account?.c2cMsgs.countByUids(batch) ?? Promise.resolve({})),
+    countBatches(
+      datalineUids,
+      (batch) => account?.datalineMsgs.countByUids(batch) ?? Promise.resolve({}),
+    ),
+  ]);
+
+  const result: Record<string, number> = {};
+  for (const c of contacts) {
+    const kind = conversationCountKind(c.chatType);
+    const count =
+      kind === 'group'
+        ? (groupCounts[c.targetUid] ?? 0)
+        : kind === 'dataline'
+          ? (datalineCounts[c.targetUid] ?? 0)
+          : (c2cCounts[c.targetUid] ?? 0);
+    result[`${kind}:${c.targetUid}`] = count;
+  }
+  return result;
 }
 
 import { retainAiImage } from '../../ai_images';

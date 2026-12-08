@@ -741,7 +741,7 @@ html[data-theme] .message-line .message-avatar-button:focus-visible {
 }
 
 /*
- * 聊天头像的 QQ 秀全身像（设置 → 自定义消息显示 → 聊天 QQ 秀替换头像）。
+ * 聊天头像的 QQ 秀全身像（设置 → 消息显示 → 显示 QQ 秀头像）。
  *
  * 外层保持头像的 36×36，行内布局不因开关而跳动；形象比头像略宽（44px，约 1.2 倍）
  * 更接近 QQ 里的存在感，高度按原图比例自然向上伸展（绝对定位，不撑高消息行）。透明底，
@@ -1301,6 +1301,14 @@ html[data-theme='dark'] .weq-qqshow-avatar {
   display: inline;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.weq-message-font-small {
+  font-size: 0.8em;
+}
+
+.weq-message-font-large {
+  font-size: 1.4em;
 }
 
 /* On my own (blue) bubbles the quote needs a light-on-dark treatment. */

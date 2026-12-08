@@ -241,7 +241,13 @@ import {
   ProfileNavigationGuardContext,
 } from '../lib/profileNavigation';
 import { isDataline } from '../lib/deviceAvatar';
-import { contactProfileIdentity, sendTargetOf } from '../lib/conversationIdentity';
+import {
+  contactProfileIdentity,
+  mergeForwardTargetOf,
+  normalizeGroupTempCode,
+  resolveProfileDirectConversation,
+  sendTargetOf,
+} from '../lib/conversationIdentity';
 import {
   expectedOutgoingKeys as expectedKeysOf,
   isSeqRejected,
@@ -250,6 +256,7 @@ import {
 import { avatarFromGroupCode, avatarFromUin, resolveAvatar } from '../lib/avatarResolver';
 import { cachedAvatarUrl } from '../lib/avatarCache';
 import { isMineMessage } from '../lib/messageDirection';
+import type { MemeSendItem } from '../components/memeSuggest/types';
 import {
   messageSender,
   optimisticMessageSender,
@@ -1343,8 +1350,8 @@ function MainWorkspace(): ReactElement {
     { selfUin: openedUin ?? '' },
     {
       enabled: onlineReady && Boolean(openedUin && specialCareUnavailable === null),
-      staleTime: 5 * 60 * 1000,
-      refetchOnWindowFocus: true,
+      staleTime: 30 * 60 * 1000,
+      refetchOnWindowFocus: false,
       retry: false,
     },
   );
@@ -3620,27 +3627,7 @@ function MainWorkspace(): ReactElement {
           (c): c is Extract<Conversation, { type: 'group' | 'direct' }> =>
             c.type === 'group' || c.type === 'direct',
         )
-        .map((c) =>
-          c.type === 'group'
-            ? {
-                id: c.id,
-                kind: 'group' as const,
-                conv: c.group.identityValue,
-                name: c.group.name,
-                aliases: c.group.remark ? [c.group.remark] : undefined,
-                avatarUrl: c.group.avatarUrl,
-                groupAssistant: groupAssistantIds.has(c.id),
-              }
-            : {
-                id: c.id,
-                kind: 'c2c' as const,
-                // 发送目标优先用 QQ 号（发送侧按 uin 查 uid 更稳），没拿到才退回 uid。
-                conv: c.otherUser.identityValue || c.otherUser.id,
-                name: c.otherUser.displayName,
-                aliases: [c.otherUser.username],
-                avatarUrl: c.otherUser.avatarUrl,
-              },
-        ),
+        .map((c) => mergeForwardTargetOf(c, groupAssistantIds)),
     [conversations, groupAssistantIds],
   );
 
@@ -4136,6 +4123,7 @@ function MainWorkspace(): ReactElement {
           ...binding,
           peerType,
           targetId: target.conv,
+          ...(target.tempGroupCode ? { tempGroupCode: target.tempGroupCode } : {}),
         } as const;
         const content = { title: draft.title || undefined, nodes };
         const sourceConfigId = binding?.expectedAccountConfigId ?? configId;
@@ -5636,6 +5624,7 @@ function MainWorkspace(): ReactElement {
               message,
               selectedConversation,
               memberMap,
+              profileByUid,
             );
             if (sender !== updated.sender || recallRevokerName !== updated.recallRevokerName)
               updated = { ...updated, sender, senderId: sender.id, recallRevokerName };
@@ -5651,6 +5640,8 @@ function MainWorkspace(): ReactElement {
                 memberMap,
                 replyIndex,
                 showHistoricalNames,
+                profileByUid,
+                lookupByUin,
               ),
             );
             if (elements !== updated.qqElements)
@@ -8270,7 +8261,13 @@ function MainWorkspace(): ReactElement {
   async function repeatMessage(message: Message, conversation: Conversation): Promise<void> {
     const context = conversation.id;
     if (repeatContext.current !== context) throw new Error('会话已切换，未发送。');
-    const elements = (message as Message & { qqElements?: RepeatElement[] }).qqElements ?? [];
+    const sourceFile = singleChatFile(message);
+    const elements = ((message as Message & { qqElements?: RepeatElement[] }).qqElements ?? []).map(
+      (element) =>
+        sourceFile && element.type === 'file'
+          ? { ...element, data: { ...element.data, chatFile: sourceFile } }
+          : element,
+    );
     await sendMessage(messageBody(elements), undefined, {
       elements,
       plan: () =>
@@ -8445,7 +8442,7 @@ function MainWorkspace(): ReactElement {
     const file = draft ? undefined : singleChatFile(message);
     if (file) {
       const peer = sendTargetOf(destination);
-      if (!peer || peer.tempGroupCode) throw new Error('此会话暂不支持转发文件');
+      if (!peer) throw new Error('此会话暂不支持转发文件');
       const sourceConfigId = expectedAccountConfigId ?? configId;
       if (!sourceConfigId) throw new Error('账号来源未就绪，请重新打开会话');
       const id = `optimistic-${mfId('file')}`;
@@ -8459,7 +8456,15 @@ function MainWorkspace(): ReactElement {
           afterSeq: outgoingAfterSeq(target.id),
           body: message.body,
           elements: [
-            { type: 'file', data: { fileName: file.name, fileSize: element?.data?.fileSize } },
+            {
+              type: 'file',
+              data: {
+                fileName: file.name,
+                fileSize: element?.data?.fileSize,
+                ...(file.token ? { fileToken: file.token } : {}),
+                chatFile: file,
+              },
+            },
           ],
           state: 'sending',
           at: Date.now(),
@@ -8478,6 +8483,7 @@ function MainWorkspace(): ReactElement {
               expectedAccountConfigId: sourceConfigId,
               peerType: peer.peerType,
               targetId: peer.targetId,
+              ...(peer.tempGroupCode ? { tempGroupCode: peer.tempGroupCode } : {}),
               confirmed,
               content: { mode: 'single', source: file },
             }),
@@ -8608,6 +8614,8 @@ function MainWorkspace(): ReactElement {
     if (!target || isDatalineUid(target.targetId) || !hasOutgoingText(elements)) return;
     const settings = utils.bootstrap.getSettings.getData();
     if (settings?.showMessageFont === false) return;
+    const fontSize = settings?.composerFont?.size;
+    if (target.peerType === 'group' && fontSize === 'mixed') return 'configured';
     if (target.peerType === 'group' && developmentDressTools) {
       const choice = settings?.composerFont?.choice;
       if (typeof choice === 'number') {
@@ -8649,7 +8657,7 @@ function MainWorkspace(): ReactElement {
           })
         : request;
     if (!isCurrent()) throw new Error('账号或会话已切换，未发送');
-    if (!font) return null;
+    if (!font || font.fontId === 0) return font;
 
     const ids = { fontId: font.fontId, bubbleId: 0, widgetId: 0 };
     const installed = utils.account.dressup.getState
@@ -8687,6 +8695,38 @@ function MainWorkspace(): ReactElement {
     return font;
   }
 
+  /** 无本机路径的文件附件在发送期间也保留浏览器 Blob 地址，待回读接管后随预览释放。 */
+  function withOutgoingFilePreviews(
+    optimisticId: string,
+    body: string,
+    locals: LocalMediaRef[] | undefined,
+  ): LocalMediaRef[] | undefined {
+    if (!locals?.length) return locals;
+    const fileKeys = new Set<string>();
+    for (const element of composerTextToElements(body) as Record<string, unknown>[]) {
+      if (element.kind !== 'file') continue;
+      const key = localKeyOf(element);
+      if (key) fileKeys.add(key);
+    }
+    if (!fileKeys.size) return locals;
+    const created: string[] = [];
+    const next = locals.map((local) => {
+      if (!fileKeys.has(local.key) || local.path || local.previewUrl) return local;
+      const blob =
+        local.file ?? (local.bytes?.length ? new Blob([new Uint8Array(local.bytes)]) : undefined);
+      if (!blob) return local;
+      const previewUrl = URL.createObjectURL(blob);
+      created.push(previewUrl);
+      return { ...local, previewUrl };
+    });
+    if (created.length) {
+      const releases = composerPreviewReleases.current.get(optimisticId) ?? [];
+      for (const url of created) releases.push(() => releaseObjectUrl(url));
+      composerPreviewReleases.current.set(optimisticId, releases);
+    }
+    return created.length ? next : locals;
+  }
+
   async function sendComposerMessage(
     body: string,
     locals?: LocalMediaRef[],
@@ -8706,7 +8746,12 @@ function MainWorkspace(): ReactElement {
     };
     let render = { body: '消息未发送', elements: [] as unknown[] };
     try {
-      render = buildOptimisticRender({ body, locals: locals ?? [], superStickers: new Map() });
+      const renderLocals = withOutgoingFilePreviews(submission.id, body, locals);
+      render = buildOptimisticRender({
+        body,
+        locals: renderLocals ?? [],
+        superStickers: new Map(),
+      });
     } catch {
       // 原稿仍交给发送计划校验，失败时保留编辑和重试入口。
     }
@@ -8728,8 +8773,11 @@ function MainWorkspace(): ReactElement {
     const urls = new Set(
       submission.pictures?.urls.filter((url): url is string => Boolean(url?.startsWith('blob:'))),
     );
-    if (urls.size)
-      composerPreviewReleases.current.set(submission.id, [...urls].map(retainObjectUrl));
+    if (urls.size) {
+      const releases = composerPreviewReleases.current.get(submission.id) ?? [];
+      releases.push(...[...urls].map(retainObjectUrl));
+      composerPreviewReleases.current.set(submission.id, releases);
+    }
     setOptimisticMessages((current) => [
       ...current,
       {
@@ -8875,7 +8923,11 @@ function MainWorkspace(): ReactElement {
       ? undefined
       : repeated
         ? { body, elements: repeated.elements }
-        : buildOptimisticRender({ body, locals: locals ?? [], superStickers: new Map() });
+        : buildOptimisticRender({
+            body,
+            locals: withOutgoingFilePreviews(optimisticId, body, locals) ?? [],
+            superStickers: new Map(),
+          });
     if (render) {
       mediaSend = outgoingMediaSend(
         render.elements,
@@ -8912,6 +8964,22 @@ function MainWorkspace(): ReactElement {
     const patchOptimistic = (next: Partial<OptimisticMessage>): void => {
       setOptimisticMessages((current) =>
         current.map((item) => (item.id === optimisticId ? { ...item, ...next } : item)),
+      );
+    };
+    const patchOptimisticFilePath = (path: string): void => {
+      if (!path) return;
+      setOptimisticMessages((current) =>
+        current.map((item) => {
+          if (item.id !== optimisticId) return item;
+          let changed = false;
+          const elements = item.elements.map((raw) => {
+            const element = raw as { type?: string; data?: Record<string, unknown> };
+            if (element?.type !== 'file' || element.data?.localPath) return raw;
+            changed = true;
+            return { ...element, data: { ...element.data, localPath: path } };
+          });
+          return changed ? { ...item, elements } : item;
+        }),
       );
     };
     const registerRequestRandom = () => {
@@ -8991,11 +9059,6 @@ function MainWorkspace(): ReactElement {
         });
       } else if (plan.kind === 'file') {
         const fileName = plan.fileName;
-        if (target.tempGroupCode) {
-          // 私聊文件走的是 trans0x211 路由（c2c 专用），临时会话还没验证过对应的文件
-          // 管线：与其发一条大概率被拒的 c2c 文件，不如如实说清楚。
-          throw new Error('群临时会话暂不支持发文件');
-        }
         const sendFile = (source: { path: string } | { uploadId: string }) =>
           client.account.sendFile.mutate({
             ...outgoingReceipt(optimisticId),
@@ -9003,6 +9066,7 @@ function MainWorkspace(): ReactElement {
             ...(expectedAccountConfigId ? { expectedAccountConfigId } : {}),
             peerType: target.peerType,
             targetId: target.targetId,
+            ...(target.tempGroupCode ? { tempGroupCode: target.tempGroupCode } : {}),
             transferId,
             ...source,
             fileName,
@@ -9019,9 +9083,12 @@ function MainWorkspace(): ReactElement {
             reportToHost,
           );
           if (!isCurrent()) throw new Error('账号或会话已切换，未发送文件');
+          if (!IS_WEB) patchOptimisticFilePath(staged.path);
           outcome = await sendFile({ path: staged.path });
-        } else if (plan.path !== undefined) outcome = await sendFile({ path: plan.path });
-        else {
+        } else if (plan.path !== undefined) {
+          if (!IS_WEB) patchOptimisticFilePath(plan.path);
+          outcome = await sendFile({ path: plan.path });
+        } else {
           if (!expectedAccountConfigId) throw new Error('账号来源未就绪，请重新打开会话');
           outcome = await withBrowserFile(
             client.account,
@@ -9117,7 +9184,10 @@ function MainWorkspace(): ReactElement {
     // privateSequence，AI 声聊回执两者都没有，所以分类处理。
     if (plan.kind === 'file') {
       const fileOutcome = outcome as Awaited<ReturnType<typeof client.account.sendFile.mutate>>;
-      if (!IS_WEB) void utils.account.mediaResource.messageLocations.invalidate();
+      if (!IS_WEB) {
+        void utils.account.mediaResource.messageLocations.invalidate();
+        void utils.account.mediaResource.groupFileLocations.invalidate();
+      }
       patchOptimistic({
         fileSync: { fileId: fileOutcome.fileId, existingMsgIds: fileExistingMsgIds },
         ...expectedKeysOf({
@@ -9185,6 +9255,50 @@ function MainWorkspace(): ReactElement {
       throw new Error('服务端未分配消息序号，未确认发送成功');
     }
     return outcome;
+  }
+
+  /**
+   * 输入联想梗图：点一张直接发送（不进输入框、不参与 composer 草稿）。
+   *
+   * 主进程收到 CDN 直链后自己按 URL 有界下载再作为动画表情上传，所以这里只传
+   * 目标和宽高。成功后 QQ 会正常同步回一条 pic 消息，落到会话里。
+   */
+  async function sendMeme(conversation: Conversation, item: MemeSendItem): Promise<void> {
+    const target = sendTargetOf(conversation);
+    const pushToast = sourceToastPush(conversationNotificationSource(conversation));
+    if (!target) {
+      pushToast({
+        tone: 'warning',
+        message: '这个会话不支持发送表情',
+        durationKind: 'success',
+      });
+      throw new Error('unsupported conversation');
+    }
+    if (!sendAccess.data?.qqOnline || !sendAccess.data.attachEnabled) {
+      pushToast({
+        tone: 'warning',
+        message: 'QQ 未在线或处于完全离线模式',
+        detail: '发送表情需要在线 QQ 实例，请先登录 QQ 并退出完全离线模式后重试。',
+      });
+      throw new Error('qq offline');
+    }
+    try {
+      await client.account.memeSuggest.send.mutate({
+        peerType: target.peerType,
+        targetId: target.targetId,
+        ...(target.tempGroupCode ? { tempGroupCode: target.tempGroupCode } : {}),
+        url: item.url,
+        width: item.width,
+        height: item.height,
+      });
+    } catch (error) {
+      pushToast({
+        tone: 'error',
+        message: '表情发送失败',
+        detail: composerSendError(error),
+      });
+      throw error;
+    }
   }
 
   /** 发起通话。群聊先选择邀请对象。 */
@@ -9474,15 +9588,6 @@ function MainWorkspace(): ReactElement {
       });
       throw new Error('unsupported conversation');
     }
-    if (target.tempGroupCode) {
-      pushToast({
-        tone: 'warning',
-        message: '群临时会话暂不支持发泡泡消息',
-        durationKind: 'success',
-        detail: '泡泡走 NTV2 视频上传，临时会话这条还没验过。',
-      });
-      throw new Error('temp session bubble unsupported');
-    }
 
     const bytes = new Uint8Array(payload.bytes ?? new Uint8Array(0));
     const previewUrl = URL.createObjectURL(
@@ -9540,6 +9645,7 @@ function MainWorkspace(): ReactElement {
         transferId,
         peerType: target.peerType,
         targetId: target.targetId,
+        ...(target.tempGroupCode ? { tempGroupCode: target.tempGroupCode } : {}),
         elements: toIpcElements([
           {
             kind: 'bubbleVideo',
@@ -9826,6 +9932,7 @@ function MainWorkspace(): ReactElement {
           ...outgoingReceipt(optimisticId),
           peerType: target.peerType,
           targetId: target.targetId,
+          ...(target.tempGroupCode ? { tempGroupCode: target.tempGroupCode } : {}),
           kind: payload.kind,
           contactId: payload.contactId,
           ...(payload.phoneNumber ? { phoneNumber: payload.phoneNumber } : {}),
@@ -9954,6 +10061,7 @@ function MainWorkspace(): ReactElement {
         ...binding,
         peerType: target.peerType,
         targetId: target.targetId,
+        ...(target.tempGroupCode ? { tempGroupCode: target.tempGroupCode } : {}),
         arkData: payload.arkData,
       });
       if (!outcome.ok) {
@@ -10563,6 +10671,58 @@ function MainWorkspace(): ReactElement {
     void recalls.open(target, 'settings');
   }
 
+  const findCachedGroupSourceForPeer = (
+    peer: User,
+  ): { groupCode: string; groupName?: string } | undefined => {
+    const uid = peer.uid || peer.id;
+    const uin =
+      ['QQ', 'UIN'].includes(peer.identityLabel) && /^[1-9]\d{4,19}$/.test(peer.identityValue)
+        ? peer.identityValue
+        : '';
+    const candidates: Array<{ groupCode: string; groupName?: string; active: boolean }> = [];
+    const seen = new Set<string>();
+    const add = (rawCode: string | undefined, groupName?: string, left = false) => {
+      const code = normalizeGroupTempCode(rawCode);
+      if (!code || seen.has(code)) return;
+      seen.add(code);
+      const listed = relationshipDirectory.groups.get(code)?.listed === true;
+      candidates.push({ groupCode: code, groupName, active: listed && !left });
+    };
+    if (pinSession.binding && /^u_/.test(uid)) {
+      const cachedGroups = queryClient.getQueryData<GroupMemberWire[]>([
+        'contact-user-groups',
+        pinSession.binding,
+        uid,
+        'all',
+      ]);
+      for (const row of cachedGroups ?? []) {
+        add(row.groupCode, undefined, row.memberFlag === 1);
+      }
+    }
+    if (pinSession.binding && uin) {
+      const common = utils.account.qqWrite.commonRelationships.getData({
+        ...pinSession.binding,
+        target: uin,
+      });
+      for (const group of common?.groups ?? []) {
+        add(group.groupCode, group.name);
+      }
+    }
+    const snapshot = groupMemberResults.snapshot();
+    for (const [groupCode, members] of Object.entries(snapshot)) {
+      const member = members[uid];
+      if (member) add(groupCode, undefined, member.memberFlag === 1);
+    }
+    for (const conv of conversations) {
+      if (conv.type !== 'group' || conv.generated) continue;
+      const member = conv.members.find(
+        (item) => item.id === uid || (uin && item.identityValue === uin),
+      );
+      if (member) add(conv.id, conv.group.name, member.memberFlag === 1);
+    }
+    return candidates.find((item) => item.active) ?? candidates[0];
+  };
+
   const openProfileChat = async (target: ProfileChatTarget): Promise<void> => {
     const pushToast = sourceToastPush(
       memberCard
@@ -10570,9 +10730,16 @@ function MainWorkspace(): ReactElement {
         : notificationSource({ kind: 'app', target: { kind: 'view', view: 'contacts' } }),
     );
     const accountUin = user.identityValue;
-    let candidate: Conversation;
-    if (target.kind === 'group') candidate = target.conversation;
-    else {
+    let known: Conversation;
+    let patchedTempSource = false;
+    if (target.kind === 'group') {
+      const id = target.conversation.id;
+      known =
+        conversations.find((conversation) => conversation.id === id) ??
+        hiddenConversationsById.get(id) ??
+        deletedConversationsById.get(id) ??
+        target.conversation;
+    } else {
       let peer = target.user;
       if (peer.id === user.id) {
         peer = { ...peer, id: user.uid ?? '', identityLabel: 'QQ', identityValue: accountUin };
@@ -10588,36 +10755,63 @@ function MainWorkspace(): ReactElement {
       const local =
         profileByUid.get(peer.id) ?? (await client.account.getProfile.query({ uid: peer.id }));
       peer = localProfileUser(peer, local ?? undefined);
-      candidate = {
-        id: peer.id,
-        type: 'direct',
-        otherUser: peer,
-        group: null,
-        members: [],
-        updatedAt: new Date(0).toISOString(),
-        preference: fallbackPreference,
-        unreadCount: 0,
-        lastMessage: null,
-      };
+      if (useViewState.getState().openedUin !== accountUin) return;
+      const existing =
+        conversations.find((conversation) => conversation.id === peer.id) ??
+        hiddenConversationsById.get(peer.id) ??
+        deletedConversationsById.get(peer.id) ??
+        temporaryConversations[peer.id]?.conversation;
+      const resolved = resolveProfileDirectConversation({
+        peer,
+        currentUser: user,
+        existing,
+        relationshipDirectory,
+        profileFriendship: local
+          ? { isFriend: local.isFriend, friendshipKnown: local.friendshipKnown }
+          : undefined,
+        explicitSource: {
+          groupCode: target.tempSourceGroupCode,
+          groupName: target.tempSourceGroupName,
+        },
+        fallbackSource:
+          !normalizeGroupTempCode(target.tempSourceGroupCode) &&
+          !normalizeGroupTempCode(peer.profileContext?.groupCode)
+            ? findCachedGroupSourceForPeer(peer)
+            : undefined,
+        groupNameByCode,
+        fallbackPreference,
+      });
+      known = resolved.conversation;
+      patchedTempSource = resolved.patchedTempSource;
     }
     if (useViewState.getState().openedUin !== accountUin) return;
-    const id = candidate.id;
-    const known =
-      conversations.find((conversation) => conversation.id === id) ??
-      hiddenConversationsById.get(id) ??
-      deletedConversationsById.get(id) ??
-      candidate;
+    const id = known.id;
     const needsAppearance =
       !recentContactsData.some((contact) => contact.targetUid === id) || hiddenUidSet.has(id);
-    if (needsAppearance)
-      setTemporaryConversations((current) =>
-        current[id]
-          ? current
-          : {
-              ...current,
-              [id]: { conversation: known, appearedAt: Date.now() },
-            },
-      );
+    if (needsAppearance || patchedTempSource)
+      setTemporaryConversations((current) => {
+        const previous = current[id];
+        if (
+          previous &&
+          !patchedTempSource &&
+          (previous.conversation.type !== 'direct' ||
+            known.type !== 'direct' ||
+            (previous.conversation.chatType === known.chatType &&
+              previous.conversation.tempSourceGroupCode === known.tempSourceGroupCode &&
+              previous.conversation.tempSourceGroupName === known.tempSourceGroupName))
+        ) {
+          return current;
+        }
+        return {
+          ...current,
+          [id]: {
+            conversation: known,
+            appearedAt:
+              previous?.appearedAt ??
+              (needsAppearance ? Date.now() : Date.parse(known.updatedAt) || 0),
+          },
+        };
+      });
     setSpecialChat(null);
     setMobileConversationList(false);
     setArkFeedState(null);
@@ -12478,6 +12672,7 @@ function MainWorkspace(): ReactElement {
                             profileLoading={groupDetail.isLoading}
                             sendAvailable={sendAvailable}
                             onSend={sendComposerMessage}
+                            onSendMeme={sendMeme}
                             onStartOutgoingMessage={(message) => {
                               if (
                                 message.conversationId === selectedConversation?.id &&
@@ -12943,51 +13138,64 @@ function MainWorkspace(): ReactElement {
               onClose={() => setConversationIdentity(null)}
             />
           ) : null}
-          {memberCard ? (
-            <MemberProfileCard
-              key={memberCard.member.id}
-              member={memberCard.member}
-              anchor={memberCard.anchor}
-              groupCode={
-                memberCard.groupContext !== undefined
-                  ? memberCard.groupContext?.code
-                  : (memberCard.groupCode ??
-                    (!memberCard.fromSpace && selectedConversation?.type === 'group'
-                      ? selectedConversation.id
-                      : undefined))
-              }
-              groupName={
-                memberCard.groupContext !== undefined
-                  ? memberCard.groupContext?.name
-                  : (memberCard.groupName ??
-                    (!memberCard.fromSpace && selectedConversation?.type === 'group'
-                      ? selectedConversation.group.name
-                      : undefined))
-              }
-              onClose={() => setMemberCard(null)}
-              onAnalyze={(target) => {
-                setMemberCard(null);
-                setAnalysisRequest((previous) => ({
-                  target,
-                  revision: (previous?.revision ?? 0) + 1,
-                }));
-              }}
-              onOpenChat={() => {
-                void openProfileChat({ kind: 'direct', user: memberCard.member }).catch(() =>
-                  pushToast({
-                    tone: 'info',
-                    durationKind: 'failure',
-                    title: '暂时无法打开私聊，请稍后重试',
-                    source: notificationOrigin,
-                  }),
+          {memberCard
+            ? (() => {
+                const memberCardGroupCode =
+                  memberCard.groupContext !== undefined
+                    ? memberCard.groupContext?.code
+                    : (memberCard.groupCode ??
+                      (!memberCard.fromSpace &&
+                      selectedConversation?.type === 'group' &&
+                      !selectedConversation.generated
+                        ? selectedConversation.id
+                        : undefined));
+                const memberCardGroupName =
+                  memberCard.groupContext !== undefined
+                    ? memberCard.groupContext?.name
+                    : (memberCard.groupName ??
+                      (!memberCard.fromSpace &&
+                      selectedConversation?.type === 'group' &&
+                      !selectedConversation.generated
+                        ? selectedConversation.group.name
+                        : undefined));
+                return (
+                  <MemberProfileCard
+                    key={memberCard.member.id}
+                    member={memberCard.member}
+                    anchor={memberCard.anchor}
+                    groupCode={memberCardGroupCode}
+                    groupName={memberCardGroupName}
+                    onClose={() => setMemberCard(null)}
+                    onAnalyze={(target) => {
+                      setMemberCard(null);
+                      setAnalysisRequest((previous) => ({
+                        target,
+                        revision: (previous?.revision ?? 0) + 1,
+                      }));
+                    }}
+                    onOpenChat={() => {
+                      void openProfileChat({
+                        kind: 'direct',
+                        user: memberCard.member,
+                        tempSourceGroupCode: memberCardGroupCode,
+                        tempSourceGroupName: memberCardGroupName,
+                      }).catch(() =>
+                        pushToast({
+                          tone: 'info',
+                          durationKind: 'failure',
+                          title: '暂时无法打开私聊，请稍后重试',
+                          source: notificationOrigin,
+                        }),
+                      );
+                    }}
+                    onPreviewChat={() => void previewPrivateChat(memberCard.member)}
+                    previewContent={
+                      privatePreview?.source === 'member' ? conversationPreviewContent : null
+                    }
+                  />
                 );
-              }}
-              onPreviewChat={() => void previewPrivateChat(memberCard.member)}
-              previewContent={
-                privatePreview?.source === 'member' ? conversationPreviewContent : null
-              }
-            />
-          ) : null}
+              })()
+            : null}
           {addMessageConv ? (
             <AddMessageModal
               conversation={addMessageConv}

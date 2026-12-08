@@ -65,6 +65,7 @@ export type { OnlineCredentialIssue } from './common/credential_repair';
 export {
   UserConfigService,
   DEFAULT_APP_SETTINGS,
+  COMPOSER_FONT_SIZES,
   MAX_LOG_RETENTION_DAYS,
 } from './bootstrap/user_config';
 export type {
@@ -73,6 +74,7 @@ export type {
   AppSettings,
   AppSettingsPatch,
   ComposerFontChoice,
+  ComposerFontSize,
   ComposerFontSettings,
   TypingStatusSettings,
   TypingStatusMode,
@@ -82,6 +84,8 @@ export type {
   WindowCloseBehavior,
   VoiceTranscribeConfig,
   RecognitionPriority,
+  AutoOcrMode,
+  AutoOcrTarget,
   OcrModelsConfig,
   LocalModelResources,
   McpServerConfig,
@@ -237,7 +241,12 @@ export {
   createOtherDeviceKeyContext,
 } from './account/other_device_key';
 export type { OtherDeviceInstance, OtherDeviceKeyContext } from './account/other_device_key';
-export type { BubbleSkin, BubbleSlice, MessageBubbleSkin } from './account/bubble_skin';
+export type {
+  BubbleFrameInsets,
+  BubbleSkin,
+  BubbleSlice,
+  MessageBubbleSkin,
+} from './account/bubble_skin';
 export { DressService, createDressService } from './account/dress_service';
 export { DressConfigService } from './account/dress_config';
 export {
@@ -672,6 +681,8 @@ export type {
   RelatedEmojiKeyword,
   RelatedEmojiPage,
 } from './account/related_emoji_resource';
+export { MemeSuggestService } from './account/meme_suggest';
+export type { MemeSuggestResult } from './account/meme_suggest';
 export { FileResourceService, FILE_CATEGORIES, classifyFile } from './account/file_resource';
 export type {
   FileCategory,
@@ -1068,6 +1079,7 @@ export type {
   SendDress,
   SendElement,
   SendElementsParams,
+  PreparedChatFont,
   SendForwardMessageParams,
   SendForwardNodeInput,
   SendForwardOutcome,
@@ -1279,6 +1291,7 @@ export type {
 export {
   OCR_CACHE_SCHEMA_VERSION,
   OcrResultCache,
+  isOriginalOcrVariant,
   ocrCacheFor,
   ocrCacheKey,
 } from './common/ocr_cache';

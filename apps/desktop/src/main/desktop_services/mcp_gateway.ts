@@ -11,7 +11,9 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
 import { servicePortCandidates } from '@weq/service/service-ports';
+import { listSettings } from '@weq/service/settings-catalog';
 import { z } from 'zod/v3';
+import { listFeatureDefinitions, listFeaturesInput } from '../mcp/feature_tools';
 import { externalMcpTools, isCompactMcpTool, type McpServerOptions } from '../mcp/server';
 import { MCP_MAIL_ATTACHMENT_ROUTE } from '../mcp/mail_tools';
 import { MCP_CHAT_VIDEO_ROUTE } from '../mcp/chat_video_download';
@@ -227,10 +229,31 @@ export class DesktopMcpGateway {
       const target = await this.select(session, configId);
       return { ok: true, configId, uin: target.account.uin };
     }
+    // 纯静态目录查询不依赖具体账号上下文，免选号直接响应。
+    if (name === 'list_features') {
+      return listFeatureDefinitions(listFeaturesInput.parse(args ?? {}));
+    }
+    if (name === 'list_settings') {
+      const input = z
+        .object({
+          page: z.string().optional(),
+          query: z.string().optional(),
+        })
+        .parse(args ?? {});
+      return listSettings(input);
+    }
     const candidates = this.candidates(session);
-    const target =
-      session.selected ??
-      (candidates.length === 1 ? await this.select(session, candidates[0]!.configId) : null);
+    let target = session.selected ?? null;
+    if (!target && candidates.length === 1) {
+      target = await this.select(session, candidates[0]!.configId);
+    } else if (!target && candidates.length > 1) {
+      const windows = await this.accounts.windows();
+      const openIds = new Set(windows.map((window) => window.account?.configId).filter(Boolean));
+      const openCandidates = candidates.filter((account) => openIds.has(account.configId));
+      if (openCandidates.length === 1) {
+        target = await this.select(session, openCandidates[0]!.configId, false);
+      }
+    }
     if (!target)
       throw new Error(
         candidates.length

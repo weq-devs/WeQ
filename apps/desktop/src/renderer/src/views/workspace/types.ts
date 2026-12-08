@@ -138,6 +138,7 @@ export type MessageWire = {
     widgetId: number;
     fontId1Raw?: number;
     fontId2Raw?: number;
+    fontSizeRaw?: number;
   };
 };
 
@@ -168,6 +169,7 @@ export type ChatMsgWire = {
     widgetId: number;
     fontId1Raw?: number;
     fontId2Raw?: number;
+    fontSizeRaw?: number;
   };
 };
 
@@ -210,6 +212,8 @@ export type GroupMemberWire = {
   muteUntil?: number;
   adminFlag: number;
   memberFlag?: number;
+  /** `group_member3.64022`；缺省 = 走自动策略（专属 > 角色 > 等级）。 */
+  titleDisplay?: number | null;
   customTitle?: string;
   memberLevel?: number;
 };

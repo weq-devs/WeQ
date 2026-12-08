@@ -667,8 +667,22 @@ describe('分级恢复默认', () => {
     };
     state.settings.ocr.prefilterEnabled = true;
     state.settings.ocr.autoDownloadOriginal = false;
-    for (const page of ['chat-interaction', 'chat-messages', 'recognition'] as const)
-      await caller().restore({ page, source: null });
+    state.settings.ocr.autoMode = 'cached';
+    state.settings.ocr.autoIncludeStickers = true;
+    state.account = true;
+    state.settings.ocr.autoReceivedTargets = [
+      {
+        accountUin: 'synthetic',
+        accountConfigId: state.source,
+        kind: 'group',
+        id: '123456',
+        name: '测试群',
+      },
+    ];
+    for (const page of ['chat-interaction', 'chat-messages', 'recognition'] as const) {
+      const plan = await caller().preview({ page });
+      await caller().restore({ page, source: plan.source });
+    }
     for (const key of [
       'slashEmojiEnabled',
       'slashEmojiAutoReplace',
@@ -681,6 +695,16 @@ describe('分级恢复默认', () => {
       { enabled: DEFAULT_APP_SETTINGS.ocr.prefilterEnabled },
     ]);
     expect(state.calls).toContainEqual(['setOcrAutoDownloadOriginal', { enabled: true }]);
+    expect(state.calls).toContainEqual(['setOcrAutoMode', { mode: 'off' }]);
+    expect(state.calls).toContainEqual(['setOcrAutoIncludeStickers', { enabled: false }]);
+    expect(state.calls).toContainEqual([
+      'setOcrAutoReceivedTargets',
+      {
+        expectedAccountUin: 'synthetic',
+        expectedAccountConfigId: state.source,
+        targets: [],
+      },
+    ]);
   });
   it('窗口外观和关闭行为随各自页面恢复，不再互相影响', async () => {
     state.settings.windowsStyleControls = true;

@@ -66,11 +66,11 @@ it('标签只显示一次，悬停展示多个来源，头像昵称打开成员�
     const trigger = host.querySelector<HTMLButtonElement>('button.weq-profile-tag')!;
     act(() => trigger.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
     const popover = document.querySelector<HTMLElement>('[aria-label="同名标签的来源"]')!;
-    expect(popover.textContent).toContain('本地备注');
+    expect(popover.textContent).toContain('群名片');
     expect(popover.textContent).toContain('设置者');
     expect(popover.textContent).toContain('设置时间：');
     expect(popover.textContent).toContain('2026-11-11 00:01:02');
-    const person = popover.querySelector<HTMLButtonElement>('[aria-label="查看 本地备注 的名片"]')!;
+    const person = popover.querySelector<HTMLButtonElement>('[aria-label="查看 群名片 的名片"]')!;
     expect(person.querySelector('img')?.getAttribute('src')).toBe('/avatar.png');
     act(() => trigger.dispatchEvent(new MouseEvent('mouseout', { bubbles: true })));
     act(() => popover.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
@@ -78,7 +78,7 @@ it('标签只显示一次，悬停展示多个来源，头像昵称打开成员�
     expect(popover.isConnected).toBe(true);
     act(() => person.click());
     expect(open).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 'u_one', displayName: '本地备注' }),
+      expect.objectContaining({ id: 'u_one', displayName: '群名片' }),
       expect.any(Object),
       { code: '12345', name: '合成群' },
     );

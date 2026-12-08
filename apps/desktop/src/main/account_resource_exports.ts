@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, join } from 'node:path';
 import { z } from 'zod/v3';
 import { albumMediaTransferTarget, mediaTransferTarget } from '../shared/transfer_progress';
@@ -21,6 +21,7 @@ import { getAppContext, requireBootstrap, type AccountServices } from './context
 import { fullModeAllowed } from './context/full_mode';
 import { resolveLocalOcrModel, resolveLocalOcrFilterModel } from './ocr/local';
 import { exportAccountBindingInput } from './ipc/routers/export_save';
+import { resolveSavedMediaFile } from './message_media_local';
 
 export const groupAlbumInput = z.object({
   groupCode: z.string().min(1),
@@ -230,9 +231,6 @@ export function requireFreshClientKeyForAlbum(services: AccountServices): void {
       '已开启完全离线模式（自动读取 QQ 内存 已关闭），群相册等在线功能不可用。',
       'expected',
     );
-  }
-  if (!state.clientKeyValid) {
-    throw new Error('ClientKey 未获取或已过期，请确认 QQ 在线且已开启「启用 QQ 在线能力」。');
   }
 }
 
@@ -936,6 +934,20 @@ export async function exportGroupFiles(
       try {
         const download = async () => {
           context?.check?.();
+          const saved = await resolveSavedMediaFile(services, {
+            kind: 'group-file',
+            groupCode: input.groupCode,
+            fileId: item.fileId,
+            fileName: item.fileName,
+            busId: item.busId,
+          });
+          context?.signal.throwIfAborted();
+          context?.check?.();
+          if (saved) {
+            await copyFile(saved.path, item.targetPath);
+            context?.check?.();
+            return true;
+          }
           const url = await services.mediaUrl.getGroupFileUrl(
             Number(input.groupCode),
             item.fileId,

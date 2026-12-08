@@ -496,6 +496,7 @@ const ForwardRow = memo(function ForwardRow({
             elements={record.elements}
             sendTimeMs={sendTimeMs}
             msgId={record.msgId || ''}
+            fontSize={dress.fontSize}
             isSender={mine}
             // 外层会话只负责转发素材下载，不能用作原通话录音等操作的会话身份。
             conversation={{ id: '' }}

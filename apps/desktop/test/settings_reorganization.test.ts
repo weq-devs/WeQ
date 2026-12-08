@@ -467,7 +467,7 @@ describe('设置归位后的实际页面', () => {
       expect(
         [...display.querySelectorAll('.weq-set-row-label')].map((node) => node.textContent),
       ).toEqual([
-        '优先使用 QQ 秀替换头像',
+        '显示 QQ 秀头像',
         '群消息发送者',
         '消息元数据',
         '个性装扮',

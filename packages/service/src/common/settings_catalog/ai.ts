@@ -28,6 +28,12 @@ export const AI_SETTING_ITEMS: readonly AiSetting[] = [
     label: '意图感知 API 模型',
     aliases: ['服务商与模型', 'API 模型'],
   },
+  {
+    id: 'intent-api-effort',
+    section: 'intent-sense',
+    label: '意图感知思考强度',
+    aliases: ['思考强度', 'reasoning_effort'],
+  },
   { id: 'intent-after-self', section: 'intent-sense', label: '自己发送后分析' },
   { id: 'intent-cache', section: 'intent-sense', label: '分析缓存', aliases: ['清空并重算'] },
   {
@@ -50,6 +56,12 @@ export const AI_SETTING_ITEMS: readonly AiSetting[] = [
     aliases: ['自动', '手动'],
   },
   { id: 'suggestions-model', section: 'reply-suggestions', label: '推荐回复 API 模型' },
+  {
+    id: 'suggestions-effort',
+    section: 'reply-suggestions',
+    label: '推荐回复思考强度',
+    aliases: ['思考强度', 'reasoning_effort'],
+  },
   { id: 'suggestions-after-self', section: 'reply-suggestions', label: '自己发送后推荐回复' },
   { id: 'suggestions-fallback-enabled', section: 'reply-suggestions', label: '启用回退内容' },
   { id: 'suggestions-fallback-texts', section: 'reply-suggestions', label: '回退内容列表' },
@@ -77,6 +89,12 @@ export const AI_SETTING_ITEMS: readonly AiSetting[] = [
     section: 'interaction-profile',
     label: '互动画像 API 模型',
     aliases: ['API 模型'],
+  },
+  {
+    id: 'profile-api-effort',
+    section: 'interaction-profile',
+    label: '互动画像思考强度',
+    aliases: ['思考强度', 'reasoning_effort'],
   },
   { id: 'profile-local-model', section: 'interaction-profile', label: '互动画像本地模型资源' },
   {

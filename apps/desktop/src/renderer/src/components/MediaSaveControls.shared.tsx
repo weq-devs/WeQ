@@ -282,10 +282,14 @@ export function useMediaSave({
                   });
                 })
                 .catch(() => undefined);
-            if (foreground)
+            if (foreground) {
               void utils?.account?.mediaResource?.messageLocations
                 ?.invalidate()
                 .catch(() => undefined);
+              void utils?.account?.mediaResource?.groupFileLocations
+                ?.invalidate()
+                .catch(() => undefined);
+            }
             return { taskId: op.taskId };
           }
           await publishResult();

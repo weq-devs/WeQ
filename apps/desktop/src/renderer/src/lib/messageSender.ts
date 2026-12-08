@@ -112,6 +112,7 @@ export function messageSender(
       avatarUrl: isMine ? user.avatarUrl : member?.avatarUrl || avatarFromUin(message.senderUin),
       kind: !isMine && botUids?.has(message.senderUid) ? 'bot' : 'human',
       role: member?.role,
+      titleDisplay: member?.titleDisplay,
       customTitle: member?.customTitle,
       levelName: member?.levelName,
       memberLevel: member?.memberLevel,

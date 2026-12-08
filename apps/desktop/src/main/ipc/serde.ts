@@ -141,6 +141,8 @@ export interface GroupMemberWire {
   muteUntil: number;
   adminFlag: number;
   memberFlag: number;
+  /** `group_member3.64022`：头衔展示配置，见 `groupTitleDisplay.ts`。 */
+  titleDisplay: number | null;
   customTitle: string;
   memberLevel: number;
 }
@@ -333,6 +335,7 @@ export interface ChatMsgWire {
     widgetId: number;
     fontId1Raw?: number;
     fontId2Raw?: number;
+    fontSizeRaw?: number;
   };
 }
 
@@ -517,6 +520,7 @@ export interface GuildDirectMsgWire {
     widgetId: number;
     fontId1Raw?: number;
     fontId2Raw?: number;
+    fontSizeRaw?: number;
   };
 }
 
@@ -786,6 +790,7 @@ export function groupMemberToWire(m: GroupMember): GroupMemberWire {
     muteUntil: m.muteUntil,
     adminFlag: m.adminFlag,
     memberFlag: m.memberFlag,
+    titleDisplay: m.titleDisplay,
     customTitle: m.customTitle,
     memberLevel: m.memberLevel,
   };

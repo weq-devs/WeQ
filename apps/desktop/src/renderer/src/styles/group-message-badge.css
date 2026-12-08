@@ -8,6 +8,9 @@
   --weq-title-custom-bg: #e8daf8;
   --weq-title-custom-fg: #5c328c;
   --weq-title-custom-border: #b89bd6;
+  --weq-title-identity-bg: #dbe8fb;
+  --weq-title-identity-fg: #1d4b8f;
+  --weq-title-identity-border: #a3bfe3;
   --weq-title-neutral-bg: #eceef0;
   --weq-title-neutral-fg: #565d66;
   --weq-title-neutral-border: #c4c9cf;
@@ -42,6 +45,11 @@
   color: var(--weq-title-custom-fg);
   border-color: var(--weq-title-custom-border);
 }
+.member-badge.identity {
+  background-color: var(--weq-title-identity-bg);
+  color: var(--weq-title-identity-fg);
+  border-color: var(--weq-title-identity-border);
+}
 html[data-theme='dark'] .member-badge {
   --weq-title-owner-bg: #614713;
   --weq-title-owner-fg: #ffe3a0;
@@ -52,6 +60,9 @@ html[data-theme='dark'] .member-badge {
   --weq-title-custom-bg: #493165;
   --weq-title-custom-fg: #e3cbff;
   --weq-title-custom-border: #7c599d;
+  --weq-title-identity-bg: #1f3b5f;
+  --weq-title-identity-fg: #bcd6f5;
+  --weq-title-identity-border: #3a6491;
   --weq-title-neutral-bg: #35383e;
   --weq-title-neutral-fg: #d5d8de;
   --weq-title-neutral-border: #575c64;

@@ -1,6 +1,6 @@
 import { FormSelect } from './FormSelect';
 import { useEffect, useId, useRef, useState } from 'react';
-import { ChevronDown, RefreshCw, Save, Smile } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, RefreshCw, Save, Smile, SmilePlus } from 'lucide-react';
 import type { inferRouterOutputs } from '@trpc/server';
 import type { AppRouter } from '../../../shared/router';
 import { client, trpc } from '../trpc/client';
@@ -207,47 +207,26 @@ function StatusForm({
             ))}
           </FormSelect>
         </label>
-        {base === 10 ? (
-          <label>
-            <span>扩展在线状态</span>
-            <FormSelect
-              aria-label="扩展在线状态"
-              className="weq-qq-write-input"
-              value={extended}
-              onChange={(event) => {
-                updateDraft({ extended: Number(event.target.value) });
-                setChoosingFace(false);
-              }}
-            >
-              <option value={0}>无扩展状态</option>
-              {(presets.data ?? [])
-                .filter((option) => option.value !== 0 && option.value !== 2000)
-                .map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              <option value={2000}>自定义状态</option>
-              {extended !== 0 &&
-              extended !== 2000 &&
-              !presets.data?.some((option) => option.value === extended) ? (
-                <option value={extended}>未识别（{extended}）</option>
-              ) : null}
-            </FormSelect>
-          </label>
-        ) : null}
-        {base === 10 && extended !== 0 && !isCustom ? (
-          <output className="weq-qq-status-preview" aria-label="扩展状态预览">
-            <OnlineStatusIcon type={10} subType={extended} />
-            <span>
-              {presets.data?.find((option) => option.value === extended)?.label ||
-                `状态 ${extended}`}
-            </span>
-          </output>
-        ) : null}
+        <button
+          type="button"
+          className="weq-self-status-custom-toggle"
+          aria-pressed={isCustom}
+          onClick={() => {
+            updateDraft({ base: 10, extended: isCustom ? 0 : 2000 });
+            setChoosingFace(false);
+          }}
+        >
+          <SmilePlus size={20} className="weq-self-status-custom-icon" aria-hidden="true" />
+          <span>自定义状态</span>
+          {isCustom ? (
+            <Check size={16} aria-hidden="true" />
+          ) : (
+            <ChevronRight size={16} aria-hidden="true" />
+          )}
+        </button>
         {isCustom ? (
           <div className="weq-qq-write-custom">
-            <label htmlFor={wordingId}>自定义状态</label>
+            <label htmlFor={wordingId}>状态文字</label>
             <div className="weq-qq-write-custom-line">
               <button
                 ref={faceTrigger}
@@ -300,18 +279,57 @@ function StatusForm({
             {faces.error ? <p role="alert">表情读取失败：{faces.error.message}</p> : null}
           </div>
         ) : null}
+        {base === 10 ? (
+          <label>
+            <span>扩展在线状态</span>
+            <FormSelect
+              aria-label="扩展在线状态"
+              className="weq-qq-write-input"
+              value={extended}
+              onChange={(event) => {
+                updateDraft({ extended: Number(event.target.value) });
+                setChoosingFace(false);
+              }}
+            >
+              <option value={0}>无扩展状态</option>
+              <option value={2000}>自定义状态</option>
+              {(presets.data ?? [])
+                .filter((option) => option.value !== 0 && option.value !== 2000)
+                .map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              {extended !== 0 &&
+              extended !== 2000 &&
+              !presets.data?.some((option) => option.value === extended) ? (
+                <option value={extended}>未识别（{extended}）</option>
+              ) : null}
+            </FormSelect>
+          </label>
+        ) : null}
+        {base === 10 && extended !== 0 && !isCustom ? (
+          <output className="weq-qq-status-preview" aria-label="扩展状态预览">
+            <OnlineStatusIcon type={10} subType={extended} />
+            <span>
+              {presets.data?.find((option) => option.value === extended)?.label ||
+                `状态 ${extended}`}
+            </span>
+          </output>
+        ) : null}
       </fieldset>
       {presets.error ? <p role="alert">扩展状态读取失败：{presets.error.message}</p> : null}
       {error ? <p role="alert">{error}</p> : null}
       <footer>
         <button
           type="submit"
-          className="weq-set-iconbtn"
+          className="weq-self-status-save"
           aria-label="保存在线状态"
           title="保存在线状态"
           disabled={disabled || !valid}
         >
-          <Save size={16} />
+          <Save size={15} aria-hidden="true" />
+          <span>保存</span>
         </button>
       </footer>
     </form>

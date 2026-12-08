@@ -17,7 +17,16 @@ import {
 } from '../../../vendor/weqbot/packages/protocol/src/push/schemas';
 import { RecallJournal } from '../src/main/qq_sync/recall_journal';
 import { FrameBuffer, QqSyncProxy } from '../src/main/qq_sync/proxy';
+import {
+  extractDatalineTextEcho,
+  filterDatalineEchoPush,
+  hashDatalineText,
+} from '../src/main/qq_sync/dataline_echo';
 import { requestProxy, type SyncProxyConfig, type SyncProxyStatus } from '../src/main/qq_sync/ipc';
+import {
+  encodeDatalineFile,
+  encodeDatalineText,
+} from '../../../vendor/weqbot/packages/protocol/src/msg/dataline';
 import { isQqSyncProxyEnabled } from '../src/main/qq_sync/runtime';
 import {
   buildServerFrame,
@@ -577,4 +586,155 @@ it('实际代理对分片撤回重新封装，落盘后过滤、确认后删除�
   upstream.write(original);
   expect(await take(original.length)).toEqual(original);
   expect(proxy.status().recallError).toBe('留存写入失败');
+});
+
+function datalineTextPush(text: string, terminalType: 1 | 2 | 3 = 2) {
+  return encode(PUSH_MSG_BODY, {
+    responseHead: { fromUin: 10001, fromUid: 'u_self', toUin: 10001, toUid: 'u_self' },
+    contentHead: { msgType: 529, subType: 7 },
+    body: {
+      msgContent: encodeDatalineText(
+        {
+          selfUin: 10001,
+          selfUid: 'u_self',
+          deviceUid: 'u_Wcc5rknRRqRO8y5gxMD6sA',
+          terminalType,
+        },
+        text,
+      ),
+    },
+  });
+}
+
+it('设备文本回声过滤器只匹配电脑发往设备的 529/7 文本，不误伤手机入站或文件通知', () => {
+  const text = '【狐獴提醒·HIGH】测试消息';
+  const pcToPhone = datalineTextPush(text, 2);
+  expect(extractDatalineTextEcho(pcToPhone)).toEqual({
+    dstTerType: 2,
+    textHash: hashDatalineText(text),
+  });
+  // 手机发往电脑（srcTerType=2, dstTerType=1）：改写 header 中 tag 9=2, tag 10=1，不能命中。
+  const phoneToPcContent = encodeDatalineText(
+    { selfUin: 10001, selfUid: 'u_self', deviceUid: 'u_Wcc5rknRRqRO8y5gxMD6sA', terminalType: 2 },
+    text,
+  );
+  const patched = Buffer.from(phoneToPcContent);
+  const srcTagIndex = patched.indexOf(Buffer.from([0x48, 0x01, 0x50, 0x02]));
+  expect(srcTagIndex).toBeGreaterThan(-1);
+  patched[srcTagIndex + 1] = 2;
+  patched[srcTagIndex + 3] = 1;
+  const phoneToPc = encode(PUSH_MSG_BODY, {
+    contentHead: { msgType: 529, subType: 7 },
+    body: { msgContent: patched },
+  });
+  expect(extractDatalineTextEcho(phoneToPc)).toBeNull();
+
+  // 设备文件通知（subCmd=1）不命中。
+  const filePush = encode(PUSH_MSG_BODY, {
+    contentHead: { msgType: 529, subType: 7 },
+    body: {
+      msgContent: encodeDatalineFile(
+        {
+          selfUin: 10001,
+          selfUid: 'u_self',
+          deviceUid: 'u_Wcc5rknRRqRO8y5gxMD6sA',
+          terminalType: 2,
+        },
+        {
+          fileId: '/00000000-0000-0000-0000-000000000001',
+          fileName: 'a.txt',
+          fileSize: 12,
+          headMd5: Buffer.alloc(16, 1),
+          originType: 0,
+          sessionId: 1n,
+          batchId: 1,
+        },
+      ),
+    },
+  });
+  expect(extractDatalineTextEcho(filePush)).toBeNull();
+
+  const normal = wrapClientMessage(encode(PUSH_MSG_BODY, { contentHead: { msgType: 82 } }));
+  const unknown = Buffer.from([0x98, 0x06, 0x01]);
+  const combined = Buffer.concat([wrapClientMessage(pcToPhone), normal, unknown]);
+  const filtered = filterDatalineEchoPush(
+    combined,
+    (echo) => echo.dstTerType === 2 && echo.textHash === hashDatalineText(text),
+  );
+  expect(filtered.removed).toBe(1);
+  expect(filtered.body).toEqual(Buffer.concat([normal, unknown]));
+});
+
+it('代理在无防撤回策略时按需拦截已登记的设备文本回声，消费一次、支持取消与过期透传', async () => {
+  const proxy = new QqSyncProxy();
+  proxies.push(proxy);
+  let upstream!: Socket;
+  const remote = createServer((socket) => {
+    upstream = socket;
+    sockets.push(socket);
+  });
+  servers.push(remote);
+  remote.listen(0, '127.0.0.1');
+  await once(remote, 'listening');
+  const port = await proxy.start(0);
+  proxy.setCredential({
+    uin: '10001',
+    selfUid: 'u_self',
+    key: Buffer.alloc(16, 7).toString('hex'),
+    generation: 'first',
+  });
+  const client = connect(port, '127.0.0.1');
+  sockets.push(client);
+  const take = reader(client);
+  await once(client, 'connect');
+  client.write(`CONNECT 127.0.0.1:${(remote.address() as { port: number }).port} HTTP/1.1\r\n\r\n`);
+  await take(Buffer.byteLength('HTTP/1.1 200 Connection Established\r\n\r\n'));
+
+  // 心跳帧仅建立 pendingAccount，尚未收到 MsgPush 时登记拦截仍应命中首条 529/7。
+  const heartbeat = frame(Buffer.from([8, 1]), { command: 'Heartbeat.Alive' });
+  upstream.write(heartbeat);
+  expect(await take(heartbeat.length)).toEqual(heartbeat);
+
+  const text = '【狐獴提醒·URGENT】请查收';
+  const textHash = hashDatalineText(text);
+  proxy.suppressDatalineEcho('10001', 'first', {
+    id: 'echo-1',
+    dstTerType: 2,
+    textHash,
+    ttlMs: 30_000,
+  });
+  const normal = wrapClientMessage(encode(PUSH_MSG_BODY, { contentHead: { msgType: 82 } }));
+  const bundled = frame(Buffer.concat([wrapClientMessage(datalineTextPush(text, 2)), normal]));
+  upstream.write(bundled.subarray(0, 19));
+  upstream.write(bundled.subarray(19));
+  const header = await take(4);
+  const received = Buffer.concat([header, await take(header.readUInt32BE() - 4)]);
+  const decoded = parseServerPlain(parseServerFrame(received, Buffer.alloc(16, 7)).plain);
+  expect(decoded.body).toEqual(normal);
+  expect(proxy.status().filteredDatalineEchoes).toBe(1);
+
+  // 同文本未再登记时应正常透传。
+  const echoOnly = frame(wrapClientMessage(datalineTextPush(text, 2)));
+  upstream.write(echoOnly);
+  expect(await take(echoOnly.length)).toEqual(echoOnly);
+
+  // 取消后应正常透传。
+  proxy.suppressDatalineEcho('10001', 'first', { id: 'echo-2', dstTerType: 2, textHash });
+  proxy.cancelDatalineEcho('10001', 'first', 'echo-2');
+  upstream.write(echoOnly);
+  expect(await take(echoOnly.length)).toEqual(echoOnly);
+
+  // 过期后应正常透传。
+  const now = Date.now();
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+  proxy.suppressDatalineEcho('10001', 'first', {
+    id: 'echo-3',
+    dstTerType: 2,
+    textHash,
+    ttlMs: 5000,
+  });
+  clock.mockReturnValue(now + 6000);
+  upstream.write(echoOnly);
+  expect(await take(echoOnly.length)).toEqual(echoOnly);
+  clock.mockRestore();
 });

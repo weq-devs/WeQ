@@ -18,14 +18,14 @@
  */
 
 import { memo, type JSX, type ReactElement, useMemo, useState } from 'react';
-import { Streamdown } from 'streamdown';
+import { defaultRehypePlugins, Streamdown, type BlockProps } from 'streamdown';
 import remarkGfm from 'remark-gfm';
 import { shikiCodeHighlighter } from '../views/agentlab/shikiHighlighter';
 import { useDataSaver } from '../lib/dataSaver';
 import { openLink } from '../lib/linkify';
 import type { QqMarkdownProps } from './QqMarkdown';
 import { imageSizeHint, normalizeBotMarkdown } from './qqBotMarkdown';
-import { remarkQqHighlight, remarkQqLineBreaks } from './qqMarkdownPlugins';
+import { rehypeMessageFontSize, remarkQqHighlight, remarkQqLineBreaks } from './qqMarkdownPlugins';
 
 const REMARK_PLUGINS = [remarkGfm, remarkQqLineBreaks, remarkQqHighlight];
 const PLUGINS = { code: shikiCodeHighlighter };
@@ -37,6 +37,13 @@ const PLUGINS = { code: shikiCodeHighlighter };
  * 所以 <script> / javascript: 链接照旧被拦。
  */
 const ALLOWED_TAGS = { mark: [] };
+
+const { raw, sanitize, harden } = defaultRehypePlugins;
+// Streamdown 自定义 rehype 列表时不会应用 allowedTags，沿用同一份清洗配置并放行 mark。
+const sanitizeWithMark: NonNullable<BlockProps['rehypePlugins']>[number] | undefined =
+  Array.isArray(sanitize)
+    ? [sanitize[0], { ...sanitize[1], tagNames: [...(sanitize[1]?.tagNames ?? []), 'mark'] }]
+    : sanitize;
 
 /**
  * 尊重 QQ 写在 alt 里的渲染尺寸（`![img#18px #18px](…)`）。不这么做的话 @ 提及
@@ -109,6 +116,7 @@ export const QqMarkdown = memo(function QqMarkdown({
   text,
   bot = false,
   renderLink,
+  fontSizing,
 }: QqMarkdownProps): ReactElement {
   const body = bot ? normalizeBotMarkdown(text) : text;
   const components = useMemo(() => {
@@ -121,6 +129,13 @@ export const QqMarkdown = memo(function QqMarkdown({
       },
     };
   }, [renderLink]);
+  const rehypePlugins = useMemo<NonNullable<BlockProps['rehypePlugins']> | undefined>(
+    () =>
+      fontSizing && raw && sanitizeWithMark && harden
+        ? [raw, sanitizeWithMark, harden, [rehypeMessageFontSize, fontSizing]]
+        : undefined,
+    [fontSizing],
+  );
   return (
     <div className={bot ? 'qq-md weq-asst-md qq-md-bot' : 'qq-md weq-asst-md'}>
       <Streamdown
@@ -128,6 +143,8 @@ export const QqMarkdown = memo(function QqMarkdown({
         plugins={PLUGINS}
         components={components}
         allowedTags={ALLOWED_TAGS}
+        mode={fontSizing ? 'static' : undefined}
+        rehypePlugins={rehypePlugins}
         parseIncompleteMarkdown={false}
       >
         {body}

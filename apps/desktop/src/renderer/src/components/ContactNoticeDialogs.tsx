@@ -537,7 +537,17 @@ function NoticeAvatar({
         activateProfile(
           event,
           () => onOpenProfile(user, anchor, group),
-          chatShortcut?.({ kind: 'direct', user }),
+          chatShortcut?.({
+            kind: 'direct',
+            user,
+            ...(group
+              ? {
+                  pokeGroupCode: group.code,
+                  tempSourceGroupCode: group.code,
+                  tempSourceGroupName: group.name,
+                }
+              : {}),
+          }),
         );
       }}
     >

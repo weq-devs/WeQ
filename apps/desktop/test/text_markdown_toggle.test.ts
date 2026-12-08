@@ -43,6 +43,28 @@ const message: Message = {
   qqElements: [{ type: 'text', data: { textContent: '**合成粗体**' } }],
 };
 
+it('字号特效保留 Markdown 结构，按可见字符处理单字及超大字', async () => {
+  const { QqMarkdown } = await import('../src/renderer/src/components/QqMarkdownContent');
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const render = (text: string, effect: 'mixed' | 'huge') =>
+    act(() => root.render(h(QqMarkdown, { text, fontSizing: { effect, seed: 42 } })));
+  try {
+    render('**𠮷**', 'mixed');
+    expect(host.querySelector('[data-streamdown="strong"]')?.textContent).toBe('𠮷');
+    expect(host.querySelector('.weq-message-font-small, .weq-message-font-large')).toBeNull();
+    render('**甲1！**\n\n==乙== [AB](https://example.org)', 'huge');
+    expect(
+      host.querySelector('[data-streamdown="strong"] .weq-message-font-large')?.textContent,
+    ).toBe('甲1！');
+    expect(host.querySelector('mark .weq-message-font-large')?.textContent).toBe('乙');
+    expect(host.querySelector('button.qq-link .weq-message-font-large')?.textContent).toBe('AB');
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
 describe('单条消息 Markdown 显示切换', () => {
   it('只认领纯文本 Markdown，不认领引用、表情、原生 Markdown 或普通文字', () => {
     expect(autoTextMarkdownBody(message.qqElements!)).toBe(message.body);

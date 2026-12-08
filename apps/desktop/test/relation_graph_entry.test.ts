@@ -506,3 +506,117 @@ it('单击群友或群头像直接打开旁边的标准名片，不再显示右�
     host.remove();
   }
 });
+
+it('重合图支持直接选群过滤、切换黑白名单并清理被滤掉的群对卡片', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  query.isLoading = false;
+  query.data = {
+    selfUin: '10001',
+    nodes: [
+      {
+        uid: 'u_1',
+        uin: '10002',
+        nick: '甲',
+        card: '',
+        groupCount: 2,
+        groupCodes: ['g1', 'g2'],
+        intimacy: 0,
+        isFriend: true,
+      },
+      {
+        uid: 'u_2',
+        uin: '10003',
+        nick: '乙',
+        card: '',
+        groupCount: 2,
+        groupCodes: ['g1', 'g2'],
+        intimacy: 0,
+        isFriend: true,
+      },
+      {
+        uid: 'u_3',
+        uin: '10004',
+        nick: '丙',
+        card: '',
+        groupCount: 2,
+        groupCodes: ['g1', 'g2'],
+        intimacy: 0,
+        isFriend: true,
+      },
+      {
+        uid: 'u_4',
+        uin: '10005',
+        nick: '丁',
+        card: '',
+        groupCount: 2,
+        groupCodes: ['g1', 'g3'],
+        intimacy: 0,
+        isFriend: false,
+      },
+    ],
+    groups: [
+      { code: 'g1', name: '甲群', memberCount: 4, sharedCount: 4, myLevel: 1 },
+      { code: 'g2', name: '乙群', memberCount: 3, sharedCount: 3, myLevel: 1 },
+      { code: 'g3', name: '丙群', memberCount: 1, sharedCount: 1, myLevel: 1 },
+    ],
+    scannedGroups: 3,
+    builtAt: 1,
+  };
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const click = (selector: string, scope: ParentNode = host) =>
+    act(() => scope.querySelector<HTMLButtonElement>(selector)!.click());
+  const pickRow = (name: string) => {
+    const row = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>('.weq-grouppick-row'),
+    ).find((button) => button.textContent?.includes(name));
+    expect(row).toBeDefined();
+    act(() => row!.click());
+  };
+  try {
+    act(() => root.render(h(RelationGraphView)));
+    click('.weq-relhome-cta');
+    click('[title="重叠矩阵"]');
+    expect(host.querySelector('.weq-graph-overlay-stat')?.textContent).toContain('3 个群');
+    expect(host.querySelector('.weq-graph-pick-btn')?.textContent).toContain('全部群聊参与计算');
+
+    // 先打开甲群 ↔ 乙群的群对卡片，随后通过直接点击「全部群聊参与计算」把乙群排除。
+    click('.weq-ov-matrix-cell:not(.is-empty)');
+    expect(host.querySelector('.weq-ov-paircard')).not.toBeNull();
+
+    click('.weq-graph-pick-btn');
+    pickRow('甲群');
+    pickRow('丙群');
+    click('[data-weq-dialog-confirm]', document.body);
+
+    expect(host.querySelector('[title="白名单"]')?.classList.contains('is-active')).toBe(true);
+    expect(host.querySelector('.weq-graph-pick-btn')?.textContent).toContain('选择群聊');
+    expect(host.querySelector('.weq-graph-pick-count')?.textContent).toBe('2');
+    expect(host.querySelector('.weq-graph-overlay-stat')?.textContent).toContain('2 个群');
+    expect(host.querySelector('.weq-ov-paircard')).toBeNull();
+
+    // 在重合图内直接切换到黑名单：排除甲群、丙群，仅剩乙群。
+    click('[title="黑名单"]');
+    expect(host.querySelector('.weq-graph-overlay-stat')?.textContent).toContain('1 个群');
+
+    // 清空选择并确认后自动恢复为全部群聊。
+    click('.weq-graph-pick-btn');
+    pickRow('甲群');
+    pickRow('丙群');
+    click('[data-weq-dialog-confirm]', document.body);
+    expect(host.querySelector('[title="全部"]')?.classList.contains('is-active')).toBe(true);
+    expect(host.querySelector('.weq-graph-pick-btn')?.textContent).toContain('全部群聊参与计算');
+    expect(host.querySelector('.weq-graph-overlay-stat')?.textContent).toContain('3 个群');
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});

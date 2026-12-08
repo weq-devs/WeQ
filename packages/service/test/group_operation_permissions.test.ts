@@ -176,4 +176,46 @@ describe('群操作提交前以真实目标重新核对', () => {
     });
     await expect(f.service.assertOperation('mute', 123, 'u_peer')).rejects.toThrow('来源已切换');
   });
+  it('群权限查询失败后按指数退避冷却，显式刷新或切换进程仍立即重试', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-07T06:00:00Z'));
+      const f = fixture();
+      let pid = 9;
+      const sendOidbPacket = vi.fn(async () => {
+        throw new Error('timeout');
+      });
+      const service = new GroupInfoService(f.session, {
+        nt: { sendOidbPacket },
+        resolvePid: () => pid,
+      });
+
+      await service.operationContext(123);
+      expect(sendOidbPacket).toHaveBeenCalledTimes(1);
+
+      // 首次失败后 30s 内被动查询直接复用降级缓存。
+      vi.advanceTimersByTime(29_000);
+      await service.operationContext(123);
+      expect(sendOidbPacket).toHaveBeenCalledTimes(1);
+
+      // 30s 后再次失败，冷却拉长到 60s。
+      vi.advanceTimersByTime(1_000);
+      await service.operationContext(123);
+      expect(sendOidbPacket).toHaveBeenCalledTimes(2);
+
+      vi.advanceTimersByTime(59_000);
+      await service.operationContext(123);
+      expect(sendOidbPacket).toHaveBeenCalledTimes(2);
+
+      // 显式 refresh 立即重试；QQ 进程切换也立即重试。
+      await service.operationContext(123, undefined, true);
+      expect(sendOidbPacket).toHaveBeenCalledTimes(3);
+
+      pid = 10;
+      await service.operationContext(123);
+      expect(sendOidbPacket).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

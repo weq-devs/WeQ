@@ -71,7 +71,21 @@ export class AgentLabConfigService {
 
   resolveVisionEndpoint(): AgentLabEndpoint | null {
     const ref = this.getDefaultModel('vision');
-    return ref ? this.resolveDefaultEndpoint(ref, 'vision') : null;
+    if (!ref) return null;
+    const endpoint = this.resolveDefaultEndpoint(ref, 'vision');
+    const effort = this.userConfig.getSettings().agentLab.defaultVisionReasoningEffort;
+    return effort && effort !== 'off' ? { ...endpoint, reasoningEffort: effort } : endpoint;
+  }
+
+  getDefaultVisionReasoningEffort(): string {
+    return this.userConfig.getSettings().agentLab.defaultVisionReasoningEffort;
+  }
+
+  setDefaultVisionReasoningEffort(effort: string): string {
+    const trimmed = effort.trim();
+    const next = trimmed && trimmed.length <= 64 ? trimmed : 'off';
+    this.userConfig.setSettings({ agentLab: { defaultVisionReasoningEffort: next } });
+    return this.getDefaultVisionReasoningEffort();
   }
 
   setDefaultVisionModel(ref: AgentLabModelRef | null) {

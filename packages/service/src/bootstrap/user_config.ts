@@ -725,6 +725,16 @@ export interface VoiceTranscribeConfig {
  *
  * 两个 id 都指向 `@weq/service` 的 OCR 模型注册表（`common/ocr_models.ts`）。
  */
+export type AutoOcrMode = 'off' | 'preview' | 'cached' | 'received';
+
+export interface AutoOcrTarget {
+  accountUin: string;
+  accountConfigId: string;
+  kind: 'c2c' | 'group';
+  id: string;
+  name: string;
+}
+
 export interface OcrModelsConfig {
   priority: RecognitionPriority;
   modelId: string;
@@ -734,6 +744,44 @@ export interface OcrModelsConfig {
   autoDownloadOriginal: boolean;
   /** 导出时同时向 QQ 发起的在线识别请求数。 */
   onlineConcurrency: number;
+  /** 图片消息自动 OCR 档位：关闭 / 预览时 / 缓存时 / 收到时。 */
+  autoMode: AutoOcrMode;
+  /** 自动 OCR 是否包含图片表情（sticker）。 */
+  autoIncludeStickers: boolean;
+  /** 指定会话收到时自动 OCR 名单（按账号归属，主档位非「收到时」生效）。 */
+  autoReceivedTargets: AutoOcrTarget[];
+}
+
+function normalizeAutoOcrMode(value: unknown, fallback: AutoOcrMode): AutoOcrMode {
+  return value === 'off' || value === 'preview' || value === 'cached' || value === 'received'
+    ? value
+    : fallback;
+}
+
+function normalizeAutoOcrTargets(value: unknown): AutoOcrTarget[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const out: AutoOcrTarget[] = [];
+  for (const item of value) {
+    if (!isRecord(item)) continue;
+    const { accountUin, accountConfigId, kind, id, name } = item;
+    if (
+      typeof accountUin !== 'string' ||
+      !accountUin ||
+      typeof accountConfigId !== 'string' ||
+      !accountConfigId ||
+      (kind !== 'c2c' && kind !== 'group') ||
+      typeof id !== 'string' ||
+      !id ||
+      typeof name !== 'string'
+    )
+      continue;
+    const key = `${accountUin}\u0000${accountConfigId}\u0000${kind}\u0000${id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ accountUin, accountConfigId, kind, id, name });
+  }
+  return out;
 }
 
 function recognitionPriority(value: unknown, fallback: RecognitionPriority): RecognitionPriority {
@@ -828,9 +876,16 @@ export interface AgentLabSettings {
   providers: AgentLabProviderConfig[];
   defaultModel: AgentLabModelRef | null;
   defaultVisionModel: AgentLabModelRef | null;
+  defaultVisionReasoningEffort: string;
   defaultEmbeddingModel: AgentLabModelRef | null;
   defaultContextWindowTokens: number;
   defaultMaxOutputTokens: number | null;
+}
+
+function normalizeReasoningEffortValue(value: unknown): string {
+  if (typeof value !== 'string') return 'off';
+  const trimmed = value.trim();
+  return trimmed && trimmed.length <= 64 ? trimmed : 'off';
 }
 
 function modelTokenCount(value: unknown): number | undefined {
@@ -871,14 +926,18 @@ export interface LinkPreviewConfig {
 }
 
 export type ComposerFontChoice = 'default' | 'legacy-dress' | number;
+export const COMPOSER_FONT_SIZES = ['none', 'mixed', 'huge'] as const;
+export type ComposerFontSize = (typeof COMPOSER_FONT_SIZES)[number];
 
 export interface ComposerFontSettings {
   choice: ComposerFontChoice;
+  size: ComposerFontSize;
 }
 
 export type AppSettingsPatch = Omit<DeepPartial<AppSettings>, 'composerFont'> & {
   composerFont?: {
     choice?: ComposerFontChoice | 'plain' | 'qq';
+    size?: ComposerFontSize;
     send?: boolean;
     preview?: boolean;
   };
@@ -887,7 +946,7 @@ export type AppSettingsPatch = Omit<DeepPartial<AppSettings>, 'composerFont'> & 
 };
 
 function messageFontSettings(settings?: AppSettingsPatch) {
-  const { choice, send } = settings?.composerFont ?? {};
+  const { choice, send, size } = settings?.composerFont ?? {};
   const legacyQq = settings?.sendWithQqFont;
   const legacyDress = settings?.sendWithDressFont;
   const legacySend = send ?? (legacyDress ? true : legacyQq);
@@ -905,6 +964,7 @@ function messageFontSettings(settings?: AppSettingsPatch) {
     groupChoice:
       groupChoice ?? (legacyDress === false || legacyQq !== undefined ? 'default' : undefined),
     defaultFont: settings?.defaultMessageFont ?? defaultFont,
+    size: size && COMPOSER_FONT_SIZES.includes(size) ? size : undefined,
   } as const;
 }
 
@@ -1369,6 +1429,9 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
     prefilterEnabled: false,
     autoDownloadOriginal: true,
     onlineConcurrency: 5,
+    autoMode: 'off',
+    autoIncludeStickers: false,
+    autoReceivedTargets: [],
   },
   // 8765 在 Windows 上常被百度输入法等占用，默认改用不常冲突的高端口；
   // 即便仍冲突，启动时也会自动向上探测可用端口（见 mcp/server.ts）。
@@ -1380,6 +1443,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
     providers: [],
     defaultModel: null,
     defaultVisionModel: null,
+    defaultVisionReasoningEffort: 'off',
     defaultEmbeddingModel: null,
     defaultContextWindowTokens: DEFAULT_MODEL_CONTEXT_WINDOW_TOKENS,
     defaultMaxOutputTokens: DEFAULT_MODEL_MAX_OUTPUT_TOKENS,
@@ -1411,7 +1475,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   showScrollToBottomButton: true,
   chatImageCacheMiB: DEFAULT_CHAT_IMAGE_CACHE_MIB,
   chatMessagePrewarmMiB: DEFAULT_CHAT_MESSAGE_PREWARM_MIB,
-  composerFont: { choice: 'default' },
+  composerFont: { choice: 'default', size: 'none' },
   defaultMessageFont: 'plain',
   showGroupAssistantMessageCount: false,
   externalChatpic: { dir: '', enabled: false },
@@ -2326,7 +2390,10 @@ export class UserConfigService {
       showScrollToBottomButton: s?.showScrollToBottomButton ?? d.showScrollToBottomButton,
       chatImageCacheMiB: normalizeChatImageCacheMiB(s?.chatImageCacheMiB),
       chatMessagePrewarmMiB: normalizeChatMessagePrewarmMiB(s?.chatMessagePrewarmMiB),
-      composerFont: { choice: fonts.groupChoice ?? d.composerFont.choice },
+      composerFont: {
+        choice: fonts.groupChoice ?? d.composerFont.choice,
+        size: fonts.size ?? d.composerFont.size,
+      },
       defaultMessageFont: fonts.defaultFont ?? d.defaultMessageFont,
       showGroupAssistantMessageCount:
         s?.showGroupAssistantMessageCount ?? d.showGroupAssistantMessageCount,
@@ -2407,6 +2474,12 @@ export class UserConfigService {
           s?.ocr?.onlineConcurrency,
           d.ocr.onlineConcurrency,
         ),
+        autoMode: normalizeAutoOcrMode(s?.ocr?.autoMode, d.ocr.autoMode),
+        autoIncludeStickers:
+          typeof s?.ocr?.autoIncludeStickers === 'boolean'
+            ? s.ocr.autoIncludeStickers
+            : d.ocr.autoIncludeStickers,
+        autoReceivedTargets: normalizeAutoOcrTargets(s?.ocr?.autoReceivedTargets),
       },
       mcp: {
         enabled: s?.mcp?.enabled ?? d.mcp.enabled,
@@ -2426,6 +2499,9 @@ export class UserConfigService {
         providers: normalizeAgentLabProviders(s?.agentLab?.providers) ?? d.agentLab.providers,
         defaultModel: normalizeAgentLabDefaultModel(s?.agentLab?.defaultModel),
         defaultVisionModel: normalizeAgentLabDefaultModel(s?.agentLab?.defaultVisionModel),
+        defaultVisionReasoningEffort: normalizeReasoningEffortValue(
+          s?.agentLab?.defaultVisionReasoningEffort,
+        ),
         defaultEmbeddingModel: normalizeAgentLabDefaultModel(s?.agentLab?.defaultEmbeddingModel),
         defaultContextWindowTokens:
           modelTokenCount(s?.agentLab?.defaultContextWindowTokens) ??
@@ -2573,7 +2649,10 @@ export class UserConfigService {
       chatMessagePrewarmMiB: normalizeChatMessagePrewarmMiB(
         patch.chatMessagePrewarmMiB ?? current.chatMessagePrewarmMiB,
       ),
-      composerFont: { choice: fonts.groupChoice ?? current.composerFont.choice },
+      composerFont: {
+        choice: fonts.groupChoice ?? current.composerFont.choice,
+        size: fonts.size ?? current.composerFont.size,
+      },
       defaultMessageFont: fonts.defaultFont ?? current.defaultMessageFont,
       showGroupAssistantMessageCount:
         patch.showGroupAssistantMessageCount ?? current.showGroupAssistantMessageCount,
@@ -2689,6 +2768,15 @@ export class UserConfigService {
           patch.ocr?.onlineConcurrency,
           current.ocr.onlineConcurrency,
         ),
+        autoMode: normalizeAutoOcrMode(patch.ocr?.autoMode, current.ocr.autoMode),
+        autoIncludeStickers:
+          typeof patch.ocr?.autoIncludeStickers === 'boolean'
+            ? patch.ocr.autoIncludeStickers
+            : current.ocr.autoIncludeStickers,
+        autoReceivedTargets:
+          patch.ocr?.autoReceivedTargets !== undefined
+            ? normalizeAutoOcrTargets(patch.ocr.autoReceivedTargets)
+            : current.ocr.autoReceivedTargets,
       },
       mcp: {
         enabled: patch.mcp?.enabled ?? current.mcp.enabled,
@@ -2717,6 +2805,10 @@ export class UserConfigService {
           patch.agentLab?.defaultVisionModel !== undefined
             ? normalizeAgentLabDefaultModel(patch.agentLab.defaultVisionModel)
             : current.agentLab.defaultVisionModel,
+        defaultVisionReasoningEffort:
+          patch.agentLab?.defaultVisionReasoningEffort !== undefined
+            ? normalizeReasoningEffortValue(patch.agentLab.defaultVisionReasoningEffort)
+            : current.agentLab.defaultVisionReasoningEffort,
         defaultEmbeddingModel:
           patch.agentLab?.defaultEmbeddingModel !== undefined
             ? normalizeAgentLabDefaultModel(patch.agentLab.defaultEmbeddingModel)
@@ -2800,6 +2892,23 @@ export class UserConfigService {
       (row) => row.accountUin !== accountUin || row.accountConfigId !== accountConfigId,
     );
     return this.setTypingStatusHidden([...others, ...hidden]);
+  }
+
+  setAutoOcrReceivedTargetsForAccount(
+    accountUin: string,
+    accountConfigId: string,
+    targets: AutoOcrTarget[],
+  ): OcrModelsConfig {
+    if (
+      targets.some(
+        (row) => row.accountUin !== accountUin || row.accountConfigId !== accountConfigId,
+      )
+    )
+      throw new Error('会话选择与目标账号不一致');
+    const others = this.getSettings().ocr.autoReceivedTargets.filter(
+      (row) => row.accountUin !== accountUin || row.accountConfigId !== accountConfigId,
+    );
+    return this.setSettings({ ocr: { autoReceivedTargets: [...others, ...targets] } }).ocr;
   }
 
   getLocalModelId(kind: keyof LocalModelResources): string {

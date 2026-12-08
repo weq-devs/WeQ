@@ -665,7 +665,7 @@ describe('MessageSendService.sendText（离线集成）', () => {
     nested73: { flag1: 0, flag2: 0, flag3: 0, flag4: 0, flag7: 0 },
     flag96: 0,
   };
-  const defaultGroupDress = [
+  const defaultDress = [
     { generalFlags: { bubbleDiyTextId: 0, flag16: 0, widgetId: 0, font: fontWireFields } },
     { bubble: { id: 0 } },
   ];
@@ -775,9 +775,9 @@ describe('MessageSendService.sendText（离线集成）', () => {
         elements: [{ kind: 'text', textContent: '账号气泡' }],
         preparedChatFont: preview.font,
       });
-      expect(elemsOf(native.calls[0]!.body).filter((elem) => 'bubble' in elem)).toEqual(
-        peerType === 'group' ? [{ bubble: { id: 0 } }] : [],
-      );
+      expect(elemsOf(native.calls[0]!.body).filter((elem) => 'bubble' in elem)).toEqual([
+        { bubble: { id: 0 } },
+      ]);
       expect(saved[0]).toMatchObject({
         localSent: true,
         decoration: { bubbleId: 2116371, fontId: 31001 },
@@ -847,18 +847,7 @@ describe('MessageSendService.sendText（离线集成）', () => {
             bubbleDiyTextId: 0,
             flag16: 0,
             widgetId: 22,
-            font:
-              peerType === 'group'
-                ? fontWireFields
-                : {
-                    fontId2: 0x10000,
-                    flag25: 0,
-                    flag30: 0,
-                    flag31: 0,
-                    flag34: 0,
-                    nested73: { flag2: 0 },
-                    flag96: 0,
-                  },
+            font: fontWireFields,
           },
         },
         { bubble: { id: 11 } },
@@ -906,7 +895,7 @@ describe('MessageSendService.sendText（离线集成）', () => {
       preparedChatFont: null,
     });
     expect(elemsOf(native.calls[1]!.body)).toEqual([
-      ...defaultGroupDress,
+      ...defaultDress,
       { text: { str: '明确不带字体' } },
     ]);
     expect(saved[1]!.decoration).toBeUndefined();
@@ -968,12 +957,12 @@ describe('MessageSendService.sendText（离线集成）', () => {
           {
             generalFlags: {
               bubbleDiyTextId: 0,
-              ...(peerType === 'group' ? { flag16: 0 } : {}),
+              flag16: 0,
               widgetId: 0,
               font: { ...fontWireFields, fontId2: [72057, 66173][index] },
             },
           },
-          ...(peerType === 'group' ? [{ bubble: { id: 0 } }] : []),
+          { bubble: { id: 0 } },
           { text: { str: ['第一条', '第二条'][index] } },
         ]);
       }
@@ -1094,6 +1083,7 @@ describe('MessageSendService.sendText（离线集成）', () => {
     expect(request.messageBody.richText.elems[0]).toEqual({
       generalFlags: {
         bubbleDiyTextId: 0,
+        flag16: 0,
         widgetId: 0,
         font: { ...fontWireFields, fontId2: 0x01017684 },
       },
@@ -1129,7 +1119,10 @@ describe('MessageSendService.sendText（离线集成）', () => {
     const request = decode(SEND_MESSAGE_REQUEST, native.calls[0]!.body) as {
       messageBody: { richText: { elems: Record<string, unknown>[] } };
     };
-    expect(request.messageBody.richText.elems).toEqual([{ text: { str: '缺少当前原值' } }]);
+    expect(request.messageBody.richText.elems).toEqual([
+      ...defaultDress,
+      { text: { str: '缺少当前原值' } },
+    ]);
   });
 
   it('同款并发发送合并历史原值查询', async () => {
@@ -1284,7 +1277,7 @@ describe('MessageSendService.sendText（离线集成）', () => {
       const { native, svc } = withDressFont({ activeFontId: 0x10000, useAccountFont: false });
       await svc.sendText({ ...group, text: '超范围' });
       expect(elemsOf(native.calls[0]!.body)).toEqual([
-        ...defaultGroupDress,
+        ...defaultDress,
         { text: { str: '超范围' } },
       ]);
     });
@@ -1321,6 +1314,60 @@ describe('MessageSendService.sendText（离线集成）', () => {
     });
 
     it.each([
+      { size: 'mixed', itemId: undefined, tag15: 16842752, tag34: 0 },
+      { size: 'mixed', itemId: 52490, tag15: 16911053, tag34: 0 },
+      { size: 'huge', itemId: undefined, tag15: 65536, tag34: 2000 },
+      { size: 'huge', itemId: 52490, tag15: 133837, tag34: 2000 },
+    ] as const)('字号 $size 与字体 $itemId 独立编码并保留到本地回显', async (sample) => {
+      const saved: import('../src/account/gap_history').GapFetchedMessage[] = [];
+      const native = fakeNative();
+      let size: 'none' | 'mixed' | 'huge' = sample.size;
+      const svc = new MessageSendService(
+        native as never,
+        fakeSession(),
+        () => 1,
+        undefined,
+        async (row) => {
+          saved.push(row);
+        },
+        undefined,
+        () => false,
+        undefined,
+        undefined,
+        undefined,
+        () => sample.itemId,
+        () => sample.itemId !== undefined,
+        undefined,
+        undefined,
+        () => size,
+      );
+      const prepared = await svc.prepareChatFont(group);
+      expect(prepared).toMatchObject({ fontId: sample.itemId ?? 0, fontId2Raw: sample.tag15 });
+      expect(await svc.prepareChatFont(direct)).toBeNull();
+      const elements = [{ kind: 'text' as const, textContent: '字号特效' }];
+      await svc.sendElements({ ...group, elements });
+      size = 'none';
+      await svc.sendElements({ ...group, elements, preparedChatFont: prepared });
+      for (const call of native.calls) {
+        expect(elemsOf(call.body)[0]).toMatchObject({
+          generalFlags: { font: { fontId2: sample.tag15, flag34: sample.tag34 } },
+        });
+      }
+      expect(saved).toHaveLength(2);
+      for (const row of saved) {
+        expect(row.decoration).toMatchObject({
+          fontId: sample.itemId ?? 0,
+          fontId2Raw: sample.tag15,
+          ...(sample.tag34 ? { fontSizeRaw: sample.tag34 } : {}),
+        });
+      }
+      await svc.sendElements({ ...group, elements });
+      expect(elemsOf(native.calls[2]!.body)[0]).toMatchObject({
+        generalFlags: { font: { fontId2: sample.itemId ? 0x10acd : 0x10000, flag34: 0 } },
+      });
+    });
+
+    it.each([
       ['私聊', undefined],
       ['群临时会话', '12345'],
     ])('%s 使用 QQ 同款原值，群聊选款和旧客户端提交的字体都不能覆盖', async (_, tempGroupCode) => {
@@ -1349,7 +1396,10 @@ describe('MessageSendService.sendText（离线集成）', () => {
           preparedChatFont: { fontId: 22045, fontId2Raw: 0x11d56 },
           dress: { fontId2Raw: 0x11d56 },
         });
-        expect(elemsOf(native.calls[0]!.body)).toEqual([{ text: { str: '普通字体' } }]);
+        expect(elemsOf(native.calls[0]!.body)).toEqual([
+          ...defaultDress,
+          { text: { str: '普通字体' } },
+        ]);
         await svc.sendText({ ...group, text: '装扮字体' });
         expect(elemsOf(native.calls[1]!.body)[0]).toMatchObject({
           generalFlags: { font: { fontId2: 0x11d56 } },
@@ -1509,7 +1559,7 @@ describe('MessageSendService.sendText（离线集成）', () => {
     expect(Number(body.routingHead?.grp?.groupCode)).toBe(2863253201);
     const elems = body.messageBody?.richText?.elems ?? [];
     expect(elems).toHaveLength(6);
-    expect(elems.slice(0, 2)).toEqual(defaultGroupDress);
+    expect(elems.slice(0, 2)).toEqual(defaultDress);
     expect(elems[2]).toHaveProperty('replyElement');
     expect(elems[3]).toHaveProperty('text');
     expect(elems[5]).toEqual({ text: { str: '你好' } });
@@ -1665,16 +1715,15 @@ describe('MessageSendService.sendText（离线集成）', () => {
     async (peerType) => {
       const native = fakeNative();
       const svc = new MessageSendService(native as never, fakeSession(), () => 1);
-      const dress = peerType === 'group' ? defaultGroupDress : [];
       for (const text of [' ', '\n', '\n\n', ' \t\r\n ', '\n 正文 \n']) {
         await svc.sendText({ peerType, targetId: '20002', text });
         const body = decode(SEND_MESSAGE_REQUEST, native.calls.at(-1)!.body);
-        expect(body.messageBody.richText.elems).toEqual([...dress, { text: { str: text } }]);
+        expect(body.messageBody.richText.elems).toEqual([...defaultDress, { text: { str: text } }]);
       }
       await svc.sendText({ peerType, targetId: '20002', text: '', replyToMsgSeq: 7 });
       const body = decode(SEND_MESSAGE_REQUEST, native.calls.at(-1)!.body);
       expect(body.messageBody.richText.elems).toMatchObject([
-        ...dress,
+        ...(peerType === 'group' ? defaultDress : []),
         { replyElement: { origMsgSeq: [7] } },
         { text: { str: ' ' } },
       ]);
@@ -1739,7 +1788,7 @@ describe('MessageSendService.sendText（离线集成）', () => {
       messageBody?: { richText?: { elems?: Record<string, unknown>[] } };
     };
     const elems = body.messageBody?.richText?.elems ?? [];
-    expect(elems).toEqual([...defaultGroupDress, { text: { str: '你好' } }]);
+    expect(elems).toEqual([...defaultDress, { text: { str: '你好' } }]);
   });
 
   it('非法装扮 id：联网之前就拦下', async () => {
@@ -1860,6 +1909,121 @@ describe('sendFile（群文件 / 私聊文件）', () => {
     await expect(svc.sendFile({ peerType: 'group', targetId: '1', path: '  ' })).rejects.toThrow(
       /路径不能为空/,
     );
+  });
+
+  it('群临时会话发文件：非法群号 / 缺 uid / 设备会话在联网前报错', async () => {
+    const native = fakeNative();
+    const svc = new MessageSendService(native as never, fakeSession(), () => 1);
+    await expect(
+      svc.sendFile({
+        peerType: 'c2c',
+        targetId: '30003',
+        tempGroupCode: '555',
+        path: '/tmp/x.bin',
+      }),
+    ).rejects.toThrow(/uid/);
+    await expect(
+      svc.sendFile({
+        peerType: 'c2c',
+        targetId: 'u_friend',
+        tempGroupCode: '群号',
+        path: '/tmp/x.bin',
+      }),
+    ).rejects.toThrow(/纯数字/);
+    await expect(
+      svc.sendFile({
+        peerType: 'c2c',
+        targetId: 'u_Wcc5rknRRqRO8y5gxMD6sA',
+        tempGroupCode: '555',
+        path: '/tmp/x.bin',
+      }),
+    ).rejects.toThrow(/设备会话/);
+    expect(native.calls).toHaveLength(0);
+  });
+
+  it('群临时会话发文件：走私聊文件上传管线并返回 scene=group-temp', async () => {
+    const filePath = path.join(dir, 'temp-file.txt');
+    await fsp.writeFile(filePath, 'hello temp file');
+    const oidbCalls: string[] = [];
+    const ssoCalls: Array<{ cmd: string; body: Uint8Array }> = [];
+    const uploadResp = message([
+      {
+        name: 'upload',
+        tag: 19,
+        type: message([
+          { name: 'retCode', tag: 10, type: 'int32' },
+          { name: 'uuid', tag: 90, type: 'string' },
+          { name: 'boolFileExist', tag: 110, type: 'bool' },
+          { name: 'fileAddon', tag: 200, type: 'string' },
+        ]),
+      },
+    ]);
+    const finalizeResp = message([
+      {
+        name: 'setStatus',
+        tag: 10,
+        type: message([{ name: 'retCode', tag: 10, type: 'int32' }]),
+      },
+    ]);
+    const native = {
+      sendOidbPacket: async (_pid: number, cmd: number, sub: number) => {
+        oidbCalls.push(`${cmd.toString(16)}_${sub}`);
+        if (cmd === 0xe37 && sub === 1700) {
+          return Buffer.from(
+            encode(uploadResp, {
+              upload: {
+                retCode: 0,
+                uuid: 'temp-uuid-1',
+                fileAddon: 'temp-hash-1',
+                boolFileExist: true,
+              },
+            }),
+          );
+        }
+        if (cmd === 0xe37 && sub === 800) {
+          return Buffer.from(encode(finalizeResp, { setStatus: { retCode: 0 } }));
+        }
+        throw new Error(`未预期的 OIDB ${cmd.toString(16)}_${sub}`);
+      },
+      sendPacket: async (_pid: number, cmd: string, body: Buffer) => {
+        ssoCalls.push({ cmd, body: new Uint8Array(body) });
+        return Buffer.from(
+          encode(SEND_MESSAGE_RESPONSE, { result: 0, privateSequence: 88, timestamp1: 1700000000 }),
+        );
+      },
+    };
+    const svc = new MessageSendService(native as never, fakeSession(), () => 1);
+    const outcome = await svc.sendFile({
+      peerType: 'c2c',
+      targetId: 'u_friend',
+      tempGroupCode: 2863253201,
+      path: filePath,
+    });
+    expect(outcome.ok).toBe(true);
+    expect(outcome.scene).toBe('group-temp');
+    expect(outcome.peerType).toBe('c2c');
+    expect(outcome.uid).toBe('u_friend');
+    expect(outcome.fileId).toBe('temp-uuid-1');
+    expect(oidbCalls).toEqual(['e37_1700', 'e37_800']);
+    expect(ssoCalls.map((c) => c.cmd)).toEqual(['MessageSvc.PbSendMsg']);
+    const sent = decode(SEND_MESSAGE_REQUEST, ssoCalls[0]!.body) as {
+      routingHead?: {
+        trans0x211?: {
+          ccCmd?: number;
+          c2cType?: number;
+          serviceType?: number;
+          uid?: string;
+          groupCode?: bigint;
+        };
+      };
+    };
+    expect(sent.routingHead?.trans0x211).toEqual({
+      ccCmd: 4,
+      c2cType: 2,
+      serviceType: 0,
+      uid: 'u_friend',
+      groupCode: 2863253201n,
+    });
   });
 });
 
@@ -2251,6 +2415,52 @@ describe('sendForward（合并转发，离线）', () => {
     expect(outcome.resId).toBe('res-x');
     expect(outcome.hint).toMatch(/卡片没发出去|重发/);
   });
+
+  it('群临时会话合并转发：非法群号 / 缺 uid / 设备会话在联网前报错', async () => {
+    const native = forwardNative();
+    const svc = new MessageSendService(native as never, fakeSession(), () => 1);
+    const nodes = [{ elements: [{ kind: 'text' as const, textContent: 'hi' }] }];
+    await expect(
+      svc.sendForward({ peerType: 'c2c', targetId: '30003', tempGroupCode: '555', nodes }),
+    ).rejects.toThrow(/uid/);
+    await expect(
+      svc.sendForward({ peerType: 'c2c', targetId: 'u_friend', tempGroupCode: '群号', nodes }),
+    ).rejects.toThrow(/纯数字/);
+    await expect(
+      svc.sendForward({
+        peerType: 'c2c',
+        targetId: 'u_Wcc5rknRRqRO8y5gxMD6sA',
+        tempGroupCode: '555',
+        nodes,
+      }),
+    ).rejects.toThrow(/设备会话/);
+    expect(native.calls).toHaveLength(0);
+  });
+
+  it('群临时会话合并转发：SsoSendLongMsg 走私聊上传，卡片走 grpTmp 路由', async () => {
+    const native = forwardNative('res-temp-forward');
+    const svc = new MessageSendService(native as never, fakeSession(), () => 1);
+    const outcome = await svc.sendForward({
+      peerType: 'c2c',
+      targetId: 'u_friend',
+      tempGroupCode: '555666',
+      title: '群临时转发',
+      nodes: [{ elements: [{ kind: 'text', textContent: 'temp hello' }] }],
+    });
+    expect(outcome.ok).toBe(true);
+    expect(outcome.scene).toBe('group-temp');
+    expect(outcome.resId).toBe('res-temp-forward');
+    expect(native.calls).toHaveLength(2);
+    expect(native.calls[0].cmd).toBe('trpc.group.long_msg_interface.MsgService.SsoSendLongMsg');
+    expect(native.calls[1].cmd).toBe('MessageSvc.PbSendMsg');
+    const cardReq = decode(SEND_MESSAGE_REQUEST, native.calls[1].body) as {
+      routingHead?: { grpTmp?: { groupUin?: bigint; toUid?: string } };
+    };
+    expect(cardReq.routingHead?.grpTmp).toEqual({
+      groupUin: 555666n,
+      toUid: 'u_friend',
+    });
+  });
 });
 
 // ─────────────────────── Ark 卡片：图文 / 推荐 / 位置 ───────────────────────
@@ -2347,6 +2557,27 @@ describe('MessageSendService.sendArkCard（离线集成）', () => {
       svc.sendArkCard({ peerType: 'group', targetId: '1', arkData: 'not json' }),
     ).rejects.toThrow(/合法的 JSON/);
     expect(native.calls).toHaveLength(0);
+  });
+
+  it('群临时会话：传 tempGroupCode 走 grpTmp 路由', async () => {
+    const native = fakeNative();
+    const svc = new MessageSendService(native as never, fakeSession(), () => 7);
+    const ark = JSON.stringify({ app: 'com.tencent.tuwen.lua', view: 'news' });
+
+    const outcome = await svc.sendArkCard({
+      peerType: 'c2c',
+      targetId: 'u_friend',
+      tempGroupCode: 2863253201,
+      arkData: ark,
+    });
+
+    expect(outcome.ok).toBe(true);
+    expect(outcome.scene).toBe('group-temp');
+    const body = decode(SEND_MESSAGE_REQUEST, native.calls[0]!.body) as {
+      routingHead?: { grpTmp?: { groupUin?: bigint; toUid?: string }; c2c?: unknown };
+    };
+    expect(body.routingHead?.grpTmp).toEqual({ groupUin: 2863253201n, toUid: 'u_friend' });
+    expect(body.routingHead?.c2c).toBeUndefined();
   });
 });
 
@@ -2504,6 +2735,31 @@ describe('MessageSendService.sendContactCard（离线集成）', () => {
       svc.sendContactCard({ peerType: 'group', targetId: '1', kind: 'group', contactId: 2 }),
     ).rejects.toThrow(/没有生成推荐卡片|空的/);
     expect(sso).toHaveLength(0);
+  });
+
+  it('群临时会话推荐卡片：先取卡，再经 grpTmp 路由发出', async () => {
+    const ark = JSON.stringify({ app: 'com.tencent.troopsharecard', view: 'group' });
+    const { oidb, sso, native } = contactNative(ark);
+    const svc = new MessageSendService(native, fakeSession(), () => 11);
+
+    const outcome = await svc.sendContactCard({
+      peerType: 'c2c',
+      targetId: 'u_friend',
+      tempGroupCode: '2863253201',
+      kind: 'group',
+      contactId: 456789,
+    });
+
+    expect(outcome.ok).toBe(true);
+    expect(outcome.scene).toBe('group-temp');
+    expect(outcome.arkJson).toBe(ark);
+    expect(oidb).toHaveLength(1);
+    expect(sso).toHaveLength(1);
+    const body = decode(SEND_MESSAGE_REQUEST, sso[0]!.body) as {
+      routingHead?: { grpTmp?: { groupUin?: bigint; toUid?: string }; c2c?: unknown };
+    };
+    expect(body.routingHead?.grpTmp).toEqual({ groupUin: 2863253201n, toUid: 'u_friend' });
+    expect(body.routingHead?.c2c).toBeUndefined();
   });
 });
 

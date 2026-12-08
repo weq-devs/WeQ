@@ -93,6 +93,7 @@ export const preferenceDefaults = {
   backspaceRemovesQuote: true,
   slashEmojiEnabled: true,
   slashEmojiAutoReplace: true,
+  memeSuggestEnabled: true,
   keepConversationPositionOnHover: false,
   closeConversationOutsideView: true,
   autoFetchMissingMessages: false,

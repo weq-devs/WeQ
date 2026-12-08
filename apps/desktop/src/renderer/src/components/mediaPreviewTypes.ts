@@ -10,6 +10,7 @@ export interface PreviewOcrContext {
   md5?: string;
   fileSize?: number;
   expiresAt?: number;
+  isSticker?: boolean;
 }
 
 export interface PreviewMedia {

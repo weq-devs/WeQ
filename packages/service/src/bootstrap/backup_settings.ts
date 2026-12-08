@@ -6,6 +6,7 @@ import {
 } from '../account/db_repair/maintenance_types';
 import type { AccountConfig } from '../account/user_config';
 import {
+  COMPOSER_FONT_SIZES,
   DEFAULT_APP_SETTINGS,
   MAX_LOG_RETENTION_DAYS,
   type AppSettings,
@@ -310,6 +311,7 @@ export function validateWeqAppSettings(value: unknown): asserts value is WeqAppB
   // 默认空数组无法描述元素结构，输入状态单独校验，避免被当作普通对象。
   const {
     typingStatus,
+    ocr: rawOcr,
     home,
     contactCard,
     qqShowCacheDays,
@@ -370,8 +372,15 @@ export function validateWeqAppSettings(value: unknown): asserts value is WeqAppB
     fail('settings.defaultMessageFont');
   if (composerFont !== undefined) {
     const path = 'settings.composerFont';
-    const { choice, ...switches } = fields(composerFont, path, [], ['choice', 'send', 'preview']);
+    const { choice, size, ...switches } = fields(
+      composerFont,
+      path,
+      [],
+      ['choice', 'size', 'send', 'preview'],
+    );
     shape(switches, { send: true, preview: false }, path);
+    if (size !== undefined && !COMPOSER_FONT_SIZES.some((mode) => mode === size))
+      fail(`${path}.size`);
     if (
       choice !== undefined &&
       choice !== 'default' &&
@@ -380,6 +389,12 @@ export function validateWeqAppSettings(value: unknown): asserts value is WeqAppB
       choice !== 'legacy-dress'
     )
       number(choice, `${path}.choice`, 1, 0xffff);
+  }
+  const ocr = rawOcr === undefined ? undefined : record(rawOcr, 'settings.ocr');
+  if (ocr !== undefined) {
+    const { autoReceivedTargets: _targets, ...ocrScalars } = ocr;
+    const { autoReceivedTargets: _defaultTargets, ...defaultOcrScalars } = DEFAULT_APP_SETTINGS.ocr;
+    shape(ocrScalars, defaultOcrScalars, 'settings.ocr');
   }
   shape(scalarSettings, snapshotWeqSettings(DEFAULT_APP_SETTINGS), 'settings');
   if (input.aiImages !== undefined) {
@@ -553,9 +568,36 @@ export function validateWeqAppSettings(value: unknown): asserts value is WeqAppB
     input.voiceTranscribe === undefined
       ? undefined
       : record(input.voiceTranscribe, 'settings.voiceTranscribe');
-  const ocr = input.ocr === undefined ? undefined : record(input.ocr, 'settings.ocr');
   if (ocr?.autoDownloadOriginal !== undefined && typeof ocr.autoDownloadOriginal !== 'boolean')
     fail('settings.ocr.autoDownloadOriginal');
+  if (
+    ocr?.autoMode !== undefined &&
+    ocr.autoMode !== 'off' &&
+    ocr.autoMode !== 'preview' &&
+    ocr.autoMode !== 'cached' &&
+    ocr.autoMode !== 'received'
+  )
+    fail('settings.ocr.autoMode');
+  if (ocr?.autoIncludeStickers !== undefined && typeof ocr.autoIncludeStickers !== 'boolean')
+    fail('settings.ocr.autoIncludeStickers');
+  if (ocr?.autoReceivedTargets !== undefined) {
+    const path = 'settings.ocr.autoReceivedTargets';
+    if (!Array.isArray(ocr.autoReceivedTargets)) fail(path);
+    ocr.autoReceivedTargets.forEach((item, index) => {
+      const target = record(item, `${path}[${index}]`);
+      if (
+        typeof target.accountUin !== 'string' ||
+        !target.accountUin ||
+        typeof target.accountConfigId !== 'string' ||
+        !target.accountConfigId ||
+        (target.kind !== 'c2c' && target.kind !== 'group') ||
+        typeof target.id !== 'string' ||
+        !target.id ||
+        typeof target.name !== 'string'
+      )
+        fail(`${path}[${index}]`);
+    });
+  }
   for (const [key, config] of [
     ['ocr', ocr],
     ['voiceTranscribe', voice],
@@ -856,6 +898,7 @@ export function validateWeqApiSettings(
       [
         'defaultModel',
         'defaultVisionModel',
+        'defaultVisionReasoningEffort',
         'defaultEmbeddingModel',
         'defaultContextWindowTokens',
         'defaultMaxOutputTokens',
@@ -865,6 +908,11 @@ export function validateWeqApiSettings(
       number(agent.defaultContextWindowTokens, 'api.agentLab.defaultContextWindowTokens', 1);
     if (agent.defaultMaxOutputTokens != null)
       number(agent.defaultMaxOutputTokens, 'api.agentLab.defaultMaxOutputTokens', 1);
+    if (agent.defaultVisionReasoningEffort !== undefined) {
+      string(agent.defaultVisionReasoningEffort, 'api.agentLab.defaultVisionReasoningEffort', true);
+      if (String(agent.defaultVisionReasoningEffort).length > 64)
+        fail('api.agentLab.defaultVisionReasoningEffort');
+    }
     if (agent.defaultVisionModel !== undefined && agent.defaultVisionModel !== null) {
       const ref = fields(agent.defaultVisionModel, 'api.agentLab.defaultVisionModel', [
         'providerId',

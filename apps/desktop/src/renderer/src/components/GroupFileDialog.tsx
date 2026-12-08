@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, LocateFixed, RefreshCw, Square, X } from 'lucide-react';
 import { client, trpc } from '../trpc/client';
 import { useQQAutoRefresh } from '../hooks/useQQAutoRefresh';
@@ -22,6 +22,7 @@ import { PAGE_REENTRY_STALE_MS } from '../lib/pageDataCache';
 import { useRenderDocument } from '../lib/renderDocument';
 import { IS_ELECTRON } from '../lib/target.shared';
 import { useToolWindowCloseRequest } from '../hooks/useCompositionWindow';
+import { useToast } from './Toast.shared';
 
 export interface Props {
   embedded?: boolean;
@@ -54,6 +55,7 @@ function GroupFileDialogBody({
 }: Props) {
   const a = useQQAction(`group-file-window:${groupCode}`);
   const save = useExportSavePolicy();
+  const push = useToast((state) => state.push);
   const report = useExportReportDialog();
   const [transferTarget, setTransferTarget] = useState<{
     directory: string;
@@ -97,6 +99,29 @@ function GroupFileDialogBody({
     },
   );
   const listing = read.data?.targetDirectory === current.id ? read.data : null;
+  const savedFiles = useMemo(
+    () =>
+      (listing?.files ?? []).map((file) => ({
+        fileId: file.fileId,
+        fileName: file.fileName,
+        fileSize: file.fileSize,
+      })),
+    [listing?.files],
+  );
+  const savedLocations = trpc.account.mediaResource.groupFileLocations.useQuery(
+    { ...a.binding!, groupCode, files: savedFiles },
+    {
+      enabled: IS_ELECTRON && Boolean(a.binding) && savedFiles.length > 0,
+      staleTime: 0,
+      refetchOnMount: true,
+      refetchOnWindowFocus: true,
+      retry: false,
+    },
+  );
+  const savedByFileId = useMemo(
+    () => new Map((savedLocations.data ?? []).map((item) => [item.fileId, item])),
+    [savedLocations.data],
+  );
   const error = read.error?.message ?? (read.data && !listing ? '返回目录与目标不一致' : null);
   const loading = read.isFetching && !listing;
   const searchMissing =
@@ -145,6 +170,27 @@ function GroupFileDialogBody({
     fileName: file.fileName,
     busId: file.busId,
   });
+  async function openSavedGroupFile(file: GroupFileWire, key: string) {
+    if (!a.binding) return;
+    try {
+      const opened = await client.account.mediaResource.openGroupFile.mutate({
+        ...a.binding,
+        groupCode,
+        fileId: file.fileId,
+        fileName: file.fileName,
+        fileSize: file.fileSize,
+        key,
+      });
+      if (!opened) void savedLocations.refetch();
+    } catch (reason) {
+      push({
+        tone: 'error',
+        title: '媒体保存操作失败',
+        detail: reason instanceof Error ? reason.message : String(reason),
+      });
+      void savedLocations.refetch();
+    }
+  }
   async function saveSelected(files: GroupFileWire[], folders: GroupFolderWire[]) {
     if (!listing || !a.binding || !save.binding) throw new Error('账号或目录尚未就绪');
     if (files.length === 1 && folders.length === 0) {
@@ -335,6 +381,13 @@ function GroupFileDialogBody({
                   className="icon-button"
                   label={`保存 ${file.fileName}`}
                   iconOnly
+                  existingSaved={
+                    savedByFileId.has(file.fileId)
+                      ? {
+                          open: () => openSavedGroupFile(file, savedByFileId.get(file.fileId)!.key),
+                        }
+                      : undefined
+                  }
                 />
               </>
             )}

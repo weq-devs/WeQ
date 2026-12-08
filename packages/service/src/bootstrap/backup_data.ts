@@ -415,7 +415,9 @@ function cloneData(value: unknown, path: string): void {
       if (entry[key] !== undefined) text(entry[key], path);
     if (
       entry.reasoningEffort !== undefined &&
-      !['off', 'low', 'medium', 'high'].includes(String(entry.reasoningEffort))
+      (typeof entry.reasoningEffort !== 'string' ||
+        !entry.reasoningEffort.trim() ||
+        entry.reasoningEffort.trim().length > 64)
     )
       invalid(path);
     return;

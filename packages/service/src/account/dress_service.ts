@@ -37,6 +37,8 @@ export interface InstalledFont {
   deriveVersion: number;
   /** `eimg` 炫彩帧（按画布尺寸分好组）；字体里没有 `eimg` 时为 null。 */
   fx: FontFx | null;
+  /** SFNT `hhea` 行高与 `unitsPerEm` 的比值。 */
+  lineHeightEm?: number;
 }
 
 /**
@@ -238,12 +240,12 @@ export class DressService {
    */
   async installFont(itemId: number, name: string, previewUrl?: string): Promise<InstalledFont> {
     // 1. 下载/转换资源到共享缓存。
-    const { family, file, deriveVersion, fx } = await this.fetchFont(itemId);
+    const { family, file, deriveVersion, fx, lineHeightEm } = await this.fetchFont(itemId);
 
     // 2. 标记已装 + 记录商城元数据。
     this.config.markFontInstalled(itemId, { name, previewUrl });
 
-    return { itemId, name, previewUrl, family, file, deriveVersion, fx };
+    return { itemId, name, previewUrl, family, file, deriveVersion, fx, lineHeightEm };
   }
 
   /**

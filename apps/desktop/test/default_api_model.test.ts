@@ -30,8 +30,10 @@ const f = vi.hoisted(() => ({
     available: true,
     error: null,
   } as ModelStatus,
+  visionEffort: 'off',
   saveVision: vi.fn(),
   saveEmbedding: vi.fn(),
+  saveVisionEffort: vi.fn(),
   save: vi.fn(),
   refetch: vi.fn(),
   invalidate: vi.fn(),
@@ -44,6 +46,11 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
         getDefaultVisionModel: {
           setData: (_: undefined, value: typeof f.visionStatus) => {
             f.visionStatus = value;
+          },
+        },
+        getDefaultVisionReasoningEffort: {
+          setData: (_: undefined, value: string) => {
+            f.visionEffort = value;
           },
         },
         getDefaultEmbeddingModel: {
@@ -62,6 +69,12 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
     bootstrap: {
       getDefaultVisionModel: {
         useQuery: () => ({ data: f.visionStatus, error: f.queryError, refetch: f.refetch }),
+      },
+      getDefaultVisionReasoningEffort: {
+        useQuery: () => ({ data: f.visionEffort }),
+      },
+      setDefaultVisionReasoningEffort: {
+        useMutation: () => ({ mutateAsync: f.saveVisionEffort, isLoading: false }),
       },
       getDefaultEmbeddingModel: {
         useQuery: () => ({ data: f.embeddingStatus, error: f.queryError, refetch: f.refetch }),
@@ -106,6 +119,7 @@ beforeEach(() => {
     available: true,
     error: null,
   };
+  f.visionEffort = 'off';
   f.embeddingStatus = {
     ref: { providerId: 'synthetic', model: 'embedding' },
     available: true,
@@ -115,6 +129,8 @@ beforeEach(() => {
     save.mockReset();
     save.mockImplementation(async ({ ref }) => ({ ref, available: !!ref, error: null }));
   }
+  f.saveVisionEffort.mockReset();
+  f.saveVisionEffort.mockImplementation(async ({ effort }) => effort);
   f.save.mockReset();
   f.save.mockImplementation(async ({ ref }) => ({ ref, available: !!ref, error: null }));
 });

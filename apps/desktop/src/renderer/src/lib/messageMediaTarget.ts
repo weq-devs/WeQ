@@ -54,7 +54,15 @@ export function messageMediaTarget(
       : element.type === 'pic' && data.subType === 1
         ? 'emoji'
         : (element.type as MessageMediaTarget['kind']);
-  const md5 = String(data.md5 ?? '');
+  const contentHash = String(data.contentHash ?? '');
+  const md5 =
+    String(data.md5 ?? '') ||
+    String(data.md5Bytes2 ?? '') ||
+    (kind === 'file' && /^[a-f0-9]{32}$/i.test(contentHash) ? contentHash : '');
+  const sha1 = kind === 'file' && /^[a-f0-9]{40}$/i.test(contentHash) ? contentHash : undefined;
+  const rawSize = Number(data.fileSize);
+  const fileSize =
+    kind === 'file' && Number.isSafeInteger(rawSize) && rawSize > 0 ? rawSize : undefined;
   const pack = String(data.emojiPackId ?? '');
   const hash = String(data.marketEmoticonIdHex ?? '');
   const msgId = forward ? forward.carrier.msgId : (message.msgId ?? '');
@@ -102,6 +110,8 @@ export function messageMediaTarget(
     name,
     token,
     md5,
+    ...(sha1 ? { sha1 } : {}),
+    ...(fileSize !== undefined ? { fileSize } : {}),
     msgId,
     conv,
     ...locator,

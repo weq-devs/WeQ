@@ -25,6 +25,13 @@
  * mdast 节点的最小形态：只用得到 type / value / children，不值得为一个插件把
  * @types/mdast 拉成直接依赖。
  */
+import {
+  fontSeedAt,
+  messageFontSizeRuns,
+  mixedFontSizeApplies,
+  type MessageFontSizing,
+} from '../lib/messageFontSize';
+
 interface MdastNode {
   type: string;
   value?: string;
@@ -103,5 +110,61 @@ export function remarkQqHighlight(): (tree: unknown) => void {
       }
       return out;
     });
+  };
+}
+
+interface HastNode {
+  type: string;
+  tagName?: string;
+  value?: string;
+  position?: unknown;
+  properties?: Record<string, unknown>;
+  children?: HastNode[];
+}
+
+/** 处理清洗完成的正文文本，保留 Markdown 结构、按钮和独立代码块。 */
+export function rehypeMessageFontSize(sizing: MessageFontSizing): (tree: unknown) => void {
+  return (tree) => {
+    const parents: HastNode[] = [];
+    const text: string[] = [];
+    const visibleText = (node: HastNode): node is HastNode & { value: string } =>
+      node.type === 'text' &&
+      typeof node.value === 'string' &&
+      Boolean(node.position || node.value.trim());
+
+    function visit(node: HastNode) {
+      if (!node.children || node.tagName === 'pre') return;
+      if (node.children.some(visibleText)) parents.push(node);
+      for (const child of node.children) {
+        if (visibleText(child)) text.push(child.value);
+        else visit(child);
+      }
+    }
+    visit(tree as HastNode);
+    if (sizing.effect === 'mixed' && !mixedFontSizeApplies(text.join(''))) return;
+
+    let offset = 0;
+    for (const parent of parents) {
+      parent.children = parent.children?.flatMap((node) => {
+        if (!visibleText(node)) return [node];
+        const runs = messageFontSizeRuns(
+          node.value,
+          sizing.effect,
+          fontSeedAt(sizing.seed, offset),
+        );
+        offset += node.value.length;
+        if (!runs) return [node];
+        return runs.map(({ text, size }) => ({
+          type: size ? 'element' : 'text',
+          ...(size
+            ? {
+                tagName: 'span',
+                properties: { className: [`weq-message-font-${size}`] },
+                children: [{ type: 'text', value: text }],
+              }
+            : { value: text }),
+        }));
+      });
+    }
   };
 }

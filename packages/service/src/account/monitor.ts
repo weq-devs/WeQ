@@ -27,7 +27,7 @@ import type { SessionMaterial } from '@weq/native';
 import type { Platform } from '@weq/platform';
 import { getGroupJoinEffects } from '@weqbot/protocol';
 import type { AccountConfig, AccountConfigService, ClientKey, DownloadRkey } from './user_config';
-import { rkeyExpiryMs, clientKeyExpiryMs } from './user_config';
+import { rkeyExpiryMs } from './user_config';
 import { createDirectAttachHook, type AttachHook } from '../bootstrap/attach';
 import { registerSsoSessionInTurn, resolveSsoClientSnapshot } from './sso_session';
 import { queueSsoWork, ssoWorkState, type SsoWorkState } from './sso_lifecycle';
@@ -54,8 +54,6 @@ const PID_POLL_MS = 5000;
 const PROBE_FAILURE_GRACE_MS = 30_000;
 /** Refresh rkeys this long before they expire. */
 const RKEY_REFRESH_SKEW_MS = 5 * 60 * 1000;
-/** Refresh clientkey this long before it expires. */
-const CLIENTKEY_REFRESH_SKEW_MS = 5 * 60 * 1000;
 const HARVEST_RETRY_MS = 30_000;
 const HARVEST_MAX_RETRY_MS = 5 * 60 * 1000;
 const GROUP_JOIN_EFFECTS_TTL_MS = 24 * 60 * 60 * 1000;
@@ -118,6 +116,10 @@ export class AccountMonitorService {
   private ptLoginCredentialAttempt: { pid: number; retryAt: number; complete: boolean } | null =
     null;
   private webSkeyAttempt: { pid: number; retryAt: number; complete: boolean } | null = null;
+  /** 每个 QQ 进程只自动拉一次 clientKey（供启动预热 skey），避免每 25 分钟周期发 0x102a_1。 */
+  private clientKeyHarvestedPid: number | null = null;
+  /** 每个 QQ 进程只自动拉一次主页装扮快照，不随 rkey 续期反复请求。 */
+  private homeDressHarvestedPid: number | null = null;
   private readonly ssoRegistrations = new Map<number, string>();
   private readonly ssoInflight = new Map<number, Promise<void>>();
   private readonly logger;
@@ -316,6 +318,8 @@ export class AccountMonitorService {
     this.credentialIssueState = null;
     this.ptLoginCredentialAttempt = null;
     this.webSkeyAttempt = null;
+    this.clientKeyHarvestedPid = null;
+    this.homeDressHarvestedPid = null;
     this.ssoRegistrations.clear();
     this.logger.info('stopped account monitor', { event: 'monitor-stop' });
   }
@@ -434,6 +438,8 @@ export class AccountMonitorService {
       this.markOffline();
       this.ptLoginCredentialAttempt = null;
       this.webSkeyAttempt = null;
+      this.clientKeyHarvestedPid = null;
+      this.homeDressHarvestedPid = null;
       return this.scheduleLoginPoll(LOGIN_POLL_MS);
     }
 
@@ -452,6 +458,8 @@ export class AccountMonitorService {
       this.credentialIssueState = null;
       this.ptLoginCredentialAttempt = null;
       this.webSkeyAttempt = null;
+      this.clientKeyHarvestedPid = null;
+      this.homeDressHarvestedPid = null;
       // 同步 config 里的 pid：发包那侧（`resolveOnlinePid`）就是读它拿 pid 的。
       // 不刷新的话它会一直用旧 pid 发包 → 原生 SSO 表里那个 pid 早被
       // `forgetSsoSession` 清掉了 → 报「pid X 还没有登记 SSO 会话」。
@@ -756,7 +764,11 @@ export class AccountMonitorService {
    * Attach + harvest rkey / clientkey / 首页装扮快照. 完全离线模式（自动
    * attach QQ 关闭）下整体跳过 —— 不读内存、不采集任何凭证。
    */
-  private async harvest(pid: number, generation = this.generation): Promise<void> {
+  private async harvest(
+    pid: number,
+    generation = this.generation,
+    options: { rkeys?: boolean; startup?: boolean } = { rkeys: true, startup: true },
+  ): Promise<void> {
     if (!this.isCurrent(generation, pid) || !this.shouldAutoAttach()) return;
     const retry = this.harvestRetry;
     if (retry?.pid === pid && (retry.cancelled || Date.now() < retry.nextAt)) return;
@@ -767,54 +779,62 @@ export class AccountMonitorService {
       credentialsReady = true;
       this.credentialIssueState = null;
       void this.refreshGroupJoinEffects(pid, generation, this.accountConfig.getRecord());
-      const rkeys = imageRkeys(await fetchDownloadRkeys(this.nt, pid, undefined, this.uin));
-      this.assertCurrent(generation, pid);
-      if (rkeys.length > 0) this.accountConfig.setRkeys(rkeys);
-      if (rkeys.length > 0) {
-        this.logger.debug('harvested download rkeys', {
-          event: 'harvest-rkeys',
+      if (options.rkeys !== false) {
+        const rkeys = imageRkeys(await fetchDownloadRkeys(this.nt, pid, undefined, this.uin));
+        this.assertCurrent(generation, pid);
+        if (rkeys.length > 0) this.accountConfig.setRkeys(rkeys);
+        if (rkeys.length > 0) {
+          this.logger.debug('harvested download rkeys', {
+            event: 'harvest-rkeys',
+            pid,
+            count: rkeys.length,
+          });
+        }
+      }
+      if (options.startup !== false && this.clientKeyHarvestedPid !== pid) {
+        const key = await fetchClientKey(this.nt, pid, this.uin);
+        this.assertCurrent(generation, pid);
+        this.clientKeyHarvestedPid = pid;
+        const storedKey = { ...key, fetchedAt: Date.now() };
+        this.accountConfig.setClientKey(storedKey);
+        void this.preloadWebSkey(pid, generation, storedKey);
+        this.logger.debug('harvested client key', {
+          event: 'harvest-client-key',
           pid,
-          count: rkeys.length,
+          ttlSeconds: key.ttlSeconds,
         });
       }
-      const key = await fetchClientKey(this.nt, pid, this.uin);
-      this.assertCurrent(generation, pid);
-      const storedKey = { ...key, fetchedAt: Date.now() };
-      this.accountConfig.setClientKey(storedKey);
-      void this.preloadWebSkey(pid, generation, storedKey);
       this.harvestRetry = null;
-      this.logger.debug('harvested client key', {
-        event: 'harvest-client-key',
-        pid,
-        ttlSeconds: key.ttlSeconds,
-      });
-      // 首页装扮快照：并发抓取，不阻塞 rkey/clientkey 主流程，失败静默降级。
-      void fetchHomeDress(
-        this.nt,
-        this.session,
-        pid,
-        this.accountConfig.getRecord()?.loginPskey,
-        // 落盘那份 seed 被 cgi 判失效时删掉：否则每次开账号都会先白失败一轮。
-        (domain) => this.accountConfig.clearLoginPskey(domain),
-        this.webCredentialProvider,
-      )
-        .then(async (dress) => {
-          if (!this.isCurrent(generation, pid)) return;
-          this.accountConfig.setHomeDress(dress);
-          // 只在本次会话第一次成功抓到时回调 —— 装扮同步会写清单，轮询触发的话
-          // 会反复覆盖用户在装扮页里的选择。
-          if (!this.homeDressSynced) {
-            this.homeDressSynced = true;
-            await this.onHomeDress?.(dress);
-          }
-        })
-        .catch((e) => {
-          this.logger.warn('home dress fetch failed (non-fatal)', {
-            event: 'home-dress-fetch-failed',
-            pid,
-            ...logErrorContext(e),
+      // 首页装扮快照：每个 QQ 进程只抓一次，不随 rkey 续期重复发 Web 凭据/装扮请求。
+      if (options.startup !== false && this.homeDressHarvestedPid !== pid) {
+        this.homeDressHarvestedPid = pid;
+        void fetchHomeDress(
+          this.nt,
+          this.session,
+          pid,
+          this.accountConfig.getRecord()?.loginPskey,
+          // 落盘那份 seed 被 cgi 判失效时删掉：否则每次开账号都会先白失败一轮。
+          (domain) => this.accountConfig.clearLoginPskey(domain),
+          this.webCredentialProvider,
+        )
+          .then(async (dress) => {
+            if (!this.isCurrent(generation, pid)) return;
+            this.accountConfig.setHomeDress(dress);
+            // 只在本次会话第一次成功抓到时回调 —— 装扮同步会写清单，轮询触发的话
+            // 会反复覆盖用户在装扮页里的选择。
+            if (!this.homeDressSynced) {
+              this.homeDressSynced = true;
+              await this.onHomeDress?.(dress);
+            }
+          })
+          .catch((e) => {
+            this.logger.warn('home dress fetch failed (non-fatal)', {
+              event: 'home-dress-fetch-failed',
+              pid,
+              ...logErrorContext(e),
+            });
           });
-        });
+      }
     } catch (error) {
       if (!this.isCurrent(generation, pid)) return;
       this.deferHarvest(pid, error, !credentialsReady);
@@ -951,9 +971,10 @@ export class AccountMonitorService {
     const rkeys = rec?.rkeys ?? [];
     const rkeyStale =
       rkeys.length === 0 || rkeys.some((r) => rkeyExpiryMs(r) - now < RKEY_REFRESH_SKEW_MS);
-    const ck = rec?.clientKey;
-    const ckStale = !ck || clientKeyExpiryMs(ck) - now < CLIENTKEY_REFRESH_SKEW_MS;
-    if (rkeyStale || ckStale) await this.harvest(pid, generation);
+    const startupPending = this.clientKeyHarvestedPid !== pid || this.homeDressHarvestedPid !== pid;
+    // clientKey 与主页装扮仅在当前 QQ 进程首次就绪时采一次，后续只按 rkey 自身有效期单独续期。
+    if (rkeyStale || startupPending)
+      await this.harvest(pid, generation, { rkeys: rkeyStale, startup: startupPending });
   }
 }
 

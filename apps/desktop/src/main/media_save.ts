@@ -1,5 +1,6 @@
 import { networkFetch } from '@weq/network';
 import { z } from 'zod/v3';
+import { createHash } from 'node:crypto';
 import { basename, extname, join } from 'node:path';
 import { open, unlink } from 'node:fs/promises';
 import { Readable, Transform } from 'node:stream';
@@ -22,7 +23,12 @@ import { toProtocolAssetUrl } from './protocol_asset_url';
 import { forwardCacheKindInput } from '../shared/forward_cache';
 import { MEDIA_SAVE_URL_KINDS, type MediaSaveSource } from '../shared/media_save';
 import type { ResumableResourceRequest, ResourceExportRunContext } from '@weq/service';
-import { resolveRecordedChatFile } from './message_media_local';
+import {
+  elementFileMeta,
+  mediaIdentityKeys,
+  resolveRecordedChatFile,
+  resolveSavedMediaFile,
+} from './message_media_local';
 
 const messageId = z.string().regex(/^\d{1,20}$/);
 const chatFileInput = z.object({
@@ -138,9 +144,12 @@ async function probeMedia(
   name: string | undefined,
   check: () => void,
   signal?: AbortSignal,
+  localPath?: string,
 ) {
   const timeout = AbortSignal.timeout(120_000);
-  const response = await openUrl(raw, signal ? AbortSignal.any([signal, timeout]) : timeout, check);
+  const response = localPath
+    ? await fileResponse(localPath)
+    : await openUrl(raw, signal ? AbortSignal.any([signal, timeout]) : timeout, check);
   try {
     check();
     assertCompleteResponse(response);
@@ -191,6 +200,7 @@ type PlannedMedia = {
   fileName: string;
   kind: MediaSaveKind;
   fileSize?: number;
+  fileKeys?: string[];
   open: (signal: AbortSignal) => Promise<Response>;
 };
 
@@ -200,7 +210,7 @@ export async function planSource(
   check: () => void,
 ): Promise<PlannedMedia> {
   if (source.kind === 'url') {
-    const plan = await planUrlMedia(source.url, source.name, check);
+    const plan = await planUrlMedia(source.url, source.name, check, undefined, services);
     return source.mediaKind ? { ...plan, kind: source.mediaKind } : plan;
   }
   return planFileMedia(services, source, check);
@@ -212,12 +222,19 @@ export async function planFileMedia(
   check: () => void,
   select?: () => ReturnType<typeof findMediaElement>,
 ): Promise<PlannedMedia> {
-  if (source.kind === 'group-file')
+  if (source.kind === 'group-file') {
+    const fileKeys = mediaIdentityKeys(source, undefined, services.groupFile);
     return {
       fileName: source.fileName,
       kind: source.kind,
+      fileKeys,
       open: async (signal: AbortSignal) => {
         check();
+        signal.throwIfAborted();
+        const saved = await resolveSavedMediaFile(services, source);
+        check();
+        signal.throwIfAborted();
+        if (saved) return fileResponse(saved.path);
         const url = await services.mediaUrl.getGroupFileUrl(
           Number(source.groupCode),
           source.fileId,
@@ -230,6 +247,7 @@ export async function planFileMedia(
         return openUrl(url, signal, check);
       },
     };
+  }
   const lookup =
     select ??
     (() =>
@@ -243,8 +261,11 @@ export async function planFileMedia(
       ));
   const selected = await lookup();
   check();
+  const selectedMeta = elementFileMeta(selected?.element);
   const localOptions = { exact: select !== undefined };
-  const local = await resolveRecordedChatFile(services, source, selected, localOptions);
+  const local =
+    (await resolveRecordedChatFile(services, source, selected, localOptions)) ??
+    (await resolveSavedMediaFile(services, source, selectedMeta));
   check();
   if (
     (selected && source.token && selected.element.fileToken !== source.token) ||
@@ -257,10 +278,12 @@ export async function planFileMedia(
   )
     throw new Error('未找到所选文件');
   const fileName = local?.name || source.name || selected?.element.fileName || '文件';
+  const fileKeys = mediaIdentityKeys(source, selectedMeta, services.groupFile);
   return {
     fileName,
     kind: source.kind,
     fileSize: selected?.element.fileSize,
+    fileKeys,
     open: async (signal: AbortSignal) => {
       check();
       signal.throwIfAborted();
@@ -277,7 +300,10 @@ export async function planFileMedia(
         found.element.fileName !== source.name
       )
         throw new Error('未找到所选文件');
-      const cached = await resolveRecordedChatFile(services, source, found, localOptions);
+      const foundMeta = elementFileMeta(found?.element);
+      const cached =
+        (await resolveRecordedChatFile(services, source, found, localOptions)) ??
+        (await resolveSavedMediaFile(services, source, foundMeta));
       check();
       if (cached) return fileResponse(cached.path);
       if (!found) throw new Error('未找到所选文件');
@@ -312,6 +338,8 @@ async function copyResponse(
     const total =
       knownTotal && Number.isSafeInteger(knownTotal) && knownTotal > 0 ? knownTotal : undefined;
     let received = 0;
+    let written = 0;
+    const md5 = createHash('md5');
     transfer?.report(received, total);
     const mime = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() ?? '';
     const chunks: Buffer[] = [];
@@ -333,6 +361,8 @@ async function copyResponse(
     };
     const verify = new Transform({
       transform(chunk: Buffer, _encoding, done) {
+        md5.update(chunk);
+        written += chunk.length;
         if (transfer) {
           received += chunk.length;
           transfer.report(received, total && received <= total ? total : undefined);
@@ -374,6 +404,7 @@ async function copyResponse(
       handle.createWriteStream({ autoClose: true }),
       { signal },
     );
+    return { md5: md5.digest('hex'), size: written };
   } catch (error) {
     await unlink(path).catch(() => {});
     throw error;
@@ -427,10 +458,28 @@ async function planUrlMedia(
   name: string | undefined,
   check: () => void,
   signal?: AbortSignal,
+  services?: AccountServices,
 ): Promise<PlannedMedia> {
-  const { fileName, kind } = await probeMedia(url, name, check, signal);
+  const source: Extract<MediaSaveSource, { kind: 'url' }> = { kind: 'url', url, name };
+  const fileKeys = mediaIdentityKeys(source, undefined, services?.groupFile);
+  const saved = services ? await resolveSavedMediaFile(services, source) : null;
   check();
-  return { fileName, kind: kind ?? 'file', open: (signal) => openUrl(url, signal, check) };
+  const { fileName, kind } = await probeMedia(url, name, check, signal, saved?.path);
+  check();
+  return {
+    fileName,
+    kind: kind ?? 'file',
+    fileKeys,
+    open: async (signal) => {
+      if (services) {
+        const cached = await resolveSavedMediaFile(services, source);
+        check();
+        signal.throwIfAborted();
+        if (cached) return fileResponse(cached.path);
+      }
+      return openUrl(url, signal, check);
+    },
+  };
 }
 
 export async function planUrlMediaExport(
@@ -494,6 +543,7 @@ export async function savePlannedMedia(
 ) {
   const { directory, signal, progress, checkpoint } = context;
   const path = join(directory, fileName);
+  let hashed: { md5: string; size: number } | undefined;
   const download = async () => {
     check();
     signal.throwIfAborted();
@@ -502,7 +552,7 @@ export async function savePlannedMedia(
     try {
       check();
       signal.throwIfAborted();
-      await copyResponse(
+      hashed = await copyResponse(
         response,
         path,
         signal,
@@ -520,5 +570,18 @@ export async function savePlannedMedia(
   };
   if (checkpoint) await checkpoint.file('selected-file', path, download);
   else await download();
-  return { total: 1, ok: 1, failed: [], fileName };
+  const fileKeys = [
+    ...new Set([
+      ...(plan.fileKeys ?? []),
+      ...(hashed && hashed.size > 0 ? [`md5:${hashed.md5}`] : []),
+    ]),
+  ];
+  return {
+    total: 1,
+    ok: 1,
+    failed: [],
+    fileName,
+    ...(fileKeys.length ? { fileKeys } : {}),
+    ...(hashed ? { fileSize: hashed.size } : {}),
+  };
 }

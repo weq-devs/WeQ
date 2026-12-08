@@ -95,7 +95,11 @@ vi.mock('../src/renderer/src/trpc/client', () => {
                             ocr: { prefilterEnabled: true, onlineConcurrency: 5 },
                             voiceTranscribe: { onlineConcurrency: 5 },
                           }
-                        : { current: '1.0.0', hasUpdate: true, latest: '2.0.0' },
+                        : name === 'listConversations'
+                          ? []
+                          : name === 'getAccountConfig'
+                            ? undefined
+                            : { current: '1.0.0', hasUpdate: true, latest: '2.0.0' },
               isLoading: false,
               isFetching: false,
               refetch: fixture.refetch,

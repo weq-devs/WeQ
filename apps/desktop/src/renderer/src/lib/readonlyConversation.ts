@@ -23,7 +23,7 @@ export interface ReadonlyWire extends ReadonlyCursor {
   senderUid?: string;
   senderUin?: string;
   elements?: unknown[];
-  decoration?: { bubbleId: number; fontId: number; widgetId: number };
+  decoration?: Message['decoration'];
 }
 
 export function readonlyConversationTarget(

@@ -246,6 +246,101 @@ it('相同候选仍按轮次 ID 区分，正式详情和历史日期打开对应
   }
 });
 
+it('后台保留标签页或页面隐藏时不触发自动推荐，切回前台后恢复', () => {
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const originalVisibility = Object.getOwnPropertyDescriptor(Document.prototype, 'visibilityState');
+  let visibility: DocumentVisibilityState = 'visible';
+  Object.defineProperty(document, 'visibilityState', {
+    configurable: true,
+    get: () => visibility,
+  });
+  const render = (active: boolean) =>
+    act(() =>
+      root.render(
+        createElement(
+          TabActivityContext.Provider,
+          { value: active },
+          createElement(IntentSuggestionBar, {
+            kind: 'c2c',
+            conv: 'fixture',
+            latestMessageId: 'msg-1',
+            onInsert: vi.fn(),
+          }),
+        ),
+      ),
+    );
+  try {
+    render(false);
+    expect(fixture.query.mock.calls.at(-1)?.[1].enabled).toBe(false);
+    render(true);
+    expect(fixture.query.mock.calls.at(-1)?.[1].enabled).toBe(true);
+    visibility = 'hidden';
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(fixture.query.mock.calls.at(-1)?.[1].enabled).toBe(false);
+    visibility = 'visible';
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(fixture.query.mock.calls.at(-1)?.[1].enabled).toBe(true);
+  } finally {
+    act(() => root.unmount());
+    if (originalVisibility)
+      Object.defineProperty(Document.prototype, 'visibilityState', originalVisibility);
+    else delete (document as { visibilityState?: DocumentVisibilityState }).visibilityState;
+  }
+});
+
+it('刚到达的新消息按防抖窗口合并连发，历史旧消息进入时直接触发不白等', () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-12-08T04:00:10.000Z'));
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const render = (id: string, createdAt: string) =>
+    act(() =>
+      root.render(
+        createElement(IntentSuggestionBar, {
+          kind: 'c2c',
+          conv: 'fixture',
+          latestMessageId: id,
+          messages: [{ createdAt }],
+          onInsert: vi.fn(),
+        }),
+      ),
+    );
+  try {
+    // 早已发出的历史消息（10 秒前）不白等，立刻允许查询
+    render('old', '2026-12-08T04:00:00.000Z');
+    expect(fixture.query.mock.calls.at(-1)?.[1].enabled).toBe(true);
+
+    // 刚到达的新消息进入 2 秒防抖窗口
+    render('fresh-1', '2026-12-08T04:00:10.000Z');
+    expect(fixture.query.mock.calls.at(-1)?.[1].enabled).toBe(false);
+
+    // 1 秒后连发第二条，重置防抖窗口
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(fixture.query.mock.calls.at(-1)?.[1].enabled).toBe(false);
+    render('fresh-2', '2026-12-08T04:00:11.000Z');
+    act(() => {
+      vi.advanceTimersByTime(1500);
+    });
+    expect(fixture.query.mock.calls.at(-1)?.[1].enabled).toBe(false);
+
+    // 满 2 秒后放行最新一条
+    act(() => {
+      vi.advanceTimersByTime(500);
+    });
+    expect(fixture.query.mock.calls.at(-1)?.[1].enabled).toBe(true);
+  } finally {
+    act(() => root.unmount());
+    vi.useRealTimers();
+  }
+});
+
 it.each([false, true])(
   '生成中有旧候选=%s 仍可打开当前轮实时详情，完成后不跳到其他轮次',
   (hasPrevious) => {

@@ -23,7 +23,7 @@ import { trpc } from '../../trpc/client';
 import { Card, Row, QueryError } from './controls';
 import { BeforeLoginSettingsContext } from './controls.shared';
 import { ConversationPicker } from '../../views/export/ConversationPicker';
-import { convAvatarUrl, fmtCount, type PickItem } from '../../views/export/types';
+import { convAvatarUrl, type PickItem } from '../../views/export/types';
 import '../../styles/typing-status-settings.css';
 
 type TypingMode = 'off' | 'selected' | 'all';
@@ -34,13 +34,12 @@ const MODE_OPTIONS: { value: TypingMode; label: string }[] = [
   { value: 'all', label: '永久全选' },
 ];
 
-/** 最近会话 wire —— 这里只读用到的字段（与 listConversationsWithCount 对齐）。 */
+/** 最近会话 wire —— 这里只读用到的字段（与 listConversations 对齐）。 */
 interface ConvWire {
   chatType: string | number;
   targetUid: string;
   targetUin: string;
   targetDisplayName: string;
-  messageCount?: number;
 }
 
 /**
@@ -88,22 +87,20 @@ export function TypingStatusSettingsCard() {
       setEditorSource(null);
   }, [active, locked, mode, editorSource, sourceKey]);
 
-  const conversations = trpc.account.listConversationsWithCount.useQuery(undefined, {
+  const conversations = trpc.account.listConversations.useQuery(undefined, {
     enabled: editing,
     refetchOnWindowFocus: false,
   });
 
   const items = useMemo<PickItem[]>(() => {
     return ((conversations.data ?? []) as ConvWire[]).filter(isPrivateConversation).map((c) => {
-      const count = Number(c.messageCount ?? 0);
       return {
         id: c.targetUid,
         name: c.targetDisplayName || c.targetUid,
         avatarUrl: convAvatarUrl('c2c', c.targetUid, c.targetUin),
         kind: 'c2c' as const,
         uin: c.targetUin,
-        total: count,
-        meta: `${fmtCount(count)} 条 · 私聊`,
+        meta: '私聊',
       };
     });
   }, [conversations.data]);

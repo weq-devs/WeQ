@@ -981,3 +981,44 @@ it('固定网页会话签发的文件下载不能交给另一个会话', () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+it('多账号令牌在仅有一个已打开窗口时自动选中该账号，静态目录查询免选号', async () => {
+  const worker = await fixture();
+  const token = 'c'.repeat(64);
+  const gateway = new DesktopMcpGateway(worker.routes, (id) =>
+    id === mcpCredentialId(token) ? ['101', '202'] : undefined,
+  );
+  await gateway.configure({ port: 0, token });
+  const base = `http://127.0.0.1:${gateway.boundPort}`;
+  const headers = { Authorization: `Bearer ${token}` };
+  const a = new Client({ name: 'auto-select', version: '1' });
+  const b = new Client({ name: 'multi-open', version: '1' });
+  const connect = (client: Client) =>
+    client.connect(new StreamableHTTPClientTransport(new URL(base), { requestInit: { headers } }));
+  try {
+    await Promise.all([connect(a), connect(b)]);
+
+    // 多个窗口同时打开时，静态目录工具无需选号即可直通，且能搜到「群友圈子」别名；账号类工具仍需显式选号
+    worker.windows.mockResolvedValue([(await worker.find('101'))!, (await worker.find('202'))!]);
+    const features = await b.callTool({ name: 'list_features', arguments: { query: '群友圈子' } });
+    expect(features.isError).not.toBe(true);
+    const featureData = JSON.parse((features.content as { text: string }[])[0]!.text);
+    expect(featureData.entries).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: 'groups.intersection' })]),
+    );
+    const settings = await b.callTool({ name: 'list_settings', arguments: {} });
+    expect(settings.isError).not.toBe(true);
+    expect((await b.callTool({ name: 'get_self_profile', arguments: {} })).isError).toBe(true);
+
+    // 仅有一个已打开授权窗口时，自动选中该窗口，不额外开窗
+    worker.windows.mockResolvedValue([(await worker.find('101'))!]);
+    const profile = await a.callTool({ name: 'get_self_profile', arguments: {} });
+    expect(profile.isError).not.toBe(true);
+    expect(JSON.parse((profile.content as { text: string }[])[0]!.text).uin).toBe('101');
+    expect(worker.open).not.toHaveBeenCalled();
+  } finally {
+    await Promise.all([a.close(), b.close()]);
+    await gateway.stop();
+    worker.close();
+  }
+});

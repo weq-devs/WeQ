@@ -71,13 +71,18 @@ import {
   type MediaElement,
 } from '@weq/service';
 import { getAppContext, type AccountServices } from './context/app_context';
+import { autoOcrController } from './ocr/auto_ocr';
 import { fullModeAllowed } from './context/full_mode';
 import { resolveResource } from './resource';
 import { redPackSkinField, resourceSkinCover } from './redpack_catalog';
 import { CallRecordingStore, recordingsRootFor } from './call_recording_store';
 import { videoPreviewResponse } from './video_preview_response';
 import { videoPreviewSource } from './video_preview_source';
-import { resolveRecordedChatFile } from './message_media_local';
+import {
+  elementFileMeta,
+  resolveRecordedChatFile,
+  resolveSavedMediaFile,
+} from './message_media_local';
 import { isMovFileName } from '@weq/service/message-filter';
 import { taskMessageSourceInput } from './task_message_source';
 import { observeDownload, transferIdInput } from './ipc/routers/transfer_progress';
@@ -95,6 +100,27 @@ function oidbCachePath(cacheDir: string, token: string, ext: string): string {
   return join(cacheDir, `${hash}${ext}`);
 }
 
+/** 群临时会话私聊媒体 OIDB 下载需要用对端 uid 反查 `recent_contact` 的来源群号（60001）。 */
+async function resolveC2cPeerUid(
+  services: AccountServices,
+  conv: string,
+  msgId: string,
+  isForward: boolean,
+  explicitPeerUid = '',
+): Promise<string | undefined> {
+  const explicit = explicitPeerUid.trim();
+  if (explicit && !/^\d+$/.test(explicit)) return explicit;
+  const trimmed = conv.trim();
+  if (trimmed && !/^\d+$/.test(trimmed)) return trimmed;
+  if (isForward || !/^\d+$/.test(msgId)) return undefined;
+  try {
+    const message = await services.msgs.getChatMessageForVoice?.(BigInt(msgId));
+    return message && 'targetUid' in message && message.targetUid ? message.targetUid : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** 共用语音播放和转写的本地缓存、rkey 与在线补全。 */
 export async function resolveVoiceSilk(
   services: AccountServices,
@@ -104,6 +130,7 @@ export async function resolveVoiceSilk(
     token: string;
     msgId: string;
     conv: string;
+    peerUid?: string;
     fwdMsgId?: string;
     fwdKind?: ForwardCacheKind;
     fwdResId?: string;
@@ -139,12 +166,27 @@ export async function resolveVoiceSilk(
   check();
   if (!found || found.element.fileToken !== input.token) return null;
   const groupId = Number(input.conv) || 0;
+  const peerUid =
+    found.conv === 'group'
+      ? undefined
+      : await resolveC2cPeerUid(
+          services,
+          input.conv,
+          input.msgId,
+          Boolean(input.fwdMsgId || input.fwdKind || input.fwdResId),
+          input.peerUid,
+        );
+  check();
   let url: string;
   try {
     url =
       found.conv === null
-        ? await services.mediaUrl.resolvePttUrlUnknownScene(groupId, found.element)
-        : await services.mediaUrl.resolvePttUrl(found.conv, groupId, found.element);
+        ? peerUid
+          ? await services.mediaUrl.resolvePttUrlUnknownScene(groupId, found.element, { peerUid })
+          : await services.mediaUrl.resolvePttUrlUnknownScene(groupId, found.element)
+        : peerUid
+          ? await services.mediaUrl.resolvePttUrl(found.conv, groupId, found.element, { peerUid })
+          : await services.mediaUrl.resolvePttUrl(found.conv, groupId, found.element);
   } catch (error) {
     console.error('[media] ptt OIDB resolve failed:', error);
     return null;
@@ -633,6 +675,24 @@ export async function resolveChatImageFile(
   check = () => mediaBinding.getStore()?.(),
   signal?: AbortSignal,
 ) {
+  const resolved = await resolveChatImageFileInner(q, check, signal);
+  if (resolved.path) {
+    autoOcrController.observeCachedImage({
+      path: resolved.path,
+      variant: resolved.variant,
+      isSticker: q.get('recv') === '1',
+      md5: q.get('md5'),
+      fileName: q.get('name'),
+    });
+  }
+  return resolved;
+}
+
+async function resolveChatImageFileInner(
+  q: URLSearchParams,
+  check = () => mediaBinding.getStore()?.(),
+  signal?: AbortSignal,
+) {
   check();
   const services = getAppContext().services;
   if (!services) throw new Error('账号尚未打开');
@@ -780,7 +840,7 @@ export function resolveOcrChatImageFile(
   q.delete('autoOriginal');
   if (networkScope.getStore()?.restricted) q.set('ds', '1');
   q.set(autoDownloadOriginal ? 'autoOriginal' : 'localOnly', '1');
-  return resolveChatImageFile(q, check, signal);
+  return resolveChatImageFileInner(q, check, signal);
 }
 
 export async function handleMediaRequest(
@@ -1146,6 +1206,7 @@ async function routeMediaRequest(request: Request, cacheVideo?: boolean): Promis
 
           const msgId = q.get('msgId') ?? '';
           const conv = q.get('conv') ?? '';
+          const explicitPeerUid = q.get('peerUid') ?? '';
           const fwdMsgId = q.get('fwdMsgId') ?? '';
           const fwdKind = forwardCacheKindInput.safeParse(q.get('fwdKind')).data;
           const fwdResId = q.get('fwdResId') ?? undefined;
@@ -1180,12 +1241,19 @@ async function routeMediaRequest(request: Request, cacheVideo?: boolean): Promis
               (token && file.element.fileToken !== token)
             )
               return notFound('video attachment not found');
-            const local = await resolveRecordedChatFile(
-              services,
-              { kind: 'chat-file', msgId, name, token, conv, fwdMsgId, fwdKind, fwdResId },
-              file,
-              { exact: true },
-            );
+            const chatSource = {
+              kind: 'chat-file' as const,
+              msgId,
+              name,
+              token,
+              conv,
+              fwdMsgId,
+              fwdKind,
+              fwdResId,
+            };
+            const local =
+              (await resolveRecordedChatFile(services, chatSource, file, { exact: true })) ??
+              (await resolveSavedMediaFile(services, chatSource, elementFileMeta(file.element)));
             checkPlayback();
             if (local) return movPlaybackResponse(await fileResponse(local.path));
           }
@@ -1224,14 +1292,41 @@ async function routeMediaRequest(request: Request, cacheVideo?: boolean): Promis
             );
             checkAccount();
             if (!found || found.element.fileToken !== token) return null;
+            const peerUid =
+              found.conv === 'group'
+                ? undefined
+                : await resolveC2cPeerUid(
+                    accountServices,
+                    conv,
+                    msgId,
+                    Boolean(fwdMsgId || fwdKind || fwdResId),
+                    explicitPeerUid,
+                  );
+            checkAccount();
             try {
               return found.conv === null
-                ? await accountServices.mediaUrl.resolveVideoUrlUnknownScene(groupId, found.element)
-                : await accountServices.mediaUrl.resolveVideoUrl(
-                    found.conv,
-                    groupId,
-                    found.element,
-                  );
+                ? peerUid
+                  ? await accountServices.mediaUrl.resolveVideoUrlUnknownScene(
+                      groupId,
+                      found.element,
+                      { peerUid },
+                    )
+                  : await accountServices.mediaUrl.resolveVideoUrlUnknownScene(
+                      groupId,
+                      found.element,
+                    )
+                : peerUid
+                  ? await accountServices.mediaUrl.resolveVideoUrl(
+                      found.conv,
+                      groupId,
+                      found.element,
+                      { peerUid },
+                    )
+                  : await accountServices.mediaUrl.resolveVideoUrl(
+                      found.conv,
+                      groupId,
+                      found.element,
+                    );
             } catch (error) {
               console.error('[media] video OIDB resolve failed:', error);
               return null;
@@ -1267,6 +1362,7 @@ async function routeMediaRequest(request: Request, cacheVideo?: boolean): Promis
             token,
             msgId: q.get('msgId') ?? '',
             conv: q.get('conv') ?? '',
+            peerUid: q.get('peerUid') ?? undefined,
             fwdMsgId: q.get('fwdMsgId') ?? undefined,
             fwdResId: q.get('fwdResId') ?? undefined,
             fwdKind: forwardCacheKindInput.safeParse(q.get('fwdKind')).data,

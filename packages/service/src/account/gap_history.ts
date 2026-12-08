@@ -17,11 +17,16 @@
  */
 
 import type { AccountSession } from '@weq/account';
+import type { MsgDecoration } from '@weq/codec';
 import { measureMessageWork } from '@weq/db';
 import type { NtHelperBinding } from '@weq/native';
 import { decodeMessage, fetchC2cHistoryRaw, fetchGroupHistoryRaw } from '@weqbot/protocol';
 import type { SpecialMessageKind } from '@weqbot/protocol/message-fallbacks';
-import { renderDecodedElements, type RenderElement } from './msg_view';
+import {
+  renderDecodedElements,
+  renderProtocolMessageDecoration,
+  type RenderElement,
+} from './msg_view';
 import { RoamMsgCacheDb } from './roam_msg_cache';
 import type { UnreadSequenceRange } from './unread_info';
 import type { DeletedMsgStore } from './deleted_msgs';
@@ -67,8 +72,9 @@ export interface GapFetchedMessage {
   sendTime: string;
   /** 已提升为渲染视图（{ type, data }）的元素列表。 */
   elements: RenderElement[];
-  /** 装扮（bubble/font/widget itemId），全部为 0 时省略。 */
-  decoration?: { bubbleId: number; fontId: number; widgetId: number };
+  /** 旧缓存中可能没有字体原值。 */
+  decoration?: Pick<MsgDecoration, 'bubbleId' | 'fontId' | 'widgetId'> &
+    Partial<Pick<MsgDecoration, 'fontId1Raw' | 'fontId2Raw' | 'fontSizeRaw'>>;
 }
 
 export type GapFetchResult =
@@ -149,10 +155,7 @@ export function toGapMessage(
   decoded: ReturnType<typeof decodeMessage>,
 ): GapFetchedMessage {
   const { head, sender, dress } = decoded;
-  const decoration =
-    dress.bubble || dress.font || dress.widget
-      ? { bubbleId: dress.bubble, fontId: dress.font, widgetId: dress.widget }
-      : undefined;
+  const decoration = renderProtocolMessageDecoration(dress);
   return {
     kind,
     msgId: String(head.msgId),

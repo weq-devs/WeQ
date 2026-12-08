@@ -165,6 +165,46 @@ describe('导出识别并发设置', () => {
     expect(backup.ocr).toMatchObject({ autoDownloadOriginal: false, prefilterEnabled: false });
     expect(() => validateWeqAppSettings(backup)).not.toThrow();
   });
+
+  it('图片自动 OCR 分层配置、按账号指定会话与备份校验正确工作', () => {
+    const f = configFixture();
+    expect(f.service.getSettings().ocr).toMatchObject({
+      autoMode: 'off',
+      autoIncludeStickers: false,
+      autoReceivedTargets: [],
+    });
+
+    f.service.setSettings({ ocr: { autoMode: 'cached', autoIncludeStickers: true } });
+    f.service.setAutoOcrReceivedTargetsForAccount('10001', 'cfg-a', [
+      { accountUin: '10001', accountConfigId: 'cfg-a', kind: 'group', id: '90001', name: '测试群' },
+    ]);
+    f.service.setAutoOcrReceivedTargetsForAccount('10002', 'cfg-b', [
+      { accountUin: '10002', accountConfigId: 'cfg-b', kind: 'c2c', id: 'u_peer', name: '好友' },
+    ]);
+    // 更新账号 A 时不覆盖账号 B。
+    f.service.setAutoOcrReceivedTargetsForAccount('10001', 'cfg-a', []);
+
+    const reopened = f.open().getSettings();
+    expect(reopened.ocr.autoMode).toBe('cached');
+    expect(reopened.ocr.autoIncludeStickers).toBe(true);
+    expect(reopened.ocr.autoReceivedTargets).toEqual([
+      { accountUin: '10002', accountConfigId: 'cfg-b', kind: 'c2c', id: 'u_peer', name: '好友' },
+    ]);
+
+    const backup = snapshotWeqSettings(reopened);
+    expect(() => validateWeqAppSettings(backup)).not.toThrow();
+    expect(() => validateWeqAppSettings({ ocr: { autoMode: 'always' } })).toThrow(
+      'settings.ocr.autoMode',
+    );
+    expect(() => validateWeqAppSettings({ ocr: { autoIncludeStickers: 'yes' } })).toThrow(
+      'settings.ocr.autoIncludeStickers',
+    );
+    expect(() =>
+      validateWeqAppSettings({
+        ocr: { autoReceivedTargets: [{ accountUin: '10001', kind: 'group', id: '1', name: 'a' }] },
+      }),
+    ).toThrow('settings.ocr.autoReceivedTargets[0]');
+  });
 });
 
 describe('通知偏好', () => {

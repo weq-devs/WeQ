@@ -525,6 +525,28 @@ export function UsageReport({ data: d }: { data: UsageStats }): ReactElement {
                   未返回{' '}
                   <span className="weq-number weq-number-inherit">{d.promptUnknownCalls}</span> 次
                 </small>
+                {d.cachedTokens > 0 || d.cacheWriteTokens > 0 ? (
+                  <small>
+                    {d.cachedTokens > 0 ? (
+                      <>
+                        缓存读{' '}
+                        <span className="weq-number weq-number-inherit">{fmt(d.cachedTokens)}</span>
+                        {d.cachedPromptTokens > 0
+                          ? `（${Math.round((d.cachedTokens / d.cachedPromptTokens) * 100)}%）`
+                          : ''}
+                      </>
+                    ) : null}
+                    {d.cachedTokens > 0 && d.cacheWriteTokens > 0 ? ' · ' : null}
+                    {d.cacheWriteTokens > 0 ? (
+                      <>
+                        缓存写{' '}
+                        <span className="weq-number weq-number-inherit">
+                          {fmt(d.cacheWriteTokens)}
+                        </span>
+                      </>
+                    ) : null}
+                  </small>
+                ) : null}
               </div>
               <div>
                 <dt>输出</dt>
@@ -538,6 +560,15 @@ export function UsageReport({ data: d }: { data: UsageStats }): ReactElement {
                   <span className="weq-number weq-number-inherit">{d.completionUnknownCalls}</span>{' '}
                   次
                 </small>
+                {d.reasoningTokens > 0 ? (
+                  <small>
+                    思考{' '}
+                    <span className="weq-number weq-number-inherit">{fmt(d.reasoningTokens)}</span>
+                    {d.reasoningCompletionTokens > 0
+                      ? `（${Math.round((d.reasoningTokens / d.reasoningCompletionTokens) * 100)}%）`
+                      : ''}
+                  </small>
+                ) : null}
               </div>
             </dl>
           </Card>

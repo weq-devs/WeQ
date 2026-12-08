@@ -67,10 +67,17 @@ it('在线与本地正文都解码换行和空格，不把正文作为 HTML 渲�
   expect(mergeGroupNotices([], [{ ...online, text }])[0]!.text).toBe(expected);
   expect(mergeGroupNotices([{ ...local, textContent: text }])[0]!.text).toBe(expected);
 });
-it('公告发布者独立按 UID 或 QQ 号补全，沿用本地备注优先，已退群时回落本地个人资料', () => {
+it('公告发布者独立按 UID 或 QQ 号补全，沿用群名片优先、其次备注与昵称，已退群时回落本地个人资料', () => {
   const entries = mergeGroupNotices(
     [
       { ...local, publisherUid: 'u_member', publisherName: undefined, publisherAvatar: undefined },
+      {
+        ...local,
+        fid: 'remark-only',
+        publisherUid: 'u_remark',
+        publisherName: undefined,
+        publisherAvatar: undefined,
+      },
       {
         ...local,
         fid: 'left',
@@ -83,14 +90,23 @@ it('公告发布者独立按 UID 或 QQ 号补全，沿用本地备注优先，�
   );
   const rows = resolveGroupNoticePublishers(
     entries,
-    [{ uid: 'u_member', uin: '10002', card: '群名片', nick: '群内昵称' }],
+    [
+      { uid: 'u_member', uin: '10002', card: '群名片', nick: '群内昵称' },
+      { uid: 'u_remark', uin: '10004', card: '  ', nick: '无名片昵称' },
+    ],
     [
       { uid: 'u_member', uin: '10002', nick: '本地昵称', remark: '本地备注', avatarUrl: '' },
+      { uid: 'u_remark', uin: '10004', nick: '本地昵称', remark: '好友备注', avatarUrl: '' },
       { uid: 'u_left', uin: '10003', nick: '已退群昵称', remark: '', avatarUrl: '' },
     ],
   );
-  expect(rows.map((row) => row.publisherName)).toEqual(['本地备注', '本地备注', '已退群昵称']);
-  expect(rows.map((row) => row.publisherUin)).toEqual(['10002', '10002', '10003']);
+  expect(rows.map((row) => row.publisherName)).toEqual([
+    '群名片',
+    '群名片',
+    '好友备注',
+    '已退群昵称',
+  ]);
+  expect(rows.map((row) => row.publisherUin)).toEqual(['10002', '10002', '10004', '10003']);
   expect(rows.every((row) => row.publisherAvatar?.includes('qlogo.cn'))).toBe(true);
   expect(entries[0]!.publisherName).toBeUndefined();
 });

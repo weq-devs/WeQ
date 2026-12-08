@@ -122,6 +122,7 @@ import {
   type IntentLocalEnginePort,
   type OnlineCredentialIssue,
 } from '@weq/service';
+import { autoOcrController } from '../ocr/auto_ocr';
 import { resolveLocalOcrFilterModel, runLocalOcrFile, runLocalOcrFilterFile } from '../ocr/local';
 import { OnlineImageOcr } from '../ocr/online';
 import { createLinuxAttachHook } from '../attach_elevation';
@@ -199,6 +200,7 @@ import {
   MarketEmojiResourceService,
   CustomEmojiResourceService,
   RelatedEmojiResourceService,
+  MemeSuggestService,
   FileResourceService,
   MediaResourceService,
   ComposeImageService,
@@ -785,6 +787,7 @@ function mountDbWatch(session: AccountSession): void {
         if (confirmed?.receivedLive) confirmedNotices?.add(row);
         if (!confirmed?.sameText || row.setEmojiList?.length) groups.add(row.targetGroupCode);
       }
+      autoOcrController.observeNewMessages(change);
       dbEventBus.emit('new', change, confirmedNotices);
       notification.publishTargets(change.file, [
         ...[...c2c].map((conv) => ({ kind: 'c2c' as const, conv })),
@@ -801,7 +804,10 @@ function mountDbWatch(session: AccountSession): void {
           messageWatch.dispose?.();
         },
       },
-      () => hasRecentPush() && !state.liveMessageObservers.hasConsumer(session),
+      () =>
+        hasRecentPush() &&
+        !state.liveMessageObservers.hasConsumer(session) &&
+        !autoOcrController.needsNewMessages(),
     ),
   );
   state.releaseUnreadWatch = getAppContext().services?.unreadInfo.attachMessageFileWatch();
@@ -1394,6 +1400,8 @@ export interface AccountServices {
   customEmoji: CustomEmojiResourceService;
   /** Browse the account's related-emoji cache (keyword → gif). */
   relatedEmoji: RelatedEmojiResourceService;
+  /** 输入框关键词联想梗图（`PicSearchSvr.PullPics`，需在线 QQ）。 */
+  memeSuggest: MemeSuggestService;
   /** Browse the account's File 目录 (nt_data/File/Ori) + 下载文件 (file_assistant.db). */
   fileResource: FileResourceService;
   /** Browse the account's local media caches (PhotoWall / Qzone / Pic / Video). */
@@ -2019,6 +2027,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       state.ssePush = null;
       unmountGroupKeyword();
       unmountAntiRecallMonitor();
+      autoOcrController.dispose();
       // 日常查询出现疑似损坏时才复查该库，忽略打开期间和已结束会话的回调。
       // 日常读取自动尝试无损访问路径；跳过区间与表只由导出任务按次询问。
       const dbTolerance = new DbToleranceService();
@@ -2265,6 +2274,12 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         session,
         platform,
         userConfig.cacheDir('sysemoji'),
+        async (faceId) => {
+          if (!fullModeAllowed(this, session)) return undefined;
+          const item = await emojiService.onlineSystemFace(faceId);
+          if (!item) return null;
+          return { id: item.qSid, staticUrl: item.url ?? '', apngUrl: item.advUrl ?? '' };
+        },
       );
       // 漫游消息缓存：聊天页「缺失消息」与导出「消息补全」共用同一实例 / 同一库，
       // 先建好再喂给 exportManager 的 messageBackfill dep（缓存命中 / 拉取复用）。
@@ -2844,6 +2859,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         marketEmoji: new MarketEmojiResourceService(session, platform),
         customEmoji: new CustomEmojiResourceService(session, platform),
         relatedEmoji: new RelatedEmojiResourceService(session, platform),
+        memeSuggest: new MemeSuggestService(platform.native.ntHelper, resolveOnlinePid),
         fileResource: favoriteImportFiles,
         mediaResource: new MediaResourceService(session, platform),
         composeImage: new ComposeImageService(session, platform),
@@ -2908,6 +2924,10 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             'qqshow.json',
           ),
           ttlMinutes: () => userConfig.getSetting('qqShowCacheMinutes'),
+          isOnline: () => {
+            const record = accountConfig.getRecord();
+            return fullModeAllowed(this, session) && Boolean(record?.qqOnline && record.qqPid);
+          },
           fetchShow: (uin) =>
             new PeerStatsService(platform.native.ntHelper, session, resolveOnlinePid).getQqShow(
               uin,
@@ -2971,6 +2991,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           },
           () => emojiService.listSystemFaces(),
           (identity) => overviewStatistics()?.send(exportConfigId, identity),
+          () => (userConfig.getSetting('composerFont').size === 'mixed' ? 'mixed' : 'none'),
         ),
         interaction: new InteractionService(platform.native.ntHelper, session, resolveOnlinePid),
         groupModeration: new GroupModerationService(
@@ -3147,6 +3168,9 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       if (userConfig.getSetting('realtimeEnabled')) {
         mountDbWatch(session);
       }
+      if (this.services && this.bootstrap) {
+        autoOcrController.start(session, this.services, this.bootstrap, platform);
+      }
       // SSE 推送监听同一份 nt_msg.db，随账号打开按配置启动/停用。
       void this.applySsePush(userConfig.getSetting('ssePush'));
       // 群关键词提醒同样监听 nt_msg.db，但与 SSE 无关 —— 只要账号打开就挂上，
@@ -3258,6 +3282,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       state.ssePush = null;
       unmountGroupKeyword();
       unmountAntiRecallMonitor();
+      autoOcrController.dispose();
       this.scheduler?.stop();
       this.scheduler = null;
 
@@ -3856,6 +3881,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         marketEmoji: new MarketEmojiResourceService(session, staticPlatform),
         customEmoji: new CustomEmojiResourceService(session, staticPlatform),
         relatedEmoji: new RelatedEmojiResourceService(session, staticPlatform),
+        memeSuggest: new MemeSuggestService(platform.native.ntHelper, livePid),
         fileResource: favoriteImportFiles,
         mediaResource: new MediaResourceService(session, staticPlatform),
         composeImage: new ComposeImageService(session, staticPlatform),
@@ -3916,6 +3942,10 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             'qqshow.json',
           ),
           ttlMinutes: () => userConfig.getSetting('qqShowCacheMinutes'),
+          isOnline: () => {
+            const record = accountConfig.getRecord();
+            return fullModeAllowed(this, session) && Boolean(record?.qqOnline && record.qqPid);
+          },
           fetchShow: (uin) =>
             new PeerStatsService(platform.native.ntHelper, session, livePid).getQqShow(uin),
         }),
@@ -3971,6 +4001,8 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             );
           },
           () => emojiService.listSystemFaces(),
+          undefined,
+          () => (userConfig.getSetting('composerFont').size === 'mixed' ? 'mixed' : 'none'),
         ),
         interaction: new InteractionService(platform.native.ntHelper, session, livePid),
         groupModeration: new GroupModerationService(
@@ -4127,6 +4159,9 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       if (userConfig.getSetting('realtimeEnabled')) {
         mountDbWatch(session);
       }
+      if (this.services && this.bootstrap) {
+        autoOcrController.start(session, this.services, this.bootstrap, staticPlatform);
+      }
       // SSE 推送监听同一份 nt_msg.db，随账号打开按配置启动/停用。
       void this.applySsePush(userConfig.getSetting('ssePush'));
       // 群关键词提醒同样监听 nt_msg.db，但与 SSE 无关 —— 只要账号打开就挂上，
@@ -4192,6 +4227,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       state.ssePush = null;
       unmountGroupKeyword();
       unmountAntiRecallMonitor();
+      autoOcrController.dispose();
       const roamingClosed = this.services?.roamingBackfill.close();
       const favoriteImportClosed = this.services?.favoriteEmojiImport.dispose();
       const contactsClosed = this.services?.contactDirectory?.dispose();

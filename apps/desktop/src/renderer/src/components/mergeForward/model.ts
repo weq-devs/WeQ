@@ -314,6 +314,7 @@ export interface MfDecoration {
   fontId1Raw?: number;
   /** 41531 原值 → elem `font.fontId2`(tag 15)，含标志位。0 / 缺省 = 未设置。 */
   fontId2Raw?: number;
+  fontSizeRaw?: number;
 }
 
 /** 一条预览消息。 */
@@ -351,6 +352,8 @@ export interface MfTarget {
   kind: 'c2c' | 'group';
   /** c2c → 对方 uid；group → 群号。 */
   conv: string;
+  /** 群临时会话的来源群号（chatType=100）；转发时透传走 grpTmp 路由。 */
+  tempGroupCode?: string;
   name: string;
   aliases?: readonly string[];
   avatarUrl: string | null;

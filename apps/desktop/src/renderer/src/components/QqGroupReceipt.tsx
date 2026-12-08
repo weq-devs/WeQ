@@ -19,6 +19,7 @@ import { ProfileAvatar } from './ProfileAvatar';
 import { Modal } from './Dialog';
 import { useViewState } from '../state/view';
 import { closeFromScrim } from '../im-template/template/modalUtils';
+import { displayGroupMemberName } from '../im-template/template/user';
 
 // ---- helpers -------------------------------------------------------------
 
@@ -50,30 +51,74 @@ function GroupReceiptDialog({
   onClose: () => void;
 }): ReactElement {
   const [profiles, setProfiles] = useState<
-    Record<string, { uid?: string; nick?: string; card?: string }>
+    Record<string, { uid?: string; nick?: string; card?: string; remark?: string }>
   >({});
 
-  // 批量获取群成员信息（payer.uin 是数字 QQ 号，用 getGroupMembersByUins 查）
+  // 批量获取群成员信息与本地备注（payer.uin 是数字 QQ 号）
   useEffect(() => {
-    const uins = payers.map((p) => p.uin).filter(Boolean) as string[];
+    const uins = [...new Set(payers.map((p) => p.uin).filter((u): u is string => Boolean(u)))];
     if (uins.length === 0) return;
-
-    void client.account.getGroupMembersByUins
-      .query({ groupCode, uins })
-      .then((members) => {
-        const profileMap: Record<string, { uid?: string; nick?: string; card?: string }> = {};
+    let cancelled = false;
+    void (async () => {
+      const profileMap: Record<
+        string,
+        { uid?: string; nick?: string; card?: string; remark?: string }
+      > = {};
+      const needRemarkUids: string[] = [];
+      for (let offset = 0; offset < uins.length; offset += 200) {
+        const members = await client.account.getGroupMembersByUins.query({
+          groupCode,
+          uins: uins.slice(offset, offset + 200),
+        });
         for (const member of members) {
           profileMap[member.uin] = {
             uid: member.uid,
             nick: member.nick,
             card: member.card,
           };
+          if (!member.card?.trim() && member.uid) needRemarkUids.push(member.uid);
         }
-        setProfiles(profileMap);
-      })
-      .catch((err) => {
-        console.error('[GroupReceipt] Failed to fetch member profiles', err);
-      });
+      }
+      const uniqueUids = [...new Set(needRemarkUids)];
+      for (let offset = 0; offset < uniqueUids.length; offset += 200) {
+        const rows = await client.account.getProfilesByUids
+          .query({ uids: uniqueUids.slice(offset, offset + 200) })
+          .catch(() => []);
+        for (const row of rows) {
+          const existing = row.uin ? profileMap[row.uin] : undefined;
+          if (existing) {
+            existing.remark = row.remark || existing.remark;
+            existing.nick = existing.nick?.trim() || row.nick;
+          } else {
+            const matched = Object.values(profileMap).find((item) => item.uid === row.uid);
+            if (matched) {
+              matched.remark = row.remark || matched.remark;
+              matched.nick = matched.nick?.trim() || row.nick;
+            }
+          }
+        }
+      }
+      const missingUins = uins.filter((uin) => !profileMap[uin]);
+      if (missingUins.length > 0) {
+        const byUin = await Promise.all(
+          missingUins.map(
+            async (uin) =>
+              [uin, await client.account.getProfileByUin.query({ uin }).catch(() => null)] as const,
+          ),
+        );
+        for (const [uin, row] of byUin) {
+          if (row) {
+            profileMap[uin] = { uid: row.uid, nick: row.nick, remark: row.remark };
+          }
+        }
+      }
+      if (!cancelled) setProfiles(profileMap);
+    })().catch((err) => {
+      console.error('[GroupReceipt] Failed to fetch member profiles', err);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [payers, groupCode]);
 
   return (
@@ -95,7 +140,12 @@ function GroupReceiptDialog({
           {payers.map((payer) => {
             if (!payer.uin) return null;
             const profile = profiles[payer.uin];
-            const displayName = profile?.card || profile?.nick || payer.uin;
+            const displayName = displayGroupMemberName(
+              profile?.card,
+              profile?.remark,
+              profile?.nick,
+              payer.uin,
+            );
             const amount = payer.amount ?? 0;
             return (
               <div key={payer.uin} className="weq-group-receipt-item">

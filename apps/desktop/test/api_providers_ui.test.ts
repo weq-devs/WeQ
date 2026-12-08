@@ -77,6 +77,10 @@ vi.mock('../src/renderer/src/trpc/client', () => {
           listTtsProviders: { invalidate: vi.fn(async () => undefined) },
           getAgentLabDefaultModel: { invalidate: vi.fn(async () => undefined), setData: vi.fn() },
           getDefaultVisionModel: { invalidate: vi.fn(async () => undefined), setData: vi.fn() },
+          getDefaultVisionReasoningEffort: {
+            invalidate: vi.fn(async () => undefined),
+            setData: vi.fn(),
+          },
           getDefaultEmbeddingModel: { invalidate: vi.fn(async () => undefined), setData: vi.fn() },
           getSettings: { invalidate: vi.fn(async () => undefined) },
         },
@@ -92,6 +96,12 @@ vi.mock('../src/renderer/src/trpc/client', () => {
           useQuery: () => ({ data: { ref: null, available: false, error: null } }),
         },
         setDefaultVisionModel: { useMutation: () => ({ mutateAsync: vi.fn(), isLoading: false }) },
+        getDefaultVisionReasoningEffort: {
+          useQuery: () => ({ data: 'off' }),
+        },
+        setDefaultVisionReasoningEffort: {
+          useMutation: () => ({ mutateAsync: vi.fn(), isLoading: false }),
+        },
         getDefaultEmbeddingModel: {
           useQuery: () => ({ data: { ref: null, available: false, error: null } }),
         },
@@ -200,7 +210,7 @@ beforeEach(() => {
   state.testTts.mockReset();
   useToast.setState({ toasts: [], leaving: [], seq: 0 });
   useConnectionTestTasks.setState({ running: new Set(), results: new Map() });
-  state.confirm.mockClear();
+  state.confirm.mockReset().mockResolvedValue(true);
   state.tts = [
     {
       id: 'synthetic-voice',

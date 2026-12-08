@@ -5,7 +5,7 @@ import { useDialog } from '../Dialog.shared';
 import { SegmentedControl } from '../SegmentedControl';
 import { Card, Row, Toggle } from './controls';
 import { IntentModelsSection } from './IntentModelsSection';
-import { ApiModelRow } from './ApiModelSelect';
+import { ApiModelRow, ApiReasoningEffortRow } from './ApiModelSelect';
 import { IntentTuningPanel } from './IntentTuningPanel';
 import { AiFeatureSettingsLayout } from './AiFeatureSettingsLayout';
 import { useAiFeatureSettings } from './useAiFeatureSettings';
@@ -88,7 +88,7 @@ export function IntentSenseSection() {
             settingId="intent-engine"
             settingFallback={
               s?.engine === 'local'
-                ? 'intent-api-model intent-tuning-analysisTemperature'
+                ? 'intent-api-model intent-api-effort intent-tuning-analysisTemperature'
                 : s?.engine === 'api'
                   ? 'intent-model-resources'
                   : undefined
@@ -108,15 +108,27 @@ export function IntentSenseSection() {
             }
           />
           {s?.engine === 'api' ? (
-            <ApiModelRow
-              settingId="intent-api-model"
-              indent
-              label="意图感知 API 模型"
-              value={s.providerRef}
-              disabled={disabled}
-              lastError={s.lastApiError}
-              onChange={(providerRef) => void patch({ providerRef })}
-            />
+            <>
+              <ApiModelRow
+                settingId="intent-api-model"
+                indent
+                label="意图感知 API 模型"
+                value={s.providerRef}
+                disabled={disabled}
+                lastError={s.lastApiError}
+                onChange={(providerRef) => void patch({ providerRef })}
+              />
+              <ApiReasoningEffortRow
+                settingId="intent-api-effort"
+                indent
+                ariaLabel="意图感知思考强度"
+                model={s.providerRef}
+                effort={s.analysisReasoningEffort ?? 'lowest'}
+                allowLowest
+                disabled={disabled}
+                onChange={(analysisReasoningEffort) => void patch({ analysisReasoningEffort })}
+              />
+            </>
           ) : null}
           {s?.engine === 'local' ? <IntentModelsSection /> : null}
         </>

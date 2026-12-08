@@ -800,6 +800,27 @@ export class MsgService {
     return this.renderGroupWithState(m, recallMap);
   }
 
+  /** Fetch all local C2C messages matching a msgSeq in the conversation. */
+  async getC2cMessagesBySeq(targetUid: string, msgSeq: bigint): Promise<RenderC2cMsg[]> {
+    const rows = await this.c2cDbFor(targetUid).listBySeqsInPartition(
+      await this.c2cPagePartition(targetUid),
+      [msgSeq],
+    );
+    if (!rows.length) return [];
+    await this.enrichReplyMedia(rows, 'c2c');
+    const recallMap = await this.recallMapFor('c2c', targetUid, rows);
+    return rows.map((m) => this.renderC2cWithState(m, recallMap));
+  }
+
+  /** Fetch all local group messages matching a msgSeq in the conversation. */
+  async getGroupMessagesBySeq(targetGroupCode: string, msgSeq: bigint): Promise<RenderGroupMsg[]> {
+    const rows = await this.session.groupMsgs.listBySeqsInPartition(targetGroupCode, [msgSeq]);
+    if (!rows.length) return [];
+    await this.enrichReplyMedia(rows, 'group');
+    const recallMap = await this.recallMapFor('group', targetGroupCode, rows);
+    return rows.map((m) => this.renderGroupWithState(m, recallMap));
+  }
+
   /**
    * Update the elements of a message by msgId.
    */

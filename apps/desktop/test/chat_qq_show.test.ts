@@ -57,7 +57,7 @@ beforeEach(() => {
     Object.fromEntries(
       uins.map((uin) => [
         uin,
-        { hasShow: true, url: `show:${uin}`, expiresAt: Date.now() + 300_000 },
+        { hasShow: true, url: `show:${uin}`, displayStatus: 1, expiresAt: Date.now() + 300_000 },
       ]),
     ),
   );
@@ -77,6 +77,23 @@ afterEach(() => {
 });
 
 describe('聊天 QQ 秀按需刷新', () => {
+  it.each([
+    { url: 'show:10001', displayStatus: 0 },
+    { url: 'show:10001', displayStatus: 2 },
+    { url: 'show:10001', displayStatus: null },
+    { url: 'show:10001' },
+    { url: '', displayStatus: 1 },
+  ])('URL 或展示状态不满足条件时保留头像（%o）', async (show) => {
+    query.mockResolvedValueOnce({
+      '10001': { ...show, hasShow: Boolean(show.url), expiresAt: Date.now() + 300_000 },
+    });
+    act(() => root.render(h(Avatar, {})));
+    visible('10001', true);
+    await advance(30);
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(host.textContent).toBe('');
+  });
+
   it('挂载和离屏不请求，进入视口后才查，到期刷新仍可见的头像', async () => {
     act(() => root.render(h(Avatar, {})));
     await advance(1000);
@@ -161,6 +178,45 @@ describe('聊天 QQ 秀按需刷新', () => {
     requestChatQqShows(Array.from({ length: 130 }, (_, index) => String(10000 + index)));
     await advance(60);
     expect(query.mock.calls.map(([input]) => input.uins.length)).toEqual([120, 10]);
+  });
+
+  it('连续失败或缺失结果按指数退避，成功返回后重置退避', async () => {
+    query
+      .mockResolvedValueOnce({})
+      .mockRejectedValueOnce(new Error('timeout'))
+      .mockImplementationOnce(async () => ({
+        '10001': {
+          hasShow: true,
+          url: 'show:10001',
+          displayStatus: 1,
+          expiresAt: Date.now() + 100_000,
+        },
+      }))
+      .mockResolvedValueOnce({});
+    act(() => root.render(h(Avatar, {})));
+    visible('10001', true);
+    await advance(30);
+    expect(query).toHaveBeenCalledTimes(1);
+
+    // 首次缺失退避 30s。
+    await advance(29_900);
+    expect(query).toHaveBeenCalledTimes(1);
+    await advance(200);
+    expect(query).toHaveBeenCalledTimes(2);
+
+    // 连续第二次失败退避 60s（30s 时不再提前触发）。
+    await advance(30_100);
+    expect(query).toHaveBeenCalledTimes(2);
+    await advance(30_000);
+    expect(query).toHaveBeenCalledTimes(3);
+    expect(host.textContent).toBe('show:10001');
+
+    // 正常结果到期后再次缺失，退避已重置回 30s。
+    await advance(100_100);
+    expect(query).toHaveBeenCalledTimes(4);
+    expect(host.textContent).toBe('show:10001');
+    await advance(30_100);
+    expect(query).toHaveBeenCalledTimes(5);
   });
 
   it('图片地址相同时新到期时间仍触发图片重载，不改变上游 URL', () => {

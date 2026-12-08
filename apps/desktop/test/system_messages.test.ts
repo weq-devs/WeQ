@@ -16,6 +16,8 @@ import { HoverTooltip } from '../src/renderer/src/components/HoverTooltip';
 import { roamingMsgToWire } from '../src/main/ipc/roaming_message_wire';
 import {
   messageToTemplate,
+  resolveOrigSenderNick,
+  resolveRecallRevokerName,
   toMessageWire,
 } from '../src/renderer/src/views/workspace/messageProjection';
 import { createTemplateDemoData } from './support/templateDemoData';
@@ -317,5 +319,68 @@ describe('撤回自己的贴表情', () => {
       host.remove();
       vi.unstubAllGlobals();
     }
+  });
+
+  it('群聊引用抬头优先显示自己的群名片，未命中成员表时回落本地备注，撤回者同步回落本地资料', () => {
+    const demo = createTemplateDemoData();
+    const group = demo.conversations.find((item) => item.type === 'group')!;
+    const selfUser = {
+      ...demo.currentUser,
+      uid: 'u_self',
+      identityValue: '10001',
+      displayName: '全局昵称',
+    };
+    const memberMap = new Map([
+      [
+        'u_self',
+        {
+          ...group.members[0]!,
+          id: 'u_self',
+          uin: '10001',
+          identityValue: '10001',
+          card: '本群群名片',
+          nick: '全局昵称',
+          displayName: '本群群名片',
+        },
+      ],
+    ]);
+    const profiles = new Map([
+      ['u_friend', { remark: '好友备注', nick: '好友昵称' }],
+      ['u_admin', { remark: '管理备注', nick: '管理昵称' }],
+    ]);
+    expect(
+      resolveOrigSenderNick(
+        { origSenderUid: 'u_self', origSenderUin: '10001' },
+        group,
+        selfUser,
+        memberMap,
+        profiles,
+      ),
+    ).toBe('本群群名片');
+    expect(
+      resolveOrigSenderNick(
+        { origSenderUid: 'u_friend', origSenderUin: '10002' },
+        group,
+        selfUser,
+        memberMap,
+        profiles,
+      ),
+    ).toBe('好友备注');
+    expect(
+      resolveRecallRevokerName(
+        {
+          msgId: '1',
+          msgSeq: '1',
+          senderUid: 'u_self',
+          senderUin: '10001',
+          sendTime: '1700000000',
+          elements: [],
+          recall: { revokeUid: 'u_admin', sameSender: false, revokeTime: '1700000001' },
+        },
+        group,
+        memberMap,
+        profiles,
+      ),
+    ).toBe('管理备注');
   });
 });

@@ -177,6 +177,7 @@ export const CLIENT_SETTING_FIELDS = (
     ['quote-replies', 'backspaceRemovesQuote', 'quote-backspace-remove', '按退格键移除引用'],
     ['emoji-shortcuts', 'slashEmojiEnabled', 'slash-emoji-input', '斜杠表情快捷输入'],
     ['emoji-shortcuts', 'slashEmojiAutoReplace', 'slash-emoji-auto-replace', '无需回车即自动替换'],
+    ['emoji-shortcuts', 'memeSuggestEnabled', 'meme-suggest', '输入联想表情'],
     ['application-badge', 'applicationBadge', 'application-unread-badge', '应用图标未读角标'],
     ['navigation-badges', ...CONTACT_NAVIGATION_BADGE_SETTING],
     ['contact-badges', ...CONTACT_REQUEST_BADGE_SETTING],
@@ -244,7 +245,7 @@ export const CLIENT_SETTING_FIELDS = (
 }));
 
 const INTENT_GROUPS = {
-  'intent-basic': ['enabled', 'analysisMode', 'engine', 'providerRef'],
+  'intent-basic': ['enabled', 'analysisMode', 'engine', 'providerRef', 'analysisReasoningEffort'],
   'intent-display': ['persistentDisplay', 'hoverDisplay', 'loadingAnimation'],
   'intent-trigger': ['analyzeAfterSelf'],
   'intent-analysis': [
@@ -255,12 +256,18 @@ const INTENT_GROUPS = {
   ],
   'intent-model': ['analysisTemperature', 'apiBatchMessages'],
   'intent-cache': ['apiTimeoutSeconds', 'apiCooldownSeconds', 'cacheEntries'],
-  'suggestion-basic': ['suggestionsEnabled', 'suggestionMode', 'suggestionProviderRef'],
+  'suggestion-basic': [
+    'suggestionsEnabled',
+    'suggestionMode',
+    'suggestionProviderRef',
+    'suggestionReasoningEffort',
+  ],
   'suggestion-trigger': ['suggestAfterSelf'],
   'suggestion-content': ['suggestionContextMessages', 'suggestionCount', 'suggestionTargetChars'],
   'suggestion-generation': ['suggestionTemperature'],
   'suggestion-cache': [
     'suggestionApiTimeoutSeconds',
+    'suggestionDebounceSeconds',
     'suggestionCacheSeconds',
     'suggestionExpiryMinutes',
     'suggestionHistoryLimit',
@@ -271,6 +278,7 @@ const INTENT_GROUPS = {
     'profileMode',
     'profileEngine',
     'profileProviderRef',
+    'profileReasoningEffort',
     'profileLocalModelId',
   ],
   'profile-range': ['profileMessages', 'profileDecayDays', 'profileGapMinutes'],
@@ -288,6 +296,7 @@ const intentIdentities: Partial<Record<keyof IntentSenseConfig, readonly [string
   analysisMode: ['intent-mode', '分析模式'],
   engine: ['intent-engine', '分析引擎'],
   providerRef: ['intent-api-model', '分析模型'],
+  analysisReasoningEffort: ['intent-api-effort', '分析思考强度'],
   persistentDisplay: ['intent-persistent-display', '常驻显示'],
   hoverDisplay: ['intent-hover-display', '悬停显示'],
   loadingAnimation: ['intent-loading-animation', '自动分析时显示胶囊动画'],
@@ -295,6 +304,7 @@ const intentIdentities: Partial<Record<keyof IntentSenseConfig, readonly [string
   suggestionsEnabled: ['suggestions-enabled', '启用推荐回复'],
   suggestionMode: ['suggestions-mode', '推荐模式'],
   suggestionProviderRef: ['suggestions-model', '推荐模型'],
+  suggestionReasoningEffort: ['suggestions-effort', '推荐思考强度'],
   suggestAfterSelf: ['suggestions-after-self', '自己发送后推荐'],
   suggestionFallbackEnabled: ['suggestions-fallback-enabled', '启用回退内容'],
   suggestionFallbackTexts: ['suggestions-fallback-texts', '回退内容列表'],
@@ -302,6 +312,7 @@ const intentIdentities: Partial<Record<keyof IntentSenseConfig, readonly [string
   profileMode: ['profile-mode', '画像模式'],
   profileEngine: ['profile-engine', '画像引擎'],
   profileProviderRef: ['profile-api-model', '画像模型'],
+  profileReasoningEffort: ['profile-api-effort', '画像思考强度'],
   profileLocalModelId: ['profile-local-model', '画像本地模型'],
 };
 export const INTENT_SETTING_FIELDS = Object.entries(INTENT_GROUPS).flatMap(([card, keys]) =>
@@ -378,6 +389,22 @@ export const RUNTIME_SETTING_FIELDS: readonly SettingField[] = [
     'autoDownloadOriginal',
     'ocr-auto-download-original',
     'OCR 时自动获取原图',
+    'runtime',
+  ),
+  field('ocr-online', 'autoMode', 'ocr-auto-mode', '图片消息自动 OCR', 'runtime'),
+  field(
+    'ocr-online',
+    'autoReceivedTargets',
+    'ocr-auto-received-targets',
+    '指定会话收到时自动 OCR',
+    'runtime',
+    { scope: '当前账号' },
+  ),
+  field(
+    'ocr-online',
+    'autoIncludeStickers',
+    'ocr-auto-include-stickers',
+    '包含图片表情',
     'runtime',
   ),
   field('auto-enter', 'account', 'auto-enter-account', '默认进入账号', 'runtime'),

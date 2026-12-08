@@ -12,7 +12,12 @@
  * underlying `AsyncIterable<KeyEvent>` converted to an `observable`.
  * superjson moves `bigint`s through unscathed.
  */
-import { OperationError, developmentDressToolsEnabled, MAX_LOG_RETENTION_DAYS } from '@weq/service';
+import {
+  COMPOSER_FONT_SIZES,
+  OperationError,
+  developmentDressToolsEnabled,
+  MAX_LOG_RETENTION_DAYS,
+} from '@weq/service';
 import { isHistoryCapacityMiB, type HistoryCapacityMiB } from '@weq/service/settings-catalog';
 import { assertQqFileWriteAllowed, measureDatabaseStartup } from '@weq/db';
 import { QQ_CAPABILITY_MODES, type QqCapabilityMode } from '@weq/service/qq-capability-mode';
@@ -32,6 +37,7 @@ import {
   notificationClickEvents,
   pushNotificationClick,
 } from '../../notification_click_bus';
+import { autoOcrController } from '../../ocr/auto_ocr';
 import { reconcileLocalModelResources } from '../../context/local_model_resources';
 import { z } from 'zod/v3';
 import { messageExportFormatInput } from '../../../shared/message_export_format';
@@ -999,6 +1005,12 @@ export const bootstrapRouter = router({
                 (record) => record.accountConfigId === ctx.services?.accountConfig.getConfigId(),
               ),
             },
+            ocr: {
+              ...settings.ocr,
+              autoReceivedTargets: settings.ocr.autoReceivedTargets.filter(
+                (record) => record.accountConfigId === ctx.services?.accountConfig.getConfigId(),
+              ),
+            },
           }
         : {}),
       startupReadOnly: host.startupReadOnly,
@@ -1745,7 +1757,8 @@ export const bootstrapRouter = router({
   setComposerFont: procedure
     .input(
       z.object({
-        choice: z.union([z.literal('default'), z.number().int().min(1).max(0xffff)]),
+        choice: z.union([z.literal('default'), z.number().int().min(1).max(0xffff)]).optional(),
+        size: z.enum(COMPOSER_FONT_SIZES).optional(),
       }),
     )
     .mutation(({ input }) => {
@@ -2504,6 +2517,74 @@ export const bootstrapRouter = router({
       requireBootstrap().userConfig.setSettings({ ocr: { autoDownloadOriginal: input.enabled } }),
     ),
 
+  setOcrAutoMode: procedure
+    .input(z.object({ mode: z.enum(['off', 'preview', 'cached', 'received']) }))
+    .mutation(({ input }) => {
+      const settings = requireBootstrap().userConfig.setSettings({
+        ocr: { autoMode: input.mode },
+      });
+      autoOcrController.syncSettings();
+      return settings.ocr;
+    }),
+
+  setOcrAutoIncludeStickers: procedure
+    .input(z.object({ enabled: z.boolean() }))
+    .mutation(({ input }) => {
+      const settings = requireBootstrap().userConfig.setSettings({
+        ocr: { autoIncludeStickers: input.enabled },
+      });
+      autoOcrController.syncSettings();
+      return settings.ocr;
+    }),
+
+  setOcrAutoReceivedTargets: procedure
+    .input(
+      z.object({
+        ...optionalAccountBinding,
+        targets: z.array(
+          z.object({
+            accountUin: z.string().min(1),
+            accountConfigId: z.string().min(1),
+            kind: z.enum(['c2c', 'group']),
+            id: z.string().min(1),
+            name: z.string(),
+          }),
+        ),
+      }),
+    )
+    .mutation(({ input }) => {
+      assertAccountBinding(input);
+      const owner = requireBootstrap().userConfig;
+      if (getHost().accountScoped && getHost().remoteClient) {
+        const { account, services } = getAppContext();
+        if (!account || !services) throw new Error('账号已关闭。');
+        const configId = services.accountConfig.getConfigId();
+        const uin = String(account.context.uin);
+        const result = owner.setAutoOcrReceivedTargetsForAccount(uin, configId, input.targets);
+        autoOcrController.syncSettings();
+        return {
+          ...result,
+          autoReceivedTargets: result.autoReceivedTargets.filter(
+            (record) => record.accountConfigId === configId,
+          ),
+        };
+      }
+      if (input.expectedAccountConfigId) {
+        const result = owner.setAutoOcrReceivedTargetsForAccount(
+          input.expectedAccountUin!,
+          input.expectedAccountConfigId,
+          input.targets,
+        );
+        autoOcrController.syncSettings();
+        return result;
+      }
+      const settings = owner.setSettings({
+        ocr: { autoReceivedTargets: input.targets },
+      });
+      autoOcrController.syncSettings();
+      return settings.ocr;
+    }),
+
   /** The model registry, each entry enriched with on-disk / in-flight state. */
   voiceModels: procedure.query(() => {
     return requireBootstrap().voiceTranscribe.listModels();
@@ -2681,6 +2762,14 @@ export const bootstrapRouter = router({
         .strict(),
     )
     .mutation(({ input }) => requireBootstrap().agentLabConfig.setDefaultVisionModel(input.ref)),
+  getDefaultVisionReasoningEffort: procedure.query(() =>
+    requireBootstrap().agentLabConfig.getDefaultVisionReasoningEffort(),
+  ),
+  setDefaultVisionReasoningEffort: procedure
+    .input(z.object({ effort: z.string().trim().min(1).max(64) }).strict())
+    .mutation(({ input }) =>
+      requireBootstrap().agentLabConfig.setDefaultVisionReasoningEffort(input.effort),
+    ),
   getDefaultEmbeddingModel: procedure.query(() =>
     requireBootstrap().agentLabConfig.getDefaultEmbeddingModelStatus(),
   ),

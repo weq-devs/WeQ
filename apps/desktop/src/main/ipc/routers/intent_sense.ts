@@ -124,6 +124,7 @@ export const configPatch = z.object({
   apiTimeoutSeconds: tuning('apiTimeoutSeconds'),
   apiCooldownSeconds: tuning('apiCooldownSeconds'),
   suggestionApiTimeoutSeconds: tuning('suggestionApiTimeoutSeconds'),
+  suggestionDebounceSeconds: tuning('suggestionDebounceSeconds'),
   suggestionCacheSeconds: tuning('suggestionCacheSeconds'),
   suggestionExpiryMinutes: tuning('suggestionExpiryMinutes'),
   profileMessages: tuning('profileMessages'),
@@ -136,10 +137,13 @@ export const configPatch = z.object({
   profileLocalModelId: z.enum(['auto', 'laya-multilingual', 'QWeQ-NineBird-v1']).optional(),
   profileEnabled: z.boolean().optional(),
   profileProviderRef: agentLabModelSelectionSchema.nullable().optional(),
+  profileReasoningEffort: z.string().trim().min(1).max(64).optional(),
   enabled: z.boolean().optional(),
   engine: z.enum(['api', 'local']).optional(),
   providerRef: agentLabModelSelectionSchema.nullable().optional(),
+  analysisReasoningEffort: z.string().trim().min(1).max(64).optional(),
   suggestionProviderRef: agentLabModelSelectionSchema.nullable().optional(),
+  suggestionReasoningEffort: z.string().trim().min(1).max(64).optional(),
   suggestionsEnabled: z.boolean().optional(),
   analyzeAfterSelf: z.boolean().optional(),
   persistentDisplay: z.boolean().optional(),
@@ -416,6 +420,7 @@ export const intentSenseFeatureProcedures = {
       ? null
       : requireServices().intentSense.getSuggestionRound(input.kind, input.conv, {
           refresh: input.refresh,
+          ...(input.targetId !== undefined ? { targetId: input.targetId } : {}),
           ...(input.unsentMessages ? { unsentMessages: input.unsentMessages } : {}),
         }),
   ),
@@ -429,6 +434,7 @@ export const intentSenseFeatureProcedures = {
         ? []
         : requireServices().intentSense.getSuggestions(input.kind, input.conv, {
             refresh: input.refresh,
+            ...(input.targetId !== undefined ? { targetId: input.targetId } : {}),
             ...(input.unsentMessages ? { unsentMessages: input.unsentMessages } : {}),
           }),
     ),

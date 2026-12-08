@@ -46,6 +46,7 @@ const SECTIONS: Record<keyof typeof TITLES, { title: string; keys: readonly Inte
         title: '缓存与历史',
         keys: [
           'suggestionApiTimeoutSeconds',
+          'suggestionDebounceSeconds',
           'suggestionCacheSeconds',
           'suggestionExpiryMinutes',
           'suggestionHistoryLimit',

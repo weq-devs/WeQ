@@ -543,6 +543,16 @@ async function entries(ctx: RpcContext, selected: Set<SettingsResetCardId>): Pro
             ),
         }),
       );
+      const selectedAutoOcr = current.ocr.autoReceivedTargets.filter(
+        (item) => item.accountUin === record.uin && item.accountConfigId === record.configId,
+      );
+      bind('ocr-online:autoReceivedTargets', selectedAutoOcr, [], () =>
+        b.setOcrAutoReceivedTargets({
+          expectedAccountUin: record.uin,
+          expectedAccountConfigId: record.configId,
+          targets: [],
+        }),
+      );
     }
     const mail = sharedMailPreferences();
     bind('navigation-badges:unread', mail.showUnread, true, async () => {
@@ -606,6 +616,15 @@ async function entries(ctx: RpcContext, selected: Set<SettingsResetCardId>): Pro
     defaults.ocr.autoDownloadOriginal,
     () => b.setOcrAutoDownloadOriginal({ enabled: defaults.ocr.autoDownloadOriginal }),
   );
+  bind('ocr-online:autoMode', current.ocr.autoMode, defaults.ocr.autoMode, () =>
+    b.setOcrAutoMode({ mode: defaults.ocr.autoMode }),
+  );
+  bind(
+    'ocr-online:autoIncludeStickers',
+    current.ocr.autoIncludeStickers,
+    defaults.ocr.autoIncludeStickers,
+    () => b.setOcrAutoIncludeStickers({ enabled: defaults.ocr.autoIncludeStickers }),
+  );
   return out;
 }
 
@@ -616,6 +635,7 @@ async function preview(ctx: RpcContext, input: SettingsResetTarget) {
     'typing',
     'notification-scopes',
     'onebot',
+    'ocr-online',
   ]);
   const standalone = Boolean(ctx.authorize && !ctx.host);
   const selected = new Set(

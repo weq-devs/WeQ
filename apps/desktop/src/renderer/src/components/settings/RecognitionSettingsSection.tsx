@@ -8,6 +8,7 @@ import { trpc } from '../../trpc/client';
 import { SettingsNavigateContext } from './controls.shared';
 import { RecognitionConcurrencySetting } from './RecognitionConcurrencySetting';
 import { OcrPrefilterSetting } from './OcrPrefilterSetting';
+import { OcrAutoSetting } from './OcrAutoSetting';
 
 export function EnhancementPacksLink() {
   const navigate = useContext(SettingsNavigateContext);
@@ -75,6 +76,7 @@ export function RecognitionSettingsSection() {
         <RecognitionPrioritySetting kind="ocr" />
         <RecognitionConcurrencySetting kind="ocr" />
         <OcrPrefilterSetting />
+        <OcrAutoSetting />
       </Card>
       <Card title="语音转写" icon={<AudioLines size={15} strokeWidth={1.8} />}>
         <RecognitionPrioritySetting kind="voice" />

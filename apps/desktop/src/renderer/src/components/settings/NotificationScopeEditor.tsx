@@ -46,7 +46,7 @@ export function NotificationScopeEditor({ event }: { event: ScopedNotificationEv
   const savedTargets = groupOnly
     ? saved.targets.filter((target) => target.startsWith('group:'))
     : saved.targets;
-  const query = trpc.account.listConversationsWithCount.useQuery(undefined, {
+  const query = trpc.account.listConversations.useQuery(undefined, {
     enabled: open && hasAccount && active && !locked,
     refetchOnWindowFocus: false,
   });

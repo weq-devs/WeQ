@@ -43,6 +43,8 @@ export interface SetEmojiItem {
   emojiId: string;
   setNum: number;
   isSelfSet: boolean;
+  /** 1 = QQ 系统表情，2 = Unicode 字符码点（来自 40062 列 tag 48302）。 */
+  emojiType?: number;
 }
 
 export interface GroupMessage extends BaseMessage {

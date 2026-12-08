@@ -9,6 +9,7 @@ import {
 import { QqMessageContent } from '../src/renderer/src/components/QqMessageContent';
 import { ProfileNavigationContext } from '../src/renderer/src/lib/profileNavigation';
 import { messageNodeClipboard } from '../src/renderer/src/lib/messageClipboard';
+import type { MessageFontSizeEffect } from '@weq/codec';
 
 vi.mock('../src/renderer/src/trpc/client', () => {
   const proxy = (): unknown =>
@@ -36,7 +37,19 @@ const at = (data: Record<string, unknown>) => ({
 
 function mount(
   elements: Array<{ type: string; data: Record<string, unknown> }>,
-  { navigation = true, group = true, conv = '12345' } = {},
+  {
+    navigation = true,
+    group = true,
+    conv = '12345',
+    fontSize,
+    msgId = 'fixture',
+  }: {
+    navigation?: boolean;
+    group?: boolean;
+    conv?: string;
+    fontSize?: MessageFontSizeEffect;
+    msgId?: string;
+  } = {},
 ) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const open = vi.fn();
@@ -45,7 +58,12 @@ function mount(
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
-  let content: ReactNode = h(QqMessageContent, { elements, sendTimeMs: 0, msgId: 'fixture' });
+  let content: ReactNode = h(QqMessageContent, {
+    elements,
+    sendTimeMs: 0,
+    msgId,
+    fontSize,
+  });
   content = h(ReplyJumpContext.Provider, { value: jump }, content);
   content = h(ConvContext.Provider, { value: conv }, content);
   content = h(ForwardKindContext.Provider, { value: group ? 'group' : 'c2c' }, content);
@@ -75,6 +93,57 @@ it('文本与行内节点放在同一正文盒中，气泡居中不拆散内容�
   expect(content.firstElementChild?.className).toBe('qq-message-body');
   expect(content.firstElementChild?.textContent).toBe('第一行\n@合成成员 结尾');
   expect(content.firstElementChild?.querySelector('.qq-at-element')).not.toBeNull();
+});
+
+it('超大字覆盖数字、标点、链接和提及，保留交互及复制正文', () => {
+  const elements = [
+    { type: 'text', data: { textContent: '字1！\nhttps://example.org ' } },
+    at({ atTargetUid: 'u_unloaded' }),
+  ];
+  const f = mount(elements, { fontSize: 'huge' });
+  const body = f.host.querySelector('.qq-text-run')!;
+  const large = [...body.querySelectorAll('.weq-message-font-large')];
+  expect(large.map((node) => node.textContent).join('')).toBe(
+    '字1！\nhttps://example.org @合成成员 ',
+  );
+  expect(body.querySelector('button.qq-link .weq-message-font-large')?.textContent).toBe(
+    'https://example.org',
+  );
+  expect(f.mentions()[0]?.querySelector('.weq-message-font-large')?.textContent).toBe('@合成成员 ');
+  expect(messageNodeClipboard(body).text).toBe(
+    messageNodeClipboard(mount(elements).host.querySelector('.qq-text-run')!).text,
+  );
+});
+
+it('大小字以整条正文计数，按消息稳定选择汉字字号', () => {
+  const text = (textContent: string) => ({ type: 'text', data: { textContent } });
+  const fontSize = { fontSize: 'mixed' as const };
+  const styled = '.weq-message-font-small, .weq-message-font-large';
+  expect(mount([text('𠮷')], fontSize).host.querySelector(styled)).toBeNull();
+  const elements = [text('甲乙丙丁戊己庚辛'), text('123!ABC'), text('天地玄黄宇宙洪荒')];
+  const body = mount(elements, fontSize).host.querySelector('.qq-text-run')!;
+  const nodes = [...body.querySelectorAll(styled)];
+  expect(nodes.length).toBeGreaterThan(0);
+  expect(nodes.every((node) => /^\p{Script=Han}+$/u.test(node.textContent ?? ''))).toBe(true);
+  expect(body.textContent).toBe('甲乙丙丁戊己庚辛123!ABC天地玄黄宇宙洪荒');
+  expect(
+    mount(elements, { ...fontSize, msgId: 'server' }).host.querySelector('.qq-text-run')?.innerHTML,
+  ).toBe(body.innerHTML);
+  const characterSizes = (root: Element) =>
+    [...root.textContent!].map((_, index) => {
+      const styledNode = [...root.querySelectorAll(styled)].find((node) => {
+        const before = document.createRange();
+        before.selectNodeContents(root);
+        before.setEndBefore(node);
+        const start = before.toString().length;
+        return index >= start && index < start + node.textContent!.length;
+      });
+      return styledNode?.className;
+    });
+  const optimistic = mount([text(body.textContent!)], { ...fontSize, msgId: 'local' });
+  expect(characterSizes(optimistic.host.querySelector('.qq-text-run')!)).toEqual(
+    characterSizes(body),
+  );
 });
 
 it('普通 @ 使用消息中的 UID 打开名片，传递群上下文并保留 UID 提示', () => {

@@ -144,7 +144,16 @@ try {
           if (self) {
             const trigger = page.getByRole('button', { name: '编辑在线状态', exact: true });
             await trigger.click();
-            await page.getByRole('dialog', { name: '修改在线状态', exact: true }).waitFor();
+            const editor = page.getByRole('dialog', { name: '修改在线状态', exact: true });
+            const custom = editor.getByRole('button', { name: '自定义状态', exact: true });
+            const presets = editor.getByRole('combobox', { name: '扩展在线状态', exact: true });
+            assert.equal(await custom.getAttribute('aria-pressed'), 'true', label);
+            assert.ok((await custom.boundingBox()).y < (await presets.boundingBox()).y, label);
+            await custom.press('Space');
+            assert.equal(await custom.getAttribute('aria-pressed'), 'false', label);
+            await custom.press('Space');
+            await editor.getByRole('textbox', { name: '自定义状态文字' }).waitFor();
+            await editor.getByRole('button', { name: '保存在线状态' }).waitFor();
             await page.getByRole('button', { name: '关闭在线状态', exact: true }).click();
           } else {
             assert.equal(await page.getByRole('button', { name: '编辑在线状态' }).count(), 0);

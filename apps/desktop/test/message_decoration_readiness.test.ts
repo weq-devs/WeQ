@@ -95,7 +95,10 @@ afterEach(() => {
   Reflect.deleteProperty(document, 'fonts');
 });
 
-function probe(observe = false, fontSlots?: { fontId1Raw?: number; fontId2Raw?: number }) {
+function probe(
+  observe = false,
+  fontSlots?: { fontId1Raw?: number; fontId2Raw?: number; fontSizeRaw?: number },
+) {
   const host = document.createElement('div');
   const root = createRoot(host);
   let closed = false;
@@ -113,6 +116,7 @@ function probe(observe = false, fontSlots?: { fontId1Raw?: number; fontId2Raw?: 
       ref,
       'data-bubble': decoration.bubbleId,
       'data-font': decoration.fontId,
+      'data-font-size': decoration.fontSize,
       'data-weq-system-font': decoration.systemFont || undefined,
       'data-fontfx': decoration.fontFx ? 'active' : '',
     });
@@ -140,6 +144,9 @@ function probe(observe = false, fontSlots?: { fontId1Raw?: number; fontId2Raw?: 
     hasSystemFont() {
       return host.firstElementChild?.hasAttribute('data-weq-system-font') ?? false;
     },
+    fontSize() {
+      return host.firstElementChild?.getAttribute('data-font-size');
+    },
     close: () =>
       act(async () => {
         if (closed) return;
@@ -148,6 +155,19 @@ function probe(observe = false, fontSlots?: { fontId1Raw?: number; fontId2Raw?: 
       }),
   };
 }
+
+it('没有字体素材也立即显示字号特效，关闭消息字体后撤下', async () => {
+  const view = probe(false, { fontId2Raw: 0x01010000, fontSizeRaw: 2000 });
+  try {
+    await view.render(0, 0);
+    expect(view.fontSize()).toBe('huge');
+    expect(fontLoads).toBe(0);
+    await view.render(0, 0, { bubble: true, font: false, widget: true });
+    expect(view.fontSize()).toBeNull();
+  } finally {
+    await view.close();
+  }
+});
 
 it('同款字体只为已生效的 type 2 记录取消位图首行补偿', async () => {
   const fontId = fixture.font.itemId;

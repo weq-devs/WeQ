@@ -99,6 +99,7 @@ export const mediaSaveRouter = router({
       resume,
       source: source.kind === 'group-file' ? undefined : selected.messageSource,
       sourceKey: savedMediaSourceKey(selected.source),
+      fileKeys: plan.fileKeys,
       transferTarget: mediaTransferTarget(selected.source),
       name: output.name,
       display: mediaSaveTaskDisplay(plan.kind, plan.fileName),

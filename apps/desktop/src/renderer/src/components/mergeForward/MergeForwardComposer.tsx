@@ -1,4 +1,5 @@
 import { CompositionButton } from './CompositionButton';
+import type { MessageFontSizeEffect } from '@weq/codec';
 /**
  * MergeForwardComposer —— 合并转发的**核心编辑组件**（SnowLuma 式分段编辑器）。
  *
@@ -793,7 +794,7 @@ function PreviewRow({
           )}
         </div>
         <div className="weq-forward-bubble weq-mf-bubble qq-bubble-shell">
-          <NodeBubble node={node} />
+          <NodeBubble node={node} fontSize={msgDec.fontSize} />
         </div>
       </div>
     </div>
@@ -844,10 +845,12 @@ function SegBubble({
   segs,
   time,
   msgId,
+  fontSize,
 }: {
   segs: MfSeg[];
   time: number;
   msgId?: string;
+  fontSize?: MessageFontSizeEffect;
 }): ReactElement {
   if (isNestedContent(segs)) return <NestedCard segs={segs} />;
   const elements = segsToRenderElements(segs);
@@ -866,13 +869,27 @@ function SegBubble({
       elements={elements as never}
       sendTimeMs={(time || 0) * 1000}
       msgId={msgId ?? ''}
+      fontSize={fontSize}
     />
   );
 }
 
 /** 一条消息的内容气泡（外层消息列表用）。 */
-function NodeBubble({ node }: { node: MfNode }): ReactElement {
-  return <SegBubble segs={node.segs} time={node.time} msgId={node.sourceMsgId ?? node.id} />;
+function NodeBubble({
+  node,
+  fontSize,
+}: {
+  node: MfNode;
+  fontSize?: MessageFontSizeEffect;
+}): ReactElement {
+  return (
+    <SegBubble
+      segs={node.segs}
+      time={node.time}
+      msgId={node.sourceMsgId ?? node.id}
+      fontSize={fontSize}
+    />
+  );
 }
 
 /** 一份「聊天记录」分段里的子节点（外面那层只为了类型收窄）。 */

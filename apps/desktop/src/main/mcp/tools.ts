@@ -55,6 +55,7 @@ import {
   datalineName,
   isDatalineSelfUid,
   isDatalineUid,
+  isGroupTempChatType,
   ProtoMsg,
 } from '@weq/codec';
 import { WalletFlag48417Wire } from '@weq/codec/proto/msg/element';
@@ -106,7 +107,14 @@ import {
   JS_SANDBOX_MAX_TIMEOUT_MS,
   runJsSandbox,
 } from './js_sandbox';
-import { elementAiDetail, elementsToAiText, mediaForElements, mentionAllKind } from './msg_rich';
+import {
+  elementAiDetail,
+  elementToAiTextWithOcr,
+  elementsToAiText,
+  elementsToAiTextWithOcr,
+  mediaForElements,
+  mentionAllKind,
+} from './msg_rich';
 import {
   recentContactToWire,
   groupDetailToWire,
@@ -481,6 +489,21 @@ function convKindOf(chatType: unknown): 'c2c' | 'group' | null {
   return null;
 }
 
+/** 私聊 conv 允许传 QQ 号（纯数字），自动解析为本地对应的 uid；解析不到时保持原值。 */
+async function resolveConv(
+  svc: AccountServices,
+  kind: 'c2c' | 'group',
+  conv: string,
+): Promise<string> {
+  if (kind !== 'c2c' || !/^[1-9]\d{4,19}$/.test(conv)) return conv;
+  const uin = BigInt(conv);
+  const mapped = toolContext().account?.uidMap?.uidByUin(uin);
+  if (mapped) return mapped;
+  const profile = await svc.profile?.getProfileByUin?.(uin);
+  if (profile?.uid) return profile.uid;
+  return conv;
+}
+
 /** 导出格式 → MIME（结果卡片显示用）。 */
 const EXPORT_MIME: Record<string, string> = {
   json: 'application/json',
@@ -540,6 +563,13 @@ function flattenElements(elements: readonly unknown[]): string {
   return elementsToAiText(elements);
 }
 
+function flattenElementsWithOcr(
+  elements: readonly unknown[],
+  cache: OcrResultCache | null = ocrResultCache(),
+): Promise<string> {
+  return elementsToAiTextWithOcr(elements, cache);
+}
+
 /**
  * 撤回/删除/数据线等“渲染行”投影成 AI 消息行的最小形状。
  * 结构兼容 {@link RenderC2cMsg} / {@link RenderGroupMsg}（字段更多没关系）。
@@ -570,11 +600,12 @@ function rowIsMine(r: AiMsgRowLike, selfUin: bigint): boolean {
  * 旧→新一组渲染行 → 精简 AI 消息行。nameOf 只在 uid 不是数据线伪 uid、也不是
  * “我”时兜底（群成员/好友昵称由调用方批量解析好传进来）。
  */
-function projectRows(
+async function projectRows(
   rowsOldestFirst: readonly AiMsgRowLike[],
   selfUin: bigint,
   nameOf: (row: AiMsgRowLike) => string | undefined,
-): AiMsgLine[] {
+): Promise<AiMsgLine[]> {
+  const ocrCache = ocrResultCache();
   const lines: AiMsgLine[] = [];
   let prevSec: number | null = null;
   for (const r of rowsOldestFirst) {
@@ -586,7 +617,7 @@ function projectRows(
       time: fmtTime(sec),
       sender,
       mine,
-      text: flattenElements(r.elements ?? []),
+      text: await flattenElementsWithOcr(r.elements ?? [], ocrCache),
       ...(r.msgId !== undefined ? { msgId: String(r.msgId) } : {}),
       ...(r.msgSeq !== undefined ? { msgSeq: String(r.msgSeq) } : {}),
     };
@@ -788,6 +819,45 @@ const dressInputShape = {
     .describe('挂件 itemId（⚠️ 服务端不采信，实测无效；保留用于复现实验）'),
 } as const;
 
+const tempGroupCodeField = z
+  .union([z.string().min(1), z.number()])
+  .optional()
+  .describe(
+    '群临时会话的来源群号（会话行的 tempSourceGroupCode / 60001）。不传且目标为本地 recent_contact 中 chatType=100 的群临时会话时会自动识别。',
+  );
+
+/** 解析群临时会话来源群号：显式传入优先，否则对 c2c 目标自动从 recent_contact 识别 chatType=100。 */
+async function resolveMcpTempGroupCode(
+  svc: AccountServices,
+  peerType: 'c2c' | 'group',
+  targetId: string,
+  explicit?: string | number,
+): Promise<string | number | undefined> {
+  if (explicit !== undefined && String(explicit).trim() !== '') return explicit;
+  if (peerType !== 'c2c') return undefined;
+  const trimmed = targetId.trim();
+  if (!trimmed || isDatalineUid(trimmed)) return undefined;
+  let uid = trimmed;
+  if (/^\d+$/.test(trimmed)) {
+    try {
+      const mapped = toolContext().account?.uidMap?.uidByUin(BigInt(trimmed));
+      if (!mapped) return undefined;
+      uid = mapped;
+    } catch {
+      return undefined;
+    }
+  }
+  try {
+    const rows = await svc.recentContacts.getByTargetUids([uid]);
+    const row = rows.find(
+      (item) => isGroupTempChatType(item.chatType) && item.tempSourceGroupCode > 0n,
+    );
+    return row ? row.tempSourceGroupCode.toString() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** 三个 dressXxxId 拼成协议层的 SendDress；都没给时返回 undefined（=不带装扮）。 */
 function dressFromArgs(args: {
   dressBubbleId?: number;
@@ -935,7 +1005,7 @@ export const AI_TOOLS: AiTool[] = [
       source: z.enum(['chatAttachment', 'groupFile', 'collection']),
       keyword: z.string().trim().min(1).max(200),
       offset: z.number().int().min(0).max(100_000).default(0),
-      limit: z.number().int().min(1).max(50).default(20),
+      limit: z.number().int().min(1).max(50).default(20).describe('返回条数上限（最多 50）'),
     }),
     run: async ({ source, keyword, offset, limit }) => {
       const { account, check } = accountReadScope();
@@ -984,7 +1054,7 @@ export const AI_TOOLS: AiTool[] = [
     input: z.object({
       keyword: z.string().min(1).describe('搜索关键词'),
       scope: z.enum(['all', 'buddy', 'group']).default('all').describe('搜索范围'),
-      limit: z.number().int().min(1).max(50).default(20).describe('返回条数上限'),
+      limit: z.number().int().min(1).max(50).default(20).describe('返回条数上限（最多 50）'),
     }),
     run: async ({ keyword, scope, limit }) => {
       const svc = services();
@@ -1052,18 +1122,19 @@ export const AI_TOOLS: AiTool[] = [
       '同样是字面匹配：keyword 传短词、零命中≠不存在，可换词或改用 get_messages 顺读。',
     input: z.object({
       kind: z.enum(['c2c', 'group']).describe('会话类型'),
-      conv: z.string().min(1).describe('私聊为对方 uid，群聊为群号'),
+      conv: z.string().min(1).describe('私聊为对方 uid 或 QQ 号，群聊为群号'),
       keyword: z.string().min(1).describe('搜索关键词'),
-      limit: z.number().int().min(1).max(50).default(20).describe('返回条数上限'),
+      limit: z.number().int().min(1).max(50).default(20).describe('返回条数上限（最多 50）'),
     }),
     run: async ({ kind, conv, keyword, limit }) => {
       const svc = services();
+      const resolvedConv = await resolveConv(svc, kind, conv);
       const { signal } = toolExecutionOptions();
       const probe = limit + 1;
       const raw =
         kind === 'group'
-          ? await svc.msgSearch.searchInGroupConversation(conv, keyword, probe, signal)
-          : await svc.msgSearch.searchInBuddyConversation(conv, keyword, probe, signal);
+          ? await svc.msgSearch.searchInGroupConversation(resolvedConv, keyword, probe, signal)
+          : await svc.msgSearch.searchInBuddyConversation(resolvedConv, keyword, probe, signal);
       const hasMore = raw.length > limit;
       const hits = raw.slice(0, limit);
 
@@ -1115,7 +1186,7 @@ export const AI_TOOLS: AiTool[] = [
       scope: z.enum(['all', 'buddy', 'group']).default('all').describe('检索范围：私聊/群聊/两者'),
       days: z.number().int().min(0).max(3650).default(0).describe('只看最近 N 天；0=全部历史'),
       includeMe: z.boolean().default(false).describe('是否把我自己的发言也算进去（默认否）'),
-      limit: z.number().int().min(1).max(50).default(15).describe('返回前几名发言人'),
+      limit: z.number().int().min(1).max(50).default(15).describe('返回前几名发言人（最多 50）'),
     }),
     run: async ({ keyword, scope, days, includeMe, limit }) => {
       const svc = services();
@@ -1207,7 +1278,7 @@ export const AI_TOOLS: AiTool[] = [
     description:
       '列出最近会话，最新在前。可由 get_messages / get_messages_by_date 读取的会话会附 conv/kind；其他记录保留原始会话字段。想按活跃量排行用 rank_friends_by_activity / get_period_overview。',
     input: z.object({
-      limit: z.number().int().min(1).max(200).default(50).describe('返回条数上限'),
+      limit: z.number().int().min(1).max(200).default(50).describe('返回条数上限（最多 200）'),
     }),
     run: async ({ limit }) => {
       const contacts = await services().recentContacts.getRecentContact(limit);
@@ -1225,13 +1296,14 @@ export const AI_TOOLS: AiTool[] = [
       '读取某个会话的消息，按时间正序（旧→新）返回，方便顺读。默认取最新一页。' +
       'kind: c2c=私聊（conv 传对方 uid），group=群聊（conv 传群号）。会话标识可来自 list_conversations / list_groups。' +
       '每条为精简形：time 时间、sender 发送者（群名片优先，缺失时回退昵称或身份号）、mine 是否本人发送、text 文本；间隔较大时附 gap（距上一条多久）。' +
+      '命中本地 OCR 缓存的图片会在占位里附带识别摘要。' +
       'includeIds=true 附带消息 ID、原始发送时间、发送者 UID、元素数量、删除标记（若有），以及群消息的原生 @全体类型（若有）。' +
       '\n【翻页】返回带 hasMore / nextBefore：还想往更早读，就把 nextBefore 原样传回 before 参数取上一页；' +
       '一次别把 limit 开太大，顺着翻更省 token 也更聚焦。',
     input: z.object({
       kind: z.enum(['c2c', 'group']).describe('会话类型'),
-      conv: z.string().min(1).describe('私聊为对方 uid，群聊为群号'),
-      limit: z.number().int().min(1).max(100).default(30).describe('返回条数上限'),
+      conv: z.string().min(1).describe('私聊为对方 uid 或 QQ 号，群聊为群号'),
+      limit: z.number().int().min(1).max(100).default(30).describe('返回条数上限（最多 100）'),
       before: z
         .string()
         .default('')
@@ -1246,16 +1318,17 @@ export const AI_TOOLS: AiTool[] = [
     }),
     run: async ({ kind, conv, limit, before, includeIds }) => {
       const svc = services();
+      const resolvedConv = await resolveConv(svc, kind, conv);
       const selfUin = currentMessageSelfUin();
       const cursor = messageBefore(before);
       // 探测法：多取一条判断是否还有更早的消息，既得到诚实的 hasMore、又不返回会翻出空页的游标。
       const probe = limit + 1;
       const rows =
         typeof cursor !== 'bigint'
-          ? await svc.msgs.getLocalMessagePage(kind, conv, probe, cursor)
+          ? await svc.msgs.getLocalMessagePage(kind, resolvedConv, probe, cursor)
           : kind === 'group'
-            ? await svc.msgs.getGroupBefore(conv, cursor, probe)
-            : await svc.msgs.getC2cBefore(conv, cursor, probe);
+            ? await svc.msgs.getGroupBefore(resolvedConv, cursor, probe)
+            : await svc.msgs.getC2cBefore(resolvedConv, cursor, probe);
 
       const hasMore = rows.length > limit;
       const page = rows.slice(0, limit); // DB 最新在前，取最新的 limit 条
@@ -1265,41 +1338,44 @@ export const AI_TOOLS: AiTool[] = [
       const { nameOf, senderResolution } = await messageSenderLookup(
         svc,
         kind,
-        conv,
+        resolvedConv,
         page,
         selfUin,
       );
 
       const ordered = [...page].reverse(); // 翻成旧→新方便顺读
-      const messages: AiMsgLine[] = ordered.map((r, i) => {
-        const line: AiMsgLine = {
-          time: fmtTime(r.sendTime),
-          sender: rowIsMine(r, selfUin) ? '我' : nameOf(r) || String(r.senderUin),
-          mine: rowIsMine(r, selfUin),
-          text: flattenElements(r.elements),
-          ...(includeIds
-            ? {
-                ...msgIdsOf(r),
-                sendTime: String(r.sendTime),
-                senderUid: r.senderUid,
-                elementCount: r.elements.length,
-                ...(r.deletedKind ? { deletedKind: r.deletedKind } : {}),
-                ...(r.recall ? { recall: true as const } : {}),
-                mentionAll: kind === 'group' ? mentionAllKind(r.elements) : undefined,
-              }
-            : {}),
-        };
-        // 与上一条（更早那条）的间隔：只在 ≥30 分钟时标注，给「聊天有没有断档」的时间感又不刷屏。
-        if (i > 0) {
-          const gapSec = Number(r.sendTime) - Number(ordered[i - 1]!.sendTime);
-          if (gapSec >= 1800) line.gap = humanDuration(gapSec);
-        }
-        return line;
-      });
+      const ocrCache = ocrResultCache();
+      const messages: AiMsgLine[] = await Promise.all(
+        ordered.map(async (r, i) => {
+          const line: AiMsgLine = {
+            time: fmtTime(r.sendTime),
+            sender: rowIsMine(r, selfUin) ? '我' : nameOf(r) || String(r.senderUin),
+            mine: rowIsMine(r, selfUin),
+            text: await flattenElementsWithOcr(r.elements, ocrCache),
+            ...(includeIds
+              ? {
+                  ...msgIdsOf(r),
+                  sendTime: String(r.sendTime),
+                  senderUid: r.senderUid,
+                  elementCount: r.elements.length,
+                  ...(r.deletedKind ? { deletedKind: r.deletedKind } : {}),
+                  ...(r.recall ? { recall: true as const } : {}),
+                  mentionAll: kind === 'group' ? mentionAllKind(r.elements) : undefined,
+                }
+              : {}),
+          };
+          // 与上一条（更早那条）的间隔：只在 ≥30 分钟时标注，给「聊天有没有断档」的时间感又不刷屏。
+          if (i > 0) {
+            const gapSec = Number(r.sendTime) - Number(ordered[i - 1]!.sendTime);
+            if (gapSec >= 1800) line.gap = humanDuration(gapSec);
+          }
+          return line;
+        }),
+      );
 
       return {
         kind,
-        conv,
+        conv: resolvedConv,
         count: messages.length,
         hasMore,
         ...(nextBefore ? { nextBefore } : {}),
@@ -1325,7 +1401,7 @@ export const AI_TOOLS: AiTool[] = [
     description:
       '列出当前账号加入的群聊（群号、群名等）。用来枚举/挑群，或把群名对上群号（只找某一个群更快的是 find_contact / search_groups）。拿到群号后接 get_messages / get_group_activity / list_group_members 等。',
     input: z.object({
-      limit: z.number().int().min(1).max(500).default(100).describe('返回条数上限'),
+      limit: z.number().int().min(1).max(500).default(100).describe('返回条数上限（最多 500）'),
       offset: z.number().int().min(0).default(0).describe('分页偏移'),
     }),
     run: async ({ limit, offset }) => {
@@ -1339,7 +1415,7 @@ export const AI_TOOLS: AiTool[] = [
     description:
       '列出当前账号的 QQ 好友（uid、uin、昵称、备注等）。用来枚举好友或把昵称对上 uid（只找某一个人更快的是 find_contact / search_buddies）。拿到 uid 后接 get_messages / inspect_timeline / get_user_profile 等。想要「和谁聊得最多」的排行用 rank_friends_by_activity，别自己遍历。',
     input: z.object({
-      limit: z.number().int().min(1).max(500).default(100).describe('返回条数上限'),
+      limit: z.number().int().min(1).max(500).default(100).describe('返回条数上限（最多 500）'),
       offset: z.number().int().min(0).default(0).describe('分页偏移'),
     }),
     run: async ({ limit, offset }) => {
@@ -1358,7 +1434,7 @@ export const AI_TOOLS: AiTool[] = [
         .string()
         .default('')
         .describe('搜索关键词（昵称/备注，不区分大小写，空字符串=全部）'),
-      limit: z.number().int().min(1).max(200).default(50).describe('返回条数上限'),
+      limit: z.number().int().min(1).max(200).default(50).describe('返回条数上限（最多 200）'),
     }),
     run: async ({ query, limit }) => {
       const svc = services();
@@ -1390,7 +1466,7 @@ export const AI_TOOLS: AiTool[] = [
       '支持部分匹配、全拼与首字母，返回 groupCode、groupName 等。不传 query 时返回所有群。',
     input: z.object({
       query: z.string().default('').describe('搜索关键词（群名，不区分大小写，空字符串=全部）'),
-      limit: z.number().int().min(1).max(200).default(50).describe('返回条数上限'),
+      limit: z.number().int().min(1).max(200).default(50).describe('返回条数上限（最多 200）'),
     }),
     run: async ({ query, limit }) => {
       const all = await services().groupInfo.listAllGroups(500, 0);
@@ -1537,7 +1613,7 @@ export const AI_TOOLS: AiTool[] = [
       '不要把人名本身当作搜索关键词丢给 search_messages。',
     input: z.object({
       query: z.string().min(1).describe('要查找的名字、备注或群名（部分匹配，大小写不敏感）'),
-      limit: z.number().int().min(1).max(30).default(10).describe('每类返回上限'),
+      limit: z.number().int().min(1).max(30).default(10).describe('每类返回上限（最多 30）'),
       exactGroups: z
         .boolean()
         .optional()
@@ -1631,7 +1707,7 @@ export const AI_TOOLS: AiTool[] = [
         .enum(['default', 'level'])
         .default('default')
         .describe('排序方式：default=默认顺序；level=按群等级从高到低'),
-      limit: z.number().int().min(1).max(200).default(60).describe('返回条数上限'),
+      limit: z.number().int().min(1).max(200).default(60).describe('返回条数上限（最多 200）'),
       offset: z.number().int().min(0).default(0).describe('分页偏移'),
     }),
     run: async ({ group, orderBy, limit, offset }) => {
@@ -1769,7 +1845,7 @@ export const AI_TOOLS: AiTool[] = [
       '返回每条：sender 原发言人、senderUin、operator 设精华的人、time 设置时间、msgSeq。',
     input: z.object({
       groupCode: z.string().min(1).describe('群号'),
-      limit: z.number().int().min(1).max(100).default(30).describe('返回条数上限'),
+      limit: z.number().int().min(1).max(100).default(30).describe('返回条数上限（最多 100）'),
     }),
     run: async ({ groupCode, limit }) => {
       let gc: bigint;
@@ -1799,7 +1875,7 @@ export const AI_TOOLS: AiTool[] = [
       '用来回答「群公告说了什么」「最新群公告」「进群须知」等。返回每条：text 公告正文、time 发布时间、publisherUid 发布者。',
     input: z.object({
       groupCode: z.string().min(1).describe('群号'),
-      limit: z.number().int().min(1).max(50).default(10).describe('返回条数上限'),
+      limit: z.number().int().min(1).max(50).default(10).describe('返回条数上限（最多 50）'),
     }),
     run: async ({ groupCode, limit }) => {
       let gc: bigint;
@@ -1829,7 +1905,7 @@ export const AI_TOOLS: AiTool[] = [
       '返回每个群：groupCode 群号、groupName 群名、card 该用户在群里的名片、level 等级。',
     input: z.object({
       uid: z.string().min(1).describe('目标用户的 uid（可用 find_contact 把人名解析成 uid）'),
-      limit: z.number().int().min(1).max(200).default(100).describe('返回条数上限'),
+      limit: z.number().int().min(1).max(200).default(100).describe('返回条数上限（最多 200）'),
       offset: z.number().int().min(0).default(0).describe('分页偏移'),
     }),
     run: async ({ uid, limit, offset }) => {
@@ -2004,7 +2080,7 @@ export const AI_TOOLS: AiTool[] = [
       '想深挖某人再用 get_buddy_analytics / get_messages。',
     input: z.object({
       days: z.number().int().min(0).max(3650).default(7).describe('统计最近 N 天；0=全部历史'),
-      limit: z.number().int().min(1).max(100).default(15).describe('返回前几名'),
+      limit: z.number().int().min(1).max(100).default(15).describe('返回前几名（最多 100）'),
     }),
     run: async ({ days, limit }) => {
       const { windowStart, items } = await services().buddyAnalytics.rankFriendsByActivity(days);
@@ -2044,7 +2120,7 @@ export const AI_TOOLS: AiTool[] = [
         .enum(['me', 'all'])
         .default('me')
         .describe('me=按我的发言量排（我最活跃的群）；all=按群总消息量排（最热闹的群）'),
-      limit: z.number().int().min(1).max(100).default(15).describe('返回前几名'),
+      limit: z.number().int().min(1).max(100).default(15).describe('返回前几名（最多 100）'),
     }),
     run: async ({ days, by, limit }) => {
       const { windowStart, items } = await services().groupInfo.rankMyGroupsByActivity(days, by);
@@ -2498,11 +2574,12 @@ export const AI_TOOLS: AiTool[] = [
       '读取【某个会话】在【某一天】的逐条消息，按时间正序返回——用于「今天/某天和 XX 聊了什么」做话题归纳，或回看某天群里的讨论。' +
       'kind: c2c=私聊（conv 传对方 uid），group=群聊（conv 传群号）；会话标识可由 find_contact 解析。date 默认今天，可传 YYYY-MM-DD。' +
       '每条为精简形：time（北京时间完整日期与时分秒）、sender 发送者（群名片优先，缺失时回退昵称或身份号）、mine 是否本人、text 文本；间隔较大时附 gap（距上一条多久）。' +
+      '命中本地 OCR 缓存的图片会在占位里附带识别摘要。' +
       '需要 msgId/msgSeq 供 get_message_details 回查时把 includeIds 设为 true。' +
       '直接按北京时间查本机历史。hasMore 为 true 时，将同一 date 和返回的 nextBefore 传给 before 继续读取当天更早的消息。',
     input: z.object({
       kind: z.enum(['c2c', 'group']).describe('会话类型'),
-      conv: z.string().min(1).describe('私聊为对方 uid，群聊为群号'),
+      conv: z.string().min(1).describe('私聊为对方 uid 或 QQ 号，群聊为群号'),
       date: z.string().default('').describe('某天 YYYY-MM-DD；空=今天'),
       before: z.string().default('').describe('同一日期上一页的 nextBefore'),
       limit: z
@@ -2511,7 +2588,7 @@ export const AI_TOOLS: AiTool[] = [
         .min(1)
         .max(300)
         .default(120)
-        .describe('返回条数上限（取当天最近的若干条）'),
+        .describe('返回条数上限（取当天最近的若干条，最多 300）'),
       includeIds: z
         .boolean()
         .default(false)
@@ -2522,6 +2599,7 @@ export const AI_TOOLS: AiTool[] = [
     }),
     run: async ({ kind, conv, date, limit, includeIds, before }) => {
       const svc = services();
+      const resolvedConv = await resolveConv(svc, kind, conv);
       const selfUin = currentMessageSelfUin();
       const { startSec, endSec, label } = dayWindow(date);
       let cursor: { time: number; rowId: string } | undefined;
@@ -2535,7 +2613,7 @@ export const AI_TOOLS: AiTool[] = [
       }
       const { messages: page, nextBefore } = await svc.msgs.getLocalMessageRangePage(
         kind,
-        conv,
+        resolvedConv,
         { start: startSec, end: endSec - 1 },
         limit,
         cursor,
@@ -2544,31 +2622,34 @@ export const AI_TOOLS: AiTool[] = [
       const { nameOf, senderResolution } = await messageSenderLookup(
         svc,
         kind,
-        conv,
+        resolvedConv,
         page,
         selfUin,
       );
 
       const slice = page.reverse();
-      const messages: AiMsgLine[] = slice.map((r, i) => {
-        const line: AiMsgLine = {
-          time: hhmm(r.sendTime),
-          sender: rowIsMine(r, selfUin) ? '我' : nameOf(r) || String(r.senderUin),
-          mine: rowIsMine(r, selfUin),
-          text: flattenElements(r.elements),
-          ...(includeIds ? msgIdsOf(r) : {}),
-        };
-        if (i > 0) {
-          const gapSec = Number(r.sendTime) - Number(slice[i - 1]!.sendTime);
-          if (gapSec >= 1800) line.gap = humanDuration(gapSec);
-        }
-        return line;
-      });
+      const ocrCache = ocrResultCache();
+      const messages: AiMsgLine[] = await Promise.all(
+        slice.map(async (r, i) => {
+          const line: AiMsgLine = {
+            time: hhmm(r.sendTime),
+            sender: rowIsMine(r, selfUin) ? '我' : nameOf(r) || String(r.senderUin),
+            mine: rowIsMine(r, selfUin),
+            text: await flattenElementsWithOcr(r.elements, ocrCache),
+            ...(includeIds ? msgIdsOf(r) : {}),
+          };
+          if (i > 0) {
+            const gapSec = Number(r.sendTime) - Number(slice[i - 1]!.sendTime);
+            if (gapSec >= 1800) line.gap = humanDuration(gapSec);
+          }
+          return line;
+        }),
+      );
 
       return {
         date: label,
         kind,
-        conv,
+        conv: resolvedConv,
         count: messages.length,
         coverage: RANK_COVERAGE,
         hasMore: Boolean(nextBefore),
@@ -2740,7 +2821,7 @@ export const AI_TOOLS: AiTool[] = [
     input: z.object({
       kind: z.enum(['c2c', 'group']).describe('会话类型'),
       conv: z.string().min(1).describe('私聊为对方 uid，群聊为群号'),
-      limit: z.number().int().min(1).max(100).default(30).describe('返回条数上限'),
+      limit: z.number().int().min(1).max(100).default(30).describe('返回条数上限（最多 100）'),
     }),
     run: async ({ kind, conv, limit }) => {
       const svc = services();
@@ -2766,7 +2847,7 @@ export const AI_TOOLS: AiTool[] = [
         selfUin,
       );
       const ordered = [...page].reverse(); // 旧→新给聊天式的顺读体验
-      const lines = projectRows(ordered, selfUin, nameOf);
+      const lines = await projectRows(ordered, selfUin, nameOf);
       const items = lines.map((line, i) => {
         const rec = ordered[i]?.recall;
         if (!rec) return line;
@@ -2808,7 +2889,7 @@ export const AI_TOOLS: AiTool[] = [
     input: z.object({
       kind: z.enum(['c2c', 'group']).describe('会话类型'),
       conv: z.string().min(1).describe('私聊为对方 uid，群聊为群号'),
-      limit: z.number().int().min(1).max(100).default(30).describe('返回条数上限'),
+      limit: z.number().int().min(1).max(100).default(30).describe('返回条数上限（最多 100）'),
     }),
     run: async ({ kind, conv, limit }) => {
       const svc = services();
@@ -2824,7 +2905,7 @@ export const AI_TOOLS: AiTool[] = [
         selfUin,
       );
       const ordered = [...page].reverse();
-      const lines = projectRows(ordered, selfUin, nameOf);
+      const lines = await projectRows(ordered, selfUin, nameOf);
       const items = lines.map((line, i) => {
         const deletedKind = ordered[i]?.deletedKind;
         return {
@@ -2868,7 +2949,13 @@ export const AI_TOOLS: AiTool[] = [
         .max(4)
         .default(2)
         .describe('嵌套转发最多展开层数（0=只展开一层）'),
-      limit: z.number().int().min(1).max(300).default(100).describe('返回子消息条数上限'),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(300)
+        .default(100)
+        .describe('返回子消息条数上限（最多 300）'),
     }),
     run: async ({ kind, conv, msgId, maxDepth, limit }) => {
       const { account: svc, check } = accountReadScope();
@@ -2929,7 +3016,8 @@ export const AI_TOOLS: AiTool[] = [
         text: string;
       }> = [];
       let truncated = false;
-      const walk = (node: ForwardNode, depth: number): void => {
+      const ocrCache = ocrResultCache();
+      const walk = async (node: ForwardNode, depth: number): Promise<void> => {
         if (items.length >= limit) {
           truncated = true;
           return;
@@ -2942,11 +3030,11 @@ export const AI_TOOLS: AiTool[] = [
           time: node.sendTime !== undefined ? fmtTime(Number(node.sendTime)) : '',
           sender,
           mine: node.isSender ?? Boolean(self && self === uin),
-          text: flattenElements(node.elements ?? []),
+          text: await flattenElementsWithOcr(node.elements ?? [], ocrCache),
         });
-        for (const sub of node.subMsgs ?? []) walk(sub, depth + 1);
+        for (const sub of node.subMsgs ?? []) await walk(sub, depth + 1);
       };
-      for (const root of roots) walk(root, 0);
+      for (const root of roots) await walk(root, 0);
       return {
         found: true,
         kind,
@@ -2971,17 +3059,26 @@ export const AI_TOOLS: AiTool[] = [
     description:
       '取回【某一条消息】的完整结构化详情：逐条 element 的可读文案（回复引用、markdown 正文、' +
       '灰条/卡片等不再只是占位）、可选 payload 字段，以及本地媒体信息（图片/语音/视频/文件是否已在磁盘、' +
-      '语音转写文本等）。戳一戳 payload 包含已确认的发起者和目标身份。' +
-      '\n【怎么定位消息】msgId 来自 get_messages / get_messages_by_date 的 includeIds=true 输出，' +
-      '或 list_recalled_messages / list_deleted_messages 返回的 msgId；也可以像 get_forward_messages 一样先 execute_sql 查 40001。' +
+      '语音转写文本、已缓存的图片 OCR 文本等）。戳一戳 payload 包含已确认的发起者和目标身份。' +
+      '\n【怎么定位消息】传 msgId 或 msgSeq 二选一：msgId 来自 get_messages / get_messages_by_date 的 includeIds=true 输出，' +
+      '或 list_recalled_messages / list_deleted_messages；已知会话与消息序号时可直接传 msgSeq（同序号多条时会返回候选列表）。' +
       '\n【回复引用】includePayload=true 时，若在同一会话定位到唯一原消息，elements[].payload.original 返回 msgId、msgSeq、sendTime（Unix 秒）。' +
       '用 original.msgId 回查；origMsgId 是引用字段，不是可回查的消息主键。没有 original 时，quoteText 只是引文预览。' +
-      'kind: c2c=私聊（数据线设备 uid 也按 c2c 传），group=群聊；conv 与读该消息的会话一致。' +
-      '只读本地，不发网络；找不到时返回 found=false（msgId 可能不在该会话）。',
+      'kind: c2c=私聊（conv 支持对方 uid 或 QQ 号，数据线设备 uid 也按 c2c 传），group=群聊（conv 传群号）。' +
+      '只读本地，不发网络；找不到时返回 found=false（消息可能不在该会话或尚未同步）。',
     input: z.object({
       kind: z.enum(['c2c', 'group']).describe('会话类型（数据线设备 uid 也按 c2c）'),
-      conv: z.string().min(1).describe('私聊为对方 uid，群聊为群号'),
-      msgId: z.string().min(1).describe('目标消息 msgId（40001，数字字符串）'),
+      conv: z.string().min(1).describe('私聊为对方 uid 或 QQ 号，群聊为群号'),
+      msgId: z
+        .string()
+        .min(1)
+        .optional()
+        .describe('目标消息 msgId（40001，数字字符串；与 msgSeq 二选一）'),
+      msgSeq: z
+        .string()
+        .min(1)
+        .optional()
+        .describe('目标消息序号 msgSeq（数字字符串；与 msgId 二选一，同序号多条时返回候选列表）'),
       includePayload: z
         .boolean()
         .default(true)
@@ -2991,46 +3088,103 @@ export const AI_TOOLS: AiTool[] = [
         .default(true)
         .describe('是否在本机媒体缓存里定位图片/语音/视频/文件的本地路径（不发网络）'),
     }),
-    run: async ({ kind, conv, msgId, includePayload, includeMedia }) => {
+    run: async ({ kind, conv, msgId, msgSeq, includePayload, includeMedia }) => {
+      if (!msgId && !msgSeq) throw new Error('请提供 msgId 或 msgSeq。');
       const svc = services();
+      const resolvedConv = await resolveConv(svc, kind, conv);
       const selfUin = currentMessageSelfUin();
-      const id = safeBigint(msgId);
-      if (id === null) throw new Error(`msgId 无效：${msgId}（应为数字字符串）`);
-      const local =
-        kind === 'group'
-          ? await svc.msgs.getGroupMessageById(conv, id)
-          : await svc.msgs.getC2cMessageById(conv, id);
-      const localConv =
-        local && ('targetGroupCode' in local ? local.targetGroupCode : local.targetUid);
-      const cached = await svc.gapHistory.findByMsgId(msgId, { recalledOnly: true });
-      const row =
-        cached?.recall && cached.kind === kind && cached.conv === conv
-          ? {
-              ...cached,
-              msgId: BigInt(cached.msgId),
-              msgSeq: BigInt(cached.msgSeq),
-              senderUin: BigInt(cached.senderUin || '0'),
-              sendTime: BigInt(cached.sendTime),
-              deletedKind: undefined,
-            }
-          : localConv === conv
-            ? local
-            : null;
-      if (!row) {
-        return {
-          found: false,
-          kind,
-          conv,
-          msgId,
-          hint: '本地消息表里没有这条消息（msgId 不在该会话/库中，或消息已被彻底清理）。',
-        };
+      type DetailRow = {
+        msgId: bigint;
+        msgSeq: bigint;
+        senderUin: bigint;
+        senderUid: string;
+        sendTime: bigint;
+        elements: RenderElement[];
+        deletedKind?: 'weq' | 'qq';
+        recall?: { revokeUid: string; sameSender: boolean; recallTs: number | bigint };
+        setEmojiList?: ReadonlyArray<{ emojiId: unknown; setNum: unknown; isSelfSet: unknown }>;
+      };
+      let row: DetailRow | null = null;
+      if (msgId) {
+        const id = safeBigint(msgId);
+        if (id === null) throw new Error(`msgId 无效：${msgId}（应为数字字符串）`);
+        const local =
+          kind === 'group'
+            ? await svc.msgs.getGroupMessageById(resolvedConv, id)
+            : await svc.msgs.getC2cMessageById(resolvedConv, id);
+        const localConv =
+          local && ('targetGroupCode' in local ? local.targetGroupCode : local.targetUid);
+        const cached = await svc.gapHistory.findByMsgId(msgId, { recalledOnly: true });
+        row =
+          cached?.recall && cached.kind === kind && cached.conv === resolvedConv
+            ? {
+                ...cached,
+                msgId: BigInt(cached.msgId),
+                msgSeq: BigInt(cached.msgSeq),
+                senderUin: BigInt(cached.senderUin || '0'),
+                sendTime: BigInt(cached.sendTime),
+                deletedKind: undefined,
+              }
+            : localConv === resolvedConv
+              ? local
+              : null;
+        if (!row) {
+          return {
+            found: false,
+            kind,
+            conv: resolvedConv,
+            msgId,
+            hint: '本地消息表里没有这条消息（msgId 不在该会话/库中，或消息已被彻底清理）。',
+          };
+        }
+      } else {
+        const seq = safeBigint(msgSeq!);
+        if (seq === null) throw new Error(`msgSeq 无效：${msgSeq}（应为数字字符串）`);
+        const matches =
+          kind === 'group'
+            ? await svc.msgs.getGroupMessagesBySeq(resolvedConv, seq)
+            : await svc.msgs.getC2cMessagesBySeq(resolvedConv, seq);
+        if (matches.length === 0) {
+          return {
+            found: false,
+            kind,
+            conv: resolvedConv,
+            msgSeq,
+            hint: '本地消息表里没有该序号的消息（确认 conv / msgSeq 是否正确，或消息尚未同步）。',
+          };
+        }
+        if (matches.length > 1) {
+          const { nameOf } = await messageSenderLookup(svc, kind, resolvedConv, matches, selfUin);
+          const ocrCache = ocrResultCache();
+          return {
+            found: false,
+            ambiguous: true,
+            kind,
+            conv: resolvedConv,
+            msgSeq,
+            candidates: await Promise.all(
+              matches.map(async (item) => ({
+                msgId: String(item.msgId),
+                msgSeq: String(item.msgSeq),
+                sendTime: String(item.sendTime),
+                time: fmtTime(item.sendTime),
+                sender: rowIsMine(item, selfUin)
+                  ? '我'
+                  : (datalineName(item.senderUid) ?? nameOf(item) ?? String(item.senderUin)),
+                text: await flattenElementsWithOcr(item.elements, ocrCache),
+              })),
+            ),
+            hint: '同序号存在多条消息，请按其中一条的 msgId 重新调用 get_message_details。',
+          };
+        }
+        row = matches[0]!;
       }
 
       const mine = rowIsMine(row, selfUin);
       const { nameOf, senderResolution } = await messageSenderLookup(
         svc,
         kind,
-        conv,
+        resolvedConv,
         [row],
         selfUin,
       );
@@ -3038,11 +3192,18 @@ export const AI_TOOLS: AiTool[] = [
         ? '我'
         : (datalineName(row.senderUid) ?? nameOf(row) ?? String(row.senderUin));
 
+      const ocrCache = ocrResultCache();
       const details = await Promise.all(
         row.elements.map(async (el, i) => {
-          const detail = elementAiDetail(el, i, includePayload);
+          const text = await elementToAiTextWithOcr(el, ocrCache);
+          const detail = elementAiDetail(el, i, includePayload, text);
           if (!includePayload || el.type !== 'reply') return detail;
-          const original = await svc.msgs.resolveLocalReplyOriginal(kind, conv, row.msgId, el.data);
+          const original = await svc.msgs.resolveLocalReplyOriginal(
+            kind,
+            resolvedConv,
+            row.msgId,
+            el.data,
+          );
           if (!original) return detail;
           return {
             ...detail,
@@ -3058,13 +3219,13 @@ export const AI_TOOLS: AiTool[] = [
         }),
       );
       const media = includeMedia
-        ? await mediaForElements(svc.fileSearch, Number(row.sendTime), row.elements)
+        ? await mediaForElements(svc.fileSearch, Number(row.sendTime), row.elements, 12, ocrCache)
         : [];
 
       const out: Record<string, unknown> = {
         found: true,
         kind,
-        conv,
+        conv: resolvedConv,
         msgId: String(row.msgId),
         msgSeq: String(row.msgSeq),
         sendTime: String(row.sendTime),
@@ -3073,7 +3234,7 @@ export const AI_TOOLS: AiTool[] = [
         mine,
         senderUid: row.senderUid,
         ...(senderResolution ? { senderResolution } : {}),
-        text: flattenElements(row.elements),
+        text: await flattenElementsWithOcr(row.elements, ocrCache),
         elementCount: row.elements.length,
         ...(kind === 'group' ? { mentionAll: mentionAllKind(row.elements) } : {}),
         elements: details,
@@ -3736,7 +3897,7 @@ export const AI_TOOLS: AiTool[] = [
       '返回：conv（设备伪 uid，读消息时传给 get_dataline_messages）、device 设备名、lastTime、lastSeq。' +
       '直接查询本地数据线历史。回答「我和手机或电脑之间传过什么」时可先用它选会话。',
     input: z.object({
-      limit: z.number().int().min(1).max(100).default(30).describe('返回条数上限'),
+      limit: z.number().int().min(1).max(100).default(30).describe('返回条数上限（最多 100）'),
     }),
     run: async ({ limit }) => {
       const sessions = (await services().msgs.listDatalineConversations()).slice(0, limit);
@@ -3768,7 +3929,7 @@ export const AI_TOOLS: AiTool[] = [
       '只读本地 dataline_msg_table，不发网络。',
     input: z.object({
       conv: z.string().min(1).describe('数据线设备伪 uid（用 list_dataline_conversations 获得）'),
-      limit: z.number().int().min(1).max(100).default(30).describe('返回条数上限'),
+      limit: z.number().int().min(1).max(100).default(30).describe('返回条数上限（最多 100）'),
       before: z.string().default('').describe('翻页游标：上一次返回的 nextBefore；不传=最新一页'),
     }),
     run: async ({ conv, limit, before }) => {
@@ -3788,7 +3949,7 @@ export const AI_TOOLS: AiTool[] = [
       const hasMore = rows.length > limit;
       const page = rows.slice(0, limit);
       const nextBefore = hasMore ? nextMessageBefore(page.at(-1)) : '';
-      const lines = projectRows([...page].reverse(), selfUin, () => undefined);
+      const lines = await projectRows([...page].reverse(), selfUin, () => undefined);
       return {
         conv,
         device: datalineName(conv) ?? conv,
@@ -3843,7 +4004,7 @@ export const AI_TOOLS: AiTool[] = [
       '只读本地 guild_msg_table，不发网络。',
     input: z.object({
       nodeId: z.string().min(1).describe('会话 node id（list_guild_direct_sessions 返回）'),
-      limit: z.number().int().min(1).max(100).default(30).describe('返回条数上限'),
+      limit: z.number().int().min(1).max(100).default(30).describe('返回条数上限（最多 100）'),
       before: z.string().default('').describe('翻页游标：上一次返回的 nextBefore；不传=最新一页'),
     }),
     run: async ({ nodeId, limit, before }) => {
@@ -3871,6 +4032,7 @@ export const AI_TOOLS: AiTool[] = [
       const page = rows.slice(0, limit); // 最新在前
       const nextBefore = hasMore ? nextMessageBefore(page.at(-1)) : '';
       const ordered = [...page].reverse();
+      const ocrCache = ocrResultCache();
       const messages: AiMsgLine[] = [];
       let prevSec: number | null = null;
       for (const m of ordered) {
@@ -3880,7 +4042,7 @@ export const AI_TOOLS: AiTool[] = [
           time: fmtTime(sec),
           sender: mine ? '我' : peerName,
           mine,
-          text: flattenElements(m.elements ?? []),
+          text: await flattenElementsWithOcr(m.elements ?? [], ocrCache),
         };
         if (prevSec !== null && sec - prevSec >= 1800) line.gap = humanDuration(sec - prevSec);
         prevSec = sec;
@@ -3921,7 +4083,7 @@ export const AI_TOOLS: AiTool[] = [
         .max(8)
         .optional()
         .describe('按内容类型过滤：1=文本 2=链接 3=相册 4=语音 5=视频 6=文件 7=位置 8=富媒体'),
-      limit: z.number().int().min(1).max(100).default(30).describe('返回条数上限'),
+      limit: z.number().int().min(1).max(100).default(30).describe('返回条数上限（最多 100）'),
       offset: z.number().int().min(0).default(0).describe('分页偏移'),
     }),
     run: async ({ type, limit, offset }) => {
@@ -4625,6 +4787,7 @@ export const AI_TOOLS: AiTool[] = [
           error: result.message,
         };
       }
+      const ocrCache = ocrResultCache();
       return {
         ok: true,
         kind,
@@ -4632,12 +4795,14 @@ export const AI_TOOLS: AiTool[] = [
         fetched: result.fetched,
         count: result.messages.length,
         ...(result.nextStartSeq !== null ? { nextStartSeq: result.nextStartSeq } : {}),
-        messages: result.messages.map((m) => ({
-          time: fmtTime(BigInt(m.sendTime)),
-          msgSeq: m.msgSeq,
-          sender: m.senderUin,
-          text: flattenElements(m.elements),
-        })),
+        messages: await Promise.all(
+          result.messages.map(async (m) => ({
+            time: fmtTime(BigInt(m.sendTime)),
+            msgSeq: m.msgSeq,
+            sender: m.senderUin,
+            text: await flattenElementsWithOcr(m.elements, ocrCache),
+          })),
+        ),
         ...(!result.nextStartSeq && result.fetched === 0
           ? { hint: '这段 seq 服务端没有返回消息（可能超出漫游覆盖范围）。' }
           : {}),
@@ -4672,6 +4837,7 @@ export const AI_TOOLS: AiTool[] = [
     input: z.object({
       peerType: z.enum(['c2c', 'group']).describe('c2c=私聊，group=群聊'),
       targetId: z.string().min(1).describe('群号（群聊）或 QQ 号 / uid（私聊）'),
+      tempGroupCode: tempGroupCodeField,
       text: z.string().min(1).max(4000).describe('消息正文'),
       at: z.array(z.string()).optional().describe('要 @ 的人（QQ 号或 uid）'),
       replyToMsgSeq: z
@@ -4695,32 +4861,63 @@ export const AI_TOOLS: AiTool[] = [
         .positive()
         .optional()
         .describe('被引用消息发送者的 QQ 号（可选，带上更稳）'),
+      suppressDeviceEcho: z
+        .boolean()
+        .optional()
+        .describe(
+          '发送到「我的手机 / 我的平板」时，是否通过本地 QQ 代理拦截本机同步回声以避免电脑 QQ 出现未读红点（默认 true）',
+        ),
       ...dressInputShape,
     }),
     run: async ({
       peerType,
       targetId,
+      tempGroupCode,
       text,
       at,
       replyToMsgSeq,
       replyToClientSeq,
       replyToSenderUin,
+      suppressDeviceEcho,
       ...dressArgs
     }) => {
       // 前置校验：未登录 QQ / 完全离线模式在这里就给出中文可读报错（与其它在线工具一致）。
       onlinePid();
-      const dress = dressFromArgs(dressArgs);
-      const outcome = await services().messageSend.sendText({
+      const svc = services();
+      const resolvedTempGroup = await resolveMcpTempGroupCode(
+        svc,
         peerType,
         targetId,
-        text,
-        ...(at && at.length > 0 ? { at } : {}),
-        ...(replyToMsgSeq !== undefined ? { replyToMsgSeq } : {}),
-        ...(replyToClientSeq !== undefined ? { replyToClientSeq } : {}),
-        ...(replyToSenderUin !== undefined ? { replyToSenderUin } : {}),
-        ...(dress ? { dress } : {}),
-      });
-      return { ...outcome, sent: outcome.ok };
+        tempGroupCode,
+      );
+      const dress = dressFromArgs(dressArgs);
+      const trimmedTarget = targetId.trim();
+      const cancelEchoSuppression =
+        peerType === 'c2c' &&
+        resolvedTempGroup === undefined &&
+        isDatalineUid(trimmedTarget) &&
+        !isDatalineSelfUid(trimmedTarget) &&
+        suppressDeviceEcho !== false
+          ? await svc.qqClientSync?.suppressDatalineEcho(trimmedTarget, text)
+          : undefined;
+      try {
+        const outcome = await svc.messageSend.sendText({
+          peerType,
+          targetId,
+          ...(resolvedTempGroup !== undefined ? { tempGroupCode: resolvedTempGroup } : {}),
+          text,
+          ...(at && at.length > 0 ? { at } : {}),
+          ...(replyToMsgSeq !== undefined ? { replyToMsgSeq } : {}),
+          ...(replyToClientSeq !== undefined ? { replyToClientSeq } : {}),
+          ...(replyToSenderUin !== undefined ? { replyToSenderUin } : {}),
+          ...(dress ? { dress } : {}),
+        });
+        if (!outcome.ok) cancelEchoSuppression?.();
+        return { ...outcome, sent: outcome.ok };
+      } catch (error) {
+        cancelEchoSuppression?.();
+        throw error;
+      }
     },
   }),
 
@@ -4739,6 +4936,7 @@ export const AI_TOOLS: AiTool[] = [
     input: z.object({
       peerType: z.enum(['c2c', 'group']).describe('c2c=私聊（需要 uid），group=群聊'),
       targetId: z.string().min(1).describe('群号（群聊）或 QQ 号 / uid（私聊）'),
+      tempGroupCode: tempGroupCodeField,
       kind: z.enum(['image', 'record', 'video']).describe('image=图片，record=语音，video=视频'),
       path: z.string().min(1).describe('本机文件路径（绝对路径或 ~/ 开头）'),
       fileName: z.string().optional().describe('收端显示的文件名（可选）'),
@@ -4771,6 +4969,7 @@ export const AI_TOOLS: AiTool[] = [
     run: async ({
       peerType,
       targetId,
+      tempGroupCode,
       kind,
       path,
       fileName,
@@ -4787,11 +4986,19 @@ export const AI_TOOLS: AiTool[] = [
       if (!existsSync(filePath)) {
         throw new Error(`文件不存在：${filePath}（path 必须是本机文件的实际路径）`);
       }
-      const send = services().messageSend;
+      const svc = services();
+      const send = svc.messageSend;
+      const resolvedTempGroup = await resolveMcpTempGroupCode(
+        svc,
+        peerType,
+        targetId,
+        tempGroupCode,
+      );
       const dress = dressFromArgs(dressArgs);
       const common = {
         peerType,
         targetId,
+        ...(resolvedTempGroup !== undefined ? { tempGroupCode: resolvedTempGroup } : {}),
         ...(dress ? { dress } : {}),
         ...(fileName !== undefined ? { fileName } : {}),
         ...(width !== undefined ? { width } : {}),
@@ -4862,19 +5069,28 @@ export const AI_TOOLS: AiTool[] = [
     input: z.object({
       peerType: z.enum(['c2c', 'group']).describe('c2c=私聊（需要 uid），group=群聊'),
       targetId: z.string().min(1).describe('群号（群聊）或 QQ 号 / uid（私聊）'),
+      tempGroupCode: tempGroupCodeField,
       path: z.string().min(1).describe('本机文件路径（绝对路径或 ~/ 开头）'),
       fileName: z.string().optional().describe('收端显示的文件名（可选，缺省用路径的文件名）'),
       folderId: z.string().optional().describe('群文件目录（仅群聊；缺省 / 根目录）'),
     }),
-    run: async ({ peerType, targetId, path, fileName, folderId }) => {
+    run: async ({ peerType, targetId, tempGroupCode, path, fileName, folderId }) => {
       onlinePid();
       const filePath = resolveLocalPath(path);
       if (!existsSync(filePath)) {
         throw new Error(`文件不存在：${filePath}（path 必须是本机文件的实际路径）`);
       }
-      const outcome = await services().messageSend.sendFile({
+      const svc = services();
+      const resolvedTempGroup = await resolveMcpTempGroupCode(
+        svc,
         peerType,
         targetId,
+        tempGroupCode,
+      );
+      const outcome = await svc.messageSend.sendFile({
+        peerType,
+        targetId,
+        ...(resolvedTempGroup !== undefined ? { tempGroupCode: resolvedTempGroup } : {}),
         path: filePath,
         ...(fileName !== undefined ? { fileName } : {}),
         ...(folderId !== undefined ? { folderId } : {}),
@@ -4917,13 +5133,14 @@ export const AI_TOOLS: AiTool[] = [
     input: z.object({
       peerType: z.enum(['c2c', 'group']).describe('c2c=私聊，group=群聊'),
       targetId: z.string().min(1).describe('群号（群聊）或 QQ 号 / uid（私聊）'),
+      tempGroupCode: tempGroupCodeField,
       elements: z
         .string()
         .min(2)
         .describe('元素数组的 JSON 文本，如 [{"kind":"markdown","markdownContent":"hi"}]'),
       ...dressInputShape,
     }),
-    run: async ({ peerType, targetId, elements, ...dressArgs }) => {
+    run: async ({ peerType, targetId, tempGroupCode, elements, ...dressArgs }) => {
       let parsed: unknown;
       try {
         parsed = JSON.parse(elements);
@@ -4946,10 +5163,18 @@ export const AI_TOOLS: AiTool[] = [
         }
       });
       onlinePid(); // 同 send_text_message：离线/完全离线模式先报可读错误
-      const dress = dressFromArgs(dressArgs);
-      const outcome = await services().messageSend.sendElements({
+      const svc = services();
+      const resolvedTempGroup = await resolveMcpTempGroupCode(
+        svc,
         peerType,
         targetId,
+        tempGroupCode,
+      );
+      const dress = dressFromArgs(dressArgs);
+      const outcome = await svc.messageSend.sendElements({
+        peerType,
+        targetId,
+        ...(resolvedTempGroup !== undefined ? { tempGroupCode: resolvedTempGroup } : {}),
         elements: parsed as unknown as SendElement[],
         ...(dress ? { dress } : {}),
       });
@@ -4981,6 +5206,7 @@ export const AI_TOOLS: AiTool[] = [
     input: z.object({
       peerType: z.enum(['c2c', 'group']).describe('c2c=私聊，group=群聊'),
       targetId: z.string().min(1).describe('群号（群聊）或 QQ 号 / uid（私聊）'),
+      tempGroupCode: tempGroupCodeField,
       nodes: z
         .string()
         .min(2)
@@ -4988,7 +5214,7 @@ export const AI_TOOLS: AiTool[] = [
           '节点数组的 JSON 文本，如 [{"userUin":123,"nickname":"张三","elements":[{"kind":"text","textContent":"hi"}]}]',
         ),
     }),
-    run: async ({ peerType, targetId, nodes }) => {
+    run: async ({ peerType, targetId, tempGroupCode, nodes }) => {
       let parsed: unknown;
       try {
         parsed = JSON.parse(nodes);
@@ -5013,9 +5239,17 @@ export const AI_TOOLS: AiTool[] = [
         }
       });
       onlinePid(); // 同其它发送工具：离线 / 完全离线模式先报可读错误
-      const outcome = await services().messageSend.sendForward({
+      const svc = services();
+      const resolvedTempGroup = await resolveMcpTempGroupCode(
+        svc,
         peerType,
         targetId,
+        tempGroupCode,
+      );
+      const outcome = await svc.messageSend.sendForward({
+        peerType,
+        targetId,
+        ...(resolvedTempGroup !== undefined ? { tempGroupCode: resolvedTempGroup } : {}),
         nodes: parsed as never,
       });
       return { ...outcome, sent: outcome.ok };
@@ -5506,7 +5740,7 @@ export const AI_TOOLS: AiTool[] = [
         .array(z.enum(['free', 'paid', 'vip', 'svip']))
         .default([])
         .describe('来源过滤（空=全部）'),
-      limit: z.number().int().min(1).max(200).default(30).describe('每页条数'),
+      limit: z.number().int().min(1).max(200).default(30).describe('每页条数（最多 200）'),
       cursor: z.string().default('').describe('翻页游标（上一页返回的 nextCursor）'),
     }),
     run: async ({ keyword, feeTypes, limit, cursor }) => {

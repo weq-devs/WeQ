@@ -131,6 +131,7 @@ export function decodeEmoji(blob: SqlValue | undefined): SetEmojiItem[] | undefi
         emojiId: s.emojiId ?? '',
         setNum: s.emojiNum ?? 0,
         isSelfSet: !!s.isSelfSet,
+        ...(s.setFlag ? { emojiType: s.setFlag } : {}),
       }));
     return list.length > 0 ? list : undefined;
   } catch (e) {

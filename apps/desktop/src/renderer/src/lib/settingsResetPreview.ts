@@ -65,6 +65,7 @@ const selections = new Set([
   'recall-scope:targets',
   'recall-scope:notify-targets',
   'recall-notifications:notify-targets',
+  'ocr-online:autoReceivedTargets',
 ]);
 
 const chatJumpLabels: Record<string, string> = {
@@ -72,6 +73,17 @@ const chatJumpLabels: Record<string, string> = {
   entry: '仅首次提示',
   keep: '切回后仍提示',
 };
+
+function isReasoningEffortField(id: string): boolean {
+  const key = id.split(':').at(-1) ?? '';
+  return key === 'reasoningEffort' || key.endsWith('ReasoningEffort');
+}
+
+function formatReasoningEffort(value: string): string {
+  if (value === 'lowest') return '最低（自动）';
+  if (value === 'off') return '跟随模型';
+  return value;
+}
 
 function notificationMethod(value: NotificationEvents[keyof NotificationEvents]): string {
   const method = notificationMethodOf(value);
@@ -90,6 +102,12 @@ export function formatResetValue(value: unknown, id = ''): string {
   if (id === 'message-send-font:defaultMessageFont')
     return value === 'account' ? '账号使用的字体' : '普通字体';
   if (id === 'ocr-online:priority' && value === 'qq') return 'QQ 在线';
+  if (id === 'ocr-online:autoMode') {
+    if (value === 'off') return '关闭';
+    if (value === 'preview') return '预览时';
+    if (value === 'cached') return '缓存时';
+    if (value === 'received') return '收到时';
+  }
   if (id === 'theme-font:specialNumberFont' && typeof value === 'boolean')
     return value ? '特殊数字字体' : '跟随界面字体';
   if (id === 'attach:qqCapabilityMode' && isQqCapabilityMode(value))
@@ -120,6 +138,7 @@ export function formatResetValue(value: unknown, id = ''): string {
   if (id === 'onebot:config' && typeof value === 'number') return `${value} 个启用的连接`;
   if (selections.has(id) && Array.isArray(value))
     return value.length ? `已选择 ${value.length} 个会话` : '未选择会话';
+  if (isReasoningEffortField(id) && typeof value === 'string') return formatReasoningEffort(value);
   if (value === undefined) return '当前状态未知';
   if (id === 'damage-reminder:suppressDbDamageReminder' && typeof value === 'boolean')
     return value ? '不再提醒' : '显示提醒';
@@ -248,6 +267,8 @@ export function describeSettingsReset(
     };
     const format = (key: string, value: unknown) => {
       if (key === 'customPrompt') return value ? '已配置' : '未设置';
+      if (key === 'reasoningEffort' && typeof value === 'string')
+        return formatReasoningEffort(value);
       return formatResetValue(value);
     };
     const lines = Object.entries(fields)

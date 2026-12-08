@@ -47,6 +47,12 @@ export interface BubbleTransparentInsets {
   bottom: number;
 }
 
+/** 动效前景帧上下连续不透明边框的源像素深度（画在文字上方，用于保护正文不被遮切）。 */
+export interface BubbleFrameInsets {
+  top: number;
+  bottom: number;
+}
+
 export function readBubbleTransparentInsets(png: Buffer): BubbleTransparentInsets | null {
   const size = pngSize(png);
   // 旧缓存预热只解码常规尺寸的非隔行 PNG。隔行解压在解码器里没有输出上限。
@@ -67,6 +73,60 @@ export function readBubbleTransparentInsets(png: Buffer): BubbleTransparentInset
     while (data[last] === 0) last -= 4;
     const stride = width * 4;
     return { top: Math.floor(first / stride), bottom: Math.floor((data.length - last) / stride) };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 探测动效前景帧（`::after`，`z-index: 1`）上下连续不透明水平边框的源像素深度。
+ *
+ * 只统计中部 50% 宽度上至少 80% 像素不透明（`alpha >= 128`）的行，命中横贯正文区的
+ * 实体边框及白色内边，避免把个别悬浮装饰像素误算成整行留白。
+ */
+export function readBubbleFrameInsets(
+  png: Buffer,
+  geometry: BubbleGeometry,
+): BubbleFrameInsets | null {
+  const size = pngSize(png);
+  if (
+    !size?.w ||
+    !size.h ||
+    size.w !== geometry.imageSize.w ||
+    size.h !== geometry.imageSize.h ||
+    size.w * size.h > 256 * 1024 ||
+    png[28] !== 0 ||
+    png.length > 512 * 1024
+  )
+    return null;
+  try {
+    const { data, width, height } = PNG.sync.read(png);
+    const x0 = Math.floor(width / 4);
+    const x1 = Math.max(x0 + 1, Math.floor((width * 3) / 4));
+    const span = x1 - x0;
+    const threshold = Math.ceil(span * 0.8);
+    const isSolidRow = (y: number) => {
+      let opaque = 0;
+      const rowStart = y * width * 4;
+      for (let x = x0; x < x1; x += 1) {
+        if (data[rowStart + x * 4 + 3]! >= 128) opaque += 1;
+      }
+      return opaque >= threshold;
+    };
+
+    const topLimit = Math.min(geometry.slice.top, Math.floor(height * 0.45));
+    let top = 0;
+    for (let y = 0; y < topLimit; y += 1) {
+      if (isSolidRow(y)) top = y + 1;
+    }
+
+    const botStart = Math.max(height - geometry.slice.bottom, Math.ceil(height * 0.55));
+    let bottom = 0;
+    for (let y = height - 1; y >= botStart; y -= 1) {
+      if (isSolidRow(y)) bottom = height - y;
+    }
+
+    return top > 0 || bottom > 0 ? { top, bottom } : null;
   } catch {
     return null;
   }
@@ -106,6 +166,7 @@ export function bubbleConfigMetadata(json: unknown): {
 export interface BubbleSkin extends BubbleGeometry {
   itemId: number;
   transparentInsets?: BubbleTransparentInsets | null;
+  frameInsets?: BubbleFrameInsets | null;
   /**
    * 商城里的款名(如「橘子汽水」)。装的时候由调用方从商城条目带进来 —— 商城只有
    * 排行榜和搜索两个查询、没有「按 itemId 查详情」，装的那一刻不记下来就补不回来。
@@ -150,6 +211,8 @@ export interface LocalBubbleInput {
   zoomPoint?: readonly [number, number];
   /** 整泡帧动画(由 config.json 的 animation_sets + other.zip 解出的帧数)。 */
   animation?: { frameCount: number; frameTimeMs: number; repeat: number };
+  /** 动效前景首帧路径，用于探测覆盖文字的顶底边框深度。 */
+  framePngPath?: string;
 }
 
 /**
@@ -173,11 +236,20 @@ export function buildLocalBubbleSkin(input: LocalBubbleInput): BubbleSkin | null
 
     // 文字色:config.json 的权威色优先;没有就从简交给主题正文色(理由见模块头)。
     const textColor = input.color ? argbToCss(input.color) : 'var(--weq-fg-primary, #111111)';
+    let frameInsets: BubbleFrameInsets | null = null;
+    if (input.animation?.frameCount && input.framePngPath) {
+      try {
+        frameInsets = readBubbleFrameInsets(readFileSync(input.framePngPath), geometry);
+      } catch {
+        frameInsets = null;
+      }
+    }
 
     return {
       itemId: input.itemId,
       ...geometry,
       transparentInsets: input.animation?.frameCount ? null : readBubbleTransparentInsets(png),
+      ...(input.animation?.frameCount ? { frameInsets } : {}),
       textColor,
       ...(input.linkColor ? { linkColor: argbToCss(input.linkColor) } : {}),
       localFile: input.pngPath,

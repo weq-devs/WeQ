@@ -81,3 +81,38 @@ export const UNICODE_FACE_MAP: Record<number, string> = {
   128591: '🙏',
   128684: '🚬',
 };
+
+const UNICODE_EMOJI_RE = /\p{Extended_Pictographic}/u;
+
+/**
+ * 把 QQ 的 `faceId` / 贴表情 `emojiId` 解析为 Unicode 字符字形。
+ *
+ * 1. 先查 68 项硬编码表（覆盖 `☀`/`☺` 等非 Extended_Pictographic 变体）；
+ * 2. 当 `emojiType === 2`（来自消息 `40062` 列 tag `48302`）时，说明 QQ 已明确声明
+ *    该 id 为 Unicode 码点（如 `12951` = `㊗`、`9889` = `⚡`、`127868` = `🍼`），
+ *    校验为合法非控制码点后直接 `String.fromCodePoint(faceId)`；
+ * 3. `emojiType` 未提供时（旧缓存或消息体 `FaceElement`），仅对 `>= 0x2000` 且满足
+ *    Unicode `Extended_Pictographic` 的码点按字符渲染；`emojiType === 1` 明确为
+ *    QQ 系统表情，不做 Unicode 猜测。
+ */
+export function resolveUnicodeFaceGlyph(faceId: number, emojiType?: number): string | undefined {
+  if (!Number.isInteger(faceId) || faceId < 0 || faceId > 0x10ffff) return undefined;
+  if (emojiType === 1) return undefined;
+  const mapped = UNICODE_FACE_MAP[faceId];
+  if (mapped) return mapped;
+  if (
+    (faceId >= 0xd800 && faceId <= 0xdfff) ||
+    faceId < 0x20 ||
+    (faceId >= 0x7f && faceId <= 0x9f)
+  ) {
+    return undefined;
+  }
+  if (emojiType === 2) {
+    return String.fromCodePoint(faceId);
+  }
+  if (faceId >= 0x2000) {
+    const glyph = String.fromCodePoint(faceId);
+    if (UNICODE_EMOJI_RE.test(glyph)) return glyph;
+  }
+  return undefined;
+}

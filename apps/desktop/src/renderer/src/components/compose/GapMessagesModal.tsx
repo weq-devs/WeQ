@@ -679,7 +679,12 @@ export function GapMessagesModal({
               ? () => {
                   setMemberCard(null);
                   onClose();
-                  openChat({ kind: 'direct', user: memberCard.member });
+                  openChat({
+                    kind: 'direct',
+                    user: memberCard.member,
+                    tempSourceGroupCode: isGroup ? conversation.id : undefined,
+                    tempSourceGroupName: isGroup ? conversation.group.name : undefined,
+                  });
                 }
               : undefined
           }

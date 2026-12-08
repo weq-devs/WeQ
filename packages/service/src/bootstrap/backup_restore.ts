@@ -948,7 +948,13 @@ function configPlan(
         ? previous.defaultEmbeddingModel
         : value.agentLab.defaultEmbeddingModel;
       const tokenDefaults = Object.fromEntries(
-        (['defaultContextWindowTokens', 'defaultMaxOutputTokens'] as const).flatMap((key) => {
+        (
+          [
+            'defaultContextWindowTokens',
+            'defaultMaxOutputTokens',
+            'defaultVisionReasoningEffort',
+          ] as const
+        ).flatMap((key) => {
           const incoming = importedAgentLab[key];
           if (
             incoming === undefined ||

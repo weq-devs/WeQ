@@ -203,4 +203,40 @@ describe('健壮性', () => {
     expect(await cache.getText('b'.repeat(32))).toBe(null);
     expect(await cache.getText('')).toBe(null);
   });
+
+  it('缩略图后缀归一到同 MD5 键，原图结果覆盖缩略图且不被降级覆盖', async () => {
+    expect(ocrCacheKey(`${KEY}_0.jpg`)).toBe(KEY);
+    expect(ocrCacheKey(`${KEY}_720.webp`)).toBe(KEY);
+
+    const cache = new OcrResultCache(dir);
+    await cache.putText(KEY, 'local:ppocr-v5-mobile', {
+      text: '缩略图文本',
+      frame: { width: 360, height: 240, variant: 'thumb' },
+      modelId: 'ppocr-v5-mobile',
+    });
+    expect((await cache.getText(KEY, 'local'))?.text).toBe('缩略图文本');
+
+    await cache.putText(KEY, 'local:ppocr-v5-mobile', {
+      text: '原图完整文本',
+      frame: { width: 1440, height: 960, variant: 'original' },
+      modelId: 'ppocr-v5-mobile',
+    });
+    expect((await cache.getText(KEY, 'local'))?.text).toBe('原图完整文本');
+
+    // 后续再写入缩略图结果不会覆盖已有原图结果。
+    await cache.putText(KEY, 'local:ppocr-v5-mobile', {
+      text: '滞后缩略图',
+      frame: { width: 360, height: 240, variant: 'thumb' },
+      modelId: 'ppocr-v5-mobile',
+    });
+    expect((await cache.getText(KEY, 'local'))?.text).toBe('原图完整文本');
+
+    // 不同本地模型之间优先返回原图而非更新时间戳的缩略图。
+    await cache.putText(KEY, 'local:ppocr-v5-server', {
+      text: '另一模型缩略图',
+      frame: { width: 360, height: 240, variant: 'thumb' },
+      modelId: 'ppocr-v5-server',
+    });
+    expect((await cache.getText(KEY, 'local'))?.text).toBe('原图完整文本');
+  });
 });

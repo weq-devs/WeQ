@@ -1,7 +1,7 @@
 import { MousePointerClick } from 'lucide-react';
 import { SegmentedControl } from '../SegmentedControl';
 import { Card, Row, Toggle } from './controls';
-import { ApiModelRow } from './ApiModelSelect';
+import { ApiModelRow, ApiReasoningEffortRow } from './ApiModelSelect';
 import { AiFeatureSettingsLayout } from './AiFeatureSettingsLayout';
 import { IntentTuningPanel } from './IntentTuningPanel';
 import { useAiFeatureSettings } from './useAiFeatureSettings';
@@ -58,14 +58,25 @@ export function ReplySuggestionsSection() {
         </>
       }
       model={
-        <ApiModelRow
-          settingId="suggestions-model"
-          label="推荐回复 API 模型"
-          value={s?.suggestionProviderRef ?? null}
-          disabled={disabled}
-          lastError={s?.lastSuggestionApiError}
-          onChange={(suggestionProviderRef) => void patch({ suggestionProviderRef })}
-        />
+        <>
+          <ApiModelRow
+            settingId="suggestions-model"
+            label="推荐回复 API 模型"
+            value={s?.suggestionProviderRef ?? null}
+            disabled={disabled}
+            lastError={s?.lastSuggestionApiError}
+            onChange={(suggestionProviderRef) => void patch({ suggestionProviderRef })}
+          />
+          <ApiReasoningEffortRow
+            settingId="suggestions-effort"
+            ariaLabel="推荐回复思考强度"
+            model={s?.suggestionProviderRef ?? null}
+            effort={s?.suggestionReasoningEffort ?? 'lowest'}
+            allowLowest
+            disabled={disabled}
+            onChange={(suggestionReasoningEffort) => void patch({ suggestionReasoningEffort })}
+          />
+        </>
       }
     >
       {(inactive) => (

@@ -413,6 +413,7 @@ export function groupMemberWireToMember(
     joinedAt: toIsoTime(m.joinTime.toString()),
     lastSpeakAt: secondsToIsoTime(m.lastSpeakTime),
     muteUntil: secondsToIsoTime(m.muteUntil),
+    titleDisplay: m.titleDisplay ?? null,
     customTitle: m.customTitle || null,
     memberLevel: m.memberLevel,
     memberFlag: m.memberFlag,

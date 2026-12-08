@@ -1,7 +1,8 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { mkdir, writeFile, rename } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { datalineDevice } from '@weq/codec';
 import {
   directoryUnreadKey,
   validReadPosition,
@@ -23,6 +24,7 @@ import {
 } from '@weqbot/protocol/qq-sync';
 import type { RecallJournalEntry } from './recall_journal';
 import type { SyncProxyStatus } from './ipc';
+import { hashDatalineText } from './dataline_echo';
 import { qqSyncRequest, subscribeQqLive } from './runtime';
 import {
   decodeLivePush,
@@ -87,12 +89,28 @@ export class AccountQqSync {
     recallFrames: 0,
     lastReceivedAt: 0,
   };
-  private liveSubscription?: { generation: string; abort: AbortController };
+  private liveSubscription?: { generation: string; abort: AbortController; connected: boolean };
+  private readonly livePushListeners = new Set<{
+    onPush: (body: Buffer) => void;
+    onClosed?: () => void;
+  }>();
   private liveReceivedAt = 0;
   private liveGroupChangedAt = 0;
 
   isLiveEnabled() {
     return this.options.proxyEnabled() && this.options.liveEnabled?.() === true;
+  }
+
+  isLiveConnected() {
+    return Boolean(this.liveSubscription?.connected && this.isLiveEnabled());
+  }
+
+  addLivePushListener(onPush: (body: Buffer) => void, onClosed?: () => void): () => void {
+    const entry = { onPush, onClosed };
+    this.livePushListeners.add(entry);
+    return () => {
+      this.livePushListeners.delete(entry);
+    };
   }
 
   liveRows(kind: GapFetchedMessage['kind'], conv: string) {
@@ -131,63 +149,90 @@ export class AccountQqSync {
     clearTimeout(this.recallWake);
     this.recallWake = undefined;
     old?.abort.abort();
-    if (old) this.options.onLiveClosed?.();
+    if (old) {
+      for (const listener of [...this.livePushListeners]) {
+        try {
+          listener.onClosed?.();
+        } catch {
+          /* ignore */
+        }
+      }
+      this.options.onLiveClosed?.();
+    }
   }
 
   private startLive(uin: string, generation: string, valid: () => boolean) {
     if (!this.isLiveEnabled() || !this.options.onLiveMessages) return;
     if (this.liveSubscription?.generation === generation) return;
     this.stopLive();
-    const subscription = { generation, abort: new AbortController() };
+    const subscription = { generation, abort: new AbortController(), connected: false };
     this.liveSubscription = subscription;
     this.recallReadAt = 0;
     const selfUid = this.options.session.selfUid ?? '';
-    void subscribeQqLive(this.options.root, uin, generation, subscription.abort.signal, (body) => {
-      if (!valid() || !this.isLiveEnabled() || this.liveSubscription !== subscription) return;
-      const now = Date.now();
-      this.liveStats.receivedFrames++;
-      this.liveStats.lastReceivedAt = now;
-      if (this.recallActive) this.liveRecallRevision++;
-      const { rows: messages, updates } = decodeLivePush(body, selfUid, uin, now);
-      const decoded = messages.filter((row) => this.options.allowLiveMessage?.(row) !== false);
-      const rows = this.liveMessages.accept(decoded, now);
-      this.liveStats.acceptedMessages += rows.length;
-      this.liveStats.readTargets += updates.reads.length;
-      this.liveStats.groupTargets += updates.groups.length;
-      this.liveStats.reactionTargets += updates.reactions.length;
-      this.liveStats.interactionTargets += updates.interactions.length;
-      if (updates.recalled) this.liveStats.recallFrames++;
-      if (
-        rows.length ||
-        updates.reads.length ||
-        updates.reactions.length ||
-        updates.recalled ||
-        updates.interactions.length
-      )
-        this.liveReceivedAt = now;
-      if (updates.groups.length) this.liveGroupChangedAt = now;
-      if (updates.recalled && this.recallActive && !this.recallWake) {
-        this.recallWake = setTimeout(() => {
-          this.recallWake = undefined;
-          const flight = this.flight;
-          if (flight) {
-            void flight.then(() => {
-              if (this.liveSubscription === subscription) return this.run();
-            });
-          } else if (this.liveSubscription === subscription) void this.run();
-        }, 120).unref();
-      }
-      if (rows.length) this.options.onLiveMessages?.(rows);
-      if (
-        updates.reads.length ||
-        updates.groups.length ||
-        updates.reactions.length ||
-        updates.interactions.length ||
-        updates.business.length ||
-        updates.recalled
-      )
-        this.options.onLiveUpdates?.(updates);
-    })
+    void subscribeQqLive(
+      this.options.root,
+      uin,
+      generation,
+      subscription.abort.signal,
+      (body) => {
+        if (!valid() || !this.isLiveEnabled() || this.liveSubscription !== subscription) return;
+        if (this.livePushListeners.size > 0) {
+          for (const listener of [...this.livePushListeners]) {
+            try {
+              listener.onPush(body);
+            } catch {
+              /* ignore */
+            }
+          }
+        }
+        const now = Date.now();
+        this.liveStats.receivedFrames++;
+        this.liveStats.lastReceivedAt = now;
+        if (this.recallActive) this.liveRecallRevision++;
+        const { rows: messages, updates } = decodeLivePush(body, selfUid, uin, now);
+        const decoded = messages.filter((row) => this.options.allowLiveMessage?.(row) !== false);
+        const rows = this.liveMessages.accept(decoded, now);
+        this.liveStats.acceptedMessages += rows.length;
+        this.liveStats.readTargets += updates.reads.length;
+        this.liveStats.groupTargets += updates.groups.length;
+        this.liveStats.reactionTargets += updates.reactions.length;
+        this.liveStats.interactionTargets += updates.interactions.length;
+        if (updates.recalled) this.liveStats.recallFrames++;
+        if (
+          rows.length ||
+          updates.reads.length ||
+          updates.reactions.length ||
+          updates.recalled ||
+          updates.interactions.length
+        )
+          this.liveReceivedAt = now;
+        if (updates.groups.length) this.liveGroupChangedAt = now;
+        if (updates.recalled && this.recallActive && !this.recallWake) {
+          this.recallWake = setTimeout(() => {
+            this.recallWake = undefined;
+            const flight = this.flight;
+            if (flight) {
+              void flight.then(() => {
+                if (this.liveSubscription === subscription) return this.run();
+              });
+            } else if (this.liveSubscription === subscription) void this.run();
+          }, 120).unref();
+        }
+        if (rows.length) this.options.onLiveMessages?.(rows);
+        if (
+          updates.reads.length ||
+          updates.groups.length ||
+          updates.reactions.length ||
+          updates.interactions.length ||
+          updates.business.length ||
+          updates.recalled
+        )
+          this.options.onLiveUpdates?.(updates);
+      },
+      () => {
+        if (this.liveSubscription === subscription) subscription.connected = true;
+      },
+    )
       .catch(() => undefined)
       .finally(() => {
         if (this.liveSubscription === subscription) this.stopLive();
@@ -265,6 +310,54 @@ export class AccountQqSync {
   }
   refresh() {
     void this.run();
+  }
+  async suppressDatalineEcho(
+    targetUid: string,
+    text: string,
+    ttlMs = 30_000,
+  ): Promise<(() => void) | undefined> {
+    if (this.disposed || !this.options.proxyEnabled() || !text) return undefined;
+    const device = datalineDevice(targetUid);
+    if (!device) return undefined;
+    const current = this.options.current();
+    if (!current) return undefined;
+    const dstTerType: 1 | 2 | 3 = device === 'pc' ? 1 : device === 'phone' ? 2 : 3;
+    const uin = String(this.options.session.context.uin);
+    const generation = this.generationFor(current);
+    const id = randomUUID();
+    const textHash = hashDatalineText(text);
+    const register = () =>
+      qqSyncRequest(this.options.root, {
+        op: 'suppress-dataline-echo',
+        uin,
+        generation,
+        id,
+        dstTerType,
+        textHash,
+        ttlMs,
+      });
+    try {
+      await register();
+    } catch (error) {
+      if (!(error instanceof Error) || !error.message.includes('QQ 会话已变化')) return undefined;
+      try {
+        await qqSyncRequest(this.options.root, {
+          op: 'credential',
+          value: { uin, key: current.key, generation, selfUid: this.options.session.selfUid },
+        });
+        await register();
+      } catch {
+        return undefined;
+      }
+    }
+    return () => {
+      void qqSyncRequest(this.options.root, {
+        op: 'cancel-dataline-echo',
+        uin,
+        generation,
+        id,
+      }).catch(() => undefined);
+    };
   }
   private async currentRead(target: ClientReadTarget): Promise<boolean> {
     if (target.kind === 'official') {

@@ -31,7 +31,7 @@ const OPEN_DELAY_MS = 180;
 const CLOSE_DELAY_MS = 220;
 
 /** 弹出面板的状态。`x/y` 是鼠标位置（client 坐标）。 */
-type OpenState = { emojiId: string; setNum: number; x: number; y: number };
+type OpenState = { emojiId: string; emojiType?: number; setNum: number; x: number; y: number };
 export interface ReactionInteraction {
   onChange: (code: string, isSet: boolean) => void;
   blockedReason?: string | null;
@@ -40,10 +40,18 @@ export interface ReactionInteraction {
 }
 
 /** 一枚表情回应本体：能认出是 QQ 表情就画表情，否则退化成原始 id 文本。 */
-function ReactionEmoji({ emojiId, label }: { emojiId: string; label?: string }) {
+function ReactionEmoji({
+  emojiId,
+  emojiType,
+  label,
+}: {
+  emojiId: string;
+  emojiType?: number;
+  label?: string;
+}) {
   const faceId = Number(emojiId);
   if (Number.isInteger(faceId)) {
-    return <FaceEmoji element={{ faceId }} size={REACTION_FACE_SIZE} />;
+    return <FaceEmoji element={{ faceId, emojiType }} size={REACTION_FACE_SIZE} />;
   }
   return (
     <span className={cn('msg-reaction-raw')} title={label}>
@@ -89,7 +97,7 @@ export function SetEmojiReactions({
       const x = event.clientX;
       const y = event.clientY;
       openTimer.current = setTimeout(() => {
-        setOpen({ emojiId: item.emojiId, setNum: item.setNum, x, y });
+        setOpen({ emojiId: item.emojiId, emojiType: item.emojiType, setNum: item.setNum, x, y });
       }, OPEN_DELAY_MS);
     },
     [canQuery, clearTimers, groupId],
@@ -206,7 +214,11 @@ export function SetEmojiReactions({
                 if (event.key === 'Escape') setOpen(null);
               }}
             >
-              <ReactionEmoji emojiId={item.emojiId} label={item.emojiId} />
+              <ReactionEmoji
+                emojiId={item.emojiId}
+                emojiType={item.emojiType}
+                label={item.emojiId}
+              />
               <span className={cn('msg-reaction-count', loading && 'is-loading')}>
                 <span className="msg-reaction-count-value" aria-hidden={loading || undefined}>
                   <span className="weq-number weq-number-inherit">{item.setNum}</span>
@@ -228,9 +240,12 @@ export function SetEmojiReactions({
           groupId={String(groupId)}
           sequence={Number(sequence)}
           emojiId={open.emojiId}
+          emojiType={open.emojiType}
           setNum={open.setNum}
           emojiLabel={open.emojiId}
-          icon={<ReactionEmoji emojiId={open.emojiId} label={open.emojiId} />}
+          icon={
+            <ReactionEmoji emojiId={open.emojiId} emojiType={open.emojiType} label={open.emojiId} />
+          }
           onPointerEnter={cancelClose}
           onPointerLeave={scheduleClose}
           onClose={() => {

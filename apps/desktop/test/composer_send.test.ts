@@ -125,6 +125,34 @@ it.each([
   expect(serializeComposer(editor)).toBe(body);
 });
 
+it('乐观文件元素保留本机路径或浏览器预览地址', () => {
+  const body = elementsToComposerText([
+    { kind: 'file', fileName: 'report.pdf', fileSize: 2048, localAttachmentId: 'att-1' },
+  ]);
+  const desktop = buildOptimisticRender({
+    body,
+    locals: [{ key: 'att-1', name: 'report.pdf', path: '/tmp/report.pdf' }],
+    superStickers: new Map(),
+  });
+  expect(desktop.elements[0]).toEqual({
+    type: 'file',
+    data: { fileName: 'report.pdf', fileSize: 2048, localPath: '/tmp/report.pdf' },
+  });
+  const web = buildOptimisticRender({
+    body,
+    locals: [{ key: 'att-1', name: 'report.pdf', previewUrl: 'blob:http://weq.local/file-1' }],
+    superStickers: new Map(),
+  });
+  expect(web.elements[0]).toEqual({
+    type: 'file',
+    data: {
+      fileName: 'report.pdf',
+      fileSize: 2048,
+      localPreviewUrl: 'blob:http://weq.local/file-1',
+    },
+  });
+});
+
 it('重发与重新编辑的表情图保留子类型和表情摘要，不变成普通大图', () => {
   for (const subType of [0, 1]) {
     const body = elementsToComposerText([

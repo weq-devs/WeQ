@@ -181,7 +181,7 @@ describe('输入框个性字体', () => {
   it('删除群聊选款后回到默认字体，重开时保留偏好及其他字体', () => {
     const f = fixture();
     f.service.setSettings({
-      composerFont: { choice: 8915 },
+      composerFont: { choice: 8915, size: 'huge' },
       defaultMessageFont: 'plain',
       sharedPreferences: {
         dress: {
@@ -192,9 +192,9 @@ describe('输入框个性字体', () => {
         },
       },
     });
-    expect(f.service.removeComposerFont(8915)).toEqual({ choice: 'default' });
+    expect(f.service.removeComposerFont(8915)).toEqual({ choice: 'default', size: 'huge' });
     const reopened = f.open();
-    expect(reopened.getSetting('composerFont')).toEqual({ choice: 'default' });
+    expect(reopened.getSetting('composerFont')).toEqual({ choice: 'default', size: 'huge' });
     expect(reopened.getSetting('defaultMessageFont')).toBe('plain');
     expect(reopened.getSharedPreference('dress')).toMatchObject({
       activeFont: 0,
@@ -207,7 +207,7 @@ describe('输入框个性字体', () => {
 
   it('迁移旧发送开关，重开和还原备份都保留默认偏好和全局群聊选款', () => {
     const f = fixture({ settings: { sendWithQqFont: false, sendWithDressFont: true } });
-    expect(f.open().getSetting('composerFont')).toEqual({ choice: 'legacy-dress' });
+    expect(f.open().getSetting('composerFont')).toEqual({ choice: 'legacy-dress', size: 'none' });
     const old = { sendWithQqFont: false };
     expect(() => validateWeqAppSettings(old)).not.toThrow();
     expect(f.service.setSettings(old)).toMatchObject({
@@ -215,14 +215,16 @@ describe('输入框个性字体', () => {
       defaultMessageFont: 'plain',
     });
     f.service.setSettings({ composerFont: { choice: 8915 } });
+    f.service.setSettings({ composerFont: { size: 'mixed' } });
     const settings = f.open().getSettings();
     expect(settings).toMatchObject({
-      composerFont: { choice: 8915 },
+      composerFont: { choice: 8915, size: 'mixed' },
       defaultMessageFont: 'plain',
     });
     const backup = snapshotWeqSettings(settings);
     expect(() => validateWeqAppSettings(backup)).not.toThrow();
     expect(() => validateWeqAppSettings({ composerFont: { choice: 65536 } })).toThrow();
+    expect(() => validateWeqAppSettings({ composerFont: { size: 'both' } })).toThrow();
     expect(() => validateWeqAppSettings({ defaultMessageFont: 'unknown' })).toThrow();
     expect(fixture().service.setSettings(backup)).toMatchObject({
       composerFont: settings.composerFont,

@@ -35,7 +35,8 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
     }),
     account: {
       getAccountConfig: { useQuery: () => ({ data: undefined }) },
-      listConversationsWithCount: { useQuery: fixture.contacts },
+      listConversations: { useQuery: fixture.contacts },
+      listConversationCounts: { useQuery: () => ({ data: undefined }) },
       // 固定范围的真人头像要按 uid 补一次资料；日期密度用导出页日历。
       getProfilesByUids: { useQuery: () => ({ data: [] }) },
       exportCalendar: { useQuery: () => ({ data: [] }) },

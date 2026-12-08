@@ -153,14 +153,18 @@ describe('推荐回复的结构化上下文', () => {
       );
       const context = JSON.parse(own.user);
       expect(context.targetMessageId).toBe('self');
+      expect(context.targetIsSelf).toBe(true);
       expect(context.messages.at(-1).sender).toBe(0);
       expect(own.system).toContain('接续自己的发言');
       expect(own.system).toContain('不要把自己的消息当成对方的问题来回答');
       expect(own.system).toContain('不要另起无关话题');
       const peer = build([message()], kind);
-      expect(JSON.parse(peer.user).messages.at(-1).sender).not.toBe(0);
+      const peerContext = JSON.parse(peer.user);
+      expect(peerContext.messages.at(-1).sender).not.toBe(0);
+      expect(peerContext.targetIsSelf).toBe(false);
       expect(peer.system).toContain('以我的身份回答');
-      expect(peer.system).not.toContain('接续自己的发言');
+      // system 保持静态以利 prompt cache 命中，通过 targetIsSelf 切换回应模式。
+      expect(peer.system).toBe(own.system);
     },
   );
 
@@ -168,7 +172,23 @@ describe('推荐回复的结构化上下文', () => {
     const own = build([message({ mine: false, senderUid: self.uid, senderUin: '', text: '' })]);
     const context = JSON.parse(own.user);
     expect(context.messages[0].sender).toBe(0);
+    expect(context.targetIsSelf).toBe(true);
     expect(own.system).toContain('接续自己的发言');
+  });
+
+  it('追加新消息且起点不变时，system 完全一致且 user 稳定前缀在易变元数据之前', () => {
+    const first = build([message({ msgId: 'm1', text: '第一句' })]);
+    const second = build([
+      message({ msgId: 'm1', text: '第一句' }),
+      message({ msgId: 'm2', sendTime: baseTime + 10, text: '第二句' }),
+    ]);
+    expect(second.system).toBe(first.system);
+    expect(first.user.indexOf('"messages":')).toBeLessThan(first.user.indexOf('"generatedAt":'));
+    expect(first.user.indexOf('"messages":')).toBeLessThan(
+      first.user.indexOf('"targetMessageId":'),
+    );
+    const prefix = first.user.slice(0, first.user.indexOf('],"'));
+    expect(second.user.startsWith(prefix)).toBe(true);
   });
 
   it('未知时间和未知身份不编造，正文与昵称留在数据中而非拼入系统指令', () => {

@@ -22,10 +22,13 @@ export type User = {
   avatarUrl: string | null;
   signature?: string | null;
   kind?: 'human' | 'bot';
+  /** 群成员头衔展示配置（`group_member3.64022`），只对群内成员有意义。 */
+  titleDisplay?: number | null;
   /** 本地克隆身份，只影响展示，不代表 QQ 机器人。 */
   clone?: boolean;
   isFriend?: boolean;
   friendshipKnown?: boolean;
+  profileContext?: { groupCode: string; groupName: string; member?: Partial<GroupMember> };
 };
 
 /** profile_info_v6 21000 列解出的资料扩展信息（特权/互动标识/教育/所在地/兴趣/空间相册）。 */
@@ -73,7 +76,6 @@ export type OnlineStatusInfo = {
 };
 
 export type Contact = User & {
-  profileContext?: { groupCode: string; groupName: string; member?: Partial<GroupMember> };
   sigUpdateTime?: number;
   createdAt: string;
   categoryId?: number;
@@ -117,6 +119,8 @@ export type GroupMember = User & {
   joinedAt: string;
   lastSpeakAt?: string | null;
   muteUntil?: string | null;
+  /** `group_member3.64022` 原始值，渲染时由 `groupTitleDisplay` 解释。 */
+  titleDisplay?: number | null;
   customTitle?: string | null;
   memberLevel?: number;
   levelName?: string | null;
@@ -424,6 +428,7 @@ export type Message = {
     widgetId: number;
     fontId1Raw?: number;
     fontId2Raw?: number;
+    fontSizeRaw?: number;
     cachedBubble?: import('@weq/service').MessageBubbleSkin;
   };
   optimistic?: 'queued' | 'sending' | 'sent' | 'failed';

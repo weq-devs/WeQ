@@ -50,7 +50,7 @@ export const qqMessageRenderer: MessageRenderer = {
       (element) => element?.type !== undefined && HANDLED_KINDS.has(element.type),
     );
   },
-  render: ({ message, conversation, mine }) => {
+  render: ({ message, conversation, mine, fontSize }) => {
     const m = message as {
       qqElements?: RenderElement[];
       createdAt?: string;
@@ -70,6 +70,7 @@ export const qqMessageRenderer: MessageRenderer = {
         elements={elements}
         sendTimeMs={sendTimeMs}
         msgId={msgId}
+        fontSize={fontSize}
         galleryKey={message.id}
         msgSeq={m.msgSeq}
         isSender={mine}

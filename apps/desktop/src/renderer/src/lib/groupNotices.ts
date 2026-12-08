@@ -2,6 +2,7 @@ import * as timeFormat from '@weq/time';
 import type { inferRouterOutputs } from '@trpc/server';
 import type { AppRouter } from '../../../shared/router';
 import { resolveAvatar } from './avatarResolver';
+import { displayGroupMemberName } from '../im-template/template/user';
 
 export interface GroupBulletinImage {
   id: string;
@@ -132,10 +133,12 @@ export function resolveGroupNoticePublishers(
       publisherUin: uin,
       publisherName:
         entry.publisherName?.trim() ||
-        profile?.remark?.trim() ||
-        member?.card?.trim() ||
-        member?.nick?.trim() ||
-        profile?.nick?.trim() ||
+        displayGroupMemberName(
+          member?.card,
+          profile?.remark,
+          member?.nick?.trim() || profile?.nick,
+          '',
+        ) ||
         undefined,
       publisherAvatar:
         entry.publisherAvatar ||

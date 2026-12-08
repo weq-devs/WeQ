@@ -46,7 +46,7 @@ export function createGrayTipNameResolver(
     });
     const selfName = identities.some((identity) => self.has(identity)) ? user?.displayName : '';
     const profiles = fallbackNames ? identities.map((identity) => fallbackNames.get(identity)) : [];
-    const candidates = [...names, ...labels, selfName, ...profiles]
+    const candidates = [...names, ...profiles, ...labels, selfName]
       .map((value) => value?.trim() || '')
       .filter(Boolean);
     return (

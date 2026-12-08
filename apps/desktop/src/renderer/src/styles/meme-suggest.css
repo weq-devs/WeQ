@@ -1,0 +1,194 @@
+/* 输入联想梗图条：输入框上方、回复建议条之上的一行横向图片。
+ *
+ * 布局与 `.weq-int-suggest` 同构（直接挂在 `.chat-pane` 的网格里），所以高度、
+ * 磨砂底、边框都沿用同一套语义 token；两者叠加时的行数与 `--composer-top-offset`
+ * 在下面的 `:has()` 规则里合并计算，避免拖拽条 / 收起把手压到新条上。
+ */
+
+.chat-pane:has(> .weq-meme-suggest) {
+  --weq-meme-suggest-bar-height: 76px;
+}
+
+/* 与回复建议条同时存在：网格多一行，输入框偏移累加。更具体的选择器优先。 */
+.chat-pane:has(> .weq-meme-suggest):has(> .weq-int-suggest) {
+  --composer-top-offset: calc(
+    var(--weq-meme-suggest-bar-height) +
+    var(--weq-int-suggest-bar-height, 28px)
+  );
+  grid-template-rows:
+    var(--chat-header-height)
+    minmax(0, 1fr)
+    auto
+    auto
+    var(--composer-height, 190px);
+}
+
+.chat-pane:has(> .weq-meme-suggest):not(:has(> .weq-int-suggest)) {
+  --composer-top-offset: var(--weq-meme-suggest-bar-height);
+  grid-template-rows:
+    var(--chat-header-height)
+    minmax(0, 1fr)
+    auto
+    var(--composer-height, 190px);
+}
+
+/* 历史展开时回复建议条自己会长高；这里只需保证新条仍在输入框正上方。 */
+.chat-pane:has(> .weq-meme-suggest):has(> .weq-int-suggest.is-history-open) {
+  --composer-top-offset: calc(
+    var(--weq-meme-suggest-bar-height) +
+    var(--weq-int-suggest-bar-height, 28px)
+  );
+}
+
+.chat-pane:has(> .weq-meme-suggest) > .group-info-panel {
+  grid-row: 2 / -2;
+}
+
+/* 没有回复建议条时，新条自己的上边线就是输入区与消息区的分隔，输入框不再画。 */
+.chat-pane:has(> .weq-meme-suggest):not(:has(> .weq-int-suggest)) > .composer {
+  border-top: 0;
+  padding-top: 6px;
+
+  /* 给新条里的翻页按钮保留拖拽热区上方的空间。 */
+  & > .composer-resize {
+    height: 7px;
+  }
+}
+
+/* z-index 必须低于 `> .composer`：表情 / 语音面板从输入框上沿弹出，会伸到这一行。 */
+.weq-meme-suggest {
+  box-sizing: border-box;
+  z-index: 0;
+  grid-column: 1;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: var(--weq-meme-suggest-bar-height);
+  min-width: 0;
+  min-height: 0;
+  padding: 6px 14px;
+  border-top: 1px solid var(--weq-bar-border, #dedede);
+  background: color-mix(in srgb, var(--weq-bg-surface) 62%, transparent);
+  backdrop-filter: blur(20px) saturate(1.4);
+  -webkit-backdrop-filter: blur(20px) saturate(1.4);
+}
+
+.weq-meme-suggest-lead {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  margin-right: 2px;
+  color: var(--weq-accent-effective, #12a8ff);
+  opacity: 0.7;
+}
+
+.weq-meme-suggest-viewport {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: clip;
+}
+
+.weq-meme-suggest-track {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  scroll-snap-type: x proximity;
+  overscroll-behavior-x: contain;
+}
+
+.weq-meme-suggest-track::-webkit-scrollbar {
+  display: none;
+}
+
+.weq-meme-suggest-item {
+  flex: 0 0 auto;
+  scroll-snap-align: start;
+  padding: 0;
+  width: 64px;
+  height: 64px;
+  overflow: hidden;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--weq-accent-effective, #12a8ff) 22%, transparent);
+  background: color-mix(in srgb, var(--weq-bg-surface) 88%, transparent);
+  cursor: pointer;
+  content-visibility: auto;
+  contain-intrinsic-size: 64px 64px;
+  transition:
+    border-color 120ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 120ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 120ms ease-out;
+}
+
+.weq-meme-suggest-item img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  user-select: none;
+}
+
+.weq-meme-suggest-item:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--weq-accent-effective, #12a8ff) 46%, transparent);
+  transform: scale(1.03);
+}
+
+.weq-meme-suggest-item:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--weq-accent-effective, #12a8ff) 60%, transparent);
+  outline-offset: 1px;
+}
+
+.weq-meme-suggest-item.is-sending {
+  opacity: 0.45;
+  cursor: progress;
+}
+
+.weq-meme-suggest-item:disabled {
+  cursor: default;
+}
+
+.weq-meme-suggest-nav {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--weq-fg-muted, #666);
+  cursor: pointer;
+  transition:
+    background 120ms ease-out,
+    color 120ms ease-out;
+}
+
+.weq-meme-suggest-nav:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--weq-accent-effective, #12a8ff) 12%, transparent);
+  color: var(--weq-fg-primary, #222);
+}
+
+.weq-meme-suggest-nav:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .weq-meme-suggest-item,
+  .weq-meme-suggest-nav {
+    transition: none;
+  }
+
+  .weq-meme-suggest-item:hover:not(:disabled) {
+    transform: none;
+  }
+}

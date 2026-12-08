@@ -78,6 +78,7 @@ export function ChatMainContent({
   profileLoading,
   sendAvailable,
   onSend,
+  onSendMeme,
   onRepeatMessage,
   onResolveMentions,
   onSearchMentionMembers,
@@ -180,6 +181,7 @@ export function ChatMainContent({
   | 'profileLoading'
   | 'sendAvailable'
   | 'onSend'
+  | 'onSendMeme'
   | 'onRepeatMessage'
   | 'onResolveMentions'
   | 'onSearchMentionMembers'
@@ -396,6 +398,7 @@ export function ChatMainContent({
       profileLoading={profileLoading}
       sendAvailable={sendAvailable}
       onSend={onSend}
+      onSendMeme={onSendMeme}
       onRepeatMessage={onRepeatMessage}
       onResolveMentions={onResolveMentions}
       onSearchMentionMembers={onSearchMentionMembers}

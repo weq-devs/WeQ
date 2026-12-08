@@ -4,6 +4,7 @@ import { client, trpc } from '../trpc/client';
 import { useViewState } from '../state/view';
 import { useTabActive } from '../components/RetainedTabs.shared';
 import type { GroupConversation, GroupMember } from '../im-template/template/types';
+import { displayGroupMemberName } from '../im-template/template/user';
 import { avatarFromUin } from '../lib/avatarResolver';
 import { PROFILE_QUERY_OPTIONS } from '../lib/profileQuery';
 import { useQQAutoRefresh } from './useQQAutoRefresh';
@@ -11,7 +12,10 @@ import { mergeGroupPreviewMembers } from '../lib/groupPreviewMembers';
 import type { inferRouterOutputs } from '@trpc/server';
 import type { AppRouter } from '../../../shared/router';
 
-type MemberWire = inferRouterOutputs<AppRouter>['account']['groupMemberPreview']['members'][number];
+type MemberWire =
+  inferRouterOutputs<AppRouter>['account']['groupMemberPreview']['members'][number] & {
+    remark?: string | null;
+  };
 const iso = (value: number) => (value > 0 ? new Date(value * 1000).toISOString() : null);
 export function previewMemberView(row: MemberWire, owner?: string): GroupMember {
   return {
@@ -22,7 +26,8 @@ export function previewMemberView(row: MemberWire, owner?: string): GroupMember 
     uin: row.uin,
     nick: row.nick,
     card: row.card,
-    displayName: row.card || row.nick || row.uin,
+    remark: row.remark ?? undefined,
+    displayName: displayGroupMemberName(row.card, row.remark, row.nick, row.uin),
     avatarUrl: avatarFromUin(row.uin),
     role: row.uid === owner ? 'owner' : row.adminFlag > 0 ? 'admin' : 'member',
     joinedAt: iso(row.joinTime) ?? '',
@@ -31,6 +36,7 @@ export function previewMemberView(row: MemberWire, owner?: string): GroupMember 
     memberLevel: row.memberLevel,
     levelName: row.memberLevel > 0 ? `Lv${row.memberLevel}` : null,
     memberFlag: row.memberFlag,
+    titleDisplay: row.titleDisplay ?? null,
     customTitle: row.customTitle,
   };
 }

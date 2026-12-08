@@ -16,6 +16,7 @@ import {
 } from '../../lib/conversationListOrder';
 import { createConversationProjection } from '../../lib/conversationProjection';
 import { archivedConversationRow } from '../../lib/conversationDirectoryRows';
+import { mergeTemporaryConversationRow } from '../../lib/conversationIdentity';
 import type { GroupPreviewNameIndex } from '../../lib/visibleConversationProfiles';
 import type {
   Contact,
@@ -333,15 +334,17 @@ export function useWorkspaceDirectory({
         const profile = profileByUid.get(deleted.targetUid);
         const displayName = profile?.remark || profile?.nick || profile?.qid || deleted.targetUid;
         const avatarUrl = senderAvatarSrc(profile?.uin || '') || profile?.avatarUrl || null;
+        const uin = profile?.uin && profile.uin !== '0' ? profile.uin : '';
 
         map.set(deleted.targetUid, {
           id: deleted.targetUid,
           type: 'direct',
+          chatType: deleted.chatType,
           updatedAt: toIsoTime(deleted.sendTime),
           otherUser: {
             id: deleted.targetUid,
-            identityLabel: 'UID',
-            identityValue: deleted.targetUid,
+            identityLabel: uin ? 'QQ' : 'UID',
+            identityValue: uin || deleted.targetUid,
             username: deleted.targetUid,
             displayName,
             kind: 'human',
@@ -642,9 +645,18 @@ export function useWorkspaceDirectory({
     }
 
     for (const [id, entry] of Object.entries(temporaryConversations)) {
-      const current =
-        byId.get(id) ??
-        applyOutgoingConversationPreview(entry.conversation, outgoingConversationPreviews, user);
+      const existing = byId.get(id);
+      const current = mergeTemporaryConversationRow(
+        existing,
+        existing
+          ? entry.conversation
+          : applyOutgoingConversationPreview(
+              entry.conversation,
+              outgoingConversationPreviews,
+              user,
+            ),
+        groupNameByCode,
+      );
       if (current.type === 'group' && groupAssistantIds.has(id)) {
         byId.set(id, current);
         continue;

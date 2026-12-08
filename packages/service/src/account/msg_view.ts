@@ -2,7 +2,8 @@
  * Render View Model — defines simplified, front-end-friendly Element shapes.
  */
 
-import { decodeElement, decodeUrlVerify, ElementType } from '@weq/codec';
+import { decodeElement, decodeUrlVerify, ElementType, messageFontSizeEffect } from '@weq/codec';
+import type { DecodedDress } from '@weqbot/protocol';
 import type {
   Element,
   TextElement,
@@ -34,6 +35,21 @@ import type {
   AtElement,
   UrlVerifyInfo,
 } from '@weq/codec';
+
+export function renderProtocolMessageDecoration(dress: DecodedDress) {
+  const fontSize = messageFontSizeEffect(dress);
+  if (!dress.bubble && !dress.font && !dress.widget && !fontSize) return undefined;
+  return {
+    bubbleId: dress.bubble,
+    fontId: dress.font,
+    widgetId: dress.widget,
+    ...(fontSize && {
+      fontId1Raw: dress.fontId1Raw,
+      fontId2Raw: dress.fontId2Raw,
+    }),
+    ...(dress.fontSizeRaw !== undefined && { fontSizeRaw: dress.fontSizeRaw }),
+  };
+}
 
 /** Common metadata fields moved inside the 'data' property. */
 interface BaseRenderData {

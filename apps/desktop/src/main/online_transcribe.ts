@@ -28,14 +28,16 @@ import {
   type OnlineTranscribeRequest,
   type StageLog,
 } from '@weq/service';
-import { requirePlatform } from './context/app_context';
+import { getAppContext, requirePlatform } from './context/app_context';
 import {
+  prepareCaptureSession,
   startAccountCapture,
   isAccountCaptureCurrent,
   stopAccountCapture,
   takeAccountFrames,
   type AccountCaptureHandle,
 } from './capture_session';
+import { qqSyncStatus } from './qq_sync/runtime';
 
 const logger = getLogger().child({ scope: 'online-transcribe' });
 
@@ -46,12 +48,46 @@ const POLL_WINDOW_MS = 800;
 /** MsgPush 命令字（抓包帧按它过滤；识别 push 类型仍以 msgType/subType 为准）。 */
 const MSG_PUSH_CMD = 'trpc.msg.olpush.OlPushService.MsgPush';
 
-/** 一次在线转写会话（arm 出来的抓包句柄）。 */
-interface ArmedSession {
-  uin: string;
-  handle: AccountCaptureHandle;
-  /** 已消费到的帧游标（arm 时先排空存量，避免历史帧干扰）。 */
-  cursor: number;
+/** 同步代理已建立并持续解密 MsgPush 时提供的只读旁听源。 */
+export interface QqSyncPushSource {
+  isLiveConnected(): boolean;
+  addLivePushListener(onPush: (body: Buffer) => void, onClosed?: () => void): () => void;
+}
+
+type ResolveQqSyncSource = (uin: string) => Promise<QqSyncPushSource | null>;
+
+/** 一次在线转写会话：优先复用同步代理的已解密推送流，否则使用网卡抓包句柄。 */
+type ArmedSession =
+  | {
+      mode: 'qq-sync';
+      uin: string;
+      pid: number;
+      hasD2Key: boolean;
+      sync: QqSyncPushSource;
+    }
+  | {
+      mode: 'capture';
+      uin: string;
+      handle: AccountCaptureHandle;
+      /** 已消费到的帧游标（arm 时先排空存量，避免历史帧干扰）。 */
+      cursor: number;
+    };
+
+async function resolveDefaultQqSyncSource(uin: string): Promise<QqSyncPushSource | null> {
+  if (typeof getAppContext !== 'function') return null;
+  const ctx = getAppContext();
+  const sync = ctx.services?.qqClientSync;
+  const root = ctx.bootstrap?.qqSyncRoot;
+  if (!sync || !root || String(ctx.account?.context.uin ?? '') !== uin || !sync.isLiveConnected()) {
+    return null;
+  }
+  try {
+    const status = await qqSyncStatus(root);
+    if (!status.running || !status.accounts.includes(uin)) return null;
+  } catch {
+    return null;
+  }
+  return sync.isLiveConnected() ? sync : null;
 }
 
 export class OnlineVoiceTranscriber {
@@ -59,10 +95,24 @@ export class OnlineVoiceTranscriber {
   private exportArmed = false;
   private tail: Promise<unknown> = Promise.resolve();
 
+  constructor(private readonly resolveQqSync: ResolveQqSyncSource = resolveDefaultQqSyncSource) {}
+
   private run<T>(operation: () => Promise<T>): Promise<T> {
     const task = this.tail.then(operation);
     this.tail = task.catch(() => undefined);
     return task;
+  }
+
+  private isSessionCurrent(session: ArmedSession | null): boolean {
+    if (!session) return false;
+    return session.mode === 'qq-sync'
+      ? session.sync.isLiveConnected()
+      : isAccountCaptureCurrent(session.handle);
+  }
+
+  /** 当前账号是否可直接复用 QQ 同步代理的实时推送流完成在线转写。 */
+  async canUseQqSync(uin: string): Promise<boolean> {
+    return (await this.resolveQqSync(uin)) !== null;
   }
 
   async transcribeOne(
@@ -72,7 +122,7 @@ export class OnlineVoiceTranscriber {
   ): Promise<string | undefined> {
     return this.run(async () => {
       checkAccount();
-      const borrowed = this.armed?.uin === uin && isAccountCaptureCurrent(this.armed.handle);
+      const borrowed = this.armed?.uin === uin && this.isSessionCurrent(this.armed);
       if (this.isArmed() && !borrowed) throw new Error('另一个语音转写会话仍在运行，请稍后重试。');
       try {
         if (!borrowed) await this.armSession(uin, checkAccount);
@@ -88,7 +138,7 @@ export class OnlineVoiceTranscriber {
 
   /** 当前是否已 arm（供 UI 状态查询）。 */
   isArmed(): boolean {
-    return Boolean(this.exportArmed && this.armed && isAccountCaptureCurrent(this.armed.handle));
+    return Boolean(this.exportArmed && this.isSessionCurrent(this.armed));
   }
 
   armedUin(): string | null {
@@ -112,7 +162,14 @@ export class OnlineVoiceTranscriber {
     checkAccount?: () => void,
   ): Promise<{ pid: number; elevated: boolean; hasD2Key: boolean }> {
     checkAccount?.();
-    if (this.armed && this.armed.uin === uin && isAccountCaptureCurrent(this.armed.handle)) {
+    if (this.armed && this.armed.uin === uin && this.isSessionCurrent(this.armed)) {
+      if (this.armed.mode === 'qq-sync') {
+        return {
+          pid: this.armed.pid,
+          elevated: false,
+          hasD2Key: this.armed.hasD2Key,
+        };
+      }
       return {
         pid: this.armed.handle.pid,
         elevated: this.armed.handle.elevated,
@@ -120,6 +177,25 @@ export class OnlineVoiceTranscriber {
       };
     }
     await this.disarmSession();
+    const qqSync = await this.resolveQqSync(uin);
+    if (qqSync) {
+      const { pid, d2Key } = await prepareCaptureSession(uin);
+      if (!d2Key) {
+        throw new Error('未能获取该账号的会话密钥（d2key），无法解密在线转写结果');
+      }
+      checkAccount?.();
+      if (qqSync.isLiveConnected()) {
+        this.armed = { mode: 'qq-sync', uin, pid, hasD2Key: true, sync: qqSync };
+        logger.info('online transcribe armed', {
+          event: 'online-transcribe-armed',
+          uin,
+          pid,
+          elevated: false,
+          transport: 'qq-sync',
+        });
+        return { pid, elevated: false, hasD2Key: true };
+      }
+    }
     const handle = await startAccountCapture(uin);
     if (!handle.hasD2Key) {
       // 没有 d2key 就解不开 push 的密文 —— 直接停掉并报错，别让导出空等。
@@ -140,12 +216,13 @@ export class OnlineVoiceTranscriber {
       await stopAccountCapture(handle.pid, handle.sessionId);
       throw error;
     }
-    this.armed = { uin, handle, cursor };
+    this.armed = { mode: 'capture', uin, handle, cursor };
     logger.info('online transcribe armed', {
       event: 'online-transcribe-armed',
       uin,
       pid: handle.pid,
       elevated: handle.elevated,
+      transport: 'capture',
     });
     return { pid: handle.pid, elevated: handle.elevated, hasD2Key: handle.hasD2Key };
   }
@@ -162,15 +239,18 @@ export class OnlineVoiceTranscriber {
     this.armed = null;
     this.exportArmed = false;
     if (!armed) return;
-    try {
-      await stopAccountCapture(armed.handle.pid, armed.handle.sessionId);
-    } catch {
-      /* best-effort */
+    if (armed.mode === 'capture') {
+      try {
+        await stopAccountCapture(armed.handle.pid, armed.handle.sessionId);
+      } catch {
+        /* best-effort */
+      }
     }
     logger.info('online transcribe disarmed', {
       event: 'online-transcribe-disarmed',
       uin: armed.uin,
-      pid: armed.handle.pid,
+      pid: armed.mode === 'qq-sync' ? armed.pid : armed.handle.pid,
+      transport: armed.mode,
     });
   }
 
@@ -194,14 +274,77 @@ export class OnlineVoiceTranscriber {
     onLog?: StageLog,
   ): Promise<OnlineTranscribeOutcome> {
     const armed = this.armed;
-    if (!armed || !isAccountCaptureCurrent(armed.handle)) {
+    if (!armed || !this.isSessionCurrent(armed)) {
       throw new Error('在线转写未开启（抓包会话未 arm）');
     }
     const sender = requirePlatform().native.ntHelper;
+    const pid = armed.mode === 'qq-sync' ? armed.pid : armed.handle.pid;
     const texts: Record<string, string> = {};
     const missing = new Set<string>();
     const pending = new Map<string, OnlineTranscribeRequest>();
+    const expectedIds = new Set(reqs.map((req) => req.msgId));
+    const arrived = new Map<string, string>();
+    let liveClosed = false;
+    let wakeLive: (() => void) | undefined;
+    const unsubscribe =
+      armed.mode === 'qq-sync'
+        ? armed.sync.addLivePushListener(
+            (body) => {
+              const push = parsePttTransPush(new Uint8Array(body));
+              if (!push) return;
+              const id = push.msgId.toString();
+              const req = pending.get(id);
+              if (req) {
+                texts[req.fileName] = push.text;
+                pending.delete(id);
+                if (pending.size === 0) wakeLive?.();
+              } else if (expectedIds.has(id)) {
+                arrived.set(id, push.text);
+              }
+            },
+            () => {
+              liveClosed = true;
+              wakeLive?.();
+            },
+          )
+        : undefined;
+    try {
+      return await this.runTranscribeBatch(
+        armed,
+        sender,
+        pid,
+        reqs,
+        concurrency,
+        texts,
+        missing,
+        pending,
+        arrived,
+        () => liveClosed,
+        (wake) => {
+          wakeLive = wake;
+        },
+        onLog,
+      );
+    } finally {
+      wakeLive = undefined;
+      unsubscribe?.();
+    }
+  }
 
+  private async runTranscribeBatch(
+    armed: ArmedSession,
+    sender: ReturnType<typeof requirePlatform>['native']['ntHelper'],
+    pid: number,
+    reqs: OnlineTranscribeRequest[],
+    concurrency: number,
+    texts: Record<string, string>,
+    missing: Set<string>,
+    pending: Map<string, OnlineTranscribeRequest>,
+    arrived: Map<string, string>,
+    isLiveClosed: () => boolean,
+    setWakeLive: (wake: (() => void) | undefined) => void,
+    onLog?: StageLog,
+  ): Promise<OnlineTranscribeOutcome> {
     const limit = Math.max(1, Math.min(concurrency | 0 || 5, 32));
     let next = 0;
     const workers = Array.from({ length: Math.min(limit, reqs.length) }, async () => {
@@ -223,7 +366,7 @@ export class OnlineVoiceTranscriber {
             eventType: req.eventType,
             fileId: req.fileId,
           });
-          const reply = await sendPacket(sender, armed.handle.pid, cmd, body);
+          const reply = await sendPacket(sender, pid, cmd, body);
           // ack errCode 非 0 = 语音过期 / 服务端拒绝，不会再有 push —— 直接本地补。
           const ack = parsePttTransAck(new Uint8Array(reply), req.isGroup);
           if (ack && ack.errCode !== 0) {
@@ -231,7 +374,13 @@ export class OnlineVoiceTranscriber {
             missing.add(req.fileName);
             continue;
           }
-          pending.set(req.msgId, req);
+          const early = arrived.get(req.msgId);
+          if (early !== undefined) {
+            texts[req.fileName] = early;
+            arrived.delete(req.msgId);
+          } else {
+            pending.set(req.msgId, req);
+          }
         } catch (e) {
           onLog?.(
             `在线转写发包失败：${req.fileName}（${e instanceof Error ? e.message : String(e)}）`,
@@ -247,6 +396,44 @@ export class OnlineVoiceTranscriber {
       return { texts, missing: [...missing] };
     }
 
+    if (armed.mode === 'qq-sync') {
+      if (!isLiveClosed() && armed.sync.isLiveConnected()) {
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(() => {
+            setWakeLive(undefined);
+            resolve();
+          }, BATCH_TIMEOUT_MS);
+          const wake = () => {
+            clearTimeout(timer);
+            setWakeLive(undefined);
+            resolve();
+          };
+          setWakeLive(wake);
+          if (pending.size === 0 || isLiveClosed() || !armed.sync.isLiveConnected()) {
+            wake();
+          }
+        });
+      }
+      if (isLiveClosed() && pending.size > 0) {
+        onLog?.('QQ 同步代理实时推送连接已断开，剩余语音交回本地模型。', 'warn');
+      }
+    } else {
+      await this.pollCapturePushes(armed, pending, texts, onLog);
+    }
+
+    for (const req of pending.values()) {
+      missing.add(req.fileName);
+      onLog?.(`在线转写超时未收到结果：${req.fileName}`, 'warn');
+    }
+    return { texts, missing: [...missing] };
+  }
+
+  private async pollCapturePushes(
+    armed: Extract<ArmedSession, { mode: 'capture' }>,
+    pending: Map<string, OnlineTranscribeRequest>,
+    texts: Record<string, string>,
+    onLog?: StageLog,
+  ): Promise<void> {
     // ---- 捞 push：按 msgId 归集 ----
     const deadline = Date.now() + BATCH_TIMEOUT_MS;
     let cursor = armed.cursor;
@@ -274,12 +461,6 @@ export class OnlineVoiceTranscriber {
       }
     }
     armed.cursor = cursor;
-
-    for (const req of pending.values()) {
-      missing.add(req.fileName);
-      onLog?.(`在线转写超时未收到结果：${req.fileName}`, 'warn');
-    }
-    return { texts, missing: [...missing] };
   }
 }
 

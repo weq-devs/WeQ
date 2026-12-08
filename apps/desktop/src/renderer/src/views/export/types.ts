@@ -405,6 +405,13 @@ export function chatKind(chatType: string | number): 'group' | 'c2c' {
   return classifyChatType(chatType) === 'group' ? 'group' : 'c2c';
 }
 
+/** 与 `account.listConversationCounts` 的返回键对齐（`group` / `dataline` / `c2c` + `targetUid`）。 */
+export function conversationCountKey(chatType: string | number, targetUid: string): string {
+  const kind = classifyChatType(chatType);
+  const bucket = kind === 'group' ? 'group' : kind === 'dataline' ? 'dataline' : 'c2c';
+  return `${bucket}:${targetUid}`;
+}
+
 /** Compact thousands formatting (1234 → 1,234). */
 export function fmtCount(n: number): string {
   return n.toLocaleString('en-US');

@@ -148,6 +148,29 @@ it('按群和序号补读表情，返回移除后的空状态并排除其他群'
   expect(read).toHaveLength(2);
 });
 
+it('解码 40062 时保留 setFlag 作为 emojiType（区分系统表情与 Unicode 码点）', async () => {
+  createFixture();
+  const sql = fixtureDb(join(dir, 'nt_msg.db'));
+  const reaction = new ProtoMsg(MsgEmoji).encode({
+    stickers: [
+      { emojiId: '520', setFlag: 1, emojiNum: 1, isSelfSet: false },
+      { emojiId: '12951', setFlag: 2, emojiNum: 3, isSelfSet: true },
+    ],
+  });
+  sql.prepare('UPDATE group_msg_table SET "40062"=? WHERE "40001"=1').run(reaction);
+  const read = await db.listReactionStates(GROUP, [1n]);
+  expect(read).toEqual([
+    {
+      msgId: '1',
+      msgSeq: '1',
+      setEmojiList: [
+        { emojiId: '520', setNum: 1, isSelfSet: false, emojiType: 1 },
+        { emojiId: '12951', setNum: 3, isSelfSet: true, emojiType: 2 },
+      ],
+    },
+  ]);
+});
+
 it('按页读正文时保留同秒消息、时间和群范围，跳过新写入的 rowid', async () => {
   createFixture();
   const sql = fixtureDb(join(dir, 'nt_msg.db'));

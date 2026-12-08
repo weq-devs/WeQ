@@ -113,6 +113,9 @@ export interface AgentLabUsage {
   promptTokens: number | null;
   completionTokens: number | null;
   totalTokens: number | null;
+  cachedTokens?: number | null;
+  cacheWriteTokens?: number | null;
+  reasoningTokens?: number | null;
 }
 
 /** 解析后可直接调用的端点 = provider 的 baseUrl/apiKey + 选定 model。 */
@@ -127,6 +130,8 @@ export interface AgentLabModelOutput {
 }
 
 export interface AgentLabEndpoint {
+  /** 期望传递的思考强度（'off' 或缺省不传；'lowest' 自动选模型支持的最低档）。 */
+  reasoningEffort?: string;
   reasoningEfforts?: string[];
   requestProperties?: ModelRequestProperties;
   baseUrl: string;

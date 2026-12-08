@@ -44,6 +44,8 @@ const METRIC_NAMES: Record<ContactMetric, string> = {
   grade: '群等级',
   freezeState: '冻结状态',
 };
+/** 单次后台增量校准允许自动在线补查共同关系的好友数上限；超出则仅标过期、按需或手动刷新。 */
+const MAX_AUTO_COMMON_REFRESH = 5;
 type RefreshJob = ContactMetricJob & { units?: string[] };
 const refreshOptions = z.object({
   missingOnly: z.boolean(),
@@ -625,7 +627,7 @@ export class ContactDirectoryRuntime {
     this.assertCurrent();
     // 隐藏会话仍在 recent_contact 中；已删除会话需从独立列表补入。
     const [recent, deleted] = await Promise.all([
-      this.services.recentContacts.getRecentContact(-1),
+      this.services.recentContacts.getRecentContact(-1, 0, { summaryOnly: true }),
       this.services.deletedSessions.listDeletedSessions(),
     ]);
     this.assertCurrent();
@@ -1540,13 +1542,15 @@ export class ContactDirectoryRuntime {
       const groups = await this.services.groupInfo.listGroupDirectory();
       this.assertCurrent();
       const codes = new Set(groups.map((group) => group.groupCode));
-      const affected = new Set(rosterChanged.filter((uid) => next.has(uid)));
+      const directAffected = new Set(rosterChanged.filter((uid) => next.has(uid)));
+      const hadGroupBaseline = this.groupBaselineReady;
+      const removedCodes = hadGroupBaseline
+        ? [...this.groupCodes].filter((code) => !codes.has(code))
+        : [];
       const groupSetChanged =
-        this.groupBaselineReady &&
-        [...new Set([...codes, ...this.groupCodes])].some(
-          (code) => codes.has(code) !== this.groupCodes.has(code),
-        );
-      if (groupSetChanged) for (const uid of next.keys()) affected.add(uid);
+        hadGroupBaseline &&
+        (removedCodes.length > 0 || [...codes].some((code) => !this.groupCodes.has(code)));
+      const previousGroupCodes = new Set(this.groupCodes);
       this.groupCodes = codes;
       this.groupBaselineReady = true;
       if (kinds.has('group'))
@@ -1561,15 +1565,26 @@ export class ContactDirectoryRuntime {
         [...codes],
       );
       this.assertCurrent();
+      for (const removedCode of removedCodes) {
+        const previous = this.memberships.get(removedCode);
+        if (previous) for (const uid of previous) if (next.has(uid)) directAffected.add(uid);
+        this.memberships.delete(removedCode);
+      }
       for (const group of groups) {
         if (!this.current() || this.disposed) return;
         const summary = memberSnapshot.get(group.groupCode);
         const ids = summary?.friends ?? new Set<string>();
         const previous = this.memberships.get(group.groupCode);
-        const delta = previous
-          ? [...new Set([...ids, ...previous])].filter((uid) => ids.has(uid) !== previous.has(uid))
-          : [];
-        for (const uid of delta) if (next.has(uid)) affected.add(uid);
+        const isNewGroup = hadGroupBaseline && !previousGroupCodes.has(group.groupCode);
+        const delta =
+          previous !== undefined
+            ? [...new Set([...ids, ...previous])].filter(
+                (uid) => ids.has(uid) !== previous.has(uid),
+              )
+            : isNewGroup
+              ? [...ids]
+              : [];
+        for (const uid of delta) if (next.has(uid)) directAffected.add(uid);
         this.memberships.set(group.groupCode, ids);
         if (summary?.total === group.memberCount && group.memberCount > 0) {
           await this.cache.recordIfChanged(`group:${group.groupCode}`, {
@@ -1580,23 +1595,33 @@ export class ContactDirectoryRuntime {
       }
       this.assertCurrent();
       this.cache.emit('baseChanged');
-      for (const uid of affected) if (this.nonPersonalFriendUids.has(uid)) affected.delete(uid);
-      await this.cache.stale(
-        [...affected].flatMap((uid) => (next.has(uid) ? [`friend:${next.get(uid)}`] : [])),
-        ['commonGroups', 'commonFriends'],
-      );
+      for (const uid of directAffected)
+        if (this.nonPersonalFriendUids.has(uid)) directAffected.delete(uid);
+      if (directAffected.size > 0) {
+        await this.cache.stale(
+          [...directAffected].flatMap((uid) => (next.has(uid) ? [`friend:${next.get(uid)}`] : [])),
+          ['commonGroups', 'commonFriends'],
+        );
+      }
+      if (groupSetChanged) {
+        const restUins = [...next.entries()]
+          .filter(([uid]) => !directAffected.has(uid) && !this.nonPersonalFriendUids.has(uid))
+          .map(([, uin]) => `friend:${uin}`);
+        if (restUins.length > 0) await this.cache.stale(restUins, ['commonGroups']);
+      }
       this.assertCurrent();
-      if (this.online())
-        for (const uid of affected) {
+      // 群增删或大范围成员变动只在本地标 stale，避免无人值守下批量发 0x42d_4 / 0xcf4。
+      if (
+        this.online() &&
+        directAffected.size > 0 &&
+        directAffected.size <= MAX_AUTO_COMMON_REFRESH
+      )
+        for (const uid of directAffected) {
           if (!this.current() || this.disposed) return;
           const uin = next.get(uid);
           if (uin) {
             await this.services.accountWrite.commonRelationships(uin, 1, 'attributes');
             this.assertCurrent();
-            const row = (await this.cache.snapshot()).rows[`friend:${uin}`];
-            this.assertCurrent();
-            if (row?.commonGroups?.state === 'stale' || row?.commonFriends?.state === 'stale')
-              await this.services.accountWrite.commonRelationships(uin, 1, 'attributes');
           }
         }
       if (this.online() && addedFriends.length) {

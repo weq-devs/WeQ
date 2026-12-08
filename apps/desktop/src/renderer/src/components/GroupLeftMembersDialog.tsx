@@ -19,7 +19,7 @@ import { ProfileAvatar } from './ProfileAvatar';
 export interface GroupLeftMemberRow {
   /** uid —— React key。 */
   id: string;
-  /** 展示名：群名片 > 昵称 > QQ 号 > uid。 */
+  /** 展示名：群名片 > 好友备注 > 昵称 > QQ 号 > uid。 */
   displayName: string;
   /** QQ 号；拿不到时退回 uid。 */
   identity: string;

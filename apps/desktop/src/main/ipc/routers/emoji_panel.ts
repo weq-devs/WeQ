@@ -167,7 +167,7 @@ export const emojiPanelRouter = router({
       z.object({
         peerType: z.enum(['c2c', 'group']),
         targetId: z.string().min(1),
-        tempGroupCode: z.string().min(1).optional(),
+        tempGroupCode: z.union([z.string().min(1), z.number()]).optional(),
         source: z.any(),
         fileName: z.string().min(1).optional(),
       }),
@@ -181,7 +181,7 @@ export const emojiPanelRouter = router({
       const outcome = await services.messageSend.sendMedia({
         peerType: input.peerType,
         targetId: input.targetId,
-        ...(input.tempGroupCode ? { tempGroupCode: input.tempGroupCode } : {}),
+        ...(input.tempGroupCode !== undefined ? { tempGroupCode: input.tempGroupCode } : {}),
         kind: 'image',
         source,
         subType: 1,
@@ -207,7 +207,7 @@ export const emojiPanelRouter = router({
         peerType: z.enum(['c2c', 'group']),
         targetId: z.string().min(1),
         /** 群临时会话的来源群号（会话行的 `60001`）。 */
-        tempGroupCode: z.string().min(1).optional(),
+        tempGroupCode: z.union([z.string().min(1), z.number()]).optional(),
         source: z.any(),
         /** 目录里的表情包 id（`iconUrl` 那格的 id）。 */
         packId: z.string().min(1),
@@ -231,7 +231,7 @@ export const emojiPanelRouter = router({
       const outcome = await services.messageSend.sendMedia({
         peerType: input.peerType,
         targetId: input.targetId,
-        ...(input.tempGroupCode ? { tempGroupCode: input.tempGroupCode } : {}),
+        ...(input.tempGroupCode !== undefined ? { tempGroupCode: input.tempGroupCode } : {}),
         kind: 'image',
         source,
         subType: 1,

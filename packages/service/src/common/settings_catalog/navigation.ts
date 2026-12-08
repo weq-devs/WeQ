@@ -199,6 +199,7 @@ function chatMessagePageFor(settingId: string): SettingsPageId {
       'quote-backspace-remove',
       'slash-emoji-input',
       'slash-emoji-auto-replace',
+      'meme-suggest',
     ].includes(settingId)
   )
     return 'chat-interaction';
@@ -587,6 +588,27 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
     section: 'recognition',
     label: 'OCR 时自动获取原图',
     aliases: ['识别原图', 'OCR 下载原图'],
+    from: ['ocr', 'recognition'],
+  },
+  {
+    id: 'ocr-auto-mode',
+    section: 'recognition',
+    label: '图片消息自动 OCR',
+    aliases: ['自动 OCR', '图片自动识别', '自动识别缓存', 'MCP OCR 缓存'],
+    from: ['ocr', 'recognition'],
+  },
+  {
+    id: 'ocr-auto-received-targets',
+    section: 'recognition',
+    label: '指定会话收到时自动 OCR',
+    aliases: ['指定群自动 OCR', '自动 OCR 范围', '自动识别会话'],
+    from: ['ocr', 'recognition'],
+  },
+  {
+    id: 'ocr-auto-include-stickers',
+    section: 'recognition',
+    label: '包含图片表情',
+    aliases: ['表情自动 OCR', '图片表情自动识别', 'sticker OCR'],
     from: ['ocr', 'recognition'],
   },
   {
@@ -1084,6 +1106,7 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
       ['quote-auto-mention', '群聊引用时自动 @ 对方', '引用自动提及'],
       ['slash-emoji-input', '斜杠表情快捷输入', '系统表情快捷搜索'],
       ['slash-emoji-auto-replace', '无需回车即自动替换', '表情自动替换'],
+      ['meme-suggest', '输入联想表情', '关联表情联想', '关键词联想表情'],
       ['quote-backspace-remove', '按退格键移除引用', '退格取消引用', 'Backspace'],
       ['auto-transcribe-voice', '语音消息自动转文字', '语音自动识别'],
       ['custom-message-display', '消息样式与预览', '内容显示', '自定义消息显示'],
@@ -1101,7 +1124,7 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
       ['group-message-level', '显示群成员等级'],
       ['group-message-title', '显示群成员头衔与身份', '群主', '管理员'],
       ['avatar-pendant', '聊天头像挂件'],
-      ['chat-qqshow', '优先使用 QQ 秀替换头像', '聊天 QQ 秀替换头像', 'QQ 秀'],
+      ['chat-qqshow', '显示 QQ 秀头像', '优先使用 QQ 秀替换头像', '聊天 QQ 秀替换头像', 'QQ 秀'],
       [
         'message-bubble',
         '消息气泡',

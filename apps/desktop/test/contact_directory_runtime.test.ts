@@ -583,7 +583,9 @@ it('缓存更新覆盖非好友和临时会话但不查线索，群聊只更新�
   await runtime.rebuild();
   await waitFor(() => expect(runtime.cache.progress.total).toBe(7));
   await waitFor(() => expect(runtime.cache.progress.status).toBe('completed'));
-  expect(services.recentContacts.getRecentContact).toHaveBeenCalledWith(-1);
+  expect(services.recentContacts.getRecentContact).toHaveBeenCalledWith(-1, 0, {
+    summaryOnly: true,
+  });
   expect(services.peerStats.getQqLevel.mock.calls.map(([uin]) => uin).sort()).toEqual([
     '12345',
     '23456',
@@ -1104,4 +1106,43 @@ it('超 24h 范围逐个群判断，不重新读取另一个刚更新的群成�
   expect(services.groupInfo.listExportMembers.mock.calls.map((call) => String(call[0]))).toEqual([
     '10001',
   ]);
+});
+
+it('群列表增删只在本地标过期，不对全量好友发起后台在线共同关系查询', async () => {
+  const { runtime, services, buddies, callbacks, summaries } = await setup();
+  buddies.push(
+    ...Array.from({ length: 8 }, (_, index) => ({
+      uid: `u_extra_${index}`,
+      uin: BigInt(20001 + index),
+    })),
+  );
+  await waitFor(() => expect(services.groupInfo.contactMembershipSnapshot).toHaveBeenCalled());
+  await runtime.cache.record('friend:12345', { commonGroups: [] });
+  await runtime.cache.record('friend:20001', { commonGroups: [] });
+
+  services.groupInfo.listGroupDirectory.mockResolvedValue([
+    { groupCode: '10001', memberCount: 2 },
+    { groupCode: '20002', memberCount: 20 },
+  ]);
+  summaries.set('20002', { total: 20, friends: new Set() });
+  callbacks[1]!();
+  await waitFor(() =>
+    expect(services.groupInfo.contactMembershipSnapshot.mock.calls.length).toBeGreaterThan(1),
+  );
+
+  expect(services.accountWrite.commonRelationships).not.toHaveBeenCalled();
+  expect((await runtime.cache.row('friend:12345')).commonGroups?.state).toBe('stale');
+  expect((await runtime.cache.row('friend:20001')).commonGroups?.state).toBe('stale');
+
+  // 新群成员同步后一次性命中超过上限（>5 位好友）时同样只标 stale，不触发后台突发包。
+  summaries.set('20002', {
+    total: 20,
+    friends: new Set(buddies.slice(0, 7).map((friend) => friend.uid)),
+  });
+  callbacks[1]!();
+  await waitFor(() =>
+    expect(services.groupInfo.contactMembershipSnapshot.mock.calls.length).toBeGreaterThan(2),
+  );
+  expect(services.accountWrite.commonRelationships).not.toHaveBeenCalled();
+  await runtime.dispose();
 });

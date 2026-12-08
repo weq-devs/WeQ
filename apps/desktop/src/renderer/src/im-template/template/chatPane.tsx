@@ -55,6 +55,7 @@ import { useMediaSave } from '../../components/MediaSaveControls.shared';
 import { useMessageMarquee } from '../../hooks/useMessageMarquee';
 import { useStableCallback } from '../../hooks/useStableCallback';
 import { ProfileChatShortcutContext } from '../../lib/chatNavigation';
+import { sendTargetOf } from '../../lib/conversationIdentity';
 import { useMobileWebLayout } from '../../hooks/useMobileWebViewport';
 import { useMobileBack } from '../../hooks/useMobileNavigation';
 import {
@@ -335,6 +336,8 @@ import { useIntentSenseStatus } from '../../components/intentSense/context.share
 import { intentTimelineTargets, messageHasIntentText } from '../../lib/intentTimeline';
 import { AffinityPill } from '../../components/intentSense/AffinityPill';
 import { IntentSuggestionBar } from '../../components/intentSense/IntentSuggestionBar';
+import { MemeSuggestBar } from '../../components/memeSuggest/MemeSuggestBar';
+import type { MemeSendItem } from '../../components/memeSuggest/types';
 import { useDialog } from '../../components/Dialog.shared';
 import { MessageContextMenu } from './messageContextMenu';
 import { AvatarContextMenu, type AvatarContextMenuState } from './avatarContextMenu';
@@ -612,6 +615,13 @@ export type ChatPaneProps = {
    * 媒体本体再走 IPC。
    */
   onSend: (body: string, locals?: LocalMediaRef[], onAccepted?: () => void) => Promise<void>;
+  /**
+   * 输入联想梗图：点击一张直接发送（不经过输入框）。
+   *
+   * 与 `onSend` 分开是因为它不走 composer 的 `LocalMediaRef` 管线 —— 梗图只有
+   * CDN 直链和宽高，由主进程按 URL 直接发一条动画表情。
+   */
+  onSendMeme?: (conversation: Conversation, item: MemeSendItem) => Promise<void>;
   onRepeatMessage?: (message: Message, conversation: Conversation) => Promise<void>;
   onResolveMentions?: (
     elements: RepeatElement[],
@@ -837,6 +847,7 @@ function ChatPaneContent({
   profileLoading,
   sendAvailable = true,
   onSend,
+  onSendMeme,
   onRepeatMessage,
   onResolveMentions,
   onSearchMentionMembers,
@@ -959,6 +970,15 @@ function ChatPaneContent({
   const directory = useContext(ConversationDirectoryContext);
   // 编辑器维护可见正文。只有发送可用性、草稿素材和打开的语音面板需要 React 状态。
   const bodyRef = useRef('');
+  // 正文订阅（联想表情条用）：逐键只推给订阅者，不在 chatPane 里 setState。
+  const composerTextListeners = useRef(new Set<(text: string) => void>());
+  const subscribeComposerText = useCallback((listener: (text: string) => void) => {
+    composerTextListeners.current.add(listener);
+    listener(bodyRef.current);
+    return () => {
+      composerTextListeners.current.delete(listener);
+    };
+  }, []);
   const [hasComposerBody, setHasComposerBody] = useState(false);
   const [draftMediaFingerprint, setDraftMediaFingerprint] = useState('[]');
   const [restoringDraftMedia, setRestoringDraftMedia] = useState(false);
@@ -1071,6 +1091,7 @@ function ChatPaneContent({
   }, []);
   const updateComposerSnapshot = useCallback((value: string) => {
     bodyRef.current = value;
+    for (const listener of composerTextListeners.current) listener(value);
     const assetIds = composerAssetIds(value);
     setHasComposerBody(value.length > 0);
     setDraftMediaFingerprint(JSON.stringify([...assetIds].sort()));
@@ -1522,6 +1543,14 @@ function ChatPaneContent({
       kind: 'direct',
       user: member,
       pokeGroupCode: conversation?.type === 'group' ? conversation.group.identityValue : undefined,
+      tempSourceGroupCode:
+        conversation?.type === 'group' && !conversation.generated
+          ? conversation.group.identityValue
+          : undefined,
+      tempSourceGroupName:
+        conversation?.type === 'group' && !conversation.generated
+          ? conversation.group.name
+          : undefined,
     });
     const portrait = shortcut?.portrait;
     if (!canPokeAvatar || !portrait) return { landscape: shortcut?.landscape };
@@ -4482,15 +4511,15 @@ function ChatPaneContent({
    */
   async function sendLocationShareCard(): Promise<void> {
     if (!conversation || conversation.type === 'merged') return;
+    const target = sendTargetOf(conversation);
+    if (!target) return;
     // 元素在主进程构造：渲染层不能 import `@weqbot/protocol`（远程 Web 端复用这份
     // 代码，而 protocol 里有 `node:crypto` 的红包签名，浏览器端打不出来）。
     await client.account.sendLocationShareCard.mutate({
       expectedAccountUin: user.identityValue,
-      scene: conversation.type === 'group' ? 'group' : 'c2c',
-      targetId:
-        conversation.type === 'group'
-          ? conversation.group.id
-          : conversation.otherUser.identityValue,
+      scene: target.peerType,
+      targetId: target.targetId,
+      ...(target.tempGroupCode ? { tempGroupCode: target.tempGroupCode } : {}),
     });
   }
 
@@ -7381,6 +7410,21 @@ function ChatPaneContent({
         >
           {composerCollapsed ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
         </button>
+      ) : null}
+
+      {/* 关键词联想梗图：整段输入命中官方关联词库时，在回复建议条之上横向铺一排，
+          点击直接发送（不写进输入框）。开关在设置 → 聊天交互。 */}
+      {intentSupported &&
+      !composerCollapsed &&
+      !selectionMode &&
+      conversation?.type !== undefined &&
+      !readOnly &&
+      preferenceValue('memeSuggestEnabled') &&
+      onSendMeme ? (
+        <MemeSuggestBar
+          subscribeText={subscribeComposerText}
+          onSendMeme={(item) => onSendMeme(conversation, item)}
+        />
       ) : null}
 
       {/* 意图感知的回复建议：开启时出现在输入框上方，点击填入编辑器草稿。 */}

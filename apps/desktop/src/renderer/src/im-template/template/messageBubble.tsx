@@ -617,7 +617,17 @@ function MessageBubbleBody({
       getAvatarChatShortcut
         ? getAvatarChatShortcut(sender)
         : !conversation.generated
-          ? chatShortcut?.({ kind: 'direct', user: sender })
+          ? chatShortcut?.({
+              kind: 'direct',
+              user: sender,
+              ...(conversation.type === 'group'
+                ? {
+                    pokeGroupCode: conversation.group.identityValue,
+                    tempSourceGroupCode: conversation.group.identityValue,
+                    tempSourceGroupName: conversation.group.name,
+                  }
+                : {}),
+            })
           : undefined,
     );
   }
@@ -703,9 +713,10 @@ function MessageBubbleBody({
         ) : null}
       </>
     ) : null;
-  const renderContext = { message, conversation, sender, mine };
+  const renderContext = { message, conversation, sender, mine, fontSize: dress.fontSize };
   const renderer = (renderers ?? defaultMessageRenderers).find((item) => item.match(renderContext));
-  const content = renderer?.render(renderContext) ?? renderDefaultMessageContent(message);
+  const content =
+    renderer?.render(renderContext) ?? renderDefaultMessageContent(message, dress.fontSize);
   return (
     <div
       ref={lineRef}
@@ -769,6 +780,7 @@ function MessageBubbleBody({
             '.message-content, .weq-message-heading',
             dress.bubbleId,
             dress.fontId,
+            dress.fontSize,
             sender.memberLevel,
             sender.customTitle,
             sender.levelName,

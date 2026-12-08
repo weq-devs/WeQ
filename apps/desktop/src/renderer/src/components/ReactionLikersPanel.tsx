@@ -41,6 +41,7 @@ export function ReactionLikersPanel({
   groupId,
   sequence,
   emojiId,
+  emojiType,
   icon,
   emojiLabel,
   setNum,
@@ -58,6 +59,8 @@ export function ReactionLikersPanel({
   sequence: number;
   /** 表情 id。 */
   emojiId: string;
+  /** 贴表情类型（40062 列 tag 48302）：1 = 系统表情，2 = Unicode 码点。 */
+  emojiType?: number;
   /** 头部的表情本体（由 SetEmojiReactions 复用同一套 chip 渲染）。 */
   icon: ReactNode;
   /** 表情的无障碍名称 / title。 */
@@ -78,7 +81,13 @@ export function ReactionLikersPanel({
   const selfUin = selfProfile.data?.uin ? String(selfProfile.data.uin) : '';
 
   const query = trpc.account.messageReactionUsers.useInfiniteQuery(
-    { groupId, sequence, emojiId, count: PAGE_SIZE },
+    {
+      groupId,
+      sequence,
+      emojiId,
+      ...(emojiType !== undefined ? { emojiType } : {}),
+      count: PAGE_SIZE,
+    },
     {
       getNextPageParam: (lastPage) => lastPage.nextCursor,
       // 同一枚表情反复悬停不必每次重拉；换表情 / 换消息是新 key，自然重查。

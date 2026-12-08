@@ -25,11 +25,11 @@
  *   41528  uint32  — widget / 挂件 itemId (~104 228–156 358)  ← CONFIRMED
  *   41529  bool    — unknown flag (always false in sample)
  *   41530  uint32  — unknown itemId (~154 016–156 365)
- *   41531  uint32  — fallback font itemId, byte-swapped uint16
+ *   41531  uint32  — packed font itemId (byte-swapped uint16), type, and mixed-size flag
  *   41532  bool    — unknown flag
  *   41533  bool    — unknown flag
  *   41534  bool    — unknown flag
- *   41535  uint32  — unknown int (only value seen: 2000)
+ *   41535  uint32  — font size flag (2000 = 超大字)
  *   41538  uint32  — rare (~327 rows); small int (2)
  *   41665  uint32  — rare (~176 rows); large uint32 (no pattern)
  *   42350  bool    — very rare (×2); always true

@@ -134,6 +134,12 @@ const MODE_OPTIONS: Array<{ value: GraphMode; label: string; icon: JSX.Element }
   { value: 'matrix', label: '重叠矩阵', icon: <Table2 size={13} /> },
 ];
 
+const GROUP_FILTER_MODE_OPTIONS: Array<{ value: GroupFilterMode; label: string }> = [
+  { value: 'all', label: '全部' },
+  { value: 'whitelist', label: '白名单' },
+  { value: 'blacklist', label: '黑名单' },
+];
+
 const COMMON_THRESHOLD_RANGES: Record<
   'people' | 'groups',
   { min: number; max: number; label: string }
@@ -329,6 +335,12 @@ export function RelationGraphView({
   );
   const graph = model?.graph;
   const overlap = model?.overlap;
+
+  useEffect(() => {
+    if (!pair || !overlap) return;
+    const visible = new Set(overlap.groups.map((group) => group.code));
+    if (!visible.has(pair.a) || !visible.has(pair.b)) setPair(null);
+  }, [overlap, pair, setPair]);
   const selectedGroup = data?.groups.find((group) => group.code === groupCardId);
   const knownGroup = directory?.real?.find(
     (conversation) => conversation.type === 'group' && conversation.id === groupCardId,
@@ -636,14 +648,22 @@ export function RelationGraphView({
             </div>
 
             <div className="weq-graph-col">
-              <span className="weq-graph-col-label">看哪种重叠</span>
+              <span className="weq-graph-col-label">交集显示</span>
               <Segmented
                 small
                 value={settings.overlapDirection}
                 onChange={(direction) => patch({ overlapDirection: direction as OverlapDirection })}
                 options={[
-                  { value: 'large', label: '大重叠' },
-                  { value: 'small', label: '小重叠' },
+                  {
+                    value: 'large',
+                    label: '多交集',
+                    title: '只看共同成员达到阈值的群对，找出同一批人常在的群',
+                  },
+                  {
+                    value: 'small',
+                    label: '少交集',
+                    title: '只看共同成员不超过阈值的群对（含 0 人交集），找出彼此几乎没交集的群',
+                  },
                 ]}
               />
               <Toggle
@@ -673,15 +693,18 @@ export function RelationGraphView({
                   { value: 'name', label: '群名' },
                 ]}
               />
+              <Segmented
+                small
+                value={settings.groupFilterMode}
+                onChange={(next) => patch({ groupFilterMode: next as GroupFilterMode })}
+                options={GROUP_FILTER_MODE_OPTIONS}
+              />
               <GroupFilterButton
                 active={filterActive}
                 count={settings.groupFilter.length}
                 onClick={() => setPickerOpen(true)}
                 disabled={groupOptions.length === 0}
               />
-              <p className="weq-graph-hint">
-                大重叠找「同一批人在哪几个群」，小重叠找「几乎不挨着、但人群相投」的群。
-              </p>
             </div>
           </>
         ) : (
@@ -777,17 +800,13 @@ export function RelationGraphView({
                 small
                 value={settings.groupFilterMode}
                 onChange={(next) => patch({ groupFilterMode: next as GroupFilterMode })}
-                options={[
-                  { value: 'all', label: '全部' },
-                  { value: 'whitelist', label: '白名单' },
-                  { value: 'blacklist', label: '黑名单' },
-                ]}
+                options={GROUP_FILTER_MODE_OPTIONS}
               />
               <GroupFilterButton
                 active={filterActive}
                 count={settings.groupFilter.length}
                 onClick={() => setPickerOpen(true)}
-                disabled={!filterActive || groupOptions.length === 0}
+                disabled={groupOptions.length === 0}
               />
             </div>
           </>
@@ -801,7 +820,15 @@ export function RelationGraphView({
           value={settings.groupFilter}
           onClose={() => setPickerOpen(false)}
           onConfirm={(codes) => {
-            patch({ groupFilter: codes });
+            patch(
+              codes.length === 0
+                ? { groupFilterMode: 'all', groupFilter: [] }
+                : {
+                    groupFilterMode:
+                      settings.groupFilterMode === 'all' ? 'whitelist' : settings.groupFilterMode,
+                    groupFilter: codes,
+                  },
+            );
             setPickerOpen(false);
           }}
         />
@@ -1127,7 +1154,7 @@ function Segmented({ value, onChange, options, small }) {
           type="button"
           className={option.value === value ? 'is-active' : ''}
           onClick={() => onChange(option.value)}
-          title={option.label}
+          title={option.title ?? option.label}
         >
           {option.icon}
           {option.label}

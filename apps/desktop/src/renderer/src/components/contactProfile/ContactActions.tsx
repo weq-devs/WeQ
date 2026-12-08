@@ -217,7 +217,13 @@ export function ContactActions({
             onClick={() =>
               navigate(() => {
                 if (onOpenChat) onOpenChat();
-                else openChat?.({ kind: 'direct', user: person });
+                else
+                  openChat?.({
+                    kind: 'direct',
+                    user: person,
+                    tempSourceGroupCode: person.profileContext?.groupCode,
+                    tempSourceGroupName: person.profileContext?.groupName,
+                  });
               })
             }
           >

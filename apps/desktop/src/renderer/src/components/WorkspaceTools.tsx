@@ -277,8 +277,10 @@ export function WorkspaceTools({
     [tasks.data],
   );
   useEffect(() => {
-    if (localMediaOutputs && localMediaOutputs !== '[]')
+    if (localMediaOutputs && localMediaOutputs !== '[]') {
       void taskUtils.account.mediaResource.messageLocations.invalidate();
+      void taskUtils.account.mediaResource.groupFileLocations.invalidate();
+    }
   }, [localMediaOutputs, taskUtils]);
   const recoveredClones = JSON.stringify(
     background.tasks.flatMap(({ task }) =>

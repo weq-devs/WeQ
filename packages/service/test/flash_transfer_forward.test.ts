@@ -68,6 +68,20 @@ describe('已有闪传文件集专用转发', () => {
     expect(sendOidbPacket).not.toHaveBeenCalled();
   });
 
+  it('群临时会话发送闪传直接拒绝且不发包', async () => {
+    const { service, sendOidbPacket } = fixture();
+    await expect(
+      service.sendFlashTransfer({
+        peerType: 'c2c',
+        targetId: 'u_friend',
+        tempGroupCode: 2863253201,
+        files: [{ path: '/tmp/a.bin' }],
+        uploader: { uin: '10001', nickname: 'me', uid: 'u_me' },
+      }),
+    ).rejects.toThrow(/群临时会话暂不支持发送闪传/);
+    expect(sendOidbPacket).not.toHaveBeenCalled();
+  });
+
   it('发包前重新检查账号，检查失败时不发送', async () => {
     const { service, sendOidbPacket } = fixture();
     await expect(

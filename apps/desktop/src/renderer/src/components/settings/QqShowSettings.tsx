@@ -1,7 +1,7 @@
 /**
  * QQ 秀头像开关与本地映射有效期分别位于消息显示和资源加载。
  *
- * 开关只影响聊天头像的展示（开启时用全身像替换头像，也不再叠挂件）；有效期决定
+ * 开关只影响聊天头像的展示（开启且对方在 QQ 启用默认展示时显示 QQ 秀全身像，不再叠挂件）；有效期决定
  * uin → 形象 URL 的本地缓存多久后重新向 QQ 查询，个性主页共用同一份缓存。
  */
 
@@ -50,13 +50,13 @@ export function QqShowSettings({ cacheOnly = false }: { cacheOnly?: boolean }) {
       {!cacheOnly ? (
         <Row
           settingId="chat-qqshow"
-          label="优先使用 QQ 秀替换头像"
+          desc="对方在 QQ 中启用 QQ 秀展示时，在聊天中显示其 QQ 秀形象。"
           control={
             <SharedDisplayToggle
               name="showChatQqShow"
               fallback={settings.data?.showChatQqShow ?? true}
               disabled={!settings.data}
-              label="优先使用 QQ 秀替换头像"
+              label="显示 QQ 秀头像"
             />
           }
         />
