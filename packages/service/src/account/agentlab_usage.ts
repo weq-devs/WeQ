@@ -53,6 +53,9 @@ export interface TokenStats {
   cachedTokens: number;
   cacheWriteTokens: number;
   reasoningTokens: number;
+  /** 仅汇总返回了缓存读 / 思考分项请求的对应输入 / 输出基数，避免未记录分项的历史数据稀释占比。 */
+  cachedPromptTokens: number;
+  reasoningCompletionTokens: number;
   byModel: Array<
     UsageBucket & {
       key: string;
@@ -474,6 +477,8 @@ export class TokenUsageStore {
         COALESCE(SUM(cached_tokens), 0) AS cachedTokens,
         COALESCE(SUM(cache_write_tokens), 0) AS cacheWriteTokens,
         COALESCE(SUM(reasoning_tokens), 0) AS reasoningTokens,
+        COALESCE(SUM(CASE WHEN cached_tokens IS NOT NULL THEN prompt_tokens ELSE 0 END), 0) AS cachedPromptTokens,
+        COALESCE(SUM(CASE WHEN reasoning_tokens IS NOT NULL THEN completion_tokens ELSE 0 END), 0) AS reasoningCompletionTokens,
         COUNT(*) - COUNT(prompt_tokens) AS promptUnknownCalls,
         COUNT(*) - COUNT(completion_tokens) AS completionUnknownCalls,
         COUNT(CASE WHEN status = 'failed' THEN 1 END) AS failedCalls,
@@ -490,6 +495,8 @@ export class TokenUsageStore {
         | 'cachedTokens'
         | 'cacheWriteTokens'
         | 'reasoningTokens'
+        | 'cachedPromptTokens'
+        | 'reasoningCompletionTokens'
         | 'promptUnknownCalls'
         | 'completionUnknownCalls'
         | 'failedCalls'

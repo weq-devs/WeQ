@@ -23,6 +23,11 @@ function data(period: UsageStats['period']): UsageStats {
     interruptedCalls: 1,
     promptTokens: unknown ? 0 : 150000,
     completionTokens: unknown ? 0 : 37654,
+    cachedTokens: 0,
+    cacheWriteTokens: 0,
+    reasoningTokens: 0,
+    cachedPromptTokens: 0,
+    reasoningCompletionTokens: 0,
     byScope: [],
     byCategory: [
       {

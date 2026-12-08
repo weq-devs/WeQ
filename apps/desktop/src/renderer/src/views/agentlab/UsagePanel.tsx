@@ -531,8 +531,8 @@ export function UsageReport({ data: d }: { data: UsageStats }): ReactElement {
                       <>
                         缓存读{' '}
                         <span className="weq-number weq-number-inherit">{fmt(d.cachedTokens)}</span>
-                        {d.promptTokens > 0
-                          ? `（${Math.round((d.cachedTokens / d.promptTokens) * 100)}%）`
+                        {d.cachedPromptTokens > 0
+                          ? `（${Math.round((d.cachedTokens / d.cachedPromptTokens) * 100)}%）`
                           : ''}
                       </>
                     ) : null}
@@ -564,8 +564,8 @@ export function UsageReport({ data: d }: { data: UsageStats }): ReactElement {
                   <small>
                     思考{' '}
                     <span className="weq-number weq-number-inherit">{fmt(d.reasoningTokens)}</span>
-                    {d.completionTokens > 0
-                      ? `（${Math.round((d.reasoningTokens / d.completionTokens) * 100)}%）`
+                    {d.reasoningCompletionTokens > 0
+                      ? `（${Math.round((d.reasoningTokens / d.reasoningCompletionTokens) * 100)}%）`
                       : ''}
                   </small>
                 ) : null}

@@ -457,8 +457,40 @@ it('记录并汇总 cachedTokens、cacheWriteTokens 与 reasoningTokens，并兼
       writer_pid INTEGER
     );
   `);
+  legacyDb
+    .prepare(
+      `INSERT INTO api_usage (
+        id, ts, model, kind, scope, feature, persona_id, provider_id, provider_name,
+        prompt_tokens, completion_tokens, total_tokens, status, writer_pid
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      'legacy-null',
+      entry.ts - 1000,
+      'm',
+      'chat',
+      'chat',
+      'chat',
+      null,
+      null,
+      null,
+      50000,
+      10000,
+      60000,
+      'success',
+      1,
+    );
   legacyDb.close();
 
+  f.store.record({
+    ...entry,
+    requestId: 'zero-cache',
+    status: 'success',
+    promptTokens: 500,
+    completionTokens: 100,
+    totalTokens: 600,
+    cachedTokens: 0,
+  });
   f.store.record({
     ...entry,
     requestId: 'detailed',
@@ -471,11 +503,13 @@ it('记录并汇总 cachedTokens、cacheWriteTokens 与 reasoningTokens，并兼
     reasoningTokens: 310,
   });
   expect(f.store.getStats()).toMatchObject({
-    promptTokens: 1000,
-    completionTokens: 400,
-    totalTokens: 1400,
+    promptTokens: 51500,
+    completionTokens: 10500,
+    totalTokens: 62000,
     cachedTokens: 700,
     cacheWriteTokens: 150,
     reasoningTokens: 310,
+    cachedPromptTokens: 1500,
+    reasoningCompletionTokens: 400,
   });
 });
