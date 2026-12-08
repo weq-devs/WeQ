@@ -8615,7 +8615,7 @@ function MainWorkspace(): ReactElement {
     const settings = utils.bootstrap.getSettings.getData();
     if (settings?.showMessageFont === false) return;
     const fontSize = settings?.composerFont?.size;
-    if (target.peerType === 'group' && fontSize && fontSize !== 'none') return 'configured';
+    if (target.peerType === 'group' && fontSize === 'mixed') return 'configured';
     if (target.peerType === 'group' && developmentDressTools) {
       const choice = settings?.composerFont?.choice;
       if (typeof choice === 'number') {

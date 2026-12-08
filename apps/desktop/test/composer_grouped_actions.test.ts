@@ -118,6 +118,11 @@ it('输入框工具栏共用桌面端按钮列表，位置只保留一个入口�
   expect(toolbar.querySelector('.composer-mobile-tool')).toBeNull();
   clickTitle(toolbar, '个性字体');
   expect(host.querySelector('[role="group"][aria-label="个性字体"]')).not.toBeNull();
+  expect(
+    [...host.querySelectorAll('[aria-label="字号特效"] button')].map((button) =>
+      button.textContent?.trim(),
+    ),
+  ).toEqual(['大小字']);
   clickTitle(toolbar, '位置');
   expect(document.querySelector('[role="menu"][aria-label="位置"]')).not.toBeNull();
   clickTitle(toolbar, '位置');
