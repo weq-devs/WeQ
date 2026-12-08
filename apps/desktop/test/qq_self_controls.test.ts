@@ -341,15 +341,24 @@ describe('个人资料编辑入口', () => {
     });
   });
   it('所有状态选择共用一个保存入口，切换自定义和预设不自动提交', async () => {
+    state.status = { type: 30, subType: 0, customStatus: undefined };
     const f = fixture();
     expect(f.host.querySelector('[aria-label="自定义状态文字"]')).toBeNull();
     expect(f.host.querySelector('[title="清除自定义状态"]')).toBeNull();
-    selectExtended(f.host, '2000');
+    expect(f.host.querySelector('[aria-label="扩展在线状态"]')).toBeNull();
+    const shortcut = f.host.querySelector<HTMLButtonElement>('.weq-self-status-custom-toggle')!;
+    expect(shortcut.getAttribute('aria-pressed')).toBe('false');
+    act(() => shortcut.click());
+    expect(shortcut.getAttribute('aria-pressed')).toBe('true');
+    expect(f.host.querySelector<HTMLButtonElement>('[aria-label="在线状态"]')!.dataset.value).toBe(
+      '10',
+    );
     expect(f.host.querySelector('[aria-label="自定义状态文字"]')).not.toBeNull();
     expect(f.host.querySelectorAll('[aria-label="保存在线状态"]')).toHaveLength(1);
     expect(f.host.querySelector('[aria-label="保存扩展在线状态"]')).toBeNull();
     input(f.host, '自定义状态文字', '未保存草稿');
     await act(async () => selectExtended(f.host, '1018'));
+    expect(shortcut.getAttribute('aria-pressed')).toBe('false');
     expect(f.host.querySelector('[aria-label="自定义状态文字"]')).toBeNull();
     expect(f.host.querySelector('[title="清除自定义状态"]')).toBeNull();
     expect(f.host.querySelector('[aria-label="保存扩展在线状态"]')).toBeNull();
