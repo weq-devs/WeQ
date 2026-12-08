@@ -65,6 +65,7 @@ const selections = new Set([
   'recall-scope:targets',
   'recall-scope:notify-targets',
   'recall-notifications:notify-targets',
+  'ocr-online:autoReceivedTargets',
 ]);
 
 const chatJumpLabels: Record<string, string> = {
@@ -101,6 +102,12 @@ export function formatResetValue(value: unknown, id = ''): string {
   if (id === 'message-send-font:defaultMessageFont')
     return value === 'account' ? '账号使用的字体' : '普通字体';
   if (id === 'ocr-online:priority' && value === 'qq') return 'QQ 在线';
+  if (id === 'ocr-online:autoMode') {
+    if (value === 'off') return '关闭';
+    if (value === 'preview') return '预览时';
+    if (value === 'cached') return '缓存时';
+    if (value === 'received') return '收到时';
+  }
   if (id === 'theme-font:specialNumberFont' && typeof value === 'boolean')
     return value ? '特殊数字字体' : '跟随界面字体';
   if (id === 'attach:qqCapabilityMode' && isQqCapabilityMode(value))

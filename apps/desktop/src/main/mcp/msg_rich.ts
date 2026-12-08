@@ -11,8 +11,19 @@
  */
 
 import { POKE_DETAILED_ID, parsePokeParties } from '@weq/codec';
-import { elementToText, elementsToText, type RenderElement } from '@weq/service';
+import {
+  elementToText,
+  elementsToText,
+  ocrCacheKey,
+  type OcrCacheFrameVariant,
+  type OcrCacheTextHit,
+  type RenderElement,
+} from '@weq/service';
 import type { FileType } from '@weq/service';
+
+export interface OcrCacheReader {
+  getText(key: string): Promise<OcrCacheTextHit | null>;
+}
 
 /** The surface of FileSearchService the helpers need (avoids service import
  *  cycles and keeps this module usable in tests with a stub). */
@@ -45,6 +56,39 @@ function num(v: unknown): number | undefined {
 function snippet(s: string, max = 4000): string {
   if (s.length <= max) return s;
   return `${s.slice(0, max)}…（已截断，原文 ${s.length} 字）`;
+}
+
+export function picOcrCacheKey(el: RenderElement): string | null {
+  if (el.type !== 'pic') return null;
+  return ocrCacheKey(el.data.md5) ?? ocrCacheKey(el.data.fileName);
+}
+
+function formatOcrPreview(text: string, max = 180): string {
+  const normalized = text.replace(/\s+/g, ' ').trim();
+  if (!normalized) return '';
+  if (normalized.length <= max) return normalized;
+  return `${normalized.slice(0, max)}…（共 ${normalized.length} 字）`;
+}
+
+export async function elementToAiTextWithOcr(
+  el: RenderElement,
+  ocrCache?: OcrCacheReader | null,
+): Promise<string> {
+  if (el.type === 'pic' && ocrCache) {
+    const key = picOcrCacheKey(el);
+    if (key) {
+      const hit = await ocrCache.getText(key).catch(() => null);
+      const preview = hit ? formatOcrPreview(hit.text) : '';
+      if (preview) {
+        const base = elementToText(el);
+        if (base.startsWith('[') && base.endsWith(']')) {
+          return `${base.slice(0, -1)} | OCR: ${preview}]`;
+        }
+        return `${base} [OCR: ${preview}]`;
+      }
+    }
+  }
+  return elementToAiText(el);
 }
 
 function isPokeElement(
@@ -85,6 +129,21 @@ export function elementsToAiText(elements: readonly unknown[]): string {
   const parts = (elements ?? [])
     .map((el) => elementToAiText(el as RenderElement))
     .filter((t) => t.trim());
+  return parts.join(' ').trim() || '[空消息]';
+}
+
+/** Same as {@link elementsToAiText}, attaching cached image OCR previews when available. */
+export async function elementsToAiTextWithOcr(
+  elements: readonly unknown[],
+  ocrCache?: OcrCacheReader | null,
+): Promise<string> {
+  const list = elements ?? [];
+  if (!ocrCache || !list.some((el) => (el as RenderElement | null)?.type === 'pic')) {
+    return elementsToAiText(list);
+  }
+  const parts = (
+    await Promise.all(list.map((el) => elementToAiTextWithOcr(el as RenderElement, ocrCache)))
+  ).filter((t) => t.trim());
   return parts.join(' ').trim() || '[空消息]';
 }
 
@@ -206,6 +265,9 @@ export interface ElementMedia {
   fileName?: string;
   fileSize?: number;
   transcript?: string;
+  ocrText?: string;
+  ocrSource?: 'oidb' | 'local';
+  ocrVariant?: OcrCacheFrameVariant;
   durationSec?: number;
   width?: number;
   height?: number;
@@ -223,6 +285,7 @@ export async function mediaForElement(
   locator: MediaLocator,
   sendTimeSec: number,
   el: RenderElement,
+  ocrCache?: OcrCacheReader | null,
 ): Promise<ElementMedia | null> {
   const d = el.data as Record<string, unknown>;
   const fileName = str(d.fileName).trim();
@@ -235,7 +298,17 @@ export async function mediaForElement(
     out.widthHeightLabel = out.width && out.height ? `${out.width}×${out.height}` : undefined;
     const isEmoji = num(d.subType) === 1;
     out.kind = isEmoji ? 'emoji' : 'image';
-    if (!fileName) return null;
+    if (ocrCache) {
+      const key = picOcrCacheKey(el);
+      const cached = key ? await ocrCache.getText(key).catch(() => null) : null;
+      const ocrText = cached?.text.trim() ?? '';
+      if (cached && ocrText) {
+        out.ocrText = snippet(ocrText, 4000);
+        out.ocrSource = cached.source;
+        out.ocrVariant = cached.frame.variant;
+      }
+    }
+    if (!fileName) return out.ocrText ? out : null;
     const hit = await locator.findFile(sendTimeSec, fileName, isEmoji ? 'emoji' : 'pic');
     out.localPath = hit.source ?? (isEmoji ? hit.thumb : undefined) ?? undefined;
     out.thumbnailPath = hit.thumb ?? undefined;
@@ -288,12 +361,13 @@ export async function mediaForElements(
   sendTimeSec: number,
   elements: readonly RenderElement[],
   cap = 12,
+  ocrCache?: OcrCacheReader | null,
 ): Promise<ElementMedia[]> {
   const mediaTypes = new Set(['pic', 'ptt', 'video', 'file', 'onlineFile', 'grayTipFileRecv']);
   const targets = (elements ?? []).filter((el) => mediaTypes.has(el.type)).slice(0, cap);
   const out: ElementMedia[] = [];
   for (const el of targets) {
-    const hit = await mediaForElement(locator, sendTimeSec, el);
+    const hit = await mediaForElement(locator, sendTimeSec, el, ocrCache);
     if (hit) out.push(hit);
   }
   return out;
@@ -304,11 +378,12 @@ export function elementAiDetail(
   el: RenderElement,
   index: number,
   includePayload: boolean,
+  textOverride?: string,
 ): { index: number; kind: string; text: string; payload?: Record<string, unknown> } {
   const base = {
     index,
     kind: el.type,
-    text: elementToAiText(el),
+    text: textOverride ?? elementToAiText(el),
   };
   if (!includePayload) return base;
   const payload = elementAiPayload(el);

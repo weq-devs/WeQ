@@ -591,6 +591,27 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
     from: ['ocr', 'recognition'],
   },
   {
+    id: 'ocr-auto-mode',
+    section: 'recognition',
+    label: '图片消息自动 OCR',
+    aliases: ['自动 OCR', '图片自动识别', '自动识别缓存', 'MCP OCR 缓存'],
+    from: ['ocr', 'recognition'],
+  },
+  {
+    id: 'ocr-auto-received-targets',
+    section: 'recognition',
+    label: '指定会话收到时自动 OCR',
+    aliases: ['指定群自动 OCR', '自动 OCR 范围', '自动识别会话'],
+    from: ['ocr', 'recognition'],
+  },
+  {
+    id: 'ocr-auto-include-stickers',
+    section: 'recognition',
+    label: '包含图片表情',
+    aliases: ['表情自动 OCR', '图片表情自动识别', 'sticker OCR'],
+    from: ['ocr', 'recognition'],
+  },
+  {
     id: 'llm-providers',
     section: 'agentlab',
     label: '已保存的服务商',

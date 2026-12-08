@@ -107,7 +107,14 @@ import {
   JS_SANDBOX_MAX_TIMEOUT_MS,
   runJsSandbox,
 } from './js_sandbox';
-import { elementAiDetail, elementsToAiText, mediaForElements, mentionAllKind } from './msg_rich';
+import {
+  elementAiDetail,
+  elementToAiTextWithOcr,
+  elementsToAiText,
+  elementsToAiTextWithOcr,
+  mediaForElements,
+  mentionAllKind,
+} from './msg_rich';
 import {
   recentContactToWire,
   groupDetailToWire,
@@ -556,6 +563,13 @@ function flattenElements(elements: readonly unknown[]): string {
   return elementsToAiText(elements);
 }
 
+function flattenElementsWithOcr(
+  elements: readonly unknown[],
+  cache: OcrResultCache | null = ocrResultCache(),
+): Promise<string> {
+  return elementsToAiTextWithOcr(elements, cache);
+}
+
 /**
  * 撤回/删除/数据线等“渲染行”投影成 AI 消息行的最小形状。
  * 结构兼容 {@link RenderC2cMsg} / {@link RenderGroupMsg}（字段更多没关系）。
@@ -586,11 +600,12 @@ function rowIsMine(r: AiMsgRowLike, selfUin: bigint): boolean {
  * 旧→新一组渲染行 → 精简 AI 消息行。nameOf 只在 uid 不是数据线伪 uid、也不是
  * “我”时兜底（群成员/好友昵称由调用方批量解析好传进来）。
  */
-function projectRows(
+async function projectRows(
   rowsOldestFirst: readonly AiMsgRowLike[],
   selfUin: bigint,
   nameOf: (row: AiMsgRowLike) => string | undefined,
-): AiMsgLine[] {
+): Promise<AiMsgLine[]> {
+  const ocrCache = ocrResultCache();
   const lines: AiMsgLine[] = [];
   let prevSec: number | null = null;
   for (const r of rowsOldestFirst) {
@@ -602,7 +617,7 @@ function projectRows(
       time: fmtTime(sec),
       sender,
       mine,
-      text: flattenElements(r.elements ?? []),
+      text: await flattenElementsWithOcr(r.elements ?? [], ocrCache),
       ...(r.msgId !== undefined ? { msgId: String(r.msgId) } : {}),
       ...(r.msgSeq !== undefined ? { msgSeq: String(r.msgSeq) } : {}),
     };
@@ -1281,6 +1296,7 @@ export const AI_TOOLS: AiTool[] = [
       '读取某个会话的消息，按时间正序（旧→新）返回，方便顺读。默认取最新一页。' +
       'kind: c2c=私聊（conv 传对方 uid），group=群聊（conv 传群号）。会话标识可来自 list_conversations / list_groups。' +
       '每条为精简形：time 时间、sender 发送者（群名片优先，缺失时回退昵称或身份号）、mine 是否本人发送、text 文本；间隔较大时附 gap（距上一条多久）。' +
+      '命中本地 OCR 缓存的图片会在占位里附带识别摘要。' +
       'includeIds=true 附带消息 ID、原始发送时间、发送者 UID、元素数量、删除标记（若有），以及群消息的原生 @全体类型（若有）。' +
       '\n【翻页】返回带 hasMore / nextBefore：还想往更早读，就把 nextBefore 原样传回 before 参数取上一页；' +
       '一次别把 limit 开太大，顺着翻更省 token 也更聚焦。',
@@ -1328,31 +1344,34 @@ export const AI_TOOLS: AiTool[] = [
       );
 
       const ordered = [...page].reverse(); // 翻成旧→新方便顺读
-      const messages: AiMsgLine[] = ordered.map((r, i) => {
-        const line: AiMsgLine = {
-          time: fmtTime(r.sendTime),
-          sender: rowIsMine(r, selfUin) ? '我' : nameOf(r) || String(r.senderUin),
-          mine: rowIsMine(r, selfUin),
-          text: flattenElements(r.elements),
-          ...(includeIds
-            ? {
-                ...msgIdsOf(r),
-                sendTime: String(r.sendTime),
-                senderUid: r.senderUid,
-                elementCount: r.elements.length,
-                ...(r.deletedKind ? { deletedKind: r.deletedKind } : {}),
-                ...(r.recall ? { recall: true as const } : {}),
-                mentionAll: kind === 'group' ? mentionAllKind(r.elements) : undefined,
-              }
-            : {}),
-        };
-        // 与上一条（更早那条）的间隔：只在 ≥30 分钟时标注，给「聊天有没有断档」的时间感又不刷屏。
-        if (i > 0) {
-          const gapSec = Number(r.sendTime) - Number(ordered[i - 1]!.sendTime);
-          if (gapSec >= 1800) line.gap = humanDuration(gapSec);
-        }
-        return line;
-      });
+      const ocrCache = ocrResultCache();
+      const messages: AiMsgLine[] = await Promise.all(
+        ordered.map(async (r, i) => {
+          const line: AiMsgLine = {
+            time: fmtTime(r.sendTime),
+            sender: rowIsMine(r, selfUin) ? '我' : nameOf(r) || String(r.senderUin),
+            mine: rowIsMine(r, selfUin),
+            text: await flattenElementsWithOcr(r.elements, ocrCache),
+            ...(includeIds
+              ? {
+                  ...msgIdsOf(r),
+                  sendTime: String(r.sendTime),
+                  senderUid: r.senderUid,
+                  elementCount: r.elements.length,
+                  ...(r.deletedKind ? { deletedKind: r.deletedKind } : {}),
+                  ...(r.recall ? { recall: true as const } : {}),
+                  mentionAll: kind === 'group' ? mentionAllKind(r.elements) : undefined,
+                }
+              : {}),
+          };
+          // 与上一条（更早那条）的间隔：只在 ≥30 分钟时标注，给「聊天有没有断档」的时间感又不刷屏。
+          if (i > 0) {
+            const gapSec = Number(r.sendTime) - Number(ordered[i - 1]!.sendTime);
+            if (gapSec >= 1800) line.gap = humanDuration(gapSec);
+          }
+          return line;
+        }),
+      );
 
       return {
         kind,
@@ -2555,6 +2574,7 @@ export const AI_TOOLS: AiTool[] = [
       '读取【某个会话】在【某一天】的逐条消息，按时间正序返回——用于「今天/某天和 XX 聊了什么」做话题归纳，或回看某天群里的讨论。' +
       'kind: c2c=私聊（conv 传对方 uid），group=群聊（conv 传群号）；会话标识可由 find_contact 解析。date 默认今天，可传 YYYY-MM-DD。' +
       '每条为精简形：time（北京时间完整日期与时分秒）、sender 发送者（群名片优先，缺失时回退昵称或身份号）、mine 是否本人、text 文本；间隔较大时附 gap（距上一条多久）。' +
+      '命中本地 OCR 缓存的图片会在占位里附带识别摘要。' +
       '需要 msgId/msgSeq 供 get_message_details 回查时把 includeIds 设为 true。' +
       '直接按北京时间查本机历史。hasMore 为 true 时，将同一 date 和返回的 nextBefore 传给 before 继续读取当天更早的消息。',
     input: z.object({
@@ -2608,20 +2628,23 @@ export const AI_TOOLS: AiTool[] = [
       );
 
       const slice = page.reverse();
-      const messages: AiMsgLine[] = slice.map((r, i) => {
-        const line: AiMsgLine = {
-          time: hhmm(r.sendTime),
-          sender: rowIsMine(r, selfUin) ? '我' : nameOf(r) || String(r.senderUin),
-          mine: rowIsMine(r, selfUin),
-          text: flattenElements(r.elements),
-          ...(includeIds ? msgIdsOf(r) : {}),
-        };
-        if (i > 0) {
-          const gapSec = Number(r.sendTime) - Number(slice[i - 1]!.sendTime);
-          if (gapSec >= 1800) line.gap = humanDuration(gapSec);
-        }
-        return line;
-      });
+      const ocrCache = ocrResultCache();
+      const messages: AiMsgLine[] = await Promise.all(
+        slice.map(async (r, i) => {
+          const line: AiMsgLine = {
+            time: hhmm(r.sendTime),
+            sender: rowIsMine(r, selfUin) ? '我' : nameOf(r) || String(r.senderUin),
+            mine: rowIsMine(r, selfUin),
+            text: await flattenElementsWithOcr(r.elements, ocrCache),
+            ...(includeIds ? msgIdsOf(r) : {}),
+          };
+          if (i > 0) {
+            const gapSec = Number(r.sendTime) - Number(slice[i - 1]!.sendTime);
+            if (gapSec >= 1800) line.gap = humanDuration(gapSec);
+          }
+          return line;
+        }),
+      );
 
       return {
         date: label,
@@ -2824,7 +2847,7 @@ export const AI_TOOLS: AiTool[] = [
         selfUin,
       );
       const ordered = [...page].reverse(); // 旧→新给聊天式的顺读体验
-      const lines = projectRows(ordered, selfUin, nameOf);
+      const lines = await projectRows(ordered, selfUin, nameOf);
       const items = lines.map((line, i) => {
         const rec = ordered[i]?.recall;
         if (!rec) return line;
@@ -2882,7 +2905,7 @@ export const AI_TOOLS: AiTool[] = [
         selfUin,
       );
       const ordered = [...page].reverse();
-      const lines = projectRows(ordered, selfUin, nameOf);
+      const lines = await projectRows(ordered, selfUin, nameOf);
       const items = lines.map((line, i) => {
         const deletedKind = ordered[i]?.deletedKind;
         return {
@@ -2993,7 +3016,8 @@ export const AI_TOOLS: AiTool[] = [
         text: string;
       }> = [];
       let truncated = false;
-      const walk = (node: ForwardNode, depth: number): void => {
+      const ocrCache = ocrResultCache();
+      const walk = async (node: ForwardNode, depth: number): Promise<void> => {
         if (items.length >= limit) {
           truncated = true;
           return;
@@ -3006,11 +3030,11 @@ export const AI_TOOLS: AiTool[] = [
           time: node.sendTime !== undefined ? fmtTime(Number(node.sendTime)) : '',
           sender,
           mine: node.isSender ?? Boolean(self && self === uin),
-          text: flattenElements(node.elements ?? []),
+          text: await flattenElementsWithOcr(node.elements ?? [], ocrCache),
         });
-        for (const sub of node.subMsgs ?? []) walk(sub, depth + 1);
+        for (const sub of node.subMsgs ?? []) await walk(sub, depth + 1);
       };
-      for (const root of roots) walk(root, 0);
+      for (const root of roots) await walk(root, 0);
       return {
         found: true,
         kind,
@@ -3035,7 +3059,7 @@ export const AI_TOOLS: AiTool[] = [
     description:
       '取回【某一条消息】的完整结构化详情：逐条 element 的可读文案（回复引用、markdown 正文、' +
       '灰条/卡片等不再只是占位）、可选 payload 字段，以及本地媒体信息（图片/语音/视频/文件是否已在磁盘、' +
-      '语音转写文本等）。戳一戳 payload 包含已确认的发起者和目标身份。' +
+      '语音转写文本、已缓存的图片 OCR 文本等）。戳一戳 payload 包含已确认的发起者和目标身份。' +
       '\n【怎么定位消息】传 msgId 或 msgSeq 二选一：msgId 来自 get_messages / get_messages_by_date 的 includeIds=true 输出，' +
       '或 list_recalled_messages / list_deleted_messages；已知会话与消息序号时可直接传 msgSeq（同序号多条时会返回候选列表）。' +
       '\n【回复引用】includePayload=true 时，若在同一会话定位到唯一原消息，elements[].payload.original 返回 msgId、msgSeq、sendTime（Unix 秒）。' +
@@ -3131,22 +3155,25 @@ export const AI_TOOLS: AiTool[] = [
         }
         if (matches.length > 1) {
           const { nameOf } = await messageSenderLookup(svc, kind, resolvedConv, matches, selfUin);
+          const ocrCache = ocrResultCache();
           return {
             found: false,
             ambiguous: true,
             kind,
             conv: resolvedConv,
             msgSeq,
-            candidates: matches.map((item) => ({
-              msgId: String(item.msgId),
-              msgSeq: String(item.msgSeq),
-              sendTime: String(item.sendTime),
-              time: fmtTime(item.sendTime),
-              sender: rowIsMine(item, selfUin)
-                ? '我'
-                : (datalineName(item.senderUid) ?? nameOf(item) ?? String(item.senderUin)),
-              text: flattenElements(item.elements),
-            })),
+            candidates: await Promise.all(
+              matches.map(async (item) => ({
+                msgId: String(item.msgId),
+                msgSeq: String(item.msgSeq),
+                sendTime: String(item.sendTime),
+                time: fmtTime(item.sendTime),
+                sender: rowIsMine(item, selfUin)
+                  ? '我'
+                  : (datalineName(item.senderUid) ?? nameOf(item) ?? String(item.senderUin)),
+                text: await flattenElementsWithOcr(item.elements, ocrCache),
+              })),
+            ),
             hint: '同序号存在多条消息，请按其中一条的 msgId 重新调用 get_message_details。',
           };
         }
@@ -3165,9 +3192,11 @@ export const AI_TOOLS: AiTool[] = [
         ? '我'
         : (datalineName(row.senderUid) ?? nameOf(row) ?? String(row.senderUin));
 
+      const ocrCache = ocrResultCache();
       const details = await Promise.all(
         row.elements.map(async (el, i) => {
-          const detail = elementAiDetail(el, i, includePayload);
+          const text = await elementToAiTextWithOcr(el, ocrCache);
+          const detail = elementAiDetail(el, i, includePayload, text);
           if (!includePayload || el.type !== 'reply') return detail;
           const original = await svc.msgs.resolveLocalReplyOriginal(
             kind,
@@ -3190,7 +3219,7 @@ export const AI_TOOLS: AiTool[] = [
         }),
       );
       const media = includeMedia
-        ? await mediaForElements(svc.fileSearch, Number(row.sendTime), row.elements)
+        ? await mediaForElements(svc.fileSearch, Number(row.sendTime), row.elements, 12, ocrCache)
         : [];
 
       const out: Record<string, unknown> = {
@@ -3205,7 +3234,7 @@ export const AI_TOOLS: AiTool[] = [
         mine,
         senderUid: row.senderUid,
         ...(senderResolution ? { senderResolution } : {}),
-        text: flattenElements(row.elements),
+        text: await flattenElementsWithOcr(row.elements, ocrCache),
         elementCount: row.elements.length,
         ...(kind === 'group' ? { mentionAll: mentionAllKind(row.elements) } : {}),
         elements: details,
@@ -3920,7 +3949,7 @@ export const AI_TOOLS: AiTool[] = [
       const hasMore = rows.length > limit;
       const page = rows.slice(0, limit);
       const nextBefore = hasMore ? nextMessageBefore(page.at(-1)) : '';
-      const lines = projectRows([...page].reverse(), selfUin, () => undefined);
+      const lines = await projectRows([...page].reverse(), selfUin, () => undefined);
       return {
         conv,
         device: datalineName(conv) ?? conv,
@@ -4003,6 +4032,7 @@ export const AI_TOOLS: AiTool[] = [
       const page = rows.slice(0, limit); // 最新在前
       const nextBefore = hasMore ? nextMessageBefore(page.at(-1)) : '';
       const ordered = [...page].reverse();
+      const ocrCache = ocrResultCache();
       const messages: AiMsgLine[] = [];
       let prevSec: number | null = null;
       for (const m of ordered) {
@@ -4012,7 +4042,7 @@ export const AI_TOOLS: AiTool[] = [
           time: fmtTime(sec),
           sender: mine ? '我' : peerName,
           mine,
-          text: flattenElements(m.elements ?? []),
+          text: await flattenElementsWithOcr(m.elements ?? [], ocrCache),
         };
         if (prevSec !== null && sec - prevSec >= 1800) line.gap = humanDuration(sec - prevSec);
         prevSec = sec;
@@ -4757,6 +4787,7 @@ export const AI_TOOLS: AiTool[] = [
           error: result.message,
         };
       }
+      const ocrCache = ocrResultCache();
       return {
         ok: true,
         kind,
@@ -4764,12 +4795,14 @@ export const AI_TOOLS: AiTool[] = [
         fetched: result.fetched,
         count: result.messages.length,
         ...(result.nextStartSeq !== null ? { nextStartSeq: result.nextStartSeq } : {}),
-        messages: result.messages.map((m) => ({
-          time: fmtTime(BigInt(m.sendTime)),
-          msgSeq: m.msgSeq,
-          sender: m.senderUin,
-          text: flattenElements(m.elements),
-        })),
+        messages: await Promise.all(
+          result.messages.map(async (m) => ({
+            time: fmtTime(BigInt(m.sendTime)),
+            msgSeq: m.msgSeq,
+            sender: m.senderUin,
+            text: await flattenElementsWithOcr(m.elements, ocrCache),
+          })),
+        ),
         ...(!result.nextStartSeq && result.fetched === 0
           ? { hint: '这段 seq 服务端没有返回消息（可能超出漫游覆盖范围）。' }
           : {}),

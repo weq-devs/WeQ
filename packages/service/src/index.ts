@@ -82,6 +82,8 @@ export type {
   WindowCloseBehavior,
   VoiceTranscribeConfig,
   RecognitionPriority,
+  AutoOcrMode,
+  AutoOcrTarget,
   OcrModelsConfig,
   LocalModelResources,
   McpServerConfig,
@@ -1286,6 +1288,7 @@ export type {
 export {
   OCR_CACHE_SCHEMA_VERSION,
   OcrResultCache,
+  isOriginalOcrVariant,
   ocrCacheFor,
   ocrCacheKey,
 } from './common/ocr_cache';

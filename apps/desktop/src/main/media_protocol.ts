@@ -71,6 +71,7 @@ import {
   type MediaElement,
 } from '@weq/service';
 import { getAppContext, type AccountServices } from './context/app_context';
+import { autoOcrController } from './ocr/auto_ocr';
 import { fullModeAllowed } from './context/full_mode';
 import { resolveResource } from './resource';
 import { redPackSkinField, resourceSkinCover } from './redpack_catalog';
@@ -674,6 +675,24 @@ export async function resolveChatImageFile(
   check = () => mediaBinding.getStore()?.(),
   signal?: AbortSignal,
 ) {
+  const resolved = await resolveChatImageFileInner(q, check, signal);
+  if (resolved.path) {
+    autoOcrController.observeCachedImage({
+      path: resolved.path,
+      variant: resolved.variant,
+      isSticker: q.get('recv') === '1',
+      md5: q.get('md5'),
+      fileName: q.get('name'),
+    });
+  }
+  return resolved;
+}
+
+async function resolveChatImageFileInner(
+  q: URLSearchParams,
+  check = () => mediaBinding.getStore()?.(),
+  signal?: AbortSignal,
+) {
   check();
   const services = getAppContext().services;
   if (!services) throw new Error('账号尚未打开');
@@ -821,7 +840,7 @@ export function resolveOcrChatImageFile(
   q.delete('autoOriginal');
   if (networkScope.getStore()?.restricted) q.set('ds', '1');
   q.set(autoDownloadOriginal ? 'autoOriginal' : 'localOnly', '1');
-  return resolveChatImageFile(q, check, signal);
+  return resolveChatImageFileInner(q, check, signal);
 }
 
 export async function handleMediaRequest(

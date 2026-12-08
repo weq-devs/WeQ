@@ -43,6 +43,7 @@ import {
   uniqueFilename,
 } from '../../account_resource_exports';
 import { recordAccountTask } from '../../account_task_receipts';
+import { autoOcrController } from '../../ocr/auto_ocr';
 import { runResumableExport } from '../../resumable_exports';
 import { backgroundTasks, taskError } from '../../background_tasks';
 import type { BackgroundTaskScope } from '../../../shared/background_task';
@@ -7291,6 +7292,53 @@ export const accountRouter = router({
       ? { hit: true, source: hit.source, at: hit.at }
       : { hit: false, source: null as 'oidb' | 'local' | null, at: null as number | null };
   }),
+
+  /** 预览触发的静默自动 OCR：不弹窗、不阻塞，按全局自动 OCR 配置入队并写入共享缓存。 */
+  ocrChatImageAuto: procedure
+    .input(
+      z.object({
+        peerType: z.enum(['c2c', 'group']),
+        fileToken: z.string().min(1),
+        width: z.number().int().positive(),
+        height: z.number().int().positive(),
+        md5: z.string().optional(),
+        fileSize: z.number().int().nonnegative().optional(),
+        expiresAt: z.number().int().nonnegative().optional(),
+        isSticker: z.boolean().optional(),
+        src: z.string().optional(),
+        originalSrc: z.string().optional(),
+      }),
+    )
+    .mutation(async ({ input }) => {
+      requireServices();
+      let fileName: string | undefined;
+      let sendTimeMs: number | undefined;
+      const rawSrc = input.originalSrc ?? input.src;
+      if (rawSrc) {
+        const { toProtocolAssetUrl } = await import('../../protocol_asset_url');
+        const raw = toProtocolAssetUrl(rawSrc);
+        const url = raw ? URL.parse(raw) : null;
+        if (url?.protocol === 'weq-media:' && url.hostname === 'pic') {
+          const name = url.searchParams.get('name')?.trim();
+          if (name) fileName = name;
+          const tMs = Number(url.searchParams.get('t') ?? '0');
+          if (Number.isFinite(tMs) && tMs > 0) sendTimeMs = tMs;
+        }
+      }
+      const queued = autoOcrController.enqueuePreview({
+        peerType: input.peerType,
+        fileToken: input.fileToken,
+        width: input.width,
+        height: input.height,
+        md5: input.md5,
+        fileName,
+        fileSize: input.fileSize,
+        expiresAt: input.expiresAt,
+        isSticker: input.isSticker,
+        sendTimeMs,
+      });
+      return { queued };
+    }),
 
   // ---- 加入交流群引导（分享码 → authKey → 入群申请 / 深链接 / 浏览器） ----
 
