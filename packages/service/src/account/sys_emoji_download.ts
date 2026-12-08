@@ -34,6 +34,8 @@ import { dirname, join, normalize, sep } from 'node:path';
 import type { Platform } from '@weq/platform';
 import { BaseSysEmojiDb } from '@weq/db';
 import { readZipEntries } from '../common/zip';
+import { scopedNetworkAllowed } from '../common/network_scope';
+import { resolveUnicodeFaceGlyph } from '../common/unicodeFaceMap';
 import { fallbackSysEmojiUrls } from './sys_emoji_fallback';
 
 /** 一个内置表情的 CDN 资源包地址（来自 base_sys_emoji_table）。 */
@@ -45,6 +47,14 @@ export interface SysEmojiSource {
   /** 动画包 `<id>_adv_<ts>.zip`（apng + lottie）；Unicode 表情没有，为空。 */
   apngUrl: string;
 }
+
+/**
+ * 本地 emoji.db 缺失该系统表情时，按需向在线 QQ 服务端查询单个配置（0x9155_1）。
+ * - 返回 `SysEmojiSource`：服务端命中；
+ * - 返回 `null`：服务端明确无此表情，本会话记入负缓存；
+ * - 返回 `undefined`：当前未发请求（如离线模式跳过），不写负缓存。
+ */
+export type OnlineSysEmojiLookup = (faceId: number) => Promise<SysEmojiSource | null | undefined>;
 
 /** 一次批量补全的结果统计。 */
 export interface SysEmojiDownloadResult {
@@ -97,6 +107,8 @@ export class SysEmojiDownloadService {
   private readonly inFlight = new Map<string, Promise<SysEmojiFetchOutcome>>();
   /** id → 上次失败时刻，用于冷却期内直接返回失败而不打网络。 */
   private readonly failedAt = new Map<string, number>();
+  /** 服务端明确返回无配置（如 OIDB 11000）的 id，本会话不再重复请求 0x9155_1。 */
+  private readonly onlineUnavailable = new Set<string>();
   /** 本次解析是否退到了硬编码兜底表（emoji.db 缺失或表为空）。 */
   private fellBack = false;
 
@@ -108,6 +120,7 @@ export class SysEmojiDownloadService {
     private readonly session: AccountSession,
     private readonly platform: Platform,
     private readonly cacheRoot: string,
+    private readonly lookupOnline?: OnlineSysEmojiLookup,
   ) {}
 
   /** 镜像根目录（协议层缺资源时按这个根再找一次）。 */
@@ -246,7 +259,38 @@ export class SysEmojiDownloadService {
 
   private async fetchOne(id: string): Promise<SysEmojiFetchOutcome> {
     const sources = await this.listSources();
-    const url = sources.get(id)?.apngUrl;
+    let url = sources.get(id)?.apngUrl ?? '';
+    if (!url && this.lookupOnline && !this.onlineUnavailable.has(id) && /^\d+$/.test(id)) {
+      const faceId = Number(id);
+      if (
+        Number.isSafeInteger(faceId) &&
+        faceId >= 0 &&
+        !resolveUnicodeFaceGlyph(faceId) &&
+        scopedNetworkAllowed('emoji')
+      ) {
+        try {
+          const remote = await this.lookupOnline(faceId);
+          if (remote === null) {
+            this.onlineUnavailable.add(id);
+          } else if (remote) {
+            const apngUrl = remote.apngUrl.trim();
+            const staticUrl = remote.staticUrl.trim();
+            if (remote.id.trim() === id && apngUrl) {
+              sources.set(id, { id, staticUrl, apngUrl });
+              url = apngUrl;
+            } else if (remote.id.trim() === id && !apngUrl) {
+              this.onlineUnavailable.add(id);
+            }
+          }
+        } catch (error) {
+          if (isMissingSysEmojiError(error)) {
+            this.onlineUnavailable.add(id);
+            return 'unavailable';
+          }
+          return 'failed';
+        }
+      }
+    }
     // 库里没有动画包 = Unicode 字符表情，前端按字符渲染，不是错误。
     if (!url) return 'unavailable';
     if (!isAllowedUrl(url)) return 'failed';
@@ -306,6 +350,12 @@ function isAllowedUrl(url: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** 服务端明确表示无此系统表情配置（OIDB 11000 / sysemojis cfg not found）。 */
+function isMissingSysEmojiError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /\b11000\b/.test(message) || message.includes('sysemojis cfg not found');
 }
 
 /** 硬编码兜底表展开成与数据库同形的 id → 地址。 */

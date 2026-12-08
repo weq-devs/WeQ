@@ -58,6 +58,7 @@ function decodeEmoji(blob: unknown): SetEmojiItem[] {
         emojiId: s.emojiId ?? '',
         setNum: s.emojiNum ?? 0,
         isSelfSet: !!s.isSelfSet,
+        ...(s.setFlag ? { emojiType: s.setFlag } : {}),
       }));
   } catch {
     return [];

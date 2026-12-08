@@ -1,1 +1,1 @@
-export { UNICODE_FACE_MAP } from '@weq/service/unicode-face-map';
+export { UNICODE_FACE_MAP, resolveUnicodeFaceGlyph } from '@weq/service/unicode-face-map';

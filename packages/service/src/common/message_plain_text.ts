@@ -2,7 +2,7 @@ import { FaceSubType } from '@weq/codec';
 import { eventTimeFormatter } from '@weq/time';
 import { arkClipboardText, cardClipboardText } from './cardClipboard';
 import { bundledSystemFaceText, suppliedSystemFaceText } from './system_face_text';
-import { UNICODE_FACE_MAP } from './unicodeFaceMap';
+import { resolveUnicodeFaceGlyph } from './unicodeFaceMap';
 
 export interface PlainElement {
   type?: string;
@@ -74,7 +74,7 @@ export function plainElementText(
           ? undefined
           : bundledSystemFaceText(faceId);
       return (
-        UNICODE_FACE_MAP[Number(data.faceId)] ||
+        resolveUnicodeFaceGlyph(Number(data.faceId)) ||
         bracket(
           suppliedSystemFaceText(faceId, text(data.faceText)) ||
             bundledName?.replace(/^\//, '') ||

@@ -33,7 +33,7 @@ import {
 } from '@renderer/lib/pokeFace';
 import { cn } from '@renderer/lib/utils';
 import { useLottiePlayback } from '../hooks/useLottiePlayback';
-import { UNICODE_FACE_MAP } from './unicodeFaceMap';
+import { resolveUnicodeFaceGlyph } from './unicodeFaceMap';
 
 /**
  * How many times the neutral intro clip (`<id>/lottie/<id>.json`) repeats
@@ -48,6 +48,8 @@ export type FaceEmojiProps = {
   element: Pick<FaceElement, 'faceId' | 'innerId'> & {
     faceText?: string;
     subType?: number;
+    /** 贴表情类型（40062 列 tag 48302）：1 = QQ 系统表情，2 = Unicode 码点。 */
+    emojiType?: number;
     /** 戳一戳的连击次数（本机库 47617）—— 决定显示尺寸，见 `lib/pokeFace.ts`。 */
     interactiveFaceCombo?: number;
   };
@@ -77,7 +79,7 @@ export function FaceEmoji({
   fallbackText,
   isSender = true,
 }: FaceEmojiProps) {
-  const { faceId, faceText, innerId, subType } = element;
+  const { faceId, faceText, innerId, subType, emojiType } = element;
   const fallbackLabel = `[表情${faceId}]`;
   const defaultName = subType === POKE_FACE_SUBTYPE ? undefined : bundledSystemFaceText(faceId);
   const label =
@@ -90,7 +92,7 @@ export function FaceEmoji({
   // emoji 的 Unicode code point，没有本地图片资源（`<id>/apng/<id>.png` 不存在），
   // 必须直接按字符渲染，否则只会回退成 `[表情xxx]`。faceElement 与贴表情
   // （SetEmojiReactions 复用本组件）都经此分支。
-  const unicodeGlyph = UNICODE_FACE_MAP[faceId];
+  const unicodeGlyph = resolveUnicodeFaceGlyph(faceId, emojiType);
   if (unicodeGlyph) {
     return (
       <span

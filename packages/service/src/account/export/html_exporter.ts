@@ -43,7 +43,7 @@ import type {
 import { toExportedMessage, type RoamMessageSource } from './message_source';
 import { annotateExportPaths, elementsToText, formatTime } from './element_text';
 import { expandForwards } from './forward_expand';
-import { UNICODE_FACE_MAP } from './unicode_face_map';
+import { resolveUnicodeFaceGlyph } from './unicode_face_map';
 import { SYSFACE_SUBDIR, MFACE_SUBDIR } from './sysface_export';
 import {
   avatarUrlForUin,
@@ -365,7 +365,7 @@ function renderFace(el: RenderElement, collectFaces?: Set<string>): string {
   const label = data.faceText ? `[${data.faceText}]` : '[表情]';
 
   if (typeof faceId === 'number') {
-    const glyph = UNICODE_FACE_MAP[faceId];
+    const glyph = resolveUnicodeFaceGlyph(faceId);
     if (glyph)
       return `<span class="face-glyph" title="${escapeHtml(label)}">${escapeHtml(glyph)}</span>`;
     if (Number.isInteger(faceId) && faceId >= 0) {

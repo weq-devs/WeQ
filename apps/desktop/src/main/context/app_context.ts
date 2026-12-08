@@ -2268,6 +2268,12 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         session,
         platform,
         userConfig.cacheDir('sysemoji'),
+        async (faceId) => {
+          if (!fullModeAllowed(this, session)) return undefined;
+          const item = await emojiService.onlineSystemFace(faceId);
+          if (!item) return null;
+          return { id: item.qSid, staticUrl: item.url ?? '', apngUrl: item.advUrl ?? '' };
+        },
       );
       // 漫游消息缓存：聊天页「缺失消息」与导出「消息补全」共用同一实例 / 同一库，
       // 先建好再喂给 exportManager 的 messageBackfill dep（缓存命中 / 拉取复用）。
