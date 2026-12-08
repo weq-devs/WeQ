@@ -72,6 +72,10 @@ function GroupCardRoster({
             kind: 'direct',
             user: member,
             pokeGroupCode: conversation.group.identityValue,
+            tempSourceGroupCode: conversation.generated
+              ? undefined
+              : conversation.group.identityValue,
+            tempSourceGroupName: conversation.generated ? undefined : conversation.group.name,
           });
           return {
             landscape:
@@ -285,6 +289,8 @@ function ScopedMemberList({
                       kind: 'direct',
                       user: member,
                       pokeGroupCode: conversation.group.identityValue,
+                      tempSourceGroupCode: conversation.group.identityValue,
+                      tempSourceGroupName: conversation.group.name,
                     })
                   : undefined;
                 activateProfile(event, () => onOpenMember?.(member, anchor), {

@@ -613,6 +613,10 @@ export async function downloadMissingVideos(
   const videoDir = join(mediaRoot, MEDIA_SUBDIRS.video);
   await mkdir(videoDir, { recursive: true });
   const groupId = ctx.kind === 'group' ? Number(ctx.conv) : 0;
+  const tempGroupId =
+    ctx.kind === 'c2c' && typeof ctx.mediaUrl.resolveTempGroupId === 'function'
+      ? await ctx.mediaUrl.resolveTempGroupId(ctx.conv)
+      : undefined;
 
   let done = 0;
   await runWithConcurrency(items, concurrency, async (ref) => {
@@ -634,7 +638,7 @@ export async function downloadMissingVideos(
         url =
           ctx.kind === 'group'
             ? await ctx.mediaUrl.getGroupVideoUrlFromElement(groupId, element)
-            : await ctx.mediaUrl.getPrivateVideoUrlFromElement(element);
+            : await ctx.mediaUrl.getPrivateVideoUrlFromElement(element, tempGroupId, ctx.conv);
       } catch (e) {
         result.failed += 1;
         result.failures = pushFailure(result.failures, {
@@ -809,6 +813,10 @@ export async function downloadMissingVoices(
   const recordDir = join(mediaRoot, MEDIA_SUBDIRS.record);
   await mkdir(recordDir, { recursive: true });
   const groupId = ctx.kind === 'group' ? Number(ctx.conv) : 0;
+  const tempGroupId =
+    ctx.kind === 'c2c' && typeof ctx.mediaUrl.resolveTempGroupId === 'function'
+      ? await ctx.mediaUrl.resolveTempGroupId(ctx.conv)
+      : undefined;
 
   let done = 0;
   await runWithConcurrency(items, concurrency, async (ref) => {
@@ -831,7 +839,7 @@ export async function downloadMissingVoices(
         url =
           ctx.kind === 'group'
             ? await ctx.mediaUrl.getGroupPttUrlFromElement(groupId, element)
-            : await ctx.mediaUrl.getPrivatePttUrlFromElement(element);
+            : await ctx.mediaUrl.getPrivatePttUrlFromElement(element, tempGroupId, ctx.conv);
       } catch (e) {
         result.failed += 1;
         result.failures = pushFailure(result.failures, {

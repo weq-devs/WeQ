@@ -381,13 +381,18 @@ function MentionNode({ data = {} }: { data?: Record<string, unknown> }) {
       'key' in event || event.detail === 0
         ? { x: rect.right, y: rect.bottom, trigger: event.currentTarget }
         : { x: event.clientX, y: event.clientY, trigger: event.currentTarget };
-    const show = () =>
-      open(
+    const group =
+      kind === 'group' && /^[1-9]\d*$/.test(conv) ? { code: conv, name: '' } : undefined;
+    const show = () => open(user, anchor, group);
+    activateProfile(
+      event,
+      show,
+      chatShortcut?.({
+        kind: 'direct',
         user,
-        anchor,
-        kind === 'group' && /^[1-9]\d*$/.test(conv) ? { code: conv, name: '' } : undefined,
-      );
-    activateProfile(event, show, chatShortcut?.({ kind: 'direct', user }));
+        ...(group ? { pokeGroupCode: group.code, tempSourceGroupCode: group.code } : {}),
+      }),
+    );
   }
 
   return (

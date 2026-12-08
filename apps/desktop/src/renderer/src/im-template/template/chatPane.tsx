@@ -55,6 +55,7 @@ import { useMediaSave } from '../../components/MediaSaveControls.shared';
 import { useMessageMarquee } from '../../hooks/useMessageMarquee';
 import { useStableCallback } from '../../hooks/useStableCallback';
 import { ProfileChatShortcutContext } from '../../lib/chatNavigation';
+import { sendTargetOf } from '../../lib/conversationIdentity';
 import { useMobileWebLayout } from '../../hooks/useMobileWebViewport';
 import { useMobileBack } from '../../hooks/useMobileNavigation';
 import {
@@ -1542,6 +1543,14 @@ function ChatPaneContent({
       kind: 'direct',
       user: member,
       pokeGroupCode: conversation?.type === 'group' ? conversation.group.identityValue : undefined,
+      tempSourceGroupCode:
+        conversation?.type === 'group' && !conversation.generated
+          ? conversation.group.identityValue
+          : undefined,
+      tempSourceGroupName:
+        conversation?.type === 'group' && !conversation.generated
+          ? conversation.group.name
+          : undefined,
     });
     const portrait = shortcut?.portrait;
     if (!canPokeAvatar || !portrait) return { landscape: shortcut?.landscape };
@@ -4502,15 +4511,15 @@ function ChatPaneContent({
    */
   async function sendLocationShareCard(): Promise<void> {
     if (!conversation || conversation.type === 'merged') return;
+    const target = sendTargetOf(conversation);
+    if (!target) return;
     // 元素在主进程构造：渲染层不能 import `@weqbot/protocol`（远程 Web 端复用这份
     // 代码，而 protocol 里有 `node:crypto` 的红包签名，浏览器端打不出来）。
     await client.account.sendLocationShareCard.mutate({
       expectedAccountUin: user.identityValue,
-      scene: conversation.type === 'group' ? 'group' : 'c2c',
-      targetId:
-        conversation.type === 'group'
-          ? conversation.group.id
-          : conversation.otherUser.identityValue,
+      scene: target.peerType,
+      targetId: target.targetId,
+      ...(target.tempGroupCode ? { tempGroupCode: target.tempGroupCode } : {}),
     });
   }
 

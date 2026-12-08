@@ -351,6 +351,8 @@ export interface MfTarget {
   kind: 'c2c' | 'group';
   /** c2c → 对方 uid；group → 群号。 */
   conv: string;
+  /** 群临时会话的来源群号（chatType=100）；转发时透传走 grpTmp 路由。 */
+  tempGroupCode?: string;
   name: string;
   aliases?: readonly string[];
   avatarUrl: string | null;

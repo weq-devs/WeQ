@@ -38,6 +38,7 @@ import {
 import {
   isSendUploadElement,
   copyForwardFile,
+  getContactArk,
   publishForwardedFile,
   sendContactArk,
   sendForward as protocolSendForward,
@@ -279,6 +280,8 @@ export interface SendArkCardParams {
   peerType: SendPeerType;
   /** 群号 / QQ 号（或 uid）。 */
   targetId: string | number;
+  /** 群临时会话的来源群号（会话行的 `60001`）；给了就走 grpTmp 路由。 */
+  tempGroupCode?: GroupTempSource;
   /** 一段 ark JSON；原样编成 lightApp 元素下发。非空且必须是能 parse 的 JSON。 */
   arkData: string;
 }
@@ -289,6 +292,8 @@ export interface SendContactCardParams {
   peerType: SendPeerType;
   /** 发送目标：群号 / 对方 QQ 号。 */
   targetId: string | number;
+  /** 群临时会话的来源群号（会话行的 `60001`）；给了就走 grpTmp 路由。 */
+  tempGroupCode?: GroupTempSource;
   /** 卡片推荐什么：`'qq'` = 好友，`'group'` = 群。 */
   kind: ContactArkKind;
   /** 被推荐的好友 QQ 号 / 群号（**不是**发送目标）。 */
@@ -397,6 +402,8 @@ export interface SendForwardMessageParams {
   peerType: SendPeerType;
   /** 群号（群聊）或 QQ 号 / uid（私聊）。 */
   targetId: string | number;
+  /** 群临时会话的来源群号（会话行的 `60001`）；给了就走 grpTmp 路由。 */
+  tempGroupCode?: GroupTempSource;
   /** 外层卡片标题；缺省沿用协议层自动生成的标题。 */
   title?: string;
   /** 转发内容（至少一个节点）。 */
@@ -430,6 +437,8 @@ export interface SendForwardOutcome {
 export interface SendFileParams {
   peerType: SendPeerType;
   targetId: string | number;
+  /** 群临时会话的来源群号（会话行的 `60001`）；给了就走 grpTmp 路由。 */
+  tempGroupCode?: GroupTempSource;
   /** 本机文件路径（群/私聊文件都按路径流式上传，进内存的都是分块）。 */
   path: string;
   /** 收端显示的文件名；缺省取路径 basename。 */
@@ -1180,6 +1189,8 @@ export class MessageSendService {
     if (!filePath) throw new Error('文件路径不能为空。');
     const deviceUid = String(params.targetId).trim();
     const device = params.peerType === 'c2c' ? datalineDevice(deviceUid) : null;
+    if (device && params.tempGroupCode !== undefined)
+      throw new Error('设备会话不能使用群临时会话路由');
     if (device) {
       const result = await sendDatalineFile(this.nt, this.resolvePid(), {
         target: {
@@ -1217,7 +1228,19 @@ export class MessageSendService {
         ...(result.sent ? { hint: '文件已上传，设备消息已提交。' } : {}),
       };
     }
-    const target = this.resolveTarget(params.targetId, params.peerType, params.peerType === 'c2c');
+    const groupTemp =
+      params.tempGroupCode === undefined
+        ? null
+        : this.resolveGroupTempTarget(params.targetId, params.tempGroupCode);
+    const target: ResolvedSendTarget = groupTemp
+      ? {
+          peerType: params.peerType,
+          scene: 'group-temp',
+          uin: groupTemp.uin,
+          uid: groupTemp.toUid,
+          targetId: groupTemp.targetId,
+        }
+      : this.resolveTarget(params.targetId, params.peerType, params.peerType === 'c2c');
     await this.checkGroupTarget(target, true);
     const pid = this.resolvePid();
     const selfUin = this.selfUin();
@@ -1285,6 +1308,12 @@ export class MessageSendService {
       selfUid,
       filePath,
       selfUin,
+      ...(groupTemp
+        ? {
+            tempGroupId: groupTemp.groupUin,
+            ...(groupTemp.uin > 0 ? { peerUin: groupTemp.uin } : {}),
+          }
+        : {}),
       ...(fileName ? { fileName } : {}),
       log,
       beforeSend: params.beforeSend,
@@ -1297,7 +1326,7 @@ export class MessageSendService {
         : `私聊文件已上传: ${result.fileName}`,
       {
         event: 'file-upload-summary',
-        scene: 'c2c',
+        scene: target.scene,
         md5: result.md5Hex,
         fileSize: result.fileSize,
         fastUpload: result.fastUpload,
@@ -1306,13 +1335,13 @@ export class MessageSendService {
     );
 
     const receipt = result.receipt;
-    if (result.sent) this.recordConfirmed('c2c', target.uid, receipt);
+    if (result.sent) this.recordConfirmed(target.scene, target.uid, receipt);
     return {
       ok: result.sent,
       peerType: target.peerType,
       targetId: target.targetId,
       uid: target.uid,
-      scene: 'c2c',
+      scene: target.scene,
       kind: 'file',
       fileId: result.fileId,
       fileHash: result.fileHash,
@@ -1340,11 +1369,24 @@ export class MessageSendService {
   async prepareFileForward(params: {
     peerType: SendPeerType;
     targetId: string;
+    tempGroupCode?: GroupTempSource;
     source: ForwardFileSource;
     beforeSend: () => void;
   }): Promise<ForwardedFile> {
     this.assertWritable();
-    const target = this.resolveTarget(params.targetId, params.peerType, true);
+    const groupTemp =
+      params.tempGroupCode === undefined
+        ? null
+        : this.resolveGroupTempTarget(params.targetId, params.tempGroupCode);
+    const target: ResolvedSendTarget = groupTemp
+      ? {
+          peerType: params.peerType,
+          scene: 'group-temp',
+          uin: groupTemp.uin,
+          uid: groupTemp.toUid,
+          targetId: groupTemp.targetId,
+        }
+      : this.resolveTarget(params.targetId, params.peerType, true);
     await this.checkGroupTarget(target, true);
     const selfUid = this.session.selfUid;
     if (!params.source.groupId && !selfUid) throw new Error('暂时无法读取本账号的 UID');
@@ -1353,29 +1395,52 @@ export class MessageSendService {
       this.resolvePid(),
       params.source,
       selfUid,
-      target.scene === 'group' ? { groupId: target.uin } : { userUid: target.uid },
+      target.scene === 'group'
+        ? { groupId: target.uin }
+        : {
+            userUid: target.uid,
+            ...(groupTemp ? { tempGroupId: groupTemp.groupUin } : {}),
+          },
     );
   }
 
   async sendPreparedFileForward(params: {
     peerType: SendPeerType;
     targetId: string;
+    tempGroupCode?: GroupTempSource;
     file: ForwardedFile;
     beforeSend: () => void;
   }) {
     this.assertWritable();
-    const target = this.resolveTarget(params.targetId, params.peerType, true);
+    const groupTemp =
+      params.tempGroupCode === undefined
+        ? null
+        : this.resolveGroupTempTarget(params.targetId, params.tempGroupCode);
+    const target: ResolvedSendTarget = groupTemp
+      ? {
+          peerType: params.peerType,
+          scene: 'group-temp',
+          uin: groupTemp.uin,
+          uid: groupTemp.toUid,
+          targetId: groupTemp.targetId,
+        }
+      : this.resolveTarget(params.targetId, params.peerType, true);
     await this.checkGroupTarget(target, true);
     const result = await publishForwardedFile(
       guardedNative(this.nt, params.beforeSend),
       this.resolvePid(),
-      target.scene === 'group' ? { groupId: target.uin } : { userUid: target.uid },
+      target.scene === 'group'
+        ? { groupId: target.uin }
+        : {
+            userUid: target.uid,
+            ...(groupTemp ? { tempGroupId: groupTemp.groupUin } : {}),
+          },
       params.file,
     );
     if (result.ok) {
       if (target.scene === 'group') this.recordConfirmed('group', String(target.uin));
       else if ('random' in result) {
-        this.recordConfirmed('c2c', target.uid, {
+        this.recordConfirmed(target.scene, target.uid, {
           random: result.random ?? 0,
           privateSequence: result.privateSequence ?? 0,
           groupSequence: 0,
@@ -1628,6 +1693,7 @@ export class MessageSendService {
     return this.sendElements({
       peerType: params.peerType,
       targetId: params.targetId,
+      ...(params.tempGroupCode !== undefined ? { tempGroupCode: params.tempGroupCode } : {}),
       elements: [{ kind: 'ark', arkData: requireArkJson(params.arkData) }],
     });
   }
@@ -1641,10 +1707,55 @@ export class MessageSendService {
    */
   async sendContactCard(params: SendContactCardParams): Promise<SendContactCardOutcome> {
     this.assertWritable();
+    const phoneNumber = params.phoneNumber?.trim();
+    if (params.tempGroupCode !== undefined) {
+      if (params.peerType === 'c2c' && datalineDevice(String(params.targetId).trim()))
+        throw new Error('设备会话不能使用群临时会话路由');
+      this.resolveGroupTempTarget(params.targetId, params.tempGroupCode);
+      const pid = this.resolvePid();
+      const arkJson = await getContactArk(this.nt, pid, {
+        kind: params.kind,
+        contactId: params.contactId,
+        ...(phoneNumber ? { phoneNumber } : {}),
+      });
+      if (!arkJson.trim()) {
+        throw new Error(
+          `服务端没有生成推荐卡片（kind=${params.kind} contactId=${params.contactId}）：` +
+            'ark JSON 为空，不发空白卡。请确认该好友 / 群存在且当前账号可见。',
+        );
+      }
+      const outcome = await this.sendElements({
+        peerType: params.peerType,
+        targetId: params.targetId,
+        tempGroupCode: params.tempGroupCode,
+        elements: [{ kind: 'ark', arkData: arkJson }],
+      });
+      return {
+        ok: outcome.ok,
+        peerType: outcome.peerType,
+        targetId: outcome.targetId,
+        scene: outcome.scene,
+        kind: params.kind,
+        contactId: params.contactId,
+        arkJson,
+        result: outcome.result,
+        errMsg: outcome.errMsg,
+        random: outcome.random,
+        groupSequence: outcome.groupSequence,
+        privateSequence: outcome.privateSequence,
+        timestamp: outcome.timestamp,
+        ...(outcome.ok
+          ? {}
+          : {
+              hint:
+                `服务端拒绝了下发（result=${outcome.result}）${outcome.errMsg ? `：${outcome.errMsg}` : '。'}` +
+                '推荐卡片是 lightApp 元素，正常不该被拒；先确认被推荐的好友 / 群对当前账号可见。',
+            }),
+      };
+    }
     const target = this.resolveTarget(params.targetId, params.peerType, false);
     await this.checkGroupTarget(target);
     const pid = this.resolvePid();
-    const phoneNumber = params.phoneNumber?.trim();
     const result = await sendContactArk(this.nt, pid, {
       peerType: target.peerType,
       targetId: target.uin,
@@ -1742,8 +1853,24 @@ export class MessageSendService {
     if (!Array.isArray(params.nodes) || params.nodes.length === 0) {
       throw new Error('合并转发至少需要一个节点（nodes 不能为空）。');
     }
+    const deviceUid = String(params.targetId).trim();
+    const device = params.peerType === 'c2c' ? datalineDevice(deviceUid) : null;
+    if (device && params.tempGroupCode !== undefined)
+      throw new Error('设备会话不能使用群临时会话路由');
     const needUpload = nodesNeedUpload(params.nodes);
-    const target = this.resolveTarget(params.targetId, params.peerType, needUpload);
+    const groupTemp =
+      params.tempGroupCode === undefined
+        ? null
+        : this.resolveGroupTempTarget(params.targetId, params.tempGroupCode);
+    const target: ResolvedSendTarget = groupTemp
+      ? {
+          peerType: params.peerType,
+          scene: 'group-temp',
+          uin: groupTemp.uin,
+          uid: groupTemp.toUid,
+          targetId: groupTemp.targetId,
+        }
+      : this.resolveTarget(params.targetId, params.peerType, needUpload);
     await this.checkGroupTarget(target);
     const pid = this.resolvePid();
     const selfUin = this.selfUin();
@@ -1757,17 +1884,29 @@ export class MessageSendService {
     }
 
     params.beforeSend?.();
-    const upload = await protocolSendForward(guardedNative(this.nt, params.beforeSend), pid, {
-      ...(target.scene === 'group' ? { groupId: target.uin } : { userUin: target.uin }),
-      ...(target.scene !== 'group' && target.uid ? { userUid: target.uid } : {}),
+    const forwardParams: ProtocolSendForwardParams = {
+      ...(groupTemp
+        ? {
+            groupTemp: { groupUin: groupTemp.groupUin, toUid: groupTemp.toUid },
+            ...(groupTemp.uin ? { peerUin: groupTemp.uin } : {}),
+          }
+        : target.scene === 'group'
+          ? { groupId: target.uin }
+          : { userUin: target.uin }),
+      ...(!groupTemp && target.scene !== 'group' && target.uid ? { userUid: target.uid } : {}),
       selfUin,
-      selfUid,
+      selfUid: selfUid ?? '',
       nodes: this.withForwardImageFallback(params.nodes) as ProtocolSendForwardParams['nodes'],
       log: (message: string) => logger.info(message, { event: 'forward-upload' }),
-    });
+    };
+    const upload = await protocolSendForward(
+      guardedNative(this.nt, params.beforeSend),
+      pid,
+      forwardParams,
+    );
     logger.info(`合并转发内容已上传: resId=${upload.resId} levels=${upload.levels.length}`, {
       event: 'forward-upload-summary',
-      scene: upload.scene,
+      scene: groupTemp ? 'group-temp' : upload.scene,
       targetId: target.targetId,
       levels: upload.levels.length,
     });
@@ -1779,6 +1918,7 @@ export class MessageSendService {
       beforeSend: params.beforeSend,
       peerType: params.peerType,
       targetId: params.targetId,
+      ...(params.tempGroupCode !== undefined ? { tempGroupCode: params.tempGroupCode } : {}),
       elements: [
         {
           kind: 'forward',
@@ -1793,7 +1933,7 @@ export class MessageSendService {
       peerType: target.peerType,
       targetId: target.targetId,
       ...(target.uid ? { uid: target.uid } : {}),
-      scene: upload.scene,
+      scene: groupTemp ? 'group-temp' : upload.scene,
       resId: upload.resId,
       levels: upload.levels.length,
       card,

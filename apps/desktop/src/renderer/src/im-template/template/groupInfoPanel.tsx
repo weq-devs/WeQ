@@ -63,6 +63,8 @@ type GroupMemberEvents = {
   open?: (member: GroupMember, anchor: { x: number; y: number }) => void;
   openChat?: (member: GroupMember) => ProfileShortcut | undefined;
   menu?: (event: ReactMouseEvent, member: GroupMember) => void;
+  groupCode?: string;
+  groupName?: string;
 };
 
 const GroupMemberRow = memo(function GroupMemberRow({
@@ -102,7 +104,17 @@ const GroupMemberRow = memo(function GroupMemberRow({
                 () => events.open?.(member, anchor),
                 events.openChat
                   ? events.openChat(member)
-                  : chatShortcut?.({ kind: 'direct', user: member }),
+                  : chatShortcut?.({
+                      kind: 'direct',
+                      user: member,
+                      ...(events.groupCode
+                        ? {
+                            pokeGroupCode: events.groupCode,
+                            tempSourceGroupCode: events.groupCode,
+                            tempSourceGroupName: events.groupName,
+                          }
+                        : {}),
+                    }),
               );
             }
           : undefined
@@ -172,17 +184,23 @@ function GroupMemberRows({
   getMemberChatShortcut,
   onMemberContextMenu,
   details,
+  groupCode,
+  groupName,
 }: {
   details?: ReadonlyMap<string, GroupMemberSortDetail | null>;
   members: GroupMember[];
   onOpenMember?: GroupMemberEvents['open'];
   getMemberChatShortcut?: GroupMemberEvents['openChat'];
   onMemberContextMenu?: GroupMemberEvents['menu'];
+  groupCode?: string;
+  groupName?: string;
 }) {
   const events = useEventContextValue<GroupMemberEvents>({
     open: onOpenMember,
     openChat: getMemberChatShortcut,
     menu: onMemberContextMenu,
+    groupCode,
+    groupName,
   });
   return members.map((member) => (
     <GroupMemberRow
@@ -720,6 +738,8 @@ export function GroupInfoPanel({
           getMemberChatShortcut={getMemberChatShortcut}
           onMemberContextMenu={onMemberContextMenu}
           details={memberOrder?.details}
+          groupCode={conversation.generated ? undefined : conversation.group.identityValue}
+          groupName={conversation.generated ? undefined : conversation.group.name}
         />
         {searching && rows.length > 0 && memberSearch?.hasMore ? (
           <div className={cn('group-info-member-hint')}>

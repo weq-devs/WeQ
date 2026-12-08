@@ -617,7 +617,17 @@ function MessageBubbleBody({
       getAvatarChatShortcut
         ? getAvatarChatShortcut(sender)
         : !conversation.generated
-          ? chatShortcut?.({ kind: 'direct', user: sender })
+          ? chatShortcut?.({
+              kind: 'direct',
+              user: sender,
+              ...(conversation.type === 'group'
+                ? {
+                    pokeGroupCode: conversation.group.identityValue,
+                    tempSourceGroupCode: conversation.group.identityValue,
+                    tempSourceGroupName: conversation.group.name,
+                  }
+                : {}),
+            })
           : undefined,
     );
   }

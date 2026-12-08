@@ -1861,6 +1861,121 @@ describe('sendFile（群文件 / 私聊文件）', () => {
       /路径不能为空/,
     );
   });
+
+  it('群临时会话发文件：非法群号 / 缺 uid / 设备会话在联网前报错', async () => {
+    const native = fakeNative();
+    const svc = new MessageSendService(native as never, fakeSession(), () => 1);
+    await expect(
+      svc.sendFile({
+        peerType: 'c2c',
+        targetId: '30003',
+        tempGroupCode: '555',
+        path: '/tmp/x.bin',
+      }),
+    ).rejects.toThrow(/uid/);
+    await expect(
+      svc.sendFile({
+        peerType: 'c2c',
+        targetId: 'u_friend',
+        tempGroupCode: '群号',
+        path: '/tmp/x.bin',
+      }),
+    ).rejects.toThrow(/纯数字/);
+    await expect(
+      svc.sendFile({
+        peerType: 'c2c',
+        targetId: 'u_Wcc5rknRRqRO8y5gxMD6sA',
+        tempGroupCode: '555',
+        path: '/tmp/x.bin',
+      }),
+    ).rejects.toThrow(/设备会话/);
+    expect(native.calls).toHaveLength(0);
+  });
+
+  it('群临时会话发文件：走私聊文件上传管线并返回 scene=group-temp', async () => {
+    const filePath = path.join(dir, 'temp-file.txt');
+    await fsp.writeFile(filePath, 'hello temp file');
+    const oidbCalls: string[] = [];
+    const ssoCalls: Array<{ cmd: string; body: Uint8Array }> = [];
+    const uploadResp = message([
+      {
+        name: 'upload',
+        tag: 19,
+        type: message([
+          { name: 'retCode', tag: 10, type: 'int32' },
+          { name: 'uuid', tag: 90, type: 'string' },
+          { name: 'boolFileExist', tag: 110, type: 'bool' },
+          { name: 'fileAddon', tag: 200, type: 'string' },
+        ]),
+      },
+    ]);
+    const finalizeResp = message([
+      {
+        name: 'setStatus',
+        tag: 10,
+        type: message([{ name: 'retCode', tag: 10, type: 'int32' }]),
+      },
+    ]);
+    const native = {
+      sendOidbPacket: async (_pid: number, cmd: number, sub: number) => {
+        oidbCalls.push(`${cmd.toString(16)}_${sub}`);
+        if (cmd === 0xe37 && sub === 1700) {
+          return Buffer.from(
+            encode(uploadResp, {
+              upload: {
+                retCode: 0,
+                uuid: 'temp-uuid-1',
+                fileAddon: 'temp-hash-1',
+                boolFileExist: true,
+              },
+            }),
+          );
+        }
+        if (cmd === 0xe37 && sub === 800) {
+          return Buffer.from(encode(finalizeResp, { setStatus: { retCode: 0 } }));
+        }
+        throw new Error(`未预期的 OIDB ${cmd.toString(16)}_${sub}`);
+      },
+      sendPacket: async (_pid: number, cmd: string, body: Buffer) => {
+        ssoCalls.push({ cmd, body: new Uint8Array(body) });
+        return Buffer.from(
+          encode(SEND_MESSAGE_RESPONSE, { result: 0, privateSequence: 88, timestamp1: 1700000000 }),
+        );
+      },
+    };
+    const svc = new MessageSendService(native as never, fakeSession(), () => 1);
+    const outcome = await svc.sendFile({
+      peerType: 'c2c',
+      targetId: 'u_friend',
+      tempGroupCode: 2863253201,
+      path: filePath,
+    });
+    expect(outcome.ok).toBe(true);
+    expect(outcome.scene).toBe('group-temp');
+    expect(outcome.peerType).toBe('c2c');
+    expect(outcome.uid).toBe('u_friend');
+    expect(outcome.fileId).toBe('temp-uuid-1');
+    expect(oidbCalls).toEqual(['e37_1700', 'e37_800']);
+    expect(ssoCalls.map((c) => c.cmd)).toEqual(['MessageSvc.PbSendMsg']);
+    const sent = decode(SEND_MESSAGE_REQUEST, ssoCalls[0]!.body) as {
+      routingHead?: {
+        trans0x211?: {
+          ccCmd?: number;
+          c2cType?: number;
+          serviceType?: number;
+          uid?: string;
+          groupCode?: bigint;
+        };
+      };
+    };
+    expect(sent.routingHead?.trans0x211).toEqual({
+      ccCmd: 4,
+      c2cType: 2,
+      serviceType: 0,
+      uid: 'u_friend',
+      groupCode: 2863253201n,
+    });
+  });
 });
 
 describe('sendForward（合并转发，离线）', () => {
@@ -2251,6 +2366,52 @@ describe('sendForward（合并转发，离线）', () => {
     expect(outcome.resId).toBe('res-x');
     expect(outcome.hint).toMatch(/卡片没发出去|重发/);
   });
+
+  it('群临时会话合并转发：非法群号 / 缺 uid / 设备会话在联网前报错', async () => {
+    const native = forwardNative();
+    const svc = new MessageSendService(native as never, fakeSession(), () => 1);
+    const nodes = [{ elements: [{ kind: 'text' as const, textContent: 'hi' }] }];
+    await expect(
+      svc.sendForward({ peerType: 'c2c', targetId: '30003', tempGroupCode: '555', nodes }),
+    ).rejects.toThrow(/uid/);
+    await expect(
+      svc.sendForward({ peerType: 'c2c', targetId: 'u_friend', tempGroupCode: '群号', nodes }),
+    ).rejects.toThrow(/纯数字/);
+    await expect(
+      svc.sendForward({
+        peerType: 'c2c',
+        targetId: 'u_Wcc5rknRRqRO8y5gxMD6sA',
+        tempGroupCode: '555',
+        nodes,
+      }),
+    ).rejects.toThrow(/设备会话/);
+    expect(native.calls).toHaveLength(0);
+  });
+
+  it('群临时会话合并转发：SsoSendLongMsg 走私聊上传，卡片走 grpTmp 路由', async () => {
+    const native = forwardNative('res-temp-forward');
+    const svc = new MessageSendService(native as never, fakeSession(), () => 1);
+    const outcome = await svc.sendForward({
+      peerType: 'c2c',
+      targetId: 'u_friend',
+      tempGroupCode: '555666',
+      title: '群临时转发',
+      nodes: [{ elements: [{ kind: 'text', textContent: 'temp hello' }] }],
+    });
+    expect(outcome.ok).toBe(true);
+    expect(outcome.scene).toBe('group-temp');
+    expect(outcome.resId).toBe('res-temp-forward');
+    expect(native.calls).toHaveLength(2);
+    expect(native.calls[0].cmd).toBe('trpc.group.long_msg_interface.MsgService.SsoSendLongMsg');
+    expect(native.calls[1].cmd).toBe('MessageSvc.PbSendMsg');
+    const cardReq = decode(SEND_MESSAGE_REQUEST, native.calls[1].body) as {
+      routingHead?: { grpTmp?: { groupUin?: bigint; toUid?: string } };
+    };
+    expect(cardReq.routingHead?.grpTmp).toEqual({
+      groupUin: 555666n,
+      toUid: 'u_friend',
+    });
+  });
 });
 
 // ─────────────────────── Ark 卡片：图文 / 推荐 / 位置 ───────────────────────
@@ -2347,6 +2508,27 @@ describe('MessageSendService.sendArkCard（离线集成）', () => {
       svc.sendArkCard({ peerType: 'group', targetId: '1', arkData: 'not json' }),
     ).rejects.toThrow(/合法的 JSON/);
     expect(native.calls).toHaveLength(0);
+  });
+
+  it('群临时会话：传 tempGroupCode 走 grpTmp 路由', async () => {
+    const native = fakeNative();
+    const svc = new MessageSendService(native as never, fakeSession(), () => 7);
+    const ark = JSON.stringify({ app: 'com.tencent.tuwen.lua', view: 'news' });
+
+    const outcome = await svc.sendArkCard({
+      peerType: 'c2c',
+      targetId: 'u_friend',
+      tempGroupCode: 2863253201,
+      arkData: ark,
+    });
+
+    expect(outcome.ok).toBe(true);
+    expect(outcome.scene).toBe('group-temp');
+    const body = decode(SEND_MESSAGE_REQUEST, native.calls[0]!.body) as {
+      routingHead?: { grpTmp?: { groupUin?: bigint; toUid?: string }; c2c?: unknown };
+    };
+    expect(body.routingHead?.grpTmp).toEqual({ groupUin: 2863253201n, toUid: 'u_friend' });
+    expect(body.routingHead?.c2c).toBeUndefined();
   });
 });
 
@@ -2504,6 +2686,31 @@ describe('MessageSendService.sendContactCard（离线集成）', () => {
       svc.sendContactCard({ peerType: 'group', targetId: '1', kind: 'group', contactId: 2 }),
     ).rejects.toThrow(/没有生成推荐卡片|空的/);
     expect(sso).toHaveLength(0);
+  });
+
+  it('群临时会话推荐卡片：先取卡，再经 grpTmp 路由发出', async () => {
+    const ark = JSON.stringify({ app: 'com.tencent.troopsharecard', view: 'group' });
+    const { oidb, sso, native } = contactNative(ark);
+    const svc = new MessageSendService(native, fakeSession(), () => 11);
+
+    const outcome = await svc.sendContactCard({
+      peerType: 'c2c',
+      targetId: 'u_friend',
+      tempGroupCode: '2863253201',
+      kind: 'group',
+      contactId: 456789,
+    });
+
+    expect(outcome.ok).toBe(true);
+    expect(outcome.scene).toBe('group-temp');
+    expect(outcome.arkJson).toBe(ark);
+    expect(oidb).toHaveLength(1);
+    expect(sso).toHaveLength(1);
+    const body = decode(SEND_MESSAGE_REQUEST, sso[0]!.body) as {
+      routingHead?: { grpTmp?: { groupUin?: bigint; toUid?: string }; c2c?: unknown };
+    };
+    expect(body.routingHead?.grpTmp).toEqual({ groupUin: 2863253201n, toUid: 'u_friend' });
+    expect(body.routingHead?.c2c).toBeUndefined();
   });
 });
 

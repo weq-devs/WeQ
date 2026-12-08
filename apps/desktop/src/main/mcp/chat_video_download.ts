@@ -37,6 +37,7 @@ export async function chatVideoForTool(
     token,
     msgId,
     conv: kind === 'group' ? conv : '',
+    ...(kind === 'c2c' ? { peerUid: conv } : {}),
     intent: 'interactive',
   });
   return route.issue(account, name, size, (signal, check) =>

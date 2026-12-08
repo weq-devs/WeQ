@@ -47,7 +47,13 @@ export function ProfileAvatar({
         activateProfile(
           event,
           () => open(user, anchor, target?.group),
-          chatShortcut?.({ kind: 'direct', user, pokeGroupCode: target?.group?.code }),
+          chatShortcut?.({
+            kind: 'direct',
+            user,
+            pokeGroupCode: target?.group?.code,
+            tempSourceGroupCode: target?.group?.code,
+            tempSourceGroupName: target?.group?.name,
+          }),
         );
       }}
     >

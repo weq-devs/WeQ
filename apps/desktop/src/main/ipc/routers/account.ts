@@ -647,6 +647,8 @@ const convInput = z.object({
   /** Conversation key: peer uid (c2c) or group code (group). */
   conv: z.string().min(1),
 });
+/** 群临时会话的来源群号（会话行 60001）；与 `MessageSendService` 的 `GroupTempSource` 一致。 */
+const tempGroupCodeInput = z.union([z.string().min(1), z.number()]).optional();
 const recordedSenderNamesInput = exportAccountBindingInput.required().extend({
   msgIds: z
     .array(z.string().regex(/^-?\d{1,20}$/))
@@ -6526,6 +6528,7 @@ export const accountRouter = router({
         expectedAccountConfigId: z.string().min(1).optional(),
         peerType: z.enum(['c2c', 'group']),
         targetId: z.string().min(1),
+        tempGroupCode: tempGroupCodeInput,
         title: z.string().optional(),
         nodes: z.array(z.any()).min(1),
       }),
@@ -6539,6 +6542,7 @@ export const accountRouter = router({
       return services.messageSend.sendForward({
         peerType: input.peerType,
         targetId: input.targetId,
+        ...(input.tempGroupCode !== undefined ? { tempGroupCode: input.tempGroupCode } : {}),
         title: input.title,
         nodes: input.nodes as never,
       });
@@ -6550,6 +6554,7 @@ export const accountRouter = router({
       browserFileBinding.extend({
         peerType: z.enum(['c2c', 'group']),
         targetId: z.string().min(1),
+        tempGroupCode: tempGroupCodeInput,
         confirmed: z.array(z.string().max(12000)).max(500).default([]),
         content: z.discriminatedUnion('mode', [
           z.object({ mode: z.literal('single'), source: chatFileForwardInput }),
@@ -7333,7 +7338,7 @@ export const accountRouter = router({
       z.object({
         peerType: z.enum(['c2c', 'group']),
         targetId: z.string().min(1),
-        tempGroupCode: z.string().min(1).optional(),
+        tempGroupCode: tempGroupCodeInput,
         expectedAccountUin: z.string().min(1),
         expectedAccountConfigId: z.string().min(1).optional(),
       }),
@@ -7358,7 +7363,7 @@ export const accountRouter = router({
       z.object({
         peerType: z.enum(['c2c', 'group']),
         targetId: z.string().min(1),
-        tempGroupCode: z.string().min(1).optional(),
+        tempGroupCode: tempGroupCodeInput,
         expectedAccountUin: z.string().min(1),
         expectedAccountConfigId: z.string().min(1).optional(),
         hasText: z.boolean(),
@@ -7387,7 +7392,7 @@ export const accountRouter = router({
         expectedAccountConfigId: z.string().min(1).optional(),
         transferId: transferIdInput,
         random: z.number().int().positive().max(0x7fff_ffff).optional(),
-        tempGroupCode: z.string().min(1).optional(),
+        tempGroupCode: tempGroupCodeInput,
         elements: z.array(z.any()).min(1),
         dress: z.any().optional(),
         preparedChatFont: z
@@ -7433,7 +7438,7 @@ export const accountRouter = router({
         services.messageSend.sendElements({
           peerType: input.peerType,
           targetId: input.targetId,
-          ...(input.tempGroupCode ? { tempGroupCode: input.tempGroupCode } : {}),
+          ...(input.tempGroupCode !== undefined ? { tempGroupCode: input.tempGroupCode } : {}),
           elements: elements as never,
           random: input.random,
           isStagedSource: (path) => pickedBrowserFiles.ownsCompletePath(services, path),
@@ -7505,6 +7510,7 @@ export const accountRouter = router({
         .object({
           peerType: z.enum(['c2c', 'group']),
           targetId: z.string().min(1),
+          tempGroupCode: tempGroupCodeInput,
           expectedAccountUin: z.string().min(1).optional(),
           expectedAccountConfigId: z.string().min(1).optional(),
           transferId: transferIdInput,
@@ -7547,6 +7553,7 @@ export const accountRouter = router({
           services.messageSend.sendFile({
             peerType: input.peerType,
             targetId: input.targetId,
+            ...(input.tempGroupCode !== undefined ? { tempGroupCode: input.tempGroupCode } : {}),
             path: staged?.path ?? path,
             ...(input.fileName ? { fileName: input.fileName } : {}),
             ...(input.folderId ? { folderId: input.folderId } : {}),
@@ -7615,7 +7622,7 @@ export const accountRouter = router({
       z.object({
         peerType: z.enum(['c2c', 'group']),
         targetId: z.string().min(1),
-        tempGroupCode: z.string().min(1).optional(),
+        tempGroupCode: tempGroupCodeInput,
         wav: z.any(),
         random: z.number().int().positive().max(0x7fff_ffff).optional(),
         durationSec: z.number().min(0).max(3600).optional(),
@@ -7648,7 +7655,7 @@ export const accountRouter = router({
         const outcome = await services.messageSend.sendMedia({
           peerType: input.peerType,
           targetId: input.targetId,
-          ...(input.tempGroupCode ? { tempGroupCode: input.tempGroupCode } : {}),
+          ...(input.tempGroupCode !== undefined ? { tempGroupCode: input.tempGroupCode } : {}),
           kind: 'record',
           random: input.random,
           source: silk.silk,
@@ -7683,7 +7690,7 @@ export const accountRouter = router({
         peerType: z.enum(['c2c', 'group']),
         targetId: z.string().min(1),
         fileSetId: z.string().trim().min(1),
-        tempGroupCode: z.string().min(1).optional(),
+        tempGroupCode: tempGroupCodeInput,
         expectedAccountUin: z.string().min(1),
         expectedAccountConfigId: z.string().min(1).optional(),
       }),
@@ -7728,6 +7735,7 @@ export const accountRouter = router({
       z.object({
         peerType: z.enum(['c2c', 'group']),
         targetId: z.string().min(1),
+        tempGroupCode: tempGroupCodeInput,
         files: z
           .array(z.object({ path: z.string().min(1), name: z.string().optional() }))
           .min(1)
@@ -7762,6 +7770,7 @@ export const accountRouter = router({
         files: input.files,
         peerType: input.peerType,
         targetId: input.targetId,
+        ...(input.tempGroupCode !== undefined ? { tempGroupCode: input.tempGroupCode } : {}),
         ...(input.name?.trim() ? { name: input.name.trim() } : {}),
         ...(coverPath ? { thumbPath: coverPath } : {}),
         onUpload: (fileset, phase, received, total, shareUrl) => {
@@ -7850,6 +7859,7 @@ export const accountRouter = router({
       z.object({
         peerType: z.enum(['c2c', 'group']),
         targetId: z.string().min(1),
+        tempGroupCode: tempGroupCodeInput,
         expectedAccountUin: z.string().min(1).optional(),
         expectedAccountConfigId: z.string().min(1).optional(),
         arkData: z.string().min(1).max(200_000),
@@ -7929,6 +7939,7 @@ export const accountRouter = router({
       z.object({
         peerType: z.enum(['c2c', 'group']),
         targetId: z.string().min(1),
+        tempGroupCode: tempGroupCodeInput,
         kind: z.enum(['qq', 'group']),
         contactId: z.number().int().positive(),
         phoneNumber: z.string().optional(),
@@ -8143,6 +8154,7 @@ export const accountRouter = router({
         scene: z.enum(['c2c', 'group']),
         /** 私聊：对端 QQ 号。群聊：群号。 */
         targetId: z.string().min(1),
+        tempGroupCode: tempGroupCodeInput,
       }),
     )
     .mutation(async ({ input }) => {
@@ -8154,6 +8166,7 @@ export const accountRouter = router({
       return services.messageSend.sendElements({
         peerType: input.scene === 'group' ? 'group' : 'c2c',
         targetId: input.targetId,
+        ...(input.tempGroupCode !== undefined ? { tempGroupCode: input.tempGroupCode } : {}),
         elements: buildShareLocationElements(input.scene) as never,
       });
     }),

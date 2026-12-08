@@ -60,6 +60,8 @@ export class FlashTransferService {
     /** `c2c` = 私聊（可给 QQ 号或 uid），`group` = 群聊（群号）。 */
     peerType: 'c2c' | 'group';
     targetId: string;
+    /** 群临时会话的来源群号；0x93d7_1 协议仅支持普通私聊与群聊，传入时明确拒绝。 */
+    tempGroupCode?: string | number;
     /** fileset 标题（卡片名）；缺省单文件用文件名、多文件用「<首文件>等N个文件」。 */
     name?: string;
     /** 可选封面：**真实 PNG** 路径（协议会读 IHDR 取宽高并上传为缩略图）。 */
@@ -73,6 +75,9 @@ export class FlashTransferService {
       shareUrl: string,
     ) => void;
   }): Promise<{ filesetUuid: string; shareUrl: string; uploaded: Promise<void> }> {
+    if (params.tempGroupCode !== undefined && String(params.tempGroupCode).trim() !== '') {
+      throw new Error('群临时会话暂不支持发送闪传。');
+    }
     const pid = this.resolvePid();
     const pending = await createFlashFileset(this.nt, pid, params.files, {
       ...(params.name?.trim() ? { name: params.name.trim() } : {}),
@@ -128,12 +133,14 @@ export class FlashTransferService {
     peerType: 'c2c' | 'group';
     targetId: string;
     fileSetId: string;
-    tempGroupCode?: string;
+    tempGroupCode?: string | number;
     beforeSend?: () => void;
   }): Promise<{ ok: true; fileSetId: string }> {
     const fileSetId = params.fileSetId.trim();
     if (!fileSetId) throw new Error('闪传卡片缺少文件集身份。');
-    if (params.tempGroupCode) throw new Error('群临时会话暂不支持转发闪传。');
+    if (params.tempGroupCode !== undefined && String(params.tempGroupCode).trim() !== '') {
+      throw new Error('群临时会话暂不支持转发闪传。');
+    }
     if (isDatalineUid(params.targetId.trim())) throw new Error('设备会话暂不支持转发闪传。');
     const pid = this.resolvePid();
     if (params.peerType === 'group') {

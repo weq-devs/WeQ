@@ -10,6 +10,7 @@ import { networkFetch } from '@weq/network';
  */
 
 import type { AccountSession } from '@weq/account';
+import { isGroupTempChatType } from '@weq/codec';
 import type { NtHelperBinding } from '@weq/native';
 import { createWriteStream, createReadStream, constants } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
@@ -177,6 +178,7 @@ export class MediaUrlService {
   private readonly selfUid: string;
   private readonly selfUin: string;
   private readonly profileInfo: AccountSession['profileInfo'];
+  private readonly recentContacts: AccountSession['recentContacts'];
   private resolvedSelfUid: string | undefined;
 
   constructor(
@@ -187,7 +189,28 @@ export class MediaUrlService {
     // Resolved once at session open — `uidMap` never holds the owner's row.
     this.selfUid = session.selfUid;
     this.profileInfo = session.profileInfo;
+    this.recentContacts = session.recentContacts;
     this.selfUin = session.context.uin;
+  }
+
+  /**
+   * 从 `recent_contact` 查该 c2c 会话是否为群临时会话（严格要求 `chatType = 100`
+   * 且 `tempSourceGroupCode > 0`），返回来源群号供私聊 NTV2 下载（0x126d / 0x11e9）使用。
+   */
+  async resolveTempGroupId(peerUid?: string): Promise<number | undefined> {
+    const uid = peerUid?.trim();
+    if (!uid || /^\d+$/.test(uid)) return undefined;
+    try {
+      const rows = await this.recentContacts?.getByTargetUids([uid]);
+      const row = rows?.find(
+        (item) => isGroupTempChatType(item.chatType) && item.tempSourceGroupCode > 0n,
+      );
+      if (!row) return undefined;
+      const groupId = Number(row.tempSourceGroupCode);
+      return Number.isSafeInteger(groupId) && groupId > 0 ? groupId : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   private async getSelfUid(): Promise<string> {
@@ -251,24 +274,54 @@ export class MediaUrlService {
 
   // ─── private / c2c ───
 
-  async getPrivateVideoUrl(node: MediaIndexNode): Promise<string> {
+  async getPrivateVideoUrl(
+    node: MediaIndexNode,
+    tempGroupId?: number,
+    peerUid?: string,
+  ): Promise<string> {
     const selfUid = await this.getSelfUid();
     if (!selfUid) throw new Error('selfUid unavailable — uid map may not cover own uin');
-    return GetPrivateVideoUrl.invoke(this.nt, this.resolvePid(), { selfUid, node });
+    return GetPrivateVideoUrl.invoke(this.nt, this.resolvePid(), {
+      selfUid,
+      node,
+      ...(tempGroupId && Number.isSafeInteger(tempGroupId) && tempGroupId > 0
+        ? { tempGroupId }
+        : {}),
+      ...(peerUid?.trim() ? { peerUid: peerUid.trim() } : {}),
+    });
   }
 
-  async getPrivateVideoUrlFromElement(element: MediaElement): Promise<string> {
-    return this.getPrivateVideoUrl(mediaNodeFromElement(element));
+  async getPrivateVideoUrlFromElement(
+    element: MediaElement,
+    tempGroupId?: number,
+    peerUid?: string,
+  ): Promise<string> {
+    return this.getPrivateVideoUrl(mediaNodeFromElement(element), tempGroupId, peerUid);
   }
 
-  async getPrivatePttUrlFromElement(element: MediaElement): Promise<string> {
-    return this.getPrivatePttUrl(mediaNodeFromElement(element));
+  async getPrivatePttUrlFromElement(
+    element: MediaElement,
+    tempGroupId?: number,
+    peerUid?: string,
+  ): Promise<string> {
+    return this.getPrivatePttUrl(mediaNodeFromElement(element), tempGroupId, peerUid);
   }
 
-  async getPrivatePttUrl(node: MediaIndexNode): Promise<string> {
+  async getPrivatePttUrl(
+    node: MediaIndexNode,
+    tempGroupId?: number,
+    peerUid?: string,
+  ): Promise<string> {
     const selfUid = await this.getSelfUid();
     if (!selfUid) throw new Error('selfUid unavailable — uid map may not cover own uin');
-    return GetPrivatePttUrl.invoke(this.nt, this.resolvePid(), { selfUid, node });
+    return GetPrivatePttUrl.invoke(this.nt, this.resolvePid(), {
+      selfUid,
+      node,
+      ...(tempGroupId && Number.isSafeInteger(tempGroupId) && tempGroupId > 0
+        ? { tempGroupId }
+        : {}),
+      ...(peerUid?.trim() ? { peerUid: peerUid.trim() } : {}),
+    });
   }
 
   async getPrivateFileUrl(fileId: string, fileHash: string): Promise<string> {
@@ -304,10 +357,11 @@ export class MediaUrlService {
     kind: 'group' | 'c2c',
     groupId: number,
     element: MediaElement,
+    options?: { peerUid?: string; tempGroupId?: number },
   ): Promise<string> {
-    return kind === 'group'
-      ? this.getGroupVideoUrlFromElement(groupId, element)
-      : this.getPrivateVideoUrlFromElement(element);
+    if (kind === 'group') return this.getGroupVideoUrlFromElement(groupId, element);
+    const tempGroupId = options?.tempGroupId ?? (await this.resolveTempGroupId(options?.peerUid));
+    return this.getPrivateVideoUrlFromElement(element, tempGroupId, options?.peerUid);
   }
 
   /**
@@ -318,10 +372,11 @@ export class MediaUrlService {
     kind: 'group' | 'c2c',
     groupId: number,
     element: MediaElement,
+    options?: { peerUid?: string; tempGroupId?: number },
   ): Promise<string> {
-    return kind === 'group'
-      ? this.getGroupPttUrlFromElement(groupId, element)
-      : this.getPrivatePttUrlFromElement(element);
+    if (kind === 'group') return this.getGroupPttUrlFromElement(groupId, element);
+    const tempGroupId = options?.tempGroupId ?? (await this.resolveTempGroupId(options?.peerUid));
+    return this.getPrivatePttUrlFromElement(element, tempGroupId, options?.peerUid);
   }
 
   /**
@@ -329,9 +384,17 @@ export class MediaUrlService {
    * snapshots (40900) carry no chatType, so try the group scene first (when a
    * groupId is known) and fall back to c2c.
    */
-  async resolvePttUrlUnknownScene(groupId: number, element: MediaElement): Promise<string> {
+  async resolvePttUrlUnknownScene(
+    groupId: number,
+    element: MediaElement,
+    options?: { peerUid?: string; tempGroupId?: number },
+  ): Promise<string> {
+    const tempGroupId = options?.tempGroupId ?? (await this.resolveTempGroupId(options?.peerUid));
     return firstResolved([
       ...(groupId > 0 ? [() => this.getGroupPttUrlFromElement(groupId, element)] : []),
+      ...(tempGroupId
+        ? [() => this.getPrivatePttUrlFromElement(element, tempGroupId, options?.peerUid)]
+        : []),
       () => this.getPrivatePttUrlFromElement(element),
     ]);
   }
@@ -365,9 +428,17 @@ export class MediaUrlService {
    * chatType, so the only reliable move is to try both and keep the first that
    * answers. `groupId` 0 makes the group attempt pointless, so it's skipped.
    */
-  async resolveVideoUrlUnknownScene(groupId: number, element: MediaElement): Promise<string> {
+  async resolveVideoUrlUnknownScene(
+    groupId: number,
+    element: MediaElement,
+    options?: { peerUid?: string; tempGroupId?: number },
+  ): Promise<string> {
+    const tempGroupId = options?.tempGroupId ?? (await this.resolveTempGroupId(options?.peerUid));
     return firstResolved([
       ...(groupId > 0 ? [() => this.getGroupVideoUrlFromElement(groupId, element)] : []),
+      ...(tempGroupId
+        ? [() => this.getPrivateVideoUrlFromElement(element, tempGroupId, options?.peerUid)]
+        : []),
       () => this.getPrivateVideoUrlFromElement(element),
     ]);
   }

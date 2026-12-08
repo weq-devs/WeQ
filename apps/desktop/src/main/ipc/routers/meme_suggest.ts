@@ -67,7 +67,7 @@ export const memeSuggestRouter = router({
       z.object({
         peerType: z.enum(['c2c', 'group']),
         targetId: z.string().min(1),
-        tempGroupCode: z.string().min(1).optional(),
+        tempGroupCode: z.union([z.string().min(1), z.number()]).optional(),
         url: z.string().min(1),
         width: z.number().int().positive().max(4096),
         height: z.number().int().positive().max(4096),
@@ -80,7 +80,7 @@ export const memeSuggestRouter = router({
       return services.messageSend.sendMedia({
         peerType: input.peerType,
         targetId: input.targetId,
-        ...(input.tempGroupCode ? { tempGroupCode: input.tempGroupCode } : {}),
+        ...(input.tempGroupCode !== undefined ? { tempGroupCode: input.tempGroupCode } : {}),
         kind: 'image',
         source: url,
         subType: 1,

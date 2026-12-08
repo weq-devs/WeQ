@@ -107,6 +107,7 @@ export async function chatVoiceForTool(
     token: voice.fileToken,
     msgId: target.msgId,
     conv: target.kind === 'group' ? target.conv : '',
+    ...(target.kind === 'c2c' ? { peerUid: target.conv } : {}),
   });
   const fileName = `${voice.fileName.replace(/\.[^.]+$/, '') || 'voice'}.wav`;
   return route.issue(account, fileName, undefined, (signal, check) =>

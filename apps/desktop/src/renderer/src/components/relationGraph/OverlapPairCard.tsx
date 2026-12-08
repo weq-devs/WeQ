@@ -136,7 +136,14 @@ export function OverlapPairCard({
                   name: displayName(node),
                 });
                 const shortcut =
-                  user && chatShortcut?.({ kind: 'direct', user, pokeGroupCode: selection.a });
+                  user &&
+                  chatShortcut?.({
+                    kind: 'direct',
+                    user,
+                    pokeGroupCode: selection.a,
+                    tempSourceGroupCode: selection.a,
+                    tempSourceGroupName: nameA,
+                  });
                 activateProfile(
                   event,
                   () => onOpenMember(node, anchor, { code: selection.a, name: nameA }),

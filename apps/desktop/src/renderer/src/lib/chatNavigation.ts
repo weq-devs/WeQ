@@ -4,7 +4,12 @@ import type { ProfilePerson } from '../hooks/useContactCard';
 import type { ProfileShortcut } from './profileClick';
 
 export type ProfileChatTarget =
-  | { kind: 'direct'; user: User }
+  | {
+      kind: 'direct';
+      user: User;
+      tempSourceGroupCode?: string;
+      tempSourceGroupName?: string;
+    }
   | { kind: 'group'; conversation: GroupConversation };
 export const ChatNavigationContext = createContext<((target: ProfileChatTarget) => void) | null>(
   null,

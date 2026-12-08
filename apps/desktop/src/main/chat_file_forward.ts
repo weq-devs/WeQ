@@ -11,7 +11,11 @@ import type { AccountServices } from './context/app_context';
 import { findMediaElement } from './media_protocol';
 import { messageMediaLocations, savedChatFileKey } from './message_media_local';
 
-type Destination = { peerType: 'c2c' | 'group'; targetId: string };
+type Destination = {
+  peerType: 'c2c' | 'group';
+  targetId: string;
+  tempGroupCode?: string | number;
+};
 type PendingFile = { key: string; name: string; size: number };
 type FilePlan =
   | { kind: 'reference'; file: ForwardedFile }

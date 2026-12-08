@@ -55,6 +55,7 @@ import {
   datalineName,
   isDatalineSelfUid,
   isDatalineUid,
+  isGroupTempChatType,
   ProtoMsg,
 } from '@weq/codec';
 import { WalletFlag48417Wire } from '@weq/codec/proto/msg/element';
@@ -802,6 +803,45 @@ const dressInputShape = {
     .optional()
     .describe('挂件 itemId（⚠️ 服务端不采信，实测无效；保留用于复现实验）'),
 } as const;
+
+const tempGroupCodeField = z
+  .union([z.string().min(1), z.number()])
+  .optional()
+  .describe(
+    '群临时会话的来源群号（会话行的 tempSourceGroupCode / 60001）。不传且目标为本地 recent_contact 中 chatType=100 的群临时会话时会自动识别。',
+  );
+
+/** 解析群临时会话来源群号：显式传入优先，否则对 c2c 目标自动从 recent_contact 识别 chatType=100。 */
+async function resolveMcpTempGroupCode(
+  svc: AccountServices,
+  peerType: 'c2c' | 'group',
+  targetId: string,
+  explicit?: string | number,
+): Promise<string | number | undefined> {
+  if (explicit !== undefined && String(explicit).trim() !== '') return explicit;
+  if (peerType !== 'c2c') return undefined;
+  const trimmed = targetId.trim();
+  if (!trimmed || isDatalineUid(trimmed)) return undefined;
+  let uid = trimmed;
+  if (/^\d+$/.test(trimmed)) {
+    try {
+      const mapped = toolContext().account?.uidMap?.uidByUin(BigInt(trimmed));
+      if (!mapped) return undefined;
+      uid = mapped;
+    } catch {
+      return undefined;
+    }
+  }
+  try {
+    const rows = await svc.recentContacts.getByTargetUids([uid]);
+    const row = rows.find(
+      (item) => isGroupTempChatType(item.chatType) && item.tempSourceGroupCode > 0n,
+    );
+    return row ? row.tempSourceGroupCode.toString() : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /** 三个 dressXxxId 拼成协议层的 SendDress；都没给时返回 undefined（=不带装扮）。 */
 function dressFromArgs(args: {
@@ -4764,6 +4804,7 @@ export const AI_TOOLS: AiTool[] = [
     input: z.object({
       peerType: z.enum(['c2c', 'group']).describe('c2c=私聊，group=群聊'),
       targetId: z.string().min(1).describe('群号（群聊）或 QQ 号 / uid（私聊）'),
+      tempGroupCode: tempGroupCodeField,
       text: z.string().min(1).max(4000).describe('消息正文'),
       at: z.array(z.string()).optional().describe('要 @ 的人（QQ 号或 uid）'),
       replyToMsgSeq: z
@@ -4792,6 +4833,7 @@ export const AI_TOOLS: AiTool[] = [
     run: async ({
       peerType,
       targetId,
+      tempGroupCode,
       text,
       at,
       replyToMsgSeq,
@@ -4801,10 +4843,18 @@ export const AI_TOOLS: AiTool[] = [
     }) => {
       // 前置校验：未登录 QQ / 完全离线模式在这里就给出中文可读报错（与其它在线工具一致）。
       onlinePid();
-      const dress = dressFromArgs(dressArgs);
-      const outcome = await services().messageSend.sendText({
+      const svc = services();
+      const resolvedTempGroup = await resolveMcpTempGroupCode(
+        svc,
         peerType,
         targetId,
+        tempGroupCode,
+      );
+      const dress = dressFromArgs(dressArgs);
+      const outcome = await svc.messageSend.sendText({
+        peerType,
+        targetId,
+        ...(resolvedTempGroup !== undefined ? { tempGroupCode: resolvedTempGroup } : {}),
         text,
         ...(at && at.length > 0 ? { at } : {}),
         ...(replyToMsgSeq !== undefined ? { replyToMsgSeq } : {}),
@@ -4831,6 +4881,7 @@ export const AI_TOOLS: AiTool[] = [
     input: z.object({
       peerType: z.enum(['c2c', 'group']).describe('c2c=私聊（需要 uid），group=群聊'),
       targetId: z.string().min(1).describe('群号（群聊）或 QQ 号 / uid（私聊）'),
+      tempGroupCode: tempGroupCodeField,
       kind: z.enum(['image', 'record', 'video']).describe('image=图片，record=语音，video=视频'),
       path: z.string().min(1).describe('本机文件路径（绝对路径或 ~/ 开头）'),
       fileName: z.string().optional().describe('收端显示的文件名（可选）'),
@@ -4863,6 +4914,7 @@ export const AI_TOOLS: AiTool[] = [
     run: async ({
       peerType,
       targetId,
+      tempGroupCode,
       kind,
       path,
       fileName,
@@ -4879,11 +4931,19 @@ export const AI_TOOLS: AiTool[] = [
       if (!existsSync(filePath)) {
         throw new Error(`文件不存在：${filePath}（path 必须是本机文件的实际路径）`);
       }
-      const send = services().messageSend;
+      const svc = services();
+      const send = svc.messageSend;
+      const resolvedTempGroup = await resolveMcpTempGroupCode(
+        svc,
+        peerType,
+        targetId,
+        tempGroupCode,
+      );
       const dress = dressFromArgs(dressArgs);
       const common = {
         peerType,
         targetId,
+        ...(resolvedTempGroup !== undefined ? { tempGroupCode: resolvedTempGroup } : {}),
         ...(dress ? { dress } : {}),
         ...(fileName !== undefined ? { fileName } : {}),
         ...(width !== undefined ? { width } : {}),
@@ -4954,19 +5014,28 @@ export const AI_TOOLS: AiTool[] = [
     input: z.object({
       peerType: z.enum(['c2c', 'group']).describe('c2c=私聊（需要 uid），group=群聊'),
       targetId: z.string().min(1).describe('群号（群聊）或 QQ 号 / uid（私聊）'),
+      tempGroupCode: tempGroupCodeField,
       path: z.string().min(1).describe('本机文件路径（绝对路径或 ~/ 开头）'),
       fileName: z.string().optional().describe('收端显示的文件名（可选，缺省用路径的文件名）'),
       folderId: z.string().optional().describe('群文件目录（仅群聊；缺省 / 根目录）'),
     }),
-    run: async ({ peerType, targetId, path, fileName, folderId }) => {
+    run: async ({ peerType, targetId, tempGroupCode, path, fileName, folderId }) => {
       onlinePid();
       const filePath = resolveLocalPath(path);
       if (!existsSync(filePath)) {
         throw new Error(`文件不存在：${filePath}（path 必须是本机文件的实际路径）`);
       }
-      const outcome = await services().messageSend.sendFile({
+      const svc = services();
+      const resolvedTempGroup = await resolveMcpTempGroupCode(
+        svc,
         peerType,
         targetId,
+        tempGroupCode,
+      );
+      const outcome = await svc.messageSend.sendFile({
+        peerType,
+        targetId,
+        ...(resolvedTempGroup !== undefined ? { tempGroupCode: resolvedTempGroup } : {}),
         path: filePath,
         ...(fileName !== undefined ? { fileName } : {}),
         ...(folderId !== undefined ? { folderId } : {}),
@@ -5009,13 +5078,14 @@ export const AI_TOOLS: AiTool[] = [
     input: z.object({
       peerType: z.enum(['c2c', 'group']).describe('c2c=私聊，group=群聊'),
       targetId: z.string().min(1).describe('群号（群聊）或 QQ 号 / uid（私聊）'),
+      tempGroupCode: tempGroupCodeField,
       elements: z
         .string()
         .min(2)
         .describe('元素数组的 JSON 文本，如 [{"kind":"markdown","markdownContent":"hi"}]'),
       ...dressInputShape,
     }),
-    run: async ({ peerType, targetId, elements, ...dressArgs }) => {
+    run: async ({ peerType, targetId, tempGroupCode, elements, ...dressArgs }) => {
       let parsed: unknown;
       try {
         parsed = JSON.parse(elements);
@@ -5038,10 +5108,18 @@ export const AI_TOOLS: AiTool[] = [
         }
       });
       onlinePid(); // 同 send_text_message：离线/完全离线模式先报可读错误
-      const dress = dressFromArgs(dressArgs);
-      const outcome = await services().messageSend.sendElements({
+      const svc = services();
+      const resolvedTempGroup = await resolveMcpTempGroupCode(
+        svc,
         peerType,
         targetId,
+        tempGroupCode,
+      );
+      const dress = dressFromArgs(dressArgs);
+      const outcome = await svc.messageSend.sendElements({
+        peerType,
+        targetId,
+        ...(resolvedTempGroup !== undefined ? { tempGroupCode: resolvedTempGroup } : {}),
         elements: parsed as unknown as SendElement[],
         ...(dress ? { dress } : {}),
       });
@@ -5073,6 +5151,7 @@ export const AI_TOOLS: AiTool[] = [
     input: z.object({
       peerType: z.enum(['c2c', 'group']).describe('c2c=私聊，group=群聊'),
       targetId: z.string().min(1).describe('群号（群聊）或 QQ 号 / uid（私聊）'),
+      tempGroupCode: tempGroupCodeField,
       nodes: z
         .string()
         .min(2)
@@ -5080,7 +5159,7 @@ export const AI_TOOLS: AiTool[] = [
           '节点数组的 JSON 文本，如 [{"userUin":123,"nickname":"张三","elements":[{"kind":"text","textContent":"hi"}]}]',
         ),
     }),
-    run: async ({ peerType, targetId, nodes }) => {
+    run: async ({ peerType, targetId, tempGroupCode, nodes }) => {
       let parsed: unknown;
       try {
         parsed = JSON.parse(nodes);
@@ -5105,9 +5184,17 @@ export const AI_TOOLS: AiTool[] = [
         }
       });
       onlinePid(); // 同其它发送工具：离线 / 完全离线模式先报可读错误
-      const outcome = await services().messageSend.sendForward({
+      const svc = services();
+      const resolvedTempGroup = await resolveMcpTempGroupCode(
+        svc,
         peerType,
         targetId,
+        tempGroupCode,
+      );
+      const outcome = await svc.messageSend.sendForward({
+        peerType,
+        targetId,
+        ...(resolvedTempGroup !== undefined ? { tempGroupCode: resolvedTempGroup } : {}),
         nodes: parsed as never,
       });
       return { ...outcome, sent: outcome.ok };
