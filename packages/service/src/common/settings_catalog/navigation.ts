@@ -1103,7 +1103,7 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
       ['group-message-level', '显示群成员等级'],
       ['group-message-title', '显示群成员头衔与身份', '群主', '管理员'],
       ['avatar-pendant', '聊天头像挂件'],
-      ['chat-qqshow', '优先使用 QQ 秀替换头像', '聊天 QQ 秀替换头像', 'QQ 秀'],
+      ['chat-qqshow', '显示 QQ 秀头像', '优先使用 QQ 秀替换头像', '聊天 QQ 秀替换头像', 'QQ 秀'],
       [
         'message-bubble',
         '消息气泡',

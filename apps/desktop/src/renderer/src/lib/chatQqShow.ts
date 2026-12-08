@@ -10,7 +10,7 @@
 import { createContext, useEffect, useState, useSyncExternalStore, type RefObject } from 'react';
 import { client } from '../trpc/client';
 
-/** 设置里「聊天 QQ 秀替换头像」的广播值；默认关，避免无 Provider 的测试环境发请求。 */
+/** 设置里「显示 QQ 秀头像」的广播值；默认关，避免无 Provider 的测试环境发请求。 */
 export const ChatQqShowEnabledContext = createContext(false);
 /** 与 service 的默认分钟数保持一致。 */
 export const DEFAULT_CHAT_QQ_SHOW_MINUTES = 5;
