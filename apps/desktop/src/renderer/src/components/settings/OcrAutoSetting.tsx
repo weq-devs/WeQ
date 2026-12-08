@@ -121,7 +121,8 @@ export function OcrAutoSetting() {
   const items = useMemo<PickItem[]>(() => {
     const list: PickItem[] = [];
     const seen = new Set<string>();
-    for (const c of (conversations.data ?? []) as ConvWire[]) {
+    const convRows = Array.isArray(conversations.data) ? (conversations.data as ConvWire[]) : [];
+    for (const c of convRows) {
       if (!c.targetUid) continue;
       const type = classifyChatType(c.chatType);
       if (type !== 'group' && type !== 'direct') continue;

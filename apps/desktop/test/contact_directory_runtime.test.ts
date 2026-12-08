@@ -583,7 +583,9 @@ it('缓存更新覆盖非好友和临时会话但不查线索，群聊只更新�
   await runtime.rebuild();
   await waitFor(() => expect(runtime.cache.progress.total).toBe(7));
   await waitFor(() => expect(runtime.cache.progress.status).toBe('completed'));
-  expect(services.recentContacts.getRecentContact).toHaveBeenCalledWith(-1);
+  expect(services.recentContacts.getRecentContact).toHaveBeenCalledWith(-1, 0, {
+    summaryOnly: true,
+  });
   expect(services.peerStats.getQqLevel.mock.calls.map(([uin]) => uin).sort()).toEqual([
     '12345',
     '23456',
