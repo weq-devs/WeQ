@@ -665,7 +665,7 @@ describe('MessageSendService.sendText（离线集成）', () => {
     nested73: { flag1: 0, flag2: 0, flag3: 0, flag4: 0, flag7: 0 },
     flag96: 0,
   };
-  const defaultGroupDress = [
+  const defaultDress = [
     { generalFlags: { bubbleDiyTextId: 0, flag16: 0, widgetId: 0, font: fontWireFields } },
     { bubble: { id: 0 } },
   ];
@@ -775,9 +775,9 @@ describe('MessageSendService.sendText（离线集成）', () => {
         elements: [{ kind: 'text', textContent: '账号气泡' }],
         preparedChatFont: preview.font,
       });
-      expect(elemsOf(native.calls[0]!.body).filter((elem) => 'bubble' in elem)).toEqual(
-        peerType === 'group' ? [{ bubble: { id: 0 } }] : [],
-      );
+      expect(elemsOf(native.calls[0]!.body).filter((elem) => 'bubble' in elem)).toEqual([
+        { bubble: { id: 0 } },
+      ]);
       expect(saved[0]).toMatchObject({
         localSent: true,
         decoration: { bubbleId: 2116371, fontId: 31001 },
@@ -847,18 +847,7 @@ describe('MessageSendService.sendText（离线集成）', () => {
             bubbleDiyTextId: 0,
             flag16: 0,
             widgetId: 22,
-            font:
-              peerType === 'group'
-                ? fontWireFields
-                : {
-                    fontId2: 0x10000,
-                    flag25: 0,
-                    flag30: 0,
-                    flag31: 0,
-                    flag34: 0,
-                    nested73: { flag2: 0 },
-                    flag96: 0,
-                  },
+            font: fontWireFields,
           },
         },
         { bubble: { id: 11 } },
@@ -906,7 +895,7 @@ describe('MessageSendService.sendText（离线集成）', () => {
       preparedChatFont: null,
     });
     expect(elemsOf(native.calls[1]!.body)).toEqual([
-      ...defaultGroupDress,
+      ...defaultDress,
       { text: { str: '明确不带字体' } },
     ]);
     expect(saved[1]!.decoration).toBeUndefined();
@@ -968,12 +957,12 @@ describe('MessageSendService.sendText（离线集成）', () => {
           {
             generalFlags: {
               bubbleDiyTextId: 0,
-              ...(peerType === 'group' ? { flag16: 0 } : {}),
+              flag16: 0,
               widgetId: 0,
               font: { ...fontWireFields, fontId2: [72057, 66173][index] },
             },
           },
-          ...(peerType === 'group' ? [{ bubble: { id: 0 } }] : []),
+          { bubble: { id: 0 } },
           { text: { str: ['第一条', '第二条'][index] } },
         ]);
       }
@@ -1094,6 +1083,7 @@ describe('MessageSendService.sendText（离线集成）', () => {
     expect(request.messageBody.richText.elems[0]).toEqual({
       generalFlags: {
         bubbleDiyTextId: 0,
+        flag16: 0,
         widgetId: 0,
         font: { ...fontWireFields, fontId2: 0x01017684 },
       },
@@ -1129,7 +1119,10 @@ describe('MessageSendService.sendText（离线集成）', () => {
     const request = decode(SEND_MESSAGE_REQUEST, native.calls[0]!.body) as {
       messageBody: { richText: { elems: Record<string, unknown>[] } };
     };
-    expect(request.messageBody.richText.elems).toEqual([{ text: { str: '缺少当前原值' } }]);
+    expect(request.messageBody.richText.elems).toEqual([
+      ...defaultDress,
+      { text: { str: '缺少当前原值' } },
+    ]);
   });
 
   it('同款并发发送合并历史原值查询', async () => {
@@ -1284,7 +1277,7 @@ describe('MessageSendService.sendText（离线集成）', () => {
       const { native, svc } = withDressFont({ activeFontId: 0x10000, useAccountFont: false });
       await svc.sendText({ ...group, text: '超范围' });
       expect(elemsOf(native.calls[0]!.body)).toEqual([
-        ...defaultGroupDress,
+        ...defaultDress,
         { text: { str: '超范围' } },
       ]);
     });
@@ -1349,7 +1342,10 @@ describe('MessageSendService.sendText（离线集成）', () => {
           preparedChatFont: { fontId: 22045, fontId2Raw: 0x11d56 },
           dress: { fontId2Raw: 0x11d56 },
         });
-        expect(elemsOf(native.calls[0]!.body)).toEqual([{ text: { str: '普通字体' } }]);
+        expect(elemsOf(native.calls[0]!.body)).toEqual([
+          ...defaultDress,
+          { text: { str: '普通字体' } },
+        ]);
         await svc.sendText({ ...group, text: '装扮字体' });
         expect(elemsOf(native.calls[1]!.body)[0]).toMatchObject({
           generalFlags: { font: { fontId2: 0x11d56 } },
@@ -1509,7 +1505,7 @@ describe('MessageSendService.sendText（离线集成）', () => {
     expect(Number(body.routingHead?.grp?.groupCode)).toBe(2863253201);
     const elems = body.messageBody?.richText?.elems ?? [];
     expect(elems).toHaveLength(6);
-    expect(elems.slice(0, 2)).toEqual(defaultGroupDress);
+    expect(elems.slice(0, 2)).toEqual(defaultDress);
     expect(elems[2]).toHaveProperty('replyElement');
     expect(elems[3]).toHaveProperty('text');
     expect(elems[5]).toEqual({ text: { str: '你好' } });
@@ -1665,16 +1661,15 @@ describe('MessageSendService.sendText（离线集成）', () => {
     async (peerType) => {
       const native = fakeNative();
       const svc = new MessageSendService(native as never, fakeSession(), () => 1);
-      const dress = peerType === 'group' ? defaultGroupDress : [];
       for (const text of [' ', '\n', '\n\n', ' \t\r\n ', '\n 正文 \n']) {
         await svc.sendText({ peerType, targetId: '20002', text });
         const body = decode(SEND_MESSAGE_REQUEST, native.calls.at(-1)!.body);
-        expect(body.messageBody.richText.elems).toEqual([...dress, { text: { str: text } }]);
+        expect(body.messageBody.richText.elems).toEqual([...defaultDress, { text: { str: text } }]);
       }
       await svc.sendText({ peerType, targetId: '20002', text: '', replyToMsgSeq: 7 });
       const body = decode(SEND_MESSAGE_REQUEST, native.calls.at(-1)!.body);
       expect(body.messageBody.richText.elems).toMatchObject([
-        ...dress,
+        ...(peerType === 'group' ? defaultDress : []),
         { replyElement: { origMsgSeq: [7] } },
         { text: { str: ' ' } },
       ]);
@@ -1739,7 +1734,7 @@ describe('MessageSendService.sendText（离线集成）', () => {
       messageBody?: { richText?: { elems?: Record<string, unknown>[] } };
     };
     const elems = body.messageBody?.richText?.elems ?? [];
-    expect(elems).toEqual([...defaultGroupDress, { text: { str: '你好' } }]);
+    expect(elems).toEqual([...defaultDress, { text: { str: '你好' } }]);
   });
 
   it('非法装扮 id：联网之前就拦下', async () => {
