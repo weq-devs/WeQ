@@ -103,7 +103,12 @@ it.each(['direct', 'group'] as const)(
       const props = profile.mock.lastCall![0] as ComponentProps<typeof MemberProfileCard>;
       act(() => props.onOpenChat!());
       expect(close).toHaveBeenCalledOnce();
-      expect(open).toHaveBeenCalledWith({ kind: 'direct', user: props.member });
+      expect(open).toHaveBeenCalledWith({
+        kind: 'direct',
+        user: props.member,
+        tempSourceGroupCode: kind === 'group' ? conversation.id : undefined,
+        tempSourceGroupName: kind === 'group' ? conversation.group!.name : undefined,
+      });
     } finally {
       act(() => root.unmount());
       host.remove();

@@ -3001,13 +3001,19 @@ it('群资料批次更新只替换实际变化的消息发送者，不重建其�
             senderUin: profile.uin,
             sendTime: '1794200000',
             elements: [{ type: 'text', data: { textContent: `正文 ${profile.uid}` } }],
-            ...(index === 1
-              ? { recall: { revokeUid: 'u_alice', sameSender: false, recallTs: 1794200010 } }
-              : {}),
           })),
           {
-            msgId: 'reply',
+            msgId: 'recalled',
             msgSeq: '3',
+            senderUid: 'u_bob',
+            senderUin: '20002',
+            sendTime: '1794200000',
+            elements: [{ type: 'text', data: { textContent: '正文 recalled' } }],
+            recall: { revokeUid: 'u_alice', sameSender: false, recallTs: 1794200010 },
+          },
+          {
+            msgId: 'reply',
+            msgSeq: '4',
             senderUid: 'u_bob',
             senderUin: '20002',
             sendTime: '1794200000',
@@ -3026,8 +3032,10 @@ it('群资料批次更新只替换实际变化的消息发送者，不重建其�
       }),
     );
     const alice = row('u_alice'),
-      bob = row('u_bob');
+      bob = row('u_bob'),
+      recalled = row('recalled');
     expect(alice.sender?.displayName).toBe('甲备注');
+    expect(recalled.recallRevokerName).toBe('甲备注');
     f.profiles = [
       ...f.profiles,
       { uid: 'u_unrelated', uin: '20003', nick: '无关昵称', remark: '' },
@@ -3035,6 +3043,7 @@ it('群资料批次更新只替换实际变化的消息发送者，不重建其�
     await render();
     expect(row('u_alice')).toBe(alice);
     expect(row('u_bob')).toBe(bob);
+    expect(row('recalled')).toBe(recalled);
     f.profiles = f.profiles.map((profile) =>
       profile.uid === 'u_alice' ? { ...profile, remark: '新备注' } : profile,
     );
@@ -3044,6 +3053,9 @@ it('群资料批次更新只替换实际变化的消息发送者，不重建其�
     expect(row('u_alice').qqElements).toBe(alice.qqElements);
     expect(row('u_alice').body).toBe(alice.body);
     expect(row('u_bob')).toBe(bob);
+    expect(row('recalled').recallRevokerName).toBe('新备注');
+    expect(row('recalled').sender).toBe(recalled.sender);
+    expect(row('recalled').qqElements).toBe(recalled.qqElements);
     const renamed = row('u_alice');
     f.bots = ['u_bob'];
     await render();
@@ -3075,11 +3087,11 @@ it('群资料批次更新只替换实际变化的消息发送者，不重建其�
         ?.data.origSenderDisplayName;
     await updateMember('群名片');
     expect(row('u_alice').sender?.displayName).toBe('群名片');
-    expect(row('u_bob').recallRevokerName).toBe('群名片');
+    expect(row('recalled').recallRevokerName).toBe('群名片');
     expect(quotedName()).toBe('群名片');
     await updateMember('');
     expect(row('u_alice').sender?.displayName).toBe('20001');
-    expect(row('u_bob').recallRevokerName).toBe('20001');
+    expect(row('recalled').recallRevokerName).toBe('20001');
     expect(quotedName()).toBe('20001');
   } finally {
     act(() => root.unmount());

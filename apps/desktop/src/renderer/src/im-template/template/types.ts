@@ -28,6 +28,7 @@ export type User = {
   clone?: boolean;
   isFriend?: boolean;
   friendshipKnown?: boolean;
+  profileContext?: { groupCode: string; groupName: string; member?: Partial<GroupMember> };
 };
 
 /** profile_info_v6 21000 列解出的资料扩展信息（特权/互动标识/教育/所在地/兴趣/空间相册）。 */
@@ -75,7 +76,6 @@ export type OnlineStatusInfo = {
 };
 
 export type Contact = User & {
-  profileContext?: { groupCode: string; groupName: string; member?: Partial<GroupMember> };
   sigUpdateTime?: number;
   createdAt: string;
   categoryId?: number;
