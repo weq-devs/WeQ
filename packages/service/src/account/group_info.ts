@@ -374,6 +374,8 @@ export class GroupInfoService {
         muteUntil: row.shutUpTime,
         adminFlag: row.permission === 1 || row.permission === 2 ? 1 : 0,
         memberFlag: 0,
+        // 在线成员协议没有 64022，只能按自动策略展示。
+        titleDisplay: null,
         customTitle: row.specialTitle,
         memberLevel: row.level,
       }));
@@ -1708,6 +1710,10 @@ export class GroupInfoService {
           muteUntil: 0,
           adminFlag: row.adminFlag === 1 || row.permission === 1 || row.permission === 2 ? 1 : 0,
           memberFlag: 1,
+          titleDisplay:
+            typeof row.titleDisplay === 'number' && Number.isFinite(row.titleDisplay)
+              ? row.titleDisplay
+              : null,
           customTitle: text(row.customTitle ?? row.specialTitle),
           memberLevel: number(row.memberLevel ?? row.level),
         },

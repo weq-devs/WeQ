@@ -46,7 +46,7 @@ describe('群消息头衔固定展示', () => {
   it('固定配色样式由共享组件加载，保留独立深色 token 并移除等级分档色', () => {
     const css = readFileSync(resolve('src/renderer/src/styles/group-message-badge.css'), 'utf8');
     expect(css).toContain("html[data-theme='dark'] .member-badge");
-    for (const role of ['owner', 'admin', 'custom', 'neutral'])
+    for (const role of ['owner', 'admin', 'custom', 'identity', 'neutral'])
       expect(css).toContain(`--weq-title-${role}-bg`);
     expect(css).not.toMatch(/\.level-\d/);
     if (!process.env.WEQ_GROUP_BADGE_QA_DIR) return;
@@ -106,6 +106,40 @@ describe('群消息头衔固定展示', () => {
     expect(badge?.textContent).toBe(label);
     expect(badge?.classList.contains(tone)).toBe(true);
   });
+  it('64022 身份段覆盖自动优先级：300/301 忽略专属，315 只显示等级', () => {
+    const titled = { role: 'member', customTitle: '专属头衔', memberLevel: 7, levelName: 'Lv7' };
+    const forcedOwner = render({ ...titled, role: 'owner', titleDisplay: 300 });
+    expect(forcedOwner?.textContent).toBe('Lv7 · 群主');
+    expect(forcedOwner?.classList.contains('owner')).toBe(true);
+    const forcedAdmin = render({ ...titled, titleDisplay: 301 });
+    expect(forcedAdmin?.textContent).toBe('Lv7 · 管理员');
+    expect(forcedAdmin?.classList.contains('admin')).toBe(true);
+    const levelOnly = render({ ...titled, titleDisplay: 315 });
+    expect(levelOnly?.textContent).toBe('Lv7');
+    expect(levelOnly?.classList.contains('neutral')).toBe(true);
+  });
+
+  it('64022 校园身份段显示身份标签并忽略专属头衔', () => {
+    const member = { customTitle: '专属头衔', memberLevel: 3, levelName: 'Lv3' };
+    for (const [value, label] of [
+      [332, '班主任'],
+      [333, '老师'],
+      [334, '家长'],
+      [335, '学生'],
+    ] as const) {
+      const badge = render({ ...member, titleDisplay: value });
+      expect(badge?.textContent).toBe(`Lv3 · ${label}`);
+      expect(badge?.classList.contains('identity')).toBe(true);
+    }
+  });
+
+  it('没有 64022（在线成员 / 旧库）时回落到自动优先级', () => {
+    const badge = render({ role: 'admin', customTitle: '专属头衔', memberLevel: 9 });
+    expect(badge?.textContent).toBe('Lv9 · 专属头衔');
+    expect(badge?.classList.contains('admin')).toBe(true);
+    expect(render({ customTitle: '专属头衔', titleDisplay: null })?.textContent).toBe('专属头衔');
+  });
+
   it('数字等级保留，但不参与头衔优先级或配色', () => {
     const badge = render({
       role: 'owner',

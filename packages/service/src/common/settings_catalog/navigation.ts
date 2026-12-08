@@ -199,6 +199,7 @@ function chatMessagePageFor(settingId: string): SettingsPageId {
       'quote-backspace-remove',
       'slash-emoji-input',
       'slash-emoji-auto-replace',
+      'meme-suggest',
     ].includes(settingId)
   )
     return 'chat-interaction';
@@ -1084,6 +1085,7 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
       ['quote-auto-mention', '群聊引用时自动 @ 对方', '引用自动提及'],
       ['slash-emoji-input', '斜杠表情快捷输入', '系统表情快捷搜索'],
       ['slash-emoji-auto-replace', '无需回车即自动替换', '表情自动替换'],
+      ['meme-suggest', '输入联想表情', '关联表情联想', '关键词联想表情'],
       ['quote-backspace-remove', '按退格键移除引用', '退格取消引用', 'Backspace'],
       ['auto-transcribe-voice', '语音消息自动转文字', '语音自动识别'],
       ['custom-message-display', '消息样式与预览', '内容显示', '自定义消息显示'],

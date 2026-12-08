@@ -143,6 +143,7 @@ const GroupMemberRow = memo(function GroupMemberRow({
               role: member.role,
               customTitle: member.customTitle,
               levelName: member.levelName,
+              titleDisplay: member.titleDisplay,
             }}
           />
         </span>

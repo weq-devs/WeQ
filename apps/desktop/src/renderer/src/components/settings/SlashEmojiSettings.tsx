@@ -19,6 +19,10 @@ export function SlashEmojiSettings() {
           control={<SharedDisplayToggle name="slashEmojiAutoReplace" label="无需回车即自动替换" />}
         />
       ) : null}
+      <Row
+        settingId="meme-suggest"
+        control={<SharedDisplayToggle name="memeSuggestEnabled" label="输入联想表情" />}
+      />
     </>
   );
 }
