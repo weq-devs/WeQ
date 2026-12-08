@@ -4861,6 +4861,12 @@ export const AI_TOOLS: AiTool[] = [
         .positive()
         .optional()
         .describe('被引用消息发送者的 QQ 号（可选，带上更稳）'),
+      suppressDeviceEcho: z
+        .boolean()
+        .optional()
+        .describe(
+          '发送到「我的手机 / 我的平板」时，是否通过本地 QQ 代理拦截本机同步回声以避免电脑 QQ 出现未读红点（默认 true）',
+        ),
       ...dressInputShape,
     }),
     run: async ({
@@ -4872,6 +4878,7 @@ export const AI_TOOLS: AiTool[] = [
       replyToMsgSeq,
       replyToClientSeq,
       replyToSenderUin,
+      suppressDeviceEcho,
       ...dressArgs
     }) => {
       // 前置校验：未登录 QQ / 完全离线模式在这里就给出中文可读报错（与其它在线工具一致）。
@@ -4884,18 +4891,33 @@ export const AI_TOOLS: AiTool[] = [
         tempGroupCode,
       );
       const dress = dressFromArgs(dressArgs);
-      const outcome = await svc.messageSend.sendText({
-        peerType,
-        targetId,
-        ...(resolvedTempGroup !== undefined ? { tempGroupCode: resolvedTempGroup } : {}),
-        text,
-        ...(at && at.length > 0 ? { at } : {}),
-        ...(replyToMsgSeq !== undefined ? { replyToMsgSeq } : {}),
-        ...(replyToClientSeq !== undefined ? { replyToClientSeq } : {}),
-        ...(replyToSenderUin !== undefined ? { replyToSenderUin } : {}),
-        ...(dress ? { dress } : {}),
-      });
-      return { ...outcome, sent: outcome.ok };
+      const trimmedTarget = targetId.trim();
+      const cancelEchoSuppression =
+        peerType === 'c2c' &&
+        resolvedTempGroup === undefined &&
+        isDatalineUid(trimmedTarget) &&
+        !isDatalineSelfUid(trimmedTarget) &&
+        suppressDeviceEcho !== false
+          ? await svc.qqClientSync?.suppressDatalineEcho(trimmedTarget, text)
+          : undefined;
+      try {
+        const outcome = await svc.messageSend.sendText({
+          peerType,
+          targetId,
+          ...(resolvedTempGroup !== undefined ? { tempGroupCode: resolvedTempGroup } : {}),
+          text,
+          ...(at && at.length > 0 ? { at } : {}),
+          ...(replyToMsgSeq !== undefined ? { replyToMsgSeq } : {}),
+          ...(replyToClientSeq !== undefined ? { replyToClientSeq } : {}),
+          ...(replyToSenderUin !== undefined ? { replyToSenderUin } : {}),
+          ...(dress ? { dress } : {}),
+        });
+        if (!outcome.ok) cancelEchoSuppression?.();
+        return { ...outcome, sent: outcome.ok };
+      } catch (error) {
+        cancelEchoSuppression?.();
+        throw error;
+      }
     },
   }),
 

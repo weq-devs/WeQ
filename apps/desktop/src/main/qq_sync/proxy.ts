@@ -8,6 +8,7 @@ import {
   decodedBody,
   inspectRecallPush,
 } from '@weqbot/protocol/qq-sync';
+import { filterDatalineEchoPush, type DatalineTextEcho } from './dataline_echo';
 import type { RecallJournal } from './recall_journal';
 
 export interface SyncCredential {
@@ -42,6 +43,17 @@ interface Tunnel {
 }
 
 const CONNECT_TIMEOUT_MS = 15_000;
+const DEFAULT_DATALINE_SUPPRESSION_TTL_MS = 30_000;
+const MAX_DATALINE_SUPPRESSION_TTL_MS = 120_000;
+const MAX_DATALINE_SUPPRESSIONS_PER_ACCOUNT = 256;
+
+interface DatalineSuppressionEntry {
+  id: string;
+  generation: string;
+  dstTerType: 1 | 2 | 3;
+  textHash: string;
+  expiresAt: number;
+}
 
 /** 登录前导字节透传，已识别的完整 MSF 帧供解密和边界判断。 */
 export class FrameBuffer {
@@ -106,8 +118,10 @@ export class QqSyncProxy {
     string,
     { value: RecallPolicy; expires: number; generation: string }
   >();
+  private readonly datalineSuppressions = new Map<string, DatalineSuppressionEntry[]>();
   private lastRecallError = '';
   private filteredRecalls = 0;
+  private filteredDatalineEchoes = 0;
   private queuedLiveFrames = 0;
   constructor(private readonly journal?: RecallJournal) {}
 
@@ -128,6 +142,74 @@ export class QqSyncProxy {
       policy.generation === this.credentials.get(uin)?.generation
       ? policy.value
       : undefined;
+  }
+
+  suppressDatalineEcho(
+    uin: string,
+    generation: string,
+    entry: { id: string; dstTerType: 1 | 2 | 3; textHash: string; ttlMs?: number },
+  ) {
+    if (this.credentials.get(uin)?.generation !== generation) throw new Error('QQ 会话已变化');
+    const now = Date.now();
+    const ttl = Math.max(
+      1000,
+      Math.min(MAX_DATALINE_SUPPRESSION_TTL_MS, entry.ttlMs ?? DEFAULT_DATALINE_SUPPRESSION_TTL_MS),
+    );
+    const active = this.activeDatalineSuppressions(uin, now).filter((item) => item.id !== entry.id);
+    active.push({
+      id: entry.id,
+      generation,
+      dstTerType: entry.dstTerType,
+      textHash: entry.textHash,
+      expiresAt: now + ttl,
+    });
+    if (active.length > MAX_DATALINE_SUPPRESSIONS_PER_ACCOUNT) {
+      active.splice(0, active.length - MAX_DATALINE_SUPPRESSIONS_PER_ACCOUNT);
+    }
+    this.datalineSuppressions.set(uin, active);
+  }
+
+  cancelDatalineEcho(uin: string, generation: string, id: string) {
+    const list = this.datalineSuppressions.get(uin);
+    if (!list?.length) return;
+    const next = list.filter((item) => !(item.id === id && item.generation === generation));
+    if (next.length) this.datalineSuppressions.set(uin, next);
+    else this.datalineSuppressions.delete(uin);
+  }
+
+  private activeDatalineSuppressions(uin: string, now = Date.now()): DatalineSuppressionEntry[] {
+    const list = this.datalineSuppressions.get(uin);
+    if (!list?.length) return [];
+    const generation = this.credentials.get(uin)?.generation;
+    if (!generation) {
+      this.datalineSuppressions.delete(uin);
+      return [];
+    }
+    const active = list.filter((item) => item.generation === generation && item.expiresAt > now);
+    if (active.length !== list.length) {
+      if (active.length) this.datalineSuppressions.set(uin, active);
+      else this.datalineSuppressions.delete(uin);
+    }
+    return active;
+  }
+
+  private consumeDatalineSuppression(
+    uin: string,
+    generation: string,
+    echo: DatalineTextEcho,
+  ): boolean {
+    const active = this.activeDatalineSuppressions(uin);
+    const index = active.findIndex(
+      (item) =>
+        item.generation === generation &&
+        item.dstTerType === echo.dstTerType &&
+        item.textHash === echo.textHash,
+    );
+    if (index < 0) return false;
+    active.splice(index, 1);
+    if (active.length) this.datalineSuppressions.set(uin, active);
+    else this.datalineSuppressions.delete(uin);
+    return true;
   }
 
   subscribeLive(uin: string, generation: string, socket: Socket) {
@@ -151,6 +233,7 @@ export class QqSyncProxy {
     this.live.get(uin)?.socket.destroy();
     this.credentials.delete(uin);
     this.policies.delete(uin);
+    this.datalineSuppressions.delete(uin);
     for (const tunnel of this.tunnels.values()) {
       if (tunnel.template?.outer.uin === uin) tunnel.template = undefined;
       if (tunnel.pendingAccount?.uin === uin) tunnel.pendingAccount = undefined;
@@ -184,6 +267,7 @@ export class QqSyncProxy {
       delivered: this.deliveredCount,
       recallError: this.lastRecallError,
       filteredRecalls: this.filteredRecalls,
+      filteredDatalineEchoes: this.filteredDatalineEchoes,
       queuedLiveFrames: this.queuedLiveFrames,
     };
   }
@@ -217,6 +301,7 @@ export class QqSyncProxy {
     this.live.clear();
     this.credentials.clear();
     this.policies.clear();
+    this.datalineSuppressions.clear();
     for (const tunnel of this.tunnels.values()) {
       clearTimeout(tunnel.fragmentTimer);
       tunnel.client.destroy();
@@ -288,8 +373,11 @@ export class QqSyncProxy {
       upstream.on('data', (data: Buffer) => {
         clearTimeout(tunnel.fragmentTimer);
         if (tunnel.framer.atBoundary) {
+          const activeUin = tunnel.template?.outer.uin ?? tunnel.pendingAccount?.uin;
           tunnel.filtering = Boolean(
-            tunnel.template && this.recallPolicy(tunnel.template.outer.uin)?.block,
+            activeUin &&
+              (this.recallPolicy(activeUin)?.block ||
+                this.activeDatalineSuppressions(activeUin).length > 0),
           );
         }
         if (tunnel.filtering) {
@@ -399,7 +487,9 @@ export class QqSyncProxy {
       tunnel.pendingAccount = undefined;
       const policy = this.recallPolicy(uin);
       const live = this.live.get(uin);
-      if (!live && (!policy || !credential.selfUid || !this.journal)) return frame;
+      const suppressions = this.activeDatalineSuppressions(uin);
+      if (!live && (!policy || !credential.selfUid || !this.journal) && !suppressions.length)
+        return frame;
       const body = decodedBody(inner);
       if (live?.generation === credential.generation && body.byteLength <= 256 * 1024) {
         // WeQ 消费落后时退出订阅，由宿主重新连接并通过数据库补齐。
@@ -409,23 +499,39 @@ export class QqSyncProxy {
           this.queuedLiveFrames++;
         }
       }
-      if (!policy || !credential.selfUid || !this.journal) return frame;
-      const protects = (target: { kind: 'c2c' | 'group'; conv: string }) =>
-        policy.all ||
-        policy.targets.some((item) => item.kind === target.kind && item.id === target.conv);
-      const inspected = inspectRecallPush(
-        body,
-        credential.selfUid,
-        protects,
-        filtering && policy.block,
-      );
-      this.journal.append(policy.owner, inspected.observed);
-      this.lastRecallError = '';
-      if (!inspected.removed) return frame;
-      const plain = buildServerPlain({ ...inner, body: inspected.body, dataFlag: 0 });
-      const output = buildServerFrame({ ...outer, plain, key });
-      this.filteredRecalls += inspected.removed;
-      return output;
+      let nextBody: Buffer = body;
+      let removed = 0;
+      if (policy && credential.selfUid && this.journal) {
+        const protects = (target: { kind: 'c2c' | 'group'; conv: string }) =>
+          policy.all ||
+          policy.targets.some((item) => item.kind === target.kind && item.id === target.conv);
+        const inspected = inspectRecallPush(
+          nextBody,
+          credential.selfUid,
+          protects,
+          filtering && policy.block,
+        );
+        this.journal.append(policy.owner, inspected.observed);
+        this.lastRecallError = '';
+        if (inspected.removed) {
+          nextBody = inspected.body;
+          removed += inspected.removed;
+          this.filteredRecalls += inspected.removed;
+        }
+      }
+      if (filtering && suppressions.length) {
+        const suppressed = filterDatalineEchoPush(nextBody, (echo) =>
+          this.consumeDatalineSuppression(uin, credential.generation, echo),
+        );
+        if (suppressed.removed) {
+          nextBody = suppressed.body;
+          removed += suppressed.removed;
+          this.filteredDatalineEchoes += suppressed.removed;
+        }
+      }
+      if (!removed) return frame;
+      const plain = buildServerPlain({ ...inner, body: nextBody, dataFlag: 0 });
+      return buildServerFrame({ ...outer, plain, key });
     } catch (error) {
       if (filtering) this.lastRecallError = (error as Error).message;
       return frame;

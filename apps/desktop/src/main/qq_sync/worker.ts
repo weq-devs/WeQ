@@ -141,6 +141,23 @@ const schema = z.discriminatedUnion('op', [
     generation: z.string(),
     ack: z.array(z.string()).max(64),
   }),
+  z.object({
+    op: z.literal('suppress-dataline-echo'),
+    token: z.string(),
+    uin: z.string(),
+    generation: z.string().max(128),
+    id: z.string().min(1).max(128),
+    dstTerType: z.union([z.literal(1), z.literal(2), z.literal(3)]),
+    textHash: z.string().regex(/^[a-f\d]{64}$/i),
+    ttlMs: z.number().int().min(1000).max(120_000).optional(),
+  }),
+  z.object({
+    op: z.literal('cancel-dataline-echo'),
+    token: z.string(),
+    uin: z.string(),
+    generation: z.string().max(128),
+    id: z.string().min(1).max(128),
+  }),
   z.object({ op: z.literal('live'), token: z.string(), uin: z.string(), generation: z.string() }),
   z.object({ op: z.literal('forget'), token: z.string(), uin: z.string() }),
   z.object({
@@ -283,6 +300,17 @@ async function serve() {
           result = true;
         } else if (request.op === 'recall-events') {
           result = proxy.takeRecallEvents(request.uin, request.generation, request.ack);
+        } else if (request.op === 'suppress-dataline-echo') {
+          proxy.suppressDatalineEcho(request.uin, request.generation, {
+            id: request.id,
+            dstTerType: request.dstTerType,
+            textHash: request.textHash,
+            ttlMs: request.ttlMs,
+          });
+          result = true;
+        } else if (request.op === 'cancel-dataline-echo') {
+          proxy.cancelDatalineEcho(request.uin, request.generation, request.id);
+          result = true;
         } else if (request.op === 'forget') {
           proxy.forget(request.uin);
           result = true;
