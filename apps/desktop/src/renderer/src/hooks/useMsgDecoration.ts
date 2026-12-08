@@ -9,6 +9,7 @@
 
 import { useContext, useInsertionEffect, useLayoutEffect, useState, type RefObject } from 'react';
 import type { ResolvedWidget, MessageBubbleSkin } from '@weq/service';
+import { messageFontSizeEffect, type MessageFontSizeEffect } from '@weq/codec';
 import { trpc } from '../trpc/client';
 import { MsgDecorationEnabledContext } from '../state/messageAppearance';
 import {
@@ -21,17 +22,7 @@ import { toFontFxSkin, type FontFxSkin } from '../lib/dressSkin';
 import { useTabActive } from '../components/RetainedTabs.shared';
 import { messageBubble } from '../lib/messageBubbles';
 import { MessageImageContext } from '../lib/messageImageContext';
-
-type DecorationIds =
-  | {
-      bubbleId: number;
-      fontId: number;
-      widgetId: number;
-      fontId1Raw?: number;
-      fontId2Raw?: number;
-      cachedBubble?: MessageBubbleSkin;
-    }
-  | undefined;
+import type { Message } from '../im-template/template/types';
 
 /**
  * Async per-message decoration. Returns the resolved widget overlay (or null).
@@ -49,13 +40,14 @@ type DecorationIds =
  * 动画画布还大就不放）——量尺寸是每个气泡自己的事，所以数据交给调用方。
  */
 export function useMsgDecoration(
-  decoration: DecorationIds,
+  decoration: Message['decoration'],
   element?: RefObject<HTMLElement | null>,
   outgoing = false,
 ): {
   widget: ResolvedWidget | null;
   bubbleId: number;
   fontId: number;
+  fontSize: MessageFontSizeEffect | undefined;
   systemFont: boolean;
   /** 这款字体的炫彩帧素材（没字体 / 没有 `eimg` 时 null）——气泡按尺寸决定挂不挂。 */
   fontFx: FontFxSkin | null;
@@ -181,6 +173,7 @@ export function useMsgDecoration(
     widget,
     bubbleId: bubbleReady ? bubbleId : 0,
     fontId: fontReady ? fontId : 0,
+    fontSize: enabled.font ? messageFontSizeEffect(decoration) : undefined,
     systemFont: fontReady && !decoration?.fontId1Raw && packedFontType === 2,
     fontFx: fontReady ? toFontFxSkin(font) : null,
     imagePending:

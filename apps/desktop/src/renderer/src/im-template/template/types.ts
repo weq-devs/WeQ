@@ -428,6 +428,7 @@ export type Message = {
     widgetId: number;
     fontId1Raw?: number;
     fontId2Raw?: number;
+    fontSizeRaw?: number;
     cachedBubble?: import('@weq/service').MessageBubbleSkin;
   };
   optimistic?: 'queued' | 'sending' | 'sent' | 'failed';

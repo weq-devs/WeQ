@@ -45,6 +45,7 @@ export function useMessageRowDress(
   return {
     bubbleId: resolved.bubbleId,
     fontId: resolved.fontId,
+    fontSize: resolved.fontSize,
     dressed: Boolean(resolved.bubbleId || localBubble),
     widget: lineWidget,
     fallbackPendant: mine && enabled.widget ? fallbackPendant : undefined,

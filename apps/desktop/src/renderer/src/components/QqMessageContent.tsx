@@ -17,12 +17,14 @@ import { activateProfile } from '../lib/profileClick';
 
 import {
   useContext,
+  useMemo,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from 'react';
 import { ArrowUp } from 'lucide-react';
 import type { UrlVerifyInfo } from '@weq/service';
+import type { MessageFontSizeEffect } from '@weq/codec';
 import { isChatVideoAttachment } from '@weq/service/message-filter';
 import { FaceEmoji } from './FaceEmoji';
 import { QqImage, QqVideo, QqFile, QqVoice, QqMarketFace, QqOnlineFile } from './QqMedia';
@@ -57,6 +59,13 @@ import { QqLinkCard } from './QqLinkCard';
 import { QqInlineKeyboard, type KeyboardButton } from './QqInlineKeyboard';
 import { soleLink } from '../lib/linkify';
 import { QqTextLinks } from './QqTextLinks';
+import { MessageFontText } from './MessageFontText';
+import {
+  fontSeedAt,
+  messageFontSeed,
+  mixedFontSizeApplies,
+  type MessageFontSizing,
+} from '../lib/messageFontSize';
 import { parseFlashShareCode } from '../lib/flashShare';
 import { ProfileNavigationContext, profileTargetUser } from '../lib/profileNavigation';
 import { cn } from '@renderer/lib/utils';
@@ -356,7 +365,13 @@ function trimBoundaryNewline(element: RenderElement, side: 'start' | 'end'): Ren
   return { ...element, data: { ...(element.data ?? {}), textContent: trimmed } };
 }
 
-function MentionNode({ data = {} }: { data?: Record<string, unknown> }) {
+function MentionNode({
+  data = {},
+  fontSizing,
+}: {
+  data?: Record<string, unknown>;
+  fontSizing?: MessageFontSizing;
+}) {
   const open = useContext(ProfileNavigationContext);
   const chatShortcut = useContext(ProfileChatShortcutContext);
   const conv = useContext(ConvContext);
@@ -416,7 +431,7 @@ function MentionNode({ data = {} }: { data?: Record<string, unknown> }) {
           : undefined
       }
     >
-      {text}
+      {fontSizing ? <MessageFontText text={text} {...fontSizing} /> : text}
     </span>
   );
 }
@@ -428,6 +443,7 @@ function ElementNode({
   msgId,
   isSender = true,
   callConv,
+  fontSizing,
 }: {
   element: RenderElement;
   sendTimeMs: number;
@@ -435,6 +451,7 @@ function ElementNode({
   isSender?: boolean;
   /** 会话身份：只有通话气泡用得上（查这通电话有没有录音）。 */
   callConv?: CallConv | null;
+  fontSizing?: MessageFontSizing;
 }): ReactNode {
   if (element.type && MEDIA_KINDS.has(element.type)) {
     return (
@@ -445,14 +462,14 @@ function ElementNode({
     return <FaceNode data={element.data ?? {}} size={INLINE_SIZE} isSender={isSender} />;
   }
   if (element.type === 'at') {
-    return <MentionNode data={element.data} />;
+    return <MentionNode data={element.data} fontSizing={fontSizing} />;
   }
   if (element.type === 'markdown') {
     // QQ 原生 markdownElement。闪传卡片（带 flashTransferInfo）在 QqMessageContent
     // 主体里已被提前认领，走不到这里。
     const data = element.data ?? {};
     const text = String(data.markdownContent || data.markdownTextSummary || '');
-    return text ? <QqMarkdown text={text} /> : null;
+    return text ? <QqMarkdown text={text} fontSizing={fontSizing} /> : null;
   }
   if (element.type === 'call') {
     const data = element.data ?? {};
@@ -471,7 +488,7 @@ function ElementNode({
   if (!text) return null;
   return (
     <span>
-      <QqTextLinks text={text} />
+      <QqTextLinks text={text} fontSize={fontSizing?.effect} fontSeed={fontSizing?.seed} />
     </span>
   );
 }
@@ -487,9 +504,23 @@ function renderElementNodes(
   sendTimeMs: number,
   msgId: string,
   isSender = true,
-  callConv?: CallConv | null,
-  groupImages = false,
+  {
+    callConv,
+    groupImages = false,
+    fontSizing,
+  }: { callConv?: CallConv | null; groupImages?: boolean; fontSizing?: MessageFontSizing } = {},
 ): ReactNode[] {
+  const textSizing =
+    fontSizing?.effect === 'mixed' &&
+    !mixedFontSizeApplies(
+      elements
+        .map((element) =>
+          element.type === 'text' || element.type === 'at' ? plainTextOf(element) : '',
+        )
+        .join(''),
+    )
+      ? undefined
+      : fontSizing;
   const out: ReactNode[] = [];
   let runStart = -1;
   let runItems: RenderElement[] = [];
@@ -520,6 +551,14 @@ function renderElementNodes(
             msgId={msgId}
             isSender={isSender}
             callConv={callConv}
+            fontSizing={
+              textSizing && el.type !== 'face'
+                ? {
+                    effect: textSizing.effect,
+                    seed: fontSeedAt(textSizing.seed, start + i),
+                  }
+                : undefined
+            }
           />
         ))}
       </span>,
@@ -585,6 +624,7 @@ function renderElementNodes(
         msgId={msgId}
         isSender={isSender}
         callConv={callConv}
+        fontSizing={element.type === 'markdown' ? fontSizing : undefined}
       />
     );
     out.push(
@@ -818,11 +858,13 @@ function TextMarkdownDisplay({
   text,
   renderRaw,
   renderDefault,
+  fontSizing,
 }: {
   displayKey?: string;
   text: string;
   renderRaw: () => ReactNode;
   renderDefault: () => ReactNode;
+  fontSizing?: MessageFontSizing;
 }) {
   const override = useTextMarkdownStore((state) =>
     displayKey ? state.modes.get(displayKey) : undefined,
@@ -830,28 +872,45 @@ function TextMarkdownDisplay({
   if (override === undefined) return renderDefault();
   return (
     <div className="message-content qq-message-inline">
-      {override ? <QqMarkdown text={text} /> : renderRaw()}
+      {override ? <QqMarkdown text={text} fontSizing={fontSizing} /> : renderRaw()}
     </div>
   );
 }
 
-export function QqMessageContent(props: Parameters<typeof QqMessageContentBody>[0]) {
+export function QqMessageContent({
+  fontSize,
+  textMarkdownDisplayKey,
+  galleryKey,
+  ...props
+}: Omit<Parameters<typeof QqMessageContentBody>[0], 'fontSizing'> & {
+  fontSize?: MessageFontSizeEffect;
+  textMarkdownDisplayKey?: string;
+  galleryKey?: string;
+}) {
   const body = textMarkdownBody(props.elements);
+  const fontKey = props.msgId || galleryKey || '';
+  const fontSizing = useMemo(
+    () => (fontSize ? { effect: fontSize, seed: messageFontSeed(fontKey) } : undefined),
+    [fontSize, fontKey],
+  );
   const content =
-    body === null || !props.textMarkdownDisplayKey ? (
-      <QqMessageContentBody {...props} />
+    body === null || !textMarkdownDisplayKey ? (
+      <QqMessageContentBody {...props} fontSizing={fontSizing} />
     ) : (
       <TextMarkdownDisplay
-        displayKey={props.textMarkdownDisplayKey}
+        displayKey={textMarkdownDisplayKey}
         text={body}
-        renderDefault={() => <QqMessageContentBody {...props} />}
+        fontSizing={fontSizing}
+        renderDefault={() => <QqMessageContentBody {...props} fontSizing={fontSizing} />}
         renderRaw={() =>
-          renderElementNodes(props.elements, props.sendTimeMs, props.msgId, props.isSender)
+          renderElementNodes(props.elements, props.sendTimeMs, props.msgId, props.isSender, {
+            fontSizing,
+          })
         }
       />
     );
   return (
-    <MediaMessageKeyContext.Provider value={props.galleryKey ?? props.msgId}>
+    <MediaMessageKeyContext.Provider value={galleryKey ?? props.msgId}>
       {content}
     </MediaMessageKeyContext.Provider>
   );
@@ -862,6 +921,7 @@ function QqMessageContentBody({
   sendTimeMs,
   msgId,
   msgSeq,
+  fontSizing,
   isSender = true,
   conversation,
   forwardSource,
@@ -873,9 +933,8 @@ function QqMessageContentBody({
   sendTimeMs: number;
   msgId: string;
   msgSeq?: string;
-  galleryKey?: string;
+  fontSizing?: MessageFontSizing;
   isSender?: boolean;
-  textMarkdownDisplayKey?: string;
   forwardSource?: Pick<
     NonNullable<import('../state/forwardWindow').ForwardWindowState['exportSource']>,
     'owner' | 'carrierId'
@@ -1140,7 +1199,11 @@ function QqMessageContentBody({
         />
         {meaningful.length > 0 ? (
           <div className="qq-reply-body">
-            {renderElementNodes(meaningful, sendTimeMs, msgId, isSender, callConv, groupImages)}
+            {renderElementNodes(meaningful, sendTimeMs, msgId, isSender, {
+              callConv,
+              groupImages,
+              fontSizing,
+            })}
           </div>
         ) : null}
       </div>
@@ -1224,7 +1287,7 @@ function QqMessageContentBody({
   if (soleLinkCard) {
     return (
       <div className={cn('message-content', 'qq-message-inline', 'qq-has-linkcard')}>
-        {renderElementNodes(meaningful, sendTimeMs, msgId, isSender, callConv)}
+        {renderElementNodes(meaningful, sendTimeMs, msgId, isSender, { callConv, fontSizing })}
         {soleLinkCard}
       </div>
     );
@@ -1235,12 +1298,16 @@ function QqMessageContentBody({
   if (markdownBody !== null) {
     return (
       <div className={cn('message-content', 'qq-message-inline')}>
-        <QqMarkdown text={markdownBody} />
+        <QqMarkdown text={markdownBody} fontSizing={fontSizing} />
       </div>
     );
   }
 
-  const nodes = renderElementNodes(meaningful, sendTimeMs, msgId, isSender, callConv, groupImages);
+  const nodes = renderElementNodes(meaningful, sendTimeMs, msgId, isSender, {
+    callConv,
+    groupImages,
+    fontSizing,
+  });
   return (
     <div className="message-content qq-message-inline">
       <div className="qq-message-body">{nodes}</div>

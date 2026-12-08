@@ -302,6 +302,7 @@ export function messageToTemplate(
       widgetId: number;
       fontId1Raw?: number;
       fontId2Raw?: number;
+      fontSizeRaw?: number;
     };
   };
 }

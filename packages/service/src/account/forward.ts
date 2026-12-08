@@ -18,7 +18,11 @@ import type { MsgCacheRecord } from '@weq/codec';
 import type { ForwardCacheKind, UserProfile } from '@weq/db';
 import type { NtHelperBinding } from '@weq/native';
 import { decodeMessage, encode, fetchForwardRaw, PUSH_MSG_BODY } from '@weqbot/protocol';
-import { renderDecodedElements, type RenderElement } from './msg_view';
+import {
+  renderDecodedElements,
+  renderProtocolMessageDecoration,
+  type RenderElement,
+} from './msg_view';
 import { mediaElementFromRenderElement, type MediaElement } from './media_url';
 import { sourceVersionHash } from './collection_capture';
 
@@ -45,7 +49,7 @@ export interface FetchedForwardRecord {
   sendTime?: string;
   sendNick?: string;
   elements: RenderElement[];
-  decoration?: { bubbleId: number; fontId: number; widgetId: number };
+  decoration?: ReturnType<typeof renderProtocolMessageDecoration>;
 }
 
 export class ForwardMsgService {
@@ -214,10 +218,7 @@ function toFetchedForwardRecord(raw: Record<string, unknown>): FetchedForwardRec
   const bytes = encode(PUSH_MSG_BODY, raw);
   const decoded = decodeMessage(bytes);
   const { head, sender, dress } = decoded;
-  const decoration =
-    dress.bubble || dress.font || dress.widget
-      ? { bubbleId: dress.bubble, fontId: dress.font, widgetId: dress.widget }
-      : undefined;
+  const decoration = renderProtocolMessageDecoration(dress);
   return {
     msgId: String(head.msgId),
     msgSeq: String(head.sequence),

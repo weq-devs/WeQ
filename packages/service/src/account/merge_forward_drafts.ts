@@ -16,6 +16,7 @@
  */
 
 import { JsonStore } from '../common/json_store';
+import { messageFontSizeEffect } from '@weq/codec';
 import { writeFileAtomicSync } from '../common/atomic_write';
 
 /** 一条预览消息的发送者。uin 是头像来源；uid 可能为空（手工输入时只有 uin）。 */
@@ -52,6 +53,7 @@ export interface MergeForwardNode {
     widgetId: number;
     fontId1Raw?: number;
     fontId2Raw?: number;
+    fontSizeRaw?: number;
   };
   /** 来源消息 msgId（从真实消息带入时存在）。 */
   sourceMsgId?: string;
@@ -107,16 +109,20 @@ function normalizeDecoration(raw: unknown): MergeForwardNode['decoration'] | und
   const bubbleId = asNumber(raw.bubbleId);
   const fontId = asNumber(raw.fontId);
   const widgetId = asNumber(raw.widgetId);
-  if (!bubbleId && !fontId && !widgetId) return undefined;
   // raw 字段原样带过：漏掉就等于转发时丢标志位（见 MergeForwardNode.decoration）。
   const fontId1Raw = asOptionalNumber(raw.fontId1Raw);
   const fontId2Raw = asOptionalNumber(raw.fontId2Raw);
+  const fontSizeRaw = asOptionalNumber(raw.fontSizeRaw);
+  if (!bubbleId && !fontId && !widgetId && !fontSizeRaw && !messageFontSizeEffect({ fontId2Raw })) {
+    return undefined;
+  }
   return {
     bubbleId,
     fontId,
     widgetId,
     ...(fontId1Raw !== undefined ? { fontId1Raw } : {}),
     ...(fontId2Raw !== undefined ? { fontId2Raw } : {}),
+    ...(fontSizeRaw !== undefined ? { fontSizeRaw } : {}),
   };
 }
 

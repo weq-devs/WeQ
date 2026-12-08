@@ -2,9 +2,7 @@
  * Decode the 40801 message-decoration column.
  *
  * The BLOB wraps a single MsgDressWire payload inside an outer tag-40801 field
- * (i.e. the full column bytes start with field key 40801). Only the three fields
- * confirmed from a full Android-library scan are surfaced in the public type;
- * the rest remain in the raw wire struct but are not exposed.
+ * (i.e. the full column bytes start with field key 40801).
  */
 
 import { ProtoMsg, type ProtoDecodeStructType } from '../../core';
@@ -50,10 +48,23 @@ export interface MsgDecoration {
    * 41531 的**原始 wire 值**（0 = 未设置）→ elem `generalFlags.font.fontId2`(tag 15)，
    * 原样写、**不做字节交换**。
    *
-   * 低 16 位是字节交换过的 itemId，Android 用第 16–19 位读绘制类型（已见 1、2）；
-   * `65536` 只有类型，没有字体。{@link fontId} 只返回 itemId，转发必须保留原值。
+   * 低 16 位是字节交换过的 itemId，第 16–19 位是绘制类型，最高字节记录大小字标识。
+   * `65536` 只有类型。{@link fontId} 只返回 itemId，转发必须保留原值。
    */
   fontId2Raw: number;
+  /** 41535 的原值，2000 表示超大字。 */
+  fontSizeRaw?: number;
+}
+
+export type MessageFontSizeEffect = 'mixed' | 'huge';
+
+/** 字号与字体 itemId 独立。两种特效同时设置时，超大字优先。 */
+export function messageFontSizeEffect(
+  decoration: Partial<Pick<MsgDecoration, 'fontId2Raw' | 'fontSizeRaw'>> | undefined,
+): MessageFontSizeEffect | undefined {
+  if (decoration?.fontSizeRaw === 2000) return 'huge';
+  if ((decoration?.fontId2Raw ?? 0) >>> 24 === 1) return 'mixed';
+  return undefined;
 }
 
 function swapFontBytes(value: number): number {
@@ -73,8 +84,18 @@ function dressToDecoration(d: MsgDressRecord): MsgDecoration | null {
   const fontId2Raw = d.flag41531 ?? 0;
   const fontId = fontId1Raw !== 0 ? fontId1Raw : swapFontBytes(fontId2Raw);
   const widgetId = d.widgetId ?? 0;
-  if (bubbleId === 0 && fontId === 0 && widgetId === 0) return null;
-  return { bubbleId, fontId, widgetId, fontId1Raw, fontId2Raw };
+  const fontSizeRaw = d.flag41535 ?? 0;
+  const decoration = {
+    bubbleId,
+    fontId,
+    widgetId,
+    fontId1Raw,
+    fontId2Raw,
+    ...(fontSizeRaw !== 0 ? { fontSizeRaw } : {}),
+  };
+  return bubbleId || fontId || widgetId || fontSizeRaw || messageFontSizeEffect(decoration)
+    ? decoration
+    : null;
 }
 
 /** DB 列 40801 形态（外层 tag 40801 包 MsgDressWire）。 */

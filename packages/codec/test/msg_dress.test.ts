@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { ProtoMsg } from '../src/core';
 import { MsgDressBody, MsgDressWire } from '../src/proto/msg/40801';
-import { decodeMsgDressColumn, decodeMsgDressWire } from '../src/domain/msg/msg_dress';
+import {
+  decodeMsgDressColumn,
+  decodeMsgDressWire,
+  messageFontSizeEffect,
+} from '../src/domain/msg/msg_dress';
 
 const codec = new ProtoMsg(MsgDressBody);
 const wireCodec = new ProtoMsg(MsgDressWire);
@@ -94,4 +98,28 @@ describe('decodeMsgDressWire (40900 内形态, 无外层 40801 包)', () => {
     expect(decodeMsgDressWire(new Uint8Array(0))).toBeNull();
     expect(decodeMsgDressWire(new Uint8Array([0xff, 0xff]))).toBeNull();
   });
+});
+
+it.each([
+  { fontId2Raw: 0x01010000, size: 0, effect: 'mixed' },
+  { fontId2Raw: 0x00010000, size: 2000, effect: 'huge' },
+  { fontId2Raw: 0x01010000, size: 2000, effect: 'huge' },
+  { fontId2Raw: 0x02010000, size: 1000, effect: undefined },
+])('retains font size flags when itemIds are zero ($effect)', ({ fontId2Raw, size, effect }) => {
+  const fields = { flag41531: fontId2Raw, flag41535: size };
+  const record = decodeMsgDressColumn(column(fields));
+  expect(record).toMatchObject({ fontId: 0, fontId2Raw });
+  expect(record?.fontSizeRaw ?? 0).toBe(size);
+  expect(messageFontSizeEffect(record ?? undefined)).toBe(effect);
+  expect(decodeMsgDressWire(wire(fields))).toEqual(record);
+});
+
+it.each([
+  ['8af6130ba8a31400d8a31480808408', 'mixed'],
+  ['8af6130fa8a31400d8a314808004f8a314d00f', 'huge'],
+])('reads the size effect from captured font fields (%s)', (hex, effect) => {
+  // 只保留两份真机记录的字体字段，省略其他装扮槽和未知标识。
+  const dress = decodeMsgDressColumn(Buffer.from(hex, 'hex'));
+  expect(dress?.fontId).toBe(0);
+  expect(messageFontSizeEffect(dress ?? undefined)).toBe(effect);
 });

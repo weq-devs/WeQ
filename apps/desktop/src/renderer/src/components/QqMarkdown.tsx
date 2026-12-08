@@ -1,5 +1,8 @@
 import { lazy, memo, type ReactNode, Suspense } from 'react';
 import { ContentErrorBoundary } from './ContentErrorBoundary';
+import type { MessageFontSizing } from '../lib/messageFontSize';
+import { mixedFontSizeApplies } from '../lib/messageFontSize';
+import { MessageFontText } from './MessageFontText';
 
 const Content = lazy(() =>
   import('./QqMarkdownContent').then((module) => ({ default: module.QqMarkdown })),
@@ -11,11 +14,20 @@ export interface QqMarkdownProps {
   bot?: boolean;
   plainText?: string;
   renderLink?: (href: string, children: ReactNode) => ReactNode;
+  fontSizing?: MessageFontSizing;
 }
 
 export const QqMarkdown = memo(function QqMarkdown(props: QqMarkdownProps) {
+  const text = props.plainText ?? props.text;
+  const sizing = props.fontSizing;
   const plain = (
-    <div className="qq-md weq-asst-md whitespace-pre-wrap">{props.plainText ?? props.text}</div>
+    <div className="qq-md weq-asst-md whitespace-pre-wrap">
+      {sizing && (sizing.effect === 'huge' || mixedFontSizeApplies(text)) ? (
+        <MessageFontText text={text} {...sizing} />
+      ) : (
+        text
+      )}
+    </div>
   );
   return (
     <ContentErrorBoundary fallback={plain} resetKey={props.text}>

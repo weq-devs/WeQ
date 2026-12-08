@@ -33,6 +33,9 @@ export interface ForwardRecordWire {
     bubbleId: number;
     fontId: number;
     widgetId: number;
+    fontId1Raw?: number;
+    fontId2Raw?: number;
+    fontSizeRaw?: number;
     cachedBubble?: MessageBubbleSkin;
   };
 }

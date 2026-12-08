@@ -1303,6 +1303,14 @@ html[data-theme='dark'] .weq-qqshow-avatar {
   word-break: break-word;
 }
 
+.weq-message-font-small {
+  font-size: 0.8em;
+}
+
+.weq-message-font-large {
+  font-size: 1.4em;
+}
+
 /* On my own (blue) bubbles the quote needs a light-on-dark treatment. */
 .message-line.mine .qq-reply-quote {
   background: rgba(255, 255, 255, 0.22);

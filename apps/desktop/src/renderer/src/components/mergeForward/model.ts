@@ -314,6 +314,7 @@ export interface MfDecoration {
   fontId1Raw?: number;
   /** 41531 原值 → elem `font.fontId2`(tag 15)，含标志位。0 / 缺省 = 未设置。 */
   fontId2Raw?: number;
+  fontSizeRaw?: number;
 }
 
 /** 一条预览消息。 */

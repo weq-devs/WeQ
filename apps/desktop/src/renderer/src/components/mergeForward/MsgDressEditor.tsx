@@ -16,6 +16,7 @@ import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, Loader2, Search, Trophy, WifiOff, X } from 'lucide-react';
 import type { DressMallItem } from '@weq/service';
+import { encodeSelectedDressFont, messageFontSizeEffect } from '@weq/codec';
 import { trpc } from '../../trpc/client';
 import { useOverlayLayer } from '../../lib/overlayStack';
 import { useRenderDocument } from '../../lib/renderDocument';
@@ -41,19 +42,15 @@ const KIND_META: Record<DressKind, { label: string; icon: ReactElement }> = {
   font: { label: '字体', icon: <DRESS_KIND_ICONS.font size={14} aria-hidden /> },
 };
 
-/**
- * itemId → 回退槽（41531）原值：低 16 位做字节序交换，再置 bit16。
- * 与 codec 的 `decodeFallbackFontId` 互为逆运算（swap 是对合）。
- */
-function encodeFallbackFont(itemId: number): number {
-  const swap = ((itemId & 0xff) << 8) | ((itemId >>> 8) & 0xff);
-  return 0x10000 | swap;
-}
-
 /** 一次装扮编辑过程中会碰到的字段（原始槽位保留在 MfDecoration 里）。 */
 function normalize(dec: MfDecoration): MfDecoration | undefined {
-  if (dec.bubbleId <= 0 && dec.fontId <= 0 && dec.widgetId <= 0) return undefined;
-  return dec;
+  return dec.bubbleId > 0 ||
+    dec.fontId > 0 ||
+    dec.widgetId > 0 ||
+    dec.fontSizeRaw ||
+    messageFontSizeEffect(dec)
+    ? dec
+    : undefined;
 }
 
 // ───────────────────────────── 实时预览 ─────────────────────────────
@@ -98,7 +95,12 @@ function DressPreview({
         <span className="weq-avatar-pendant-img" aria-hidden />
       </div>
       <div className="weq-forward-bubble weq-mf-bubble qq-bubble-shell">
-        <QqMessageContent elements={elements as never} sendTimeMs={0} msgId="dress-preview" />
+        <QqMessageContent
+          elements={elements as never}
+          sendTimeMs={0}
+          msgId="dress-preview"
+          fontSize={msgDec.fontSize}
+        />
       </div>
     </div>
   );
@@ -158,20 +160,26 @@ export function MsgDressEditor({
         ...dec,
         fontId: value,
         fontId1Raw: 0,
-        fontId2Raw: value > 0 ? encodeFallbackFont(value) : 0,
+        fontId2Raw: withFontItemId(value),
       });
       return;
     }
     commit({ ...dec, [kind === 'bubble' ? 'bubbleId' : 'widgetId']: value });
   }
 
+  function withFontItemId(value: number): number {
+    const sizeFlags = (dec.fontId2Raw ?? 0) & 0xff000000;
+    return (sizeFlags | (value > 0 || sizeFlags ? encodeSelectedDressFont(value) : 0)) >>> 0;
+  }
+
   function clear(kind: DressKind): void {
-    if (kind === 'font') commit({ ...dec, fontId: 0, fontId1Raw: 0, fontId2Raw: 0 });
+    if (kind === 'font')
+      commit({ ...dec, fontId: 0, fontId1Raw: 0, fontId2Raw: withFontItemId(0) });
     else commit({ ...dec, [kind === 'bubble' ? 'bubbleId' : 'widgetId']: 0 });
     setNames((cur) => ({ ...cur, [kind]: undefined }));
   }
 
-  const hasAny = dec.bubbleId > 0 || dec.fontId > 0 || dec.widgetId > 0;
+  const hasAny = Boolean(normalize(dec));
   const rows: Array<{ kind: DressKind; value: number }> = [
     { kind: 'bubble', value: dec.bubbleId },
     { kind: 'widget', value: dec.widgetId },

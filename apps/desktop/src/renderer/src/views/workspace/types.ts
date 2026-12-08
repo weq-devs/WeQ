@@ -138,6 +138,7 @@ export type MessageWire = {
     widgetId: number;
     fontId1Raw?: number;
     fontId2Raw?: number;
+    fontSizeRaw?: number;
   };
 };
 
@@ -168,6 +169,7 @@ export type ChatMsgWire = {
     widgetId: number;
     fontId1Raw?: number;
     fontId2Raw?: number;
+    fontSizeRaw?: number;
   };
 };
 

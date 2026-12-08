@@ -72,6 +72,7 @@ export function comparableMessages<
       widgetId: number;
       fontId1Raw?: number;
       fontId2Raw?: number;
+      fontSizeRaw?: number;
     };
   },
 >(rows: readonly T[]): string[] {
@@ -97,7 +98,14 @@ export function comparableMessages<
       row.recall,
       row.deletedKind,
       row.setEmojiList,
-      dress && [dress.bubbleId, dress.fontId, dress.widgetId, dress.fontId1Raw, dress.fontId2Raw],
+      dress && [
+        dress.bubbleId,
+        dress.fontId,
+        dress.widgetId,
+        dress.fontId1Raw,
+        dress.fontId2Raw,
+        dress.fontSizeRaw,
+      ],
     ]);
     messageVersions.set(row, version);
     return version;

@@ -335,6 +335,7 @@ export interface ChatMsgWire {
     widgetId: number;
     fontId1Raw?: number;
     fontId2Raw?: number;
+    fontSizeRaw?: number;
   };
 }
 
@@ -519,6 +520,7 @@ export interface GuildDirectMsgWire {
     widgetId: number;
     fontId1Raw?: number;
     fontId2Raw?: number;
+    fontSizeRaw?: number;
   };
 }
 
