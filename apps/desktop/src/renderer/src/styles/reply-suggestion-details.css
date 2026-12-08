@@ -60,6 +60,9 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
+.weq-int-round-meta-detail {
+  color: var(--weq-fg-secondary);
+}
 .weq-int-round-log {
   border-top: 1px solid var(--weq-border-subtle);
   padding-top: 12px;

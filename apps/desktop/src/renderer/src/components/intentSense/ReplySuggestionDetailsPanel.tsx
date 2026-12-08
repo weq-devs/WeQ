@@ -14,6 +14,16 @@ import '../../styles/reply-suggestion-details.css';
 const timestamp = preciseTimeFormatter;
 const duration = (ms: number) => formatDuration(ms / 1000, 'elapsed');
 
+function formatPromptDetail(
+  cachedTokens?: number | null,
+  cacheWriteTokens?: number | null,
+): string | null {
+  const parts: string[] = [];
+  if (cachedTokens != null) parts.push(`缓存 ${cachedTokens}`);
+  if (cacheWriteTokens != null) parts.push(`缓存写 ${cacheWriteTokens}`);
+  return parts.length ? parts.join('，') : null;
+}
+
 export function ReplySuggestionDetailsPanel({
   kind,
   conv,
@@ -58,6 +68,11 @@ export function ReplySuggestionDetailsPanel({
   const progress = value?.progress;
   const running = progress?.status === 'running';
   const generation = value?.entry?.generation;
+  const promptDetail = generation?.usage
+    ? formatPromptDetail(generation.usage.cachedTokens, generation.usage.cacheWriteTokens)
+    : null;
+  const completionDetail =
+    generation?.usage?.reasoningTokens != null ? `思考 ${generation.usage.reasoningTokens}` : null;
   const lines = useMemo((): TaskLogLine[] => {
     if (!value?.trace) return [];
     if (value.trace.logs?.length) return value.trace.logs;
@@ -220,38 +235,24 @@ export function ReplySuggestionDetailsPanel({
                     <dt>输入 Token</dt>
                     <dd>
                       <NumericText>{generation.usage.promptTokens ?? '未记录'}</NumericText>
+                      {promptDetail ? (
+                        <span className="weq-int-round-meta-detail">
+                          <NumericText>{`（${promptDetail}）`}</NumericText>
+                        </span>
+                      ) : null}
                     </dd>
                   </div>
-                  {generation.usage.cachedTokens != null ? (
-                    <div>
-                      <dt>缓存读 Token</dt>
-                      <dd>
-                        <NumericText>{generation.usage.cachedTokens}</NumericText>
-                      </dd>
-                    </div>
-                  ) : null}
-                  {generation.usage.cacheWriteTokens != null ? (
-                    <div>
-                      <dt>缓存写 Token</dt>
-                      <dd>
-                        <NumericText>{generation.usage.cacheWriteTokens}</NumericText>
-                      </dd>
-                    </div>
-                  ) : null}
                   <div>
                     <dt>输出 Token</dt>
                     <dd>
                       <NumericText>{generation.usage.completionTokens ?? '未记录'}</NumericText>
+                      {completionDetail ? (
+                        <span className="weq-int-round-meta-detail">
+                          <NumericText>{`（${completionDetail}）`}</NumericText>
+                        </span>
+                      ) : null}
                     </dd>
                   </div>
-                  {generation.usage.reasoningTokens != null ? (
-                    <div>
-                      <dt>思考 Token</dt>
-                      <dd>
-                        <NumericText>{generation.usage.reasoningTokens}</NumericText>
-                      </dd>
-                    </div>
-                  ) : null}
                   <div>
                     <dt>总 Token</dt>
                     <dd>
