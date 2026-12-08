@@ -12,7 +12,12 @@
  * underlying `AsyncIterable<KeyEvent>` converted to an `observable`.
  * superjson moves `bigint`s through unscathed.
  */
-import { OperationError, developmentDressToolsEnabled, MAX_LOG_RETENTION_DAYS } from '@weq/service';
+import {
+  COMPOSER_FONT_SIZES,
+  OperationError,
+  developmentDressToolsEnabled,
+  MAX_LOG_RETENTION_DAYS,
+} from '@weq/service';
 import { isHistoryCapacityMiB, type HistoryCapacityMiB } from '@weq/service/settings-catalog';
 import { assertQqFileWriteAllowed, measureDatabaseStartup } from '@weq/db';
 import { QQ_CAPABILITY_MODES, type QqCapabilityMode } from '@weq/service/qq-capability-mode';
@@ -1745,7 +1750,8 @@ export const bootstrapRouter = router({
   setComposerFont: procedure
     .input(
       z.object({
-        choice: z.union([z.literal('default'), z.number().int().min(1).max(0xffff)]),
+        choice: z.union([z.literal('default'), z.number().int().min(1).max(0xffff)]).optional(),
+        size: z.enum(COMPOSER_FONT_SIZES).optional(),
       }),
     )
     .mutation(({ input }) => {

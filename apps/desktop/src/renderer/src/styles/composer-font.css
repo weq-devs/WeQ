@@ -1,5 +1,49 @@
 .composer-font-panel.emoji-panel {
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+}
+
+.composer-font-sizes {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--im-color-line);
+}
+
+.composer-font-sizes-label {
+  margin-inline-end: auto;
+  color: var(--weq-fg-secondary);
+  font-size: 12px;
+}
+
+.composer-font-sizes button {
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 1px solid var(--im-color-line);
+  border-radius: 8px;
+  color: var(--weq-fg-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.composer-font-sizes button:enabled:hover {
+  background: color-mix(in srgb, var(--weq-accent-effective) 7%, transparent);
+}
+
+.composer-font-sizes button[aria-pressed='true'] {
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 56%, transparent);
+  background: color-mix(in srgb, var(--weq-accent-effective) 13%, transparent);
+  color: var(--weq-accent-ink);
+}
+
+.composer-font-sizes button:focus-visible {
+  outline: 2px solid var(--weq-accent-effective);
+  outline-offset: 1px;
+}
+
+.composer-font-sizes button:disabled {
+  cursor: default;
 }
 
 .composer-font-option {

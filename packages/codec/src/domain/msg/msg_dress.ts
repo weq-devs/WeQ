@@ -71,9 +71,9 @@ function swapFontBytes(value: number): number {
   return ((value & 0xff) << 8) | ((value >>> 8) & 0xff);
 }
 
-/** 主动选择的装扮字体统一使用类型 1。QQ 同款与已有消息沿用各自的原值。 */
-export function encodeSelectedDressFont(itemId: number): number {
-  return 0x10000 | swapFontBytes(itemId);
+/** 主动选款默认用类型 1，搭配发送字号特效时用类型 2。 */
+export function encodeSelectedDressFont(itemId: number, type: 1 | 2 = 1): number {
+  return (type << 16) | swapFontBytes(itemId);
 }
 
 /** Lift one decoded MsgDressWire into the public shape, or null when all-zero. */

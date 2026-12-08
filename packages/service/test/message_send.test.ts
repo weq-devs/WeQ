@@ -1314,6 +1314,60 @@ describe('MessageSendService.sendText（离线集成）', () => {
     });
 
     it.each([
+      { size: 'mixed', itemId: undefined, tag15: 16842752, tag34: 0 },
+      { size: 'mixed', itemId: 52490, tag15: 16911053, tag34: 0 },
+      { size: 'huge', itemId: undefined, tag15: 65536, tag34: 2000 },
+      { size: 'huge', itemId: 52490, tag15: 133837, tag34: 2000 },
+    ] as const)('字号 $size 与字体 $itemId 独立编码并保留到本地回显', async (sample) => {
+      const saved: import('../src/account/gap_history').GapFetchedMessage[] = [];
+      const native = fakeNative();
+      let size: 'none' | 'mixed' | 'huge' = sample.size;
+      const svc = new MessageSendService(
+        native as never,
+        fakeSession(),
+        () => 1,
+        undefined,
+        async (row) => {
+          saved.push(row);
+        },
+        undefined,
+        () => false,
+        undefined,
+        undefined,
+        undefined,
+        () => sample.itemId,
+        () => sample.itemId !== undefined,
+        undefined,
+        undefined,
+        () => size,
+      );
+      const prepared = await svc.prepareChatFont(group);
+      expect(prepared).toMatchObject({ fontId: sample.itemId ?? 0, fontId2Raw: sample.tag15 });
+      expect(await svc.prepareChatFont(direct)).toBeNull();
+      const elements = [{ kind: 'text' as const, textContent: '字号特效' }];
+      await svc.sendElements({ ...group, elements });
+      size = 'none';
+      await svc.sendElements({ ...group, elements, preparedChatFont: prepared });
+      for (const call of native.calls) {
+        expect(elemsOf(call.body)[0]).toMatchObject({
+          generalFlags: { font: { fontId2: sample.tag15, flag34: sample.tag34 } },
+        });
+      }
+      expect(saved).toHaveLength(2);
+      for (const row of saved) {
+        expect(row.decoration).toMatchObject({
+          fontId: sample.itemId ?? 0,
+          fontId2Raw: sample.tag15,
+          ...(sample.tag34 ? { fontSizeRaw: sample.tag34 } : {}),
+        });
+      }
+      await svc.sendElements({ ...group, elements });
+      expect(elemsOf(native.calls[2]!.body)[0]).toMatchObject({
+        generalFlags: { font: { fontId2: sample.itemId ? 0x10acd : 0x10000, flag34: 0 } },
+      });
+    });
+
+    it.each([
       ['私聊', undefined],
       ['群临时会话', '12345'],
     ])('%s 使用 QQ 同款原值，群聊选款和旧客户端提交的字体都不能覆盖', async (_, tempGroupCode) => {

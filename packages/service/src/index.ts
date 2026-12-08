@@ -65,6 +65,7 @@ export type { OnlineCredentialIssue } from './common/credential_repair';
 export {
   UserConfigService,
   DEFAULT_APP_SETTINGS,
+  COMPOSER_FONT_SIZES,
   MAX_LOG_RETENTION_DAYS,
 } from './bootstrap/user_config';
 export type {
@@ -73,6 +74,7 @@ export type {
   AppSettings,
   AppSettingsPatch,
   ComposerFontChoice,
+  ComposerFontSize,
   ComposerFontSettings,
   TypingStatusSettings,
   TypingStatusMode,
@@ -1075,6 +1077,7 @@ export type {
   SendDress,
   SendElement,
   SendElementsParams,
+  PreparedChatFont,
   SendForwardMessageParams,
   SendForwardNodeInput,
   SendForwardOutcome,

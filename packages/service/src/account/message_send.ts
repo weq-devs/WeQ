@@ -28,6 +28,7 @@ import { assertDatabaseWritable } from '@weq/db';
 import type { AccountSession } from '@weq/account';
 import type { NtHelperBinding } from '@weq/native';
 import { datalineDevice, encodeSelectedDressFont, isDatalineUid } from '@weq/codec';
+import type { ComposerFontSize } from '../bootstrap/user_config';
 import {
   READ_REPORT_BATCH_SIZE,
   ReadedReport,
@@ -265,7 +266,34 @@ export interface SendElementsParams {
   /** 随这条消息一起带出的装扮；⚠️ 服务端不收，见 SendDress。缺省不带。 */
   dress?: SendDress;
   /** 群聊的发送快照；null 表示本次按普通字体发送。私聊由服务端解析默认字体。 */
-  preparedChatFont?: { fontId: number; fontId2Raw: number } | null;
+  preparedChatFont?: PreparedChatFont | null;
+}
+
+export interface PreparedChatFont {
+  fontId: number;
+  fontId2Raw: number;
+  fontSizeRaw?: 2000;
+}
+
+function applyComposerFontSize(
+  size: ComposerFontSize | undefined,
+  fontId: number | undefined,
+  raw: number | undefined,
+): PreparedChatFont | null {
+  if (size === undefined || size === 'none') {
+    if (fontId === undefined || raw === undefined) return null;
+    return { fontId, fontId2Raw: size === 'none' && raw >>> 24 === 1 ? raw & 0x00ff_ffff : raw };
+  }
+
+  const base = raw ?? encodeSelectedDressFont(0);
+  if (size === 'mixed') {
+    return { fontId: fontId ?? 0, fontId2Raw: ((base & 0x00ff_ffff) | 0x0100_0000) >>> 0 };
+  }
+  return {
+    fontId: fontId ?? 0,
+    fontId2Raw: base >>> 24 === 1 ? base & 0x00ff_ffff : base,
+    fontSizeRaw: 2000,
+  };
 }
 
 // ───────────────────────────── Ark 卡片 ─────────────────────────────
@@ -577,6 +605,7 @@ export class MessageSendService {
     private readonly sendWithDressFont: () => boolean = () => false,
     private readonly listSystemFaces?: () => Promise<readonly { id: number; desc: string }[]>,
     private readonly recordSent?: (identity?: string) => void,
+    private readonly composerFontSize: () => ComposerFontSize = () => 'none',
   ) {}
 
   private recordConfirmed(
@@ -841,19 +870,26 @@ export class MessageSendService {
           targetId: temp.targetId,
         }
       : this.resolveTarget(params.targetId, params.peerType, false);
-    const font = this.resolveSendFont(target.scene);
+    const size = target.scene === 'group' ? this.composerFontSize() : undefined;
+    const font = this.resolveSendFont(target.scene, size);
     const raw = font?.fontId2Raw ?? (font && (await this.currentFontWire(font.fontId, target)));
     if (this.resolvePid() !== pid) throw new Error('QQ 会话已变化，请重新发送。');
-    return font && raw !== undefined ? { fontId: font.fontId, fontId2Raw: raw } : null;
+    return applyComposerFontSize(size, raw === undefined ? undefined : font?.fontId, raw);
   }
 
   /** 群聊选款直接编码，账号字体由调用方匹配历史原值。 */
-  private resolveSendFont(scene: SendScene): { fontId: number; fontId2Raw?: number } | undefined {
+  private resolveSendFont(
+    scene: SendScene,
+    size: ComposerFontSize | undefined,
+  ): { fontId: number; fontId2Raw?: number } | undefined {
     const selected = this.sendWithDressFontEnabled(scene)
       ? this.readActiveDressFontId()
       : undefined;
     if (selected !== undefined)
-      return { fontId: selected, fontId2Raw: encodeSelectedDressFont(selected) };
+      return {
+        fontId: selected,
+        fontId2Raw: encodeSelectedDressFont(selected, size && size !== 'none' ? 2 : 1),
+      };
     const fontId = this.sendWithQqFont() ? this.readCurrentFontId() : undefined;
     return fontId === undefined ? undefined : { fontId };
   }
@@ -1510,22 +1546,34 @@ export class MessageSendService {
       !device &&
       (prepared !== undefined ? prepared !== null : this.sendWithQqFont() || dressFontControlsFont);
     const hasText = elements.some((element) => element.kind === 'text' || element.kind === 'at');
-    const font = useFont && hasText ? (prepared ?? this.resolveSendFont(target.scene)) : undefined;
+    const size =
+      groupFont && prepared === undefined && hasText ? this.composerFontSize() : undefined;
+    const font =
+      useFont && hasText ? (prepared ?? this.resolveSendFont(target.scene, size)) : undefined;
     const currentFontId = font?.fontId;
     const fontRaw = font?.fontId2Raw ?? (font && (await this.currentFontWire(font.fontId, target)));
     if (currentFontId !== undefined && this.resolvePid() !== pid)
       throw new Error('QQ 会话已变化，请重新发送。');
+    const outgoingFont = hasText
+      ? prepared === undefined
+        ? applyComposerFontSize(size, fontRaw === undefined ? undefined : currentFontId, fontRaw)
+        : prepared
+      : null;
     const dress =
       groupFont &&
       useFont &&
       prepared === undefined &&
       currentFontId === undefined &&
-      !dressFontControlsFont
+      !dressFontControlsFont &&
+      !outgoingFont
         ? params.dress
         : {
             ...(params.dress?.bubbleId !== undefined ? { bubbleId: params.dress.bubbleId } : {}),
             ...(params.dress?.widgetId !== undefined ? { widgetId: params.dress.widgetId } : {}),
-            ...(fontRaw !== undefined ? { fontId2Raw: fontRaw } : {}),
+            ...(outgoingFont && { fontId2Raw: outgoingFont.fontId2Raw }),
+            ...(outgoingFont?.fontSizeRaw !== undefined && {
+              fontSizeRaw: outgoingFont.fontSizeRaw,
+            }),
           };
 
     params.beforeSend?.();

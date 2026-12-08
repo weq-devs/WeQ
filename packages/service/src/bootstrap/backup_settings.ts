@@ -6,6 +6,7 @@ import {
 } from '../account/db_repair/maintenance_types';
 import type { AccountConfig } from '../account/user_config';
 import {
+  COMPOSER_FONT_SIZES,
   DEFAULT_APP_SETTINGS,
   MAX_LOG_RETENTION_DAYS,
   type AppSettings,
@@ -370,8 +371,15 @@ export function validateWeqAppSettings(value: unknown): asserts value is WeqAppB
     fail('settings.defaultMessageFont');
   if (composerFont !== undefined) {
     const path = 'settings.composerFont';
-    const { choice, ...switches } = fields(composerFont, path, [], ['choice', 'send', 'preview']);
+    const { choice, size, ...switches } = fields(
+      composerFont,
+      path,
+      [],
+      ['choice', 'size', 'send', 'preview'],
+    );
     shape(switches, { send: true, preview: false }, path);
+    if (size !== undefined && !COMPOSER_FONT_SIZES.some((mode) => mode === size))
+      fail(`${path}.size`);
     if (
       choice !== undefined &&
       choice !== 'default' &&

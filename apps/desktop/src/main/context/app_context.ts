@@ -2985,6 +2985,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           },
           () => emojiService.listSystemFaces(),
           (identity) => overviewStatistics()?.send(exportConfigId, identity),
+          () => userConfig.getSetting('composerFont').size,
         ),
         interaction: new InteractionService(platform.native.ntHelper, session, resolveOnlinePid),
         groupModeration: new GroupModerationService(
@@ -3990,6 +3991,8 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             );
           },
           () => emojiService.listSystemFaces(),
+          undefined,
+          () => userConfig.getSetting('composerFont').size,
         ),
         interaction: new InteractionService(platform.native.ntHelper, session, livePid),
         groupModeration: new GroupModerationService(

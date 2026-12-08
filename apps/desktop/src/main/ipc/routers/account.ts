@@ -7417,12 +7417,16 @@ export const accountRouter = router({
         dress: z.any().optional(),
         preparedChatFont: z
           .object({
-            fontId: z.number().int().positive().max(0xffff),
+            fontId: z.number().int().nonnegative().max(0xffff),
             fontId2Raw: z.number().int().positive().max(0xffff_ffff),
+            fontSizeRaw: z.literal(2000).optional(),
           })
           .refine(
             (font) =>
-              font.fontId === (((font.fontId2Raw & 0xff) << 8) | ((font.fontId2Raw >>> 8) & 0xff)),
+              font.fontId ===
+                (((font.fontId2Raw & 0xff) << 8) | ((font.fontId2Raw >>> 8) & 0xff)) &&
+              (font.fontId > 0 || font.fontSizeRaw === 2000 || font.fontId2Raw >>> 24 === 1) &&
+              !(font.fontSizeRaw === 2000 && font.fontId2Raw >>> 24 === 1),
           )
           .nullable()
           .optional(),

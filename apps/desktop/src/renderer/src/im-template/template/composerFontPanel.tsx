@@ -14,6 +14,10 @@ import '../../styles/dressup.css';
 import '../../styles/composer-font.css';
 
 const FONT_EXAMPLE = '字体预览 Aa';
+const FONT_SIZE_OPTIONS = [
+  { value: 'mixed', label: '大小字' },
+  { value: 'huge', label: '特大字' },
+] as const;
 
 type FontOption = {
   value: 'default' | number;
@@ -145,6 +149,25 @@ export function ComposerFontPanel({
             );
           })}
         </div>
+      </div>
+      <div className="composer-font-sizes" role="group" aria-label="字号特效">
+        <span className="composer-font-sizes-label" aria-hidden>
+          字号特效
+        </span>
+        {FONT_SIZE_OPTIONS.map(({ value, label }) => {
+          const active = preferences?.size === value;
+          return (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={active}
+              disabled={disabled}
+              onClick={() => save.mutate({ size: active ? 'none' : value })}
+            >
+              {label}
+            </button>
+          );
+        })}
       </div>
       {menu ? (
         <ConversationActionsMenu

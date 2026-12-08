@@ -878,14 +878,18 @@ export interface LinkPreviewConfig {
 }
 
 export type ComposerFontChoice = 'default' | 'legacy-dress' | number;
+export const COMPOSER_FONT_SIZES = ['none', 'mixed', 'huge'] as const;
+export type ComposerFontSize = (typeof COMPOSER_FONT_SIZES)[number];
 
 export interface ComposerFontSettings {
   choice: ComposerFontChoice;
+  size: ComposerFontSize;
 }
 
 export type AppSettingsPatch = Omit<DeepPartial<AppSettings>, 'composerFont'> & {
   composerFont?: {
     choice?: ComposerFontChoice | 'plain' | 'qq';
+    size?: ComposerFontSize;
     send?: boolean;
     preview?: boolean;
   };
@@ -894,7 +898,7 @@ export type AppSettingsPatch = Omit<DeepPartial<AppSettings>, 'composerFont'> & 
 };
 
 function messageFontSettings(settings?: AppSettingsPatch) {
-  const { choice, send } = settings?.composerFont ?? {};
+  const { choice, send, size } = settings?.composerFont ?? {};
   const legacyQq = settings?.sendWithQqFont;
   const legacyDress = settings?.sendWithDressFont;
   const legacySend = send ?? (legacyDress ? true : legacyQq);
@@ -912,6 +916,7 @@ function messageFontSettings(settings?: AppSettingsPatch) {
     groupChoice:
       groupChoice ?? (legacyDress === false || legacyQq !== undefined ? 'default' : undefined),
     defaultFont: settings?.defaultMessageFont ?? defaultFont,
+    size: size && COMPOSER_FONT_SIZES.includes(size) ? size : undefined,
   } as const;
 }
 
@@ -1419,7 +1424,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   showScrollToBottomButton: true,
   chatImageCacheMiB: DEFAULT_CHAT_IMAGE_CACHE_MIB,
   chatMessagePrewarmMiB: DEFAULT_CHAT_MESSAGE_PREWARM_MIB,
-  composerFont: { choice: 'default' },
+  composerFont: { choice: 'default', size: 'none' },
   defaultMessageFont: 'plain',
   showGroupAssistantMessageCount: false,
   externalChatpic: { dir: '', enabled: false },
@@ -2334,7 +2339,10 @@ export class UserConfigService {
       showScrollToBottomButton: s?.showScrollToBottomButton ?? d.showScrollToBottomButton,
       chatImageCacheMiB: normalizeChatImageCacheMiB(s?.chatImageCacheMiB),
       chatMessagePrewarmMiB: normalizeChatMessagePrewarmMiB(s?.chatMessagePrewarmMiB),
-      composerFont: { choice: fonts.groupChoice ?? d.composerFont.choice },
+      composerFont: {
+        choice: fonts.groupChoice ?? d.composerFont.choice,
+        size: fonts.size ?? d.composerFont.size,
+      },
       defaultMessageFont: fonts.defaultFont ?? d.defaultMessageFont,
       showGroupAssistantMessageCount:
         s?.showGroupAssistantMessageCount ?? d.showGroupAssistantMessageCount,
@@ -2584,7 +2592,10 @@ export class UserConfigService {
       chatMessagePrewarmMiB: normalizeChatMessagePrewarmMiB(
         patch.chatMessagePrewarmMiB ?? current.chatMessagePrewarmMiB,
       ),
-      composerFont: { choice: fonts.groupChoice ?? current.composerFont.choice },
+      composerFont: {
+        choice: fonts.groupChoice ?? current.composerFont.choice,
+        size: fonts.size ?? current.composerFont.size,
+      },
       defaultMessageFont: fonts.defaultFont ?? current.defaultMessageFont,
       showGroupAssistantMessageCount:
         patch.showGroupAssistantMessageCount ?? current.showGroupAssistantMessageCount,

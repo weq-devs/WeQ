@@ -47,6 +47,7 @@ export function renderProtocolMessageDecoration(dress: DecodedDress) {
       fontId1Raw: dress.fontId1Raw,
       fontId2Raw: dress.fontId2Raw,
     }),
+    ...(dress.fontSizeRaw !== undefined && { fontSizeRaw: dress.fontSizeRaw }),
   };
 }
 

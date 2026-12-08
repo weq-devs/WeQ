@@ -8614,6 +8614,8 @@ function MainWorkspace(): ReactElement {
     if (!target || isDatalineUid(target.targetId) || !hasOutgoingText(elements)) return;
     const settings = utils.bootstrap.getSettings.getData();
     if (settings?.showMessageFont === false) return;
+    const fontSize = settings?.composerFont?.size;
+    if (target.peerType === 'group' && fontSize && fontSize !== 'none') return 'configured';
     if (target.peerType === 'group' && developmentDressTools) {
       const choice = settings?.composerFont?.choice;
       if (typeof choice === 'number') {
@@ -8655,7 +8657,7 @@ function MainWorkspace(): ReactElement {
           })
         : request;
     if (!isCurrent()) throw new Error('账号或会话已切换，未发送');
-    if (!font) return null;
+    if (!font || font.fontId === 0) return font;
 
     const ids = { fontId: font.fontId, bubbleId: 0, widgetId: 0 };
     const installed = utils.account.dressup.getState
