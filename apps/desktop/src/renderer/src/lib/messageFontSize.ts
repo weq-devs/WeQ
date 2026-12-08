@@ -12,14 +12,18 @@ export function mixedFontSizeApplies(text: string): boolean {
   return !characters.next().done;
 }
 
-export function messageFontSeed(key: string): number {
+/** FNV-1a 按正文取种子，乐观消息与服务端记录使用同一分布。 */
+export function messageFontSeed(text: string): number {
+  const normalized = text.replace(/\r\n?/g, '\n');
   let seed = 2166136261;
-  for (let i = 0; i < key.length; i++) seed = Math.imul(seed ^ key.charCodeAt(i), 16777619);
+  for (let i = 0; i < normalized.length; i++) {
+    seed = Math.imul(seed ^ normalized.charCodeAt(i), 16777619);
+  }
   return seed;
 }
 
 export function fontSeedAt(seed: number, offset: number): number {
-  return seed ^ Math.imul(offset, 0x9e3779b9);
+  return (seed + Math.imul(offset, 0x9e3779b9)) | 0;
 }
 
 type FontSize = 'small' | 'large';

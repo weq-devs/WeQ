@@ -40,7 +40,7 @@ export function renderDefaultMessageContent(message: Message, fontSize?: Message
       <QqTextLinks
         text={message.body}
         fontSize={effect}
-        fontSeed={effect ? messageFontSeed(message.msgId || message.id) : undefined}
+        fontSeed={effect === 'mixed' ? messageFontSeed(message.body) : undefined}
       />
     </span>
   );

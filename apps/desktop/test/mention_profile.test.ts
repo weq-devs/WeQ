@@ -42,11 +42,13 @@ function mount(
     group = true,
     conv = '12345',
     fontSize,
+    msgId = 'fixture',
   }: {
     navigation?: boolean;
     group?: boolean;
     conv?: string;
     fontSize?: MessageFontSizeEffect;
+    msgId?: string;
   } = {},
 ) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -59,7 +61,7 @@ function mount(
   let content: ReactNode = h(QqMessageContent, {
     elements,
     sendTimeMs: 0,
-    msgId: 'fixture',
+    msgId,
     fontSize,
   });
   content = h(ReplyJumpContext.Provider, { value: jump }, content);
@@ -118,17 +120,29 @@ it('大小字以整条正文计数，按消息稳定选择汉字字号', () => {
   const fontSize = { fontSize: 'mixed' as const };
   const styled = '.weq-message-font-small, .weq-message-font-large';
   expect(mount([text('𠮷')], fontSize).host.querySelector(styled)).toBeNull();
-  expect(mount([text('哈'), text('123')], fontSize).host.querySelector(styled)?.textContent).toBe(
-    '哈',
-  );
   const elements = [text('甲乙丙丁戊己庚辛'), text('123!ABC'), text('天地玄黄宇宙洪荒')];
   const body = mount(elements, fontSize).host.querySelector('.qq-text-run')!;
   const nodes = [...body.querySelectorAll(styled)];
   expect(nodes.length).toBeGreaterThan(0);
   expect(nodes.every((node) => /^\p{Script=Han}+$/u.test(node.textContent ?? ''))).toBe(true);
   expect(body.textContent).toBe('甲乙丙丁戊己庚辛123!ABC天地玄黄宇宙洪荒');
-  expect(mount(elements, fontSize).host.querySelector('.qq-text-run')?.innerHTML).toBe(
-    body.innerHTML,
+  expect(
+    mount(elements, { ...fontSize, msgId: 'server' }).host.querySelector('.qq-text-run')?.innerHTML,
+  ).toBe(body.innerHTML);
+  const characterSizes = (root: Element) =>
+    [...root.textContent!].map((_, index) => {
+      const styledNode = [...root.querySelectorAll(styled)].find((node) => {
+        const before = document.createRange();
+        before.selectNodeContents(root);
+        before.setEndBefore(node);
+        const start = before.toString().length;
+        return index >= start && index < start + node.textContent!.length;
+      });
+      return styledNode?.className;
+    });
+  const optimistic = mount([text(body.textContent!)], { ...fontSize, msgId: 'local' });
+  expect(characterSizes(optimistic.host.querySelector('.qq-text-run')!)).toEqual(
+    characterSizes(body),
   );
 });
 

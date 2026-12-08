@@ -351,6 +351,14 @@ function plainTextOf(element: RenderElement): string {
   return typeof text === 'string' ? text : '';
 }
 
+function fontSizingText(element: RenderElement): string {
+  if (element.type === 'text' || element.type === 'at') return plainTextOf(element);
+  if (element.type === 'markdown') {
+    return String(element.data?.markdownContent || element.data?.markdownTextSummary || '');
+  }
+  return '';
+}
+
 /**
  * 块级媒体自己就会换行，紧贴它的那个换行（QQ 常把 `\n` / `\r` / `\r\n` 写进相邻的
  * text 元素）再留着就会多冒一个空行。所以 run 开头紧跟前一个块级媒体、run 结尾紧跟
@@ -524,6 +532,7 @@ function renderElementNodes(
   const out: ReactNode[] = [];
   let runStart = -1;
   let runItems: RenderElement[] = [];
+  let textOffset = 0;
   /** 上一个已渲染的元素是不是块级媒体：决定 run 开头那个换行符要不要剥掉。 */
   let prevBlock = false;
 
@@ -542,25 +551,31 @@ function renderElementNodes(
     if (items.every((el) => el.type === 'text' && plainTextOf(el) === '')) return;
     out.push(
       <span key={`run-${start}`} className="qq-text-run">
-        {items.map((el, i) => (
-          <ElementNode
-            // biome-ignore lint/suspicious/noArrayIndexKey: 列表按位置渲染,无稳定唯一键
-            key={`el-${start + i}`}
-            element={el}
-            sendTimeMs={sendTimeMs}
-            msgId={msgId}
-            isSender={isSender}
-            callConv={callConv}
-            fontSizing={
-              textSizing && el.type !== 'face'
-                ? {
-                    effect: textSizing.effect,
-                    seed: fontSeedAt(textSizing.seed, start + i),
-                  }
-                : undefined
-            }
-          />
-        ))}
+        {items.map((el, i) => {
+          const offset = textOffset;
+          if (textSizing?.effect === 'mixed') {
+            textOffset += fontSizingText(el).replace(/\r\n?/g, '\n').length;
+          }
+          return (
+            <ElementNode
+              // biome-ignore lint/suspicious/noArrayIndexKey: 列表按位置渲染,无稳定唯一键
+              key={`el-${start + i}`}
+              element={el}
+              sendTimeMs={sendTimeMs}
+              msgId={msgId}
+              isSender={isSender}
+              callConv={callConv}
+              fontSizing={
+                textSizing && el.type !== 'face'
+                  ? {
+                      effect: textSizing.effect,
+                      seed: fontSeedAt(textSizing.seed, offset),
+                    }
+                  : undefined
+              }
+            />
+          );
+        })}
       </span>,
     );
   };
@@ -888,10 +903,18 @@ export function QqMessageContent({
   galleryKey?: string;
 }) {
   const body = textMarkdownBody(props.elements);
-  const fontKey = props.msgId || galleryKey || '';
   const fontSizing = useMemo(
-    () => (fontSize ? { effect: fontSize, seed: messageFontSeed(fontKey) } : undefined),
-    [fontSize, fontKey],
+    () =>
+      fontSize
+        ? {
+            effect: fontSize,
+            seed:
+              fontSize === 'mixed'
+                ? messageFontSeed(body ?? props.elements.map(fontSizingText).join(''))
+                : 0,
+          }
+        : undefined,
+    [fontSize, body, props.elements],
   );
   const content =
     body === null || !textMarkdownDisplayKey ? (
