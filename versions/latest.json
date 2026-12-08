@@ -1,12 +1,12 @@
 {
-  "fetchedAt": "2026-12-03T19:49:45Z",
+  "fetchedAt": "2026-12-08T04:41:50Z",
   "source": "https://im.qq.com/proxy/domain/qq-web.cdn-go.cn/im.qq.com_new/latest/rainbow/pcConfig.json",
   "sources": [
     {
       "url": "https://im.qq.com/proxy/domain/qq-web.cdn-go.cn/im.qq.com_new/latest/rainbow/pcConfig.json",
       "ok": true,
       "server": "TAPISIX/2.2.2",
-      "lastModified": "Thu, 03 Dec 2026 02:23:58 GMT"
+      "lastModified": "Tue, 08 Dec 2026 02:39:28 GMT"
     },
     {
       "url": "https://qq-web.cdn-go.cn/im.qq.com_new/latest/rainbow/pcConfig.json",
@@ -18,8 +18,8 @@
   "versions": {
     "windows-x64": {
       "version": "9.9.38",
-      "url": "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/8742bdc3/QQ_9.9.38_261202_x64_01.exe",
-      "updateDate": "2026-12-02",
+      "url": "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/35c0ae46/QQ_9.9.38_261207_x64_01.exe",
+      "updateDate": "2026-12-08",
       "origin": "https://im.qq.com/proxy/domain/qq-web.cdn-go.cn/im.qq.com_new/latest/rainbow/pcConfig.json"
     },
     "linux-x64": {
