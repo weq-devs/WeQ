@@ -106,13 +106,12 @@ interface Target {
   id: string;
 }
 
-/** 最近会话 wire —— 这里只读用到的字段（与 listConversationsWithCount 对齐）。 */
+/** 最近会话 wire —— 这里只读用到的字段（与 listConversations 对齐）。 */
 interface ConvWire {
   chatType: string | number;
   targetUid: string;
   targetUin: string;
   targetDisplayName: string;
-  messageCount?: number;
 }
 
 /** 通知开关的会话 key（与后端 `notifyKey` 一致）。 */
@@ -233,7 +232,7 @@ export function AntiRecallDialog({
     refetchOnMount: 'always',
   });
   useAntiRecallRuntime('settings', status.data, active && !locked && section !== 'notifications');
-  const conversations = trpc.account.listConversationsWithCount.useQuery(undefined, {
+  const conversations = trpc.account.listConversations.useQuery(undefined, {
     enabled: hasAccount && active && !locked && (!embedded || editor !== null),
     refetchOnWindowFocus: false,
   });
@@ -316,7 +315,6 @@ export function AntiRecallDialog({
       .filter((c) => c.targetUid)
       .map((c) => {
         const kind = kindOf(c.chatType, c.targetUid);
-        const count = Number(c.messageCount ?? 0);
         const dataline = isDataline(c.chatType);
         const name =
           c.targetDisplayName || (dataline ? datalineName(c.targetUid) : null) || c.targetUid;
@@ -329,8 +327,7 @@ export function AntiRecallDialog({
             : convAvatarUrl(kind === 'group' ? 'group' : 'c2c', c.targetUid, c.targetUin),
           kind: kind === 'group' ? 'group' : 'c2c',
           uin: c.targetUin,
-          total: count,
-          meta: `${fmtCount(count)} 条 · ${label}`,
+          meta: label,
         };
       });
   }, [conversations.data]);

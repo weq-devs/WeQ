@@ -27,6 +27,7 @@ const accountReads = new Set([
   'getForwardMessages',
   'listRecentContacts',
   'listRecentContactTargets',
+  'listConversations',
   'listTopContacts',
   'listAllGroups',
   'getGroupMembersByUids',

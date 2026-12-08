@@ -85,6 +85,9 @@ if (remoteWs) {
 const independentReads = new Set([
   'startup.snapshot',
   'account.listRecentContacts',
+  'account.listConversations',
+  // 全量会话计数会扫描大消息表，单独发请求避免拖住同批其他查询。
+  'account.listConversationCounts',
   // 完整群目录单独返回，避免大响应拖住首批的会话摘要和未读。
   'account.listAllGroups',
   'account.listAssistantSessions',

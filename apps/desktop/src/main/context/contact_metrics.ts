@@ -625,7 +625,7 @@ export class ContactDirectoryRuntime {
     this.assertCurrent();
     // 隐藏会话仍在 recent_contact 中；已删除会话需从独立列表补入。
     const [recent, deleted] = await Promise.all([
-      this.services.recentContacts.getRecentContact(-1),
+      this.services.recentContacts.getRecentContact(-1, 0, { summaryOnly: true }),
       this.services.deletedSessions.listDeletedSessions(),
     ]);
     this.assertCurrent();

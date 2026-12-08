@@ -9505,71 +9505,39 @@ export const accountRouter = router({
 
   // ---- export ----
 
+  /** 轻量全量会话清单（供会话选择器与目标列表使用；跳过消息计数与 40051 预览解码）。 */
+  listConversations: procedure.query(async () => {
+    const services = requireServices();
+    const contacts = await withDatabasePriority('interactive', () =>
+      services.recentContacts.getRecentContact(-1, 0, { summaryOnly: true }),
+    );
+    return contacts.filter((c) => c.targetUid).map((c) => recentContactToWire(c));
+  }),
+
+  /** 后台批量统计全量会话本地消息数（供导出页与漫游补拉异步回填，不阻塞选择器首屏）。 */
+  listConversationCounts: procedure.query(async () => {
+    const services = requireServices();
+    return withDatabasePriority('background', async () => {
+      const contacts = (
+        await services.recentContacts.getRecentContact(-1, 0, { summaryOnly: true })
+      ).filter((c) => c.targetUid);
+      return countConversationMessages(contacts);
+    });
+  }),
+
   /** List conversations with message counts (batch query). */
   listConversationsWithCount: procedure.query(async () => {
     const services = requireServices();
     // 空 targetUid 的系统/占位会话既不能当消息分区键，也不是可导出目标 —— 直接剔除。
     // SQLite 的 LIMIT -1 读取全部会话；计数分批，避免超过绑定参数上限。
-    const contacts = (await services.recentContacts.getRecentContact(-1)).filter(
-      (c) => c.targetUid,
-    );
-
-    // 分类是收集查询集和计数分流的唯一依据，两处必须共用，否则会出现
-    // 「归到 c2c 计数、却没被 countByUids 查过」的会话恒显示 0 条 —— 公众号
-    // (KCHATTYPETEMPPUBLICACCOUNT=103) 等枚举名不含 'C2C' 的临时会话就是这样：
-    // 消息其实在 c2c_msg_table，只是没进查询集。dataline 走独立表单独计数，
-    // 其余一切都按 c2c 归类（能查到就显示真实条数，查不到才是 0）。
-    //
-    // 用 codec 的 classifyChatType 严格分类，不能按子串猜：群聊发起的临时会话
-    // KCHATTYPETEMPC2CFROMGROUP（100）名字里含 'GROUP'，按子串判会被丢进 group
-    // 查询集，而它的消息其实在 c2c_msg_table —— 于是恒显示 0 条、类型显示成
-    // 群聊、导出走群消息表导空。
-    const kindOf = (chatType: string | number): 'group' | 'dataline' | 'c2c' => {
-      const kind = classifyChatType(chatType);
-      if (kind === 'group') return 'group';
-      if (kind === 'dataline') return 'dataline';
-      return 'c2c';
-    };
-
-    const groupCodes = contacts
-      .filter((c) => kindOf(c.chatType) === 'group')
-      .map((c) => c.targetUid);
-    const c2cUids = contacts.filter((c) => kindOf(c.chatType) === 'c2c').map((c) => c.targetUid);
-    const datalineUids = contacts
-      .filter((c) => kindOf(c.chatType) === 'dataline')
-      .map((c) => c.targetUid);
-
-    const account = getAppContext().account;
-    async function countBatches(
-      ids: string[],
-      fetch: (batch: string[]) => Promise<Record<string, number>>,
-    ) {
-      const counts: Record<string, number> = {};
-      for (let offset = 0; offset < ids.length; offset += 500) {
-        Object.assign(counts, await fetch(ids.slice(offset, offset + 500)));
-      }
-      return counts;
-    }
-    const [groupCounts, c2cCounts, datalineCounts] = await Promise.all([
-      countBatches(
-        groupCodes,
-        (batch) => account?.groupMsgs.countByGroups(batch) ?? Promise.resolve({}),
-      ),
-      countBatches(c2cUids, (batch) => account?.c2cMsgs.countByUids(batch) ?? Promise.resolve({})),
-      countBatches(
-        datalineUids,
-        (batch) => account?.datalineMsgs.countByUids(batch) ?? Promise.resolve({}),
-      ),
-    ]);
+    const contacts = (
+      await services.recentContacts.getRecentContact(-1, 0, { summaryOnly: true })
+    ).filter((c) => c.targetUid);
+    const counts = await countConversationMessages(contacts);
 
     return contacts.map((c) => {
-      const kind = kindOf(c.chatType);
-      const messageCount =
-        kind === 'group'
-          ? (groupCounts[c.targetUid] ?? 0)
-          : kind === 'dataline'
-            ? (datalineCounts[c.targetUid] ?? 0)
-            : (c2cCounts[c.targetUid] ?? 0);
+      const key = `${conversationCountKind(c.chatType)}:${c.targetUid}`;
+      const messageCount = counts[key] ?? 0;
       return { ...recentContactToWire(c), messageCount };
     });
   }),
@@ -10808,6 +10776,73 @@ function generatedDirectoryReadState<T extends { ts: number }>(
       unreadCount: Math.max(count, reads[directoryUnreadKey(key)] ? 1 : 0),
     };
   };
+}
+
+// 分类是收集查询集和计数分流的唯一依据，两处必须共用，否则会出现
+// 「归到 c2c 计数、却没被 countByUids 查过」的会话恒显示 0 条 —— 公众号
+// (KCHATTYPETEMPPUBLICACCOUNT=103) 等枚举名不含 'C2C' 的临时会话就是这样：
+// 消息其实在 c2c_msg_table，只是没进查询集。dataline 走独立表单独计数，
+// 其余一切都按 c2c 归类（能查到就显示真实条数，查不到才是 0）。
+//
+// 用 codec 的 classifyChatType 严格分类，不能按子串猜：群聊发起的临时会话
+// KCHATTYPETEMPC2CFROMGROUP（100）名字里含 'GROUP'，按子串判会被丢进 group
+// 查询集，而它的消息其实在 c2c_msg_table —— 于是恒显示 0 条、类型显示成
+// 群聊、导出走群消息表导空。
+function conversationCountKind(chatType: string | number): 'group' | 'dataline' | 'c2c' {
+  const kind = classifyChatType(chatType);
+  if (kind === 'group') return 'group';
+  if (kind === 'dataline') return 'dataline';
+  return 'c2c';
+}
+
+async function countConversationMessages(
+  contacts: ReadonlyArray<{ chatType: string | number; targetUid: string }>,
+): Promise<Record<string, number>> {
+  const groupCodes = contacts
+    .filter((c) => conversationCountKind(c.chatType) === 'group')
+    .map((c) => c.targetUid);
+  const c2cUids = contacts
+    .filter((c) => conversationCountKind(c.chatType) === 'c2c')
+    .map((c) => c.targetUid);
+  const datalineUids = contacts
+    .filter((c) => conversationCountKind(c.chatType) === 'dataline')
+    .map((c) => c.targetUid);
+
+  const account = getAppContext().account;
+  async function countBatches(
+    ids: string[],
+    fetch: (batch: string[]) => Promise<Record<string, number>>,
+  ) {
+    const counts: Record<string, number> = {};
+    for (let offset = 0; offset < ids.length; offset += 500) {
+      Object.assign(counts, await fetch(ids.slice(offset, offset + 500)));
+    }
+    return counts;
+  }
+  const [groupCounts, c2cCounts, datalineCounts] = await Promise.all([
+    countBatches(
+      groupCodes,
+      (batch) => account?.groupMsgs.countByGroups(batch) ?? Promise.resolve({}),
+    ),
+    countBatches(c2cUids, (batch) => account?.c2cMsgs.countByUids(batch) ?? Promise.resolve({})),
+    countBatches(
+      datalineUids,
+      (batch) => account?.datalineMsgs.countByUids(batch) ?? Promise.resolve({}),
+    ),
+  ]);
+
+  const result: Record<string, number> = {};
+  for (const c of contacts) {
+    const kind = conversationCountKind(c.chatType);
+    const count =
+      kind === 'group'
+        ? (groupCounts[c.targetUid] ?? 0)
+        : kind === 'dataline'
+          ? (datalineCounts[c.targetUid] ?? 0)
+          : (c2cCounts[c.targetUid] ?? 0);
+    result[`${kind}:${c.targetUid}`] = count;
+  }
+  return result;
 }
 
 import { retainAiImage } from '../../ai_images';

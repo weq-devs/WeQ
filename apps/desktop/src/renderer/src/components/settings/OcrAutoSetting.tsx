@@ -10,7 +10,7 @@ import { useTabActive } from '../RetainedTabs.shared';
 import { useAppLock } from '../../state/lock';
 import { trpc } from '../../trpc/client';
 import { ConversationPicker } from '../../views/export/ConversationPicker';
-import { convAvatarUrl, fmtCount, type PickItem } from '../../views/export/types';
+import { convAvatarUrl, type PickItem } from '../../views/export/types';
 import { QueryError, Row, Toggle } from './controls';
 import { BeforeLoginSettingsContext } from './controls.shared';
 import '../../styles/typing-status-settings.css';
@@ -27,7 +27,6 @@ interface ConvWire {
   targetUid: string;
   targetUin: string;
   targetDisplayName: string;
-  messageCount?: number;
 }
 
 function targetKey(kind: 'c2c' | 'group', id: string): string {
@@ -102,7 +101,7 @@ export function OcrAutoSetting() {
     }
   }, [active, locked, autoMode, editorSource, sourceKey]);
 
-  const conversations = trpc.account.listConversationsWithCount.useQuery(undefined, {
+  const conversations = trpc.account.listConversations.useQuery(undefined, {
     enabled: editing,
     refetchOnWindowFocus: false,
   });
@@ -130,15 +129,13 @@ export function OcrAutoSetting() {
       const id = targetKey(kind, c.targetUid);
       if (seen.has(id)) continue;
       seen.add(id);
-      const count = Number(c.messageCount ?? 0);
       list.push({
         id,
         name: c.targetDisplayName || c.targetUid,
         avatarUrl: convAvatarUrl(kind, c.targetUid, c.targetUin),
         kind,
         uin: c.targetUin,
-        total: count,
-        meta: `${fmtCount(count)} 条 · ${kind === 'group' ? '群聊' : '私聊'}`,
+        meta: kind === 'group' ? '群聊' : '私聊',
       });
     }
     for (const saved of savedTargets) {

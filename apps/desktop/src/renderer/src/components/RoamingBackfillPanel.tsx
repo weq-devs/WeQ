@@ -44,7 +44,7 @@ import { WindowedList } from './WindowedList';
 import { useMultiSelection } from '../hooks/useMultiSelection';
 import { MessageCalendar } from './MessageCalendar';
 import { Avatar } from '../views/export/widgets';
-import { convAvatarUrl } from '../views/export/types';
+import { convAvatarUrl, conversationCountKey } from '../views/export/types';
 import { beijingDay, daySeconds, pickCalendarRange } from '../lib/messageCalendar';
 import { isRoamingJobComplete, roamingJobProgress } from '../../../shared/roaming_task_status';
 import '../styles/roaming-backfill.css';
@@ -139,9 +139,13 @@ export function RoamingBackfillPanel({
     ...autoRefresh,
     refetchInterval: autoRefresh.enabled ? 1000 : false,
   });
-  const contacts = trpc.account.listConversationsWithCount.useQuery(undefined, {
+  const contacts = trpc.account.listConversations.useQuery(undefined, {
     ...autoRefresh,
     enabled: autoRefresh.enabled && surface !== 'tasks' && !fixed,
+  });
+  const contactCounts = trpc.account.listConversationCounts.useQuery(undefined, {
+    ...autoRefresh,
+    enabled: autoRefresh.enabled && surface !== 'tasks' && !fixed && Boolean(contacts.data?.length),
   });
   const refresh = () => {
     void utils.account.roamingBackfill.list.invalidate();
@@ -175,18 +179,23 @@ export function RoamingBackfillPanel({
   const targetInfo = useMemo(() => {
     const map = new Map<string, { uin: string; messageCount: number }>();
     if (fixed) return map;
+    const counts = contactCounts.data;
     for (const row of contacts.data ?? []) {
       const category = classifyChatType(row.chatType);
       if (category !== 'group' && category !== 'direct') continue;
       const kind = category === 'group' ? 'group' : 'c2c';
       if (!row.targetUid || (kind === 'c2c' && !row.targetUid.startsWith('u_'))) continue;
+      const count =
+        counts?.[conversationCountKey(row.chatType, row.targetUid)] ??
+        (row as { messageCount?: number }).messageCount ??
+        0;
       map.set(`${kind}:${row.targetUid}`, {
         uin: row.targetUin,
-        messageCount: row.messageCount,
+        messageCount: count,
       });
     }
     return map;
-  }, [contacts.data, fixed]);
+  }, [contacts.data, contactCounts.data, fixed]);
   const targets = useMemo(() => {
     if (fixed) return fixedTargets;
     const map = new Map<string, RoamingTarget>();

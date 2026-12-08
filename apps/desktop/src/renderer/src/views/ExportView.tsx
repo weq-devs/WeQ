@@ -82,6 +82,7 @@ import {
   DEFAULT_OPTIONS,
   chatKind,
   convAvatarUrl,
+  conversationCountKey,
   fmtCount,
   groupAvatarUrl,
   type ExportFormat,
@@ -503,8 +504,12 @@ function ExportToolBody({
   const exportAccount = trpc.account.getAccountConfig.useQuery(undefined, {
     enabled: active,
   });
-  const conversations = trpc.account.listConversationsWithCount.useQuery(undefined, {
+  const conversations = trpc.account.listConversations.useQuery(undefined, {
     enabled: active && surface === 'export' && (mode === 'full' || mode === 'qzone'),
+  });
+  const conversationCounts = trpc.account.listConversationCounts.useQuery(undefined, {
+    enabled:
+      active && surface === 'export' && mode === 'full' && Boolean(conversations.data?.length),
   });
   const selfProfile = trpc.account.getSelfProfile.useQuery(undefined, {
     enabled: active && surface === 'export' && mode === 'qzone',
@@ -859,12 +864,15 @@ function ExportToolBody({
   }, [utils, pushToast]);
 
   const convItems = useMemo<PickItem[]>(() => {
+    const counts = conversationCounts.data;
     return ((conversations.data ?? []) as ConvWire[]).map((c) => {
       const kind = chatKind(c.chatType);
-      const count = Number(c.messageCount ?? 0);
+      const rawCount = counts?.[conversationCountKey(c.chatType, c.targetUid)] ?? c.messageCount;
+      const count = rawCount !== undefined ? Number(rawCount) : undefined;
       const dataline = isDataline(c.chatType);
       const name =
         c.targetDisplayName || (dataline ? datalineName(c.targetUid) : null) || c.targetUid;
+      const kindLabel = kind === 'group' ? '群聊' : '私聊';
       return {
         id: c.targetUid,
         name,
@@ -874,11 +882,11 @@ function ExportToolBody({
           : convAvatarUrl(kind, c.targetUid, c.targetUin),
         kind,
         uin: c.targetUin,
-        total: count,
-        meta: `${fmtCount(count)} 条 · ${kind === 'group' ? '群聊' : '私聊'}`,
+        total: count ?? 0,
+        meta: count !== undefined ? `${fmtCount(count)} 条 · ${kindLabel}` : kindLabel,
       };
     });
-  }, [conversations.data]);
+  }, [conversations.data, conversationCounts.data]);
 
   // 频道私聊选择列表：id = nodeId，总数取会话本地消息计数。
   const guildItems = useMemo<PickItem[]>(() => {
@@ -941,7 +949,7 @@ function ExportToolBody({
         avatarUrl: convAvatarUrl('c2c', c.targetUid, c.targetUin),
         kind: 'c2c' as const,
         uin: c.targetUin,
-        total: Number(c.messageCount ?? 0),
+        total: 0,
         // 导出的内容是目标空间的说说，不是私聊消息 —— 别拿聊天条数当说明。
         meta: '好友空间 · 说说',
       }));

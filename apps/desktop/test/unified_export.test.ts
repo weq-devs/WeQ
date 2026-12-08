@@ -105,10 +105,16 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
       getAccountConfig: {
         useQuery: () => ({ data: { uin: '10002', configId: fixture.configId }, isFetching: false }),
       },
-      listConversationsWithCount: {
+      listConversations: {
         useQuery: (_input: undefined, options: { enabled: boolean }) => {
           if (options.enabled) fixture.nativeReads('conversations');
           return { data: fixture.conversations };
+        },
+      },
+      listConversationCounts: {
+        useQuery: (_input: undefined, options: { enabled: boolean }) => {
+          if (options.enabled) fixture.nativeReads('conversationCounts');
+          return { data: undefined };
         },
       },
       getSelfProfile: {
