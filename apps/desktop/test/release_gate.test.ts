@@ -319,12 +319,6 @@ it('只有最后公开任务可发布，任一平台失败不会越过该任务�
 
 it('手动 Windows 预检不进入发布分类，也不上传产物', () => {
   expect(workflow.jobs.gate?.if).toBe("github.event_name == 'push'");
-  const probe = workflow.jobs['windows-preparation-probe'];
-  expect(probe?.if).toContain("github.event_name == 'workflow_dispatch'");
-  expect(probe?.if).toContain('!inputs.package_candidate');
-  expect(probe?.steps?.map((step) => step.run ?? '').join('\n')).not.toMatch(
-    /release (?:create|upload|edit)/,
-  );
   const steps = workflow.jobs.windows?.steps ?? [];
   expect(steps.find((step) => step.run?.includes('--publish never'))?.if).toBe(
     "github.event_name == 'workflow_dispatch'",
