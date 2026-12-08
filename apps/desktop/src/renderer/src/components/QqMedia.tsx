@@ -347,7 +347,7 @@ export function QqImage({
   // 按钮。会话场景按 ConvContext 的约定判断（群号非空 = 群聊，空 = 私聊），和视频 /
   // 文件那几条 OIDB 链路同一口径。
   const ocrContext =
-    openable && !isAnimatedEmoji && token && w && h
+    openable && token && w && h
       ? {
           peerType: conv ? ('group' as const) : ('c2c' as const),
           fileToken: token,
@@ -359,6 +359,7 @@ export function QqImage({
           // 45505，实测 TTL 是 777600 秒（9 天）。过期后 OCR 必然失败（URL 是交给服务端去
           // 取的，本地有缓存也没用），所以前端提前拦一下。
           expiresAt: expiresAtMs,
+          ...(isAnimatedEmoji ? { isSticker: true } : {}),
         }
       : null;
   // 闪照气泡：固定封面，不加载任何图片。尺寸跟着元素里的宽高走（拿不到就给一个

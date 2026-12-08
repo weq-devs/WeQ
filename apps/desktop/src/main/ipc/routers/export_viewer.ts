@@ -56,7 +56,7 @@ async function local(id: string) {
   const configId = ctx.services?.accountConfig.getRecord()?.configId;
   const conv = source.conversation;
   if (!services || !uin || !configId || !conv) return null;
-  const contacts = await services.recentContacts.getRecentContact(-1);
+  const contacts = await services.recentContacts.getRecentContact(-1, 0, { summaryOnly: true });
   const matches = contacts.filter(
     (c) =>
       (c.targetUid === conv.conv ||

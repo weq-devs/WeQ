@@ -60,6 +60,7 @@ const procedures = new Set([
   'listProfiles',
   'listAllGroups',
   'listRecentContacts',
+  'listConversations',
   'listTopContacts',
   'listHiddenSessions',
   'listDeletedSessions',

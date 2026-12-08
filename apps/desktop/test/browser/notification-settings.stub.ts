@@ -39,13 +39,12 @@ const values: Record<string, unknown> = {
   'settings.mail.get': mail,
   'settings.antiRecall.getStatus': recall,
   'account.antiRecall.getStatus': recall,
-  'account.listConversationsWithCount': [
+  'account.listConversations': [
     {
       chatType: 'KCHATTYPEGROUP',
       targetUid: '20001',
       targetUin: '20001',
       targetDisplayName: '合成提醒群',
-      messageCount: 3,
     },
   ],
 };

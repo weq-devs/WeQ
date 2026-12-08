@@ -62,7 +62,7 @@ vi.mock('../src/renderer/src/trpc/client', () => {
                           uin: 'synthetic',
                           configId: 'live',
                         }
-                      : name === 'listConversationsWithCount'
+                      : name === 'listConversations'
                         ? fixture.emptyConversations
                           ? []
                           : [
@@ -71,7 +71,6 @@ vi.mock('../src/renderer/src/trpc/client', () => {
                                 targetUid: '20001',
                                 targetUin: '20001',
                                 targetDisplayName: '合成群',
-                                messageCount: 3,
                               },
                             ]
                         : name === 'listRecallConversations'
@@ -240,7 +239,7 @@ describe('页内防撤回摘要与按需工具', () => {
       ).not.toBeNull();
       expect(f.host.textContent).toContain('选择提醒会话');
       expect(f.host.querySelector('.weq-set-picker')).toBeNull();
-      expect(fixture.queryOptions.get('listConversationsWithCount')?.enabled).toBe(false);
+      expect(fixture.queryOptions.get('listConversations')?.enabled).toBe(false);
       expect(fixture.queryOptions.get('listRecallConversations')?.enabled).toBe(false);
       expect(f.host.textContent).toContain('数据库规则已安装');
       expect(f.host.textContent).not.toContain('重启 QQ');

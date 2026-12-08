@@ -2,7 +2,7 @@ import { connect } from 'node:net';
 import type { SyncCredential, RecallPolicy } from './proxy';
 
 export const DEFAULT_QQ_SYNC_PORT = 19081;
-export const QQ_SYNC_CONTROL_VERSION = 6;
+export const QQ_SYNC_CONTROL_VERSION = 7;
 
 export interface SyncProxyConfig {
   socket: string;
@@ -26,6 +26,7 @@ export interface SyncProxyStatus {
   protocolVersion?: number;
   recallError?: string;
   filteredRecalls?: number;
+  filteredDatalineEchoes?: number;
   queuedLiveFrames?: number;
 }
 export type SyncProxyRequest =
@@ -34,6 +35,21 @@ export type SyncProxyRequest =
   | { op: 'set-enabled'; enabled: boolean }
   | { op: 'recall-policy'; uin: string; generation: string; value: RecallPolicy }
   | { op: 'recall-events'; uin: string; generation: string; ack: string[] }
+  | {
+      op: 'suppress-dataline-echo';
+      uin: string;
+      generation: string;
+      id: string;
+      dstTerType: 1 | 2 | 3;
+      textHash: string;
+      ttlMs?: number;
+    }
+  | {
+      op: 'cancel-dataline-echo';
+      uin: string;
+      generation: string;
+      id: string;
+    }
   | { op: 'credential'; value: SyncCredential }
   | { op: 'forget'; uin: string }
   | { op: 'push'; uin: string; generation: string; identity: string; body: string };

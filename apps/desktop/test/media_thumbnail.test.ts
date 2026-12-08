@@ -83,7 +83,13 @@ it.each(['fixture.gif', 'fixture.png'])(
     expect(original.searchParams.get('recv')).toBe('1');
     expect(original.searchParams.has('v')).toBe(false);
     expect(original.searchParams.get('intent')).toBe('interactive');
-    expect(item.ocr).toBeNull();
+    expect(item.ocr).toMatchObject({
+      peerType: 'c2c',
+      fileToken: 'fixture',
+      width: 240,
+      height: 240,
+      isSticker: true,
+    });
   },
 );
 it('本地图片预览直接加载，加载失败再回退到 QQ 缩略图', async () => {

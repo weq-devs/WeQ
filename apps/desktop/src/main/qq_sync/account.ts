@@ -1,7 +1,8 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { mkdir, writeFile, rename } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { datalineDevice } from '@weq/codec';
 import {
   directoryUnreadKey,
   validReadPosition,
@@ -23,6 +24,7 @@ import {
 } from '@weqbot/protocol/qq-sync';
 import type { RecallJournalEntry } from './recall_journal';
 import type { SyncProxyStatus } from './ipc';
+import { hashDatalineText } from './dataline_echo';
 import { qqSyncRequest, subscribeQqLive } from './runtime';
 import {
   decodeLivePush,
@@ -308,6 +310,54 @@ export class AccountQqSync {
   }
   refresh() {
     void this.run();
+  }
+  async suppressDatalineEcho(
+    targetUid: string,
+    text: string,
+    ttlMs = 30_000,
+  ): Promise<(() => void) | undefined> {
+    if (this.disposed || !this.options.proxyEnabled() || !text) return undefined;
+    const device = datalineDevice(targetUid);
+    if (!device) return undefined;
+    const current = this.options.current();
+    if (!current) return undefined;
+    const dstTerType: 1 | 2 | 3 = device === 'pc' ? 1 : device === 'phone' ? 2 : 3;
+    const uin = String(this.options.session.context.uin);
+    const generation = this.generationFor(current);
+    const id = randomUUID();
+    const textHash = hashDatalineText(text);
+    const register = () =>
+      qqSyncRequest(this.options.root, {
+        op: 'suppress-dataline-echo',
+        uin,
+        generation,
+        id,
+        dstTerType,
+        textHash,
+        ttlMs,
+      });
+    try {
+      await register();
+    } catch (error) {
+      if (!(error instanceof Error) || !error.message.includes('QQ 会话已变化')) return undefined;
+      try {
+        await qqSyncRequest(this.options.root, {
+          op: 'credential',
+          value: { uin, key: current.key, generation, selfUid: this.options.session.selfUid },
+        });
+        await register();
+      } catch {
+        return undefined;
+      }
+    }
+    return () => {
+      void qqSyncRequest(this.options.root, {
+        op: 'cancel-dataline-echo',
+        uin,
+        generation,
+        id,
+      }).catch(() => undefined);
+    };
   }
   private async currentRead(target: ClientReadTarget): Promise<boolean> {
     if (target.kind === 'official') {

@@ -125,7 +125,19 @@ export function ocrCacheKey(raw: string | null | undefined): string | null {
     .trim()
     .toLowerCase()
     .replace(/\.[^./\\]*$/, '');
-  return /^[0-9a-f]{16,64}$/.test(stripped) ? stripped : null;
+  if (/^[0-9a-f]{16,64}$/.test(stripped)) return stripped;
+  const thumbMatch = /^([0-9a-f]{32})_\d+$/.exec(stripped);
+  return thumbMatch ? thumbMatch[1]! : null;
+}
+
+export function isOriginalOcrVariant(variant?: OcrCacheFrameVariant): boolean {
+  return variant === 'original' || variant === 'downloaded';
+}
+
+function frameVariantRank(variant?: OcrCacheFrameVariant): number {
+  if (isOriginalOcrVariant(variant)) return 2;
+  if (variant === 'thumb') return 0;
+  return 1;
 }
 
 /** 默认最多在内存里留多少条（一批导出里读过的记录不重复读盘，又不会吃爆内存）。 */
@@ -192,13 +204,20 @@ export class OcrResultCache {
     };
   }
 
-  /** 写一份识别结果（合并进已有记录，不覆盖别的生产者）。 */
+  /** 写一份识别结果（合并进已有记录，不覆盖别的生产者；原图结果不被缩略图降级覆盖）。 */
   async putText(key: string, producer: OcrCacheProducer, input: OcrCacheTextInput): Promise<void> {
     if (!key || !producer) return;
     const stored = this.toStoredText(producer, input);
     await this.mutate(key, input.ids, (record) => {
       record.texts ??= {};
       const previous = record.texts[producer];
+      if (
+        producer !== 'oidb' &&
+        previous &&
+        frameVariantRank(previous.frame?.variant) > frameVariantRank(stored.frame.variant)
+      ) {
+        return;
+      }
       record.texts[producer] = { ...stored, hits: previous?.hits ?? 0 };
     });
   }
@@ -392,7 +411,13 @@ function pickNewest(
 ): [string, StoredTextVariant] | null {
   let best: [string, StoredTextVariant] | null = null;
   for (const entry of entries) {
-    if (!best || entry[1].at >= best[1].at) best = entry;
+    if (!best) {
+      best = entry;
+      continue;
+    }
+    const rankDiff =
+      frameVariantRank(entry[1].frame?.variant) - frameVariantRank(best[1].frame?.variant);
+    if (rankDiff > 0 || (rankDiff === 0 && entry[1].at >= best[1].at)) best = entry;
   }
   return best;
 }

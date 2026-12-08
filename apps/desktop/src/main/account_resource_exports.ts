@@ -232,9 +232,6 @@ export function requireFreshClientKeyForAlbum(services: AccountServices): void {
       'expected',
     );
   }
-  if (!state.clientKeyValid) {
-    throw new Error('ClientKey 未获取或已过期，请确认 QQ 在线且已开启「启用 QQ 在线能力」。');
-  }
 }
 
 /**

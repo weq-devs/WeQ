@@ -54,6 +54,33 @@ export function usePreviewOcr(
     },
   );
   const mutation = trpc.account.ocrChatImage.useMutation();
+  const settings = trpc.bootstrap?.getSettings?.useQuery?.(undefined, {
+    enabled: Boolean(context),
+    staleTime: 30_000,
+  });
+  const autoMutation = trpc.account.ocrChatImageAuto?.useMutation?.();
+  const autoTriggeredKey = useRef<string | null>(null);
+  const autoMode = settings?.data?.ocr.autoMode ?? 'off';
+  const autoIncludeStickers = settings?.data?.ocr.autoIncludeStickers ?? false;
+  useEffect(() => {
+    if (!context || !autoMutation || autoMode === 'off') return;
+    if (context.isSticker && !autoIncludeStickers) return;
+    const key = `${context.fileToken}:${context.md5 ?? ''}:${originalSrc ?? src}`;
+    if (autoTriggeredKey.current === key) return;
+    autoTriggeredKey.current = key;
+    autoMutation.mutate({
+      peerType: context.peerType,
+      fileToken: context.fileToken,
+      width: context.width,
+      height: context.height,
+      md5: context.md5,
+      fileSize: context.fileSize,
+      expiresAt: context.expiresAt,
+      isSticker: context.isSticker,
+      src,
+      originalSrc,
+    });
+  }, [autoIncludeStickers, autoMode, autoMutation, context, originalSrc, src]);
   const state = access.data;
   const expired = Boolean(context?.expiresAt && context.expiresAt < Date.now());
   const online = Boolean(
