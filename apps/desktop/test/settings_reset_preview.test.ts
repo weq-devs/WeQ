@@ -129,5 +129,10 @@ describe('恢复默认设置的可读预览', () => {
     expect(formatResetValue(true, 'damage-reminder:suppressDbDamageReminder')).toBe('不再提醒');
     expect(formatResetValue(['home', 'off'])).toBe('home、off');
     expect(formatResetValue(undefined)).toBe('当前状态未知');
+    expect(formatResetValue('lowest', 'intent-basic:analysisReasoningEffort')).toBe('最低（自动）');
+    expect(formatResetValue('off', 'suggestion-basic:suggestionReasoningEffort')).toBe('跟随模型');
+    expect(formatResetValue('minimal', 'suggestion-basic:suggestionReasoningEffort')).toBe(
+      'minimal',
+    );
   });
 });

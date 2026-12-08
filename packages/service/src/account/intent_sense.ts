@@ -223,9 +223,9 @@ const DEFAULT_CONFIG: IntentSenseConfig = {
   enabled: false,
   engine: 'api',
   providerRef: { useDefault: true },
-  analysisReasoningEffort: 'off',
+  analysisReasoningEffort: 'lowest',
   suggestionProviderRef: { useDefault: true },
-  suggestionReasoningEffort: 'off',
+  suggestionReasoningEffort: 'lowest',
   profileEngine: 'api',
   profileProviderRef: { useDefault: true },
   profileReasoningEffort: 'off',
@@ -604,10 +604,10 @@ export interface EnsureStats {
 const SUGGESTION_ANCHOR_TTL_MS = 10 * 60_000;
 const SUGGESTION_ANCHOR_MAX_CONVS = 128;
 
-function normalizeReasoningEffort(value: unknown): string {
-  if (typeof value !== 'string') return 'off';
+function normalizeReasoningEffort(value: unknown, fallback = 'off'): string {
+  if (typeof value !== 'string') return fallback;
   const trimmed = value.trim();
-  return trimmed && trimmed.length <= 64 ? trimmed : 'off';
+  return trimmed && trimmed.length <= 64 ? trimmed : fallback;
 }
 
 export function normalizeIntentSenseConfig(
@@ -640,10 +640,16 @@ export function normalizeIntentSenseConfig(
     enabled: p.enabled === true,
     engine: p.engine === 'local' ? 'local' : 'api',
     providerRef: ref == null ? { useDefault: true } : normalizeModelSelection(ref),
-    analysisReasoningEffort: normalizeReasoningEffort(p.analysisReasoningEffort),
+    analysisReasoningEffort: normalizeReasoningEffort(
+      p.analysisReasoningEffort,
+      DEFAULT_CONFIG.analysisReasoningEffort,
+    ),
     suggestionProviderRef:
       suggestionRef == null ? { useDefault: true } : normalizeModelSelection(suggestionRef),
-    suggestionReasoningEffort: normalizeReasoningEffort(p.suggestionReasoningEffort),
+    suggestionReasoningEffort: normalizeReasoningEffort(
+      p.suggestionReasoningEffort,
+      DEFAULT_CONFIG.suggestionReasoningEffort,
+    ),
     suggestionsEnabled: p.suggestionsEnabled === true && (!migrateFeatures || p.enabled === true),
     profileEngine:
       p.profileEngine === 'api' || p.profileEngine === 'local' || p.profileEngine === 'heuristic'
@@ -655,7 +661,10 @@ export function normalizeIntentSenseConfig(
       (migrateProfile && follows ? ref : p.profileProviderRef) == null
         ? { useDefault: true }
         : normalizeModelSelection(migrateProfile && follows ? ref : p.profileProviderRef),
-    profileReasoningEffort: normalizeReasoningEffort(p.profileReasoningEffort),
+    profileReasoningEffort: normalizeReasoningEffort(
+      p.profileReasoningEffort,
+      DEFAULT_CONFIG.profileReasoningEffort,
+    ),
     profileLocalModelId:
       p.profileLocalModelId === 'laya-multilingual' || p.profileLocalModelId === 'QWeQ-NineBird-v1'
         ? p.profileLocalModelId
@@ -919,7 +928,10 @@ export class IntentSenseService {
           ? { useDefault: true }
           : normalizeModelSelection(patch.profileProviderRef);
     if (patch.profileReasoningEffort !== undefined)
-      next.profileReasoningEffort = normalizeReasoningEffort(patch.profileReasoningEffort);
+      next.profileReasoningEffort = normalizeReasoningEffort(
+        patch.profileReasoningEffort,
+        DEFAULT_CONFIG.profileReasoningEffort,
+      );
     if (
       next.profileSamples > next.profileMessages ||
       next.profileMinSamples > next.profileSamples
@@ -936,7 +948,10 @@ export class IntentSenseService {
           : normalizeModelSelection(patch.providerRef);
     }
     if (patch.analysisReasoningEffort !== undefined)
-      next.analysisReasoningEffort = normalizeReasoningEffort(patch.analysisReasoningEffort);
+      next.analysisReasoningEffort = normalizeReasoningEffort(
+        patch.analysisReasoningEffort,
+        DEFAULT_CONFIG.analysisReasoningEffort,
+      );
     if (patch.suggestionProviderRef !== undefined) {
       next.suggestionProviderRef =
         patch.suggestionProviderRef === null
@@ -944,7 +959,10 @@ export class IntentSenseService {
           : normalizeModelSelection(patch.suggestionProviderRef);
     }
     if (patch.suggestionReasoningEffort !== undefined)
-      next.suggestionReasoningEffort = normalizeReasoningEffort(patch.suggestionReasoningEffort);
+      next.suggestionReasoningEffort = normalizeReasoningEffort(
+        patch.suggestionReasoningEffort,
+        DEFAULT_CONFIG.suggestionReasoningEffort,
+      );
     if (typeof patch.suggestionsEnabled === 'boolean') {
       next.suggestionsEnabled = patch.suggestionsEnabled;
     }

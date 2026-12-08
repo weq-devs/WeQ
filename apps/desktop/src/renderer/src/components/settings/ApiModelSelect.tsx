@@ -35,7 +35,7 @@ export function ApiModelRow({
   );
 }
 
-/** 复用模型元数据里的思考强度档位，缺省或未声明时显示「跟随模型」。 */
+/** 复用模型元数据里的思考强度档位，支持按需提供「最低（自动）」与「跟随模型」。 */
 export function ApiReasoningEffortRow({
   settingId,
   indent,
@@ -44,6 +44,7 @@ export function ApiReasoningEffortRow({
   model,
   capability = 'chat',
   effort,
+  allowLowest = false,
   disabled = false,
   onChange,
 }: {
@@ -54,6 +55,7 @@ export function ApiReasoningEffortRow({
   model: AgentLabModelSelection | null;
   capability?: 'chat' | 'vision';
   effort: string;
+  allowLowest?: boolean;
   disabled?: boolean;
   onChange: (value: string) => void;
 }) {
@@ -72,8 +74,10 @@ export function ApiReasoningEffortRow({
         (item) => item.id === ref.model && item.capabilities?.includes(capability) !== false,
       );
   const declared = selectedModel?.reasoningEfforts;
-  const efforts = [...new Set(['off', ...(declared ?? [])])];
-  const value = effort || 'off';
+  const hasDeclared = Boolean(declared?.length);
+  const baseEfforts = allowLowest ? ['lowest', 'off'] : ['off'];
+  const efforts = [...new Set([...baseEfforts, ...(declared ?? [])])];
+  const value = effort || (allowLowest ? 'lowest' : 'off');
   const storedEffort = !efforts.includes(value);
   const usesStoredEffort = Boolean(selectedModel && declared === undefined);
 
@@ -83,7 +87,7 @@ export function ApiReasoningEffortRow({
       indent={indent}
       label={label}
       desc={
-        selectedModel && efforts.length === 1 && !(storedEffort && usesStoredEffort)
+        selectedModel && !hasDeclared && !(storedEffort && usesStoredEffort)
           ? '此模型未配置可选档位。'
           : undefined
       }
@@ -97,7 +101,7 @@ export function ApiReasoningEffortRow({
         >
           {efforts.map((item) => (
             <option value={item} key={item}>
-              {item === 'off' ? '跟随模型' : item}
+              {item === 'lowest' ? '最低（自动）' : item === 'off' ? '跟随模型' : item}
             </option>
           ))}
           {storedEffort ? (

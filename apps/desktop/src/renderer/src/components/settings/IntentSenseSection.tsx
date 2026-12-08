@@ -123,7 +123,8 @@ export function IntentSenseSection() {
                 indent
                 ariaLabel="意图感知思考强度"
                 model={s.providerRef}
-                effort={s.analysisReasoningEffort ?? 'off'}
+                effort={s.analysisReasoningEffort ?? 'lowest'}
+                allowLowest
                 disabled={disabled}
                 onChange={(analysisReasoningEffort) => void patch({ analysisReasoningEffort })}
               />

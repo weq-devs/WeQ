@@ -73,6 +73,17 @@ const chatJumpLabels: Record<string, string> = {
   keep: '切回后仍提示',
 };
 
+function isReasoningEffortField(id: string): boolean {
+  const key = id.split(':').at(-1) ?? '';
+  return key === 'reasoningEffort' || key.endsWith('ReasoningEffort');
+}
+
+function formatReasoningEffort(value: string): string {
+  if (value === 'lowest') return '最低（自动）';
+  if (value === 'off') return '跟随模型';
+  return value;
+}
+
 function notificationMethod(value: NotificationEvents[keyof NotificationEvents]): string {
   const method = notificationMethodOf(value);
   return NOTIFICATION_METHODS.find((option) => option.value === method)!.label;
@@ -120,6 +131,7 @@ export function formatResetValue(value: unknown, id = ''): string {
   if (id === 'onebot:config' && typeof value === 'number') return `${value} 个启用的连接`;
   if (selections.has(id) && Array.isArray(value))
     return value.length ? `已选择 ${value.length} 个会话` : '未选择会话';
+  if (isReasoningEffortField(id) && typeof value === 'string') return formatReasoningEffort(value);
   if (value === undefined) return '当前状态未知';
   if (id === 'damage-reminder:suppressDbDamageReminder' && typeof value === 'boolean')
     return value ? '不再提醒' : '显示提醒';
@@ -248,6 +260,8 @@ export function describeSettingsReset(
     };
     const format = (key: string, value: unknown) => {
       if (key === 'customPrompt') return value ? '已配置' : '未设置';
+      if (key === 'reasoningEffort' && typeof value === 'string')
+        return formatReasoningEffort(value);
       return formatResetValue(value);
     };
     const lines = Object.entries(fields)

@@ -3616,4 +3616,92 @@ describe('IntentSenseService', () => {
     expect(secondRound?.target.msgId).toBe('3');
     expect(thirdRound?.target.msgId).toBe('3');
   });
+
+  it('意图感知与推荐回复默认采用最低思考档位，切回跟随模型后不传 reasoning_effort', async () => {
+    const msgs = [textMsg(1n, 'u_peer', '今晚一起吃饭吗', 1000)];
+    const sentBodies: Array<Record<string, unknown>> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: unknown, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+        sentBodies.push(body);
+        if (body.stream) {
+          return new Response(
+            `data: ${JSON.stringify({
+              choices: [
+                {
+                  delta: {
+                    content: JSON.stringify({
+                      summary: '对方约晚饭',
+                      replies: [{ text: '好呀，几点？' }],
+                    }),
+                  },
+                },
+              ],
+            })}\n\ndata: [DONE]\n\n`,
+            { status: 200, headers: { 'content-type': 'text/event-stream' } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    results: [
+                      {
+                        i: 0,
+                        intent: 'request',
+                        emotion: 'joy',
+                        intensity: 50,
+                        sentiment: 40,
+                        confidence: 0.9,
+                      },
+                    ],
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }),
+    );
+
+    const svc = new IntentSenseService(makeSession(msgs), dir, {
+      resolveEndpoint: (ref) => ({
+        baseUrl: 'http://api',
+        apiKey: 'k',
+        model: ref.model,
+        reasoningEfforts: ['minimal', 'low', 'high'],
+      }),
+    });
+    expect(svc.getStatus().analysisReasoningEffort).toBe('lowest');
+    expect(svc.getStatus().suggestionReasoningEffort).toBe('lowest');
+    expect(svc.getStatus().profileReasoningEffort).toBe('off');
+
+    await svc.setConfig({
+      enabled: true,
+      suggestionsEnabled: true,
+      providerRef: { providerId: 'p', model: 'm' },
+      suggestionProviderRef: { providerId: 'p', model: 'm' },
+    });
+    await svc.analyzeMessage('c2c', 'u_peer', '1');
+    await svc.getSuggestionRound('c2c', 'u_peer', { targetId: '1' });
+
+    await svc.setConfig({
+      analysisReasoningEffort: 'off',
+      suggestionReasoningEffort: 'off',
+    });
+    msgs.push(textMsg(2n, 'u_peer', '七点可以吗', 1020));
+    await svc.analyzeMessage('c2c', 'u_peer', '2');
+    await svc.getSuggestionRound('c2c', 'u_peer', { targetId: '2' });
+
+    expect(sentBodies.map((body) => body.reasoning_effort)).toEqual([
+      'minimal',
+      'minimal',
+      undefined,
+      undefined,
+    ]);
+  });
 });
