@@ -88,7 +88,7 @@ export function IntentSenseSection() {
             settingId="intent-engine"
             settingFallback={
               s?.engine === 'local'
-                ? 'intent-api-model intent-tuning-analysisTemperature'
+                ? 'intent-api-model intent-api-effort intent-tuning-analysisTemperature'
                 : s?.engine === 'api'
                   ? 'intent-model-resources'
                   : undefined
