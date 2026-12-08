@@ -1,7 +1,7 @@
 import { NumericText } from './NumericText';
 import type { GroupConversation } from '../im-template/template/types';
 import { Avatar } from '../im-template/template/primitives';
-import { displayUserName } from '../im-template/template/user';
+import { displayGroupMemberName, displayUserName } from '../im-template/template/user';
 import { ProfileAvatar } from './ProfileAvatar';
 import { profileTimeText } from '@weqbot/protocol/profile-values';
 import { HoverPopover } from './HoverPopover';
@@ -106,15 +106,13 @@ function GroupLabelSetter({
   uid: string;
   member?: GroupConversation['members'][number];
 }) {
-  const localName = member?.remark?.trim() || member?.card?.trim() || member?.nick?.trim();
+  const localName = displayGroupMemberName(member?.card, member?.remark, member?.nick, '');
   const localUin = member?.uin && /^[1-9]\d{4,19}$/.test(member.uin) ? member.uin : undefined;
   const query = useGroupLabelSetter(group.id, uid, !localName || !(member?.avatarUrl || localUin));
   const resolved = query.data;
   const name =
     localName ||
-    resolved?.remark ||
-    resolved?.card ||
-    resolved?.nick ||
+    displayGroupMemberName(resolved?.card, resolved?.remark, resolved?.nick, '') ||
     (member ? displayUserName(member) : uid);
   const uin = localUin || resolved?.uin;
   const avatarUrl = member?.avatarUrl || resolved?.avatarUrl || avatarFromUin(uin);

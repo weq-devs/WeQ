@@ -1011,11 +1011,26 @@ export class UnifiedSearchService {
       if (orig && orig.senderUin > 0n) uinByUid.set(h.senderUid, orig.senderUin);
     }
     if (source === 'group') {
-      // 群消息：发送者是群成员，批量查 group_member3 拿 uin + 群名片/昵称。
+      // 群消息：按群名片 → 好友备注 → 昵称解析发送者。
       const members = await this.session.groupMembers.getMembersByUids(BigInt(conv), uids);
-      for (const m of members) {
-        uinByUid.set(m.uid, m.uin);
-        nameByUid.set(m.uid, m.card || m.nick || '');
+      const memberByUid = new Map(members.map((m) => [m.uid, m]));
+      const needProfile = uids.filter((uid) => !memberByUid.get(uid)?.card?.trim());
+      const profileByUid = new Map<string, { uin: bigint; nick: string; remark: string }>();
+      const readProfiles = this.session.profileInfo?.profilesByUids?.bind(this.session.profileInfo);
+      if (readProfiles && needProfile.length > 0) {
+        for (let offset = 0; offset < needProfile.length; offset += 200) {
+          const rows = await readProfiles(needProfile.slice(offset, offset + 200)).catch(() => []);
+          for (const p of rows) profileByUid.set(p.uid, p);
+        }
+      }
+      for (const uid of uids) {
+        const m = memberByUid.get(uid);
+        const p = profileByUid.get(uid);
+        if (m && m.uin > 0n) uinByUid.set(uid, m.uin);
+        else if (p && p.uin > 0n && !uinByUid.has(uid)) uinByUid.set(uid, p.uin);
+        const name =
+          m?.card?.trim() || p?.remark?.trim() || m?.nick?.trim() || p?.nick?.trim() || '';
+        if (name) nameByUid.set(uid, name);
       }
     }
     // 兜底：曾在私聊里出现过的 uid 也能从 uid 映射表反查出 uin。

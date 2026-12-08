@@ -4,6 +4,7 @@ import { outgoingSequenceRejected } from '../../lib/outgoingAcknowledgment';
 import type { ComposerSubmission } from '../../lib/localOutgoing';
 import { previewIdentityIds, groupTipText } from '../../lib/conversationPreview';
 import { messageSender, type MemberUinLookup, type SenderProfile } from '../../lib/messageSender';
+import { displayGroupMemberName } from '../../im-template/template/user';
 import { flashPreviewLabel } from '../../lib/flashShare';
 import { isFlashPhotoPlaceholderText } from '../../lib/flashPhoto';
 import { TipGroupElementType } from '@weq/codec';
@@ -237,11 +238,13 @@ export function messageToTemplate(
     memberMap,
     replySources,
     showHistoricalNames,
+    profiles,
+    lookupByUin,
   );
   // Recall reviser's display name: only needed when an admin recalled someone
   // else's message (sameSender === false). Group → memberMap by uid; c2c → the
   // peer (the only other party). Falls back to a generic label in the bubble.
-  const recallRevokerName = resolveRecallRevokerName(message, conversation, memberMap);
+  const recallRevokerName = resolveRecallRevokerName(message, conversation, memberMap, profiles);
   let body = messageBody(message.elements);
   if (!body && message.sourceFormat)
     body = showsRoamingSource(message) ? '[漫游空消息或未解析]' : '[消息内容暂未解析]';
@@ -307,12 +310,15 @@ export function resolveRecallRevokerName(
   message: MessageWire,
   conversation: Conversation,
   memberMap?: ReadonlyMap<string, GroupMember>,
+  profiles?: ReadonlyMap<string, SenderProfile>,
 ): string | undefined {
   if (!message.recall || message.recall.sameSender) return undefined;
   const uid = message.recall.revokeUid;
   if (!uid) return undefined;
+  const profile = conversation.type === 'group' ? profiles?.get(uid) : undefined;
   return (
     memberMap?.get(uid)?.displayName ??
+    (profile ? profile.remark?.trim() || profile.nick?.trim() || undefined : undefined) ??
     (conversation.type === 'direct' && conversation.otherUser.id === uid
       ? conversation.otherUser.displayName
       : undefined)
@@ -322,7 +328,8 @@ export function resolveRecallRevokerName(
 /**
  * Resolve `origSenderUid` (or `origSenderUin`) on every reply element to a
  * human-readable nick. Mirrors `messageSender`'s preference order so the quote
- * box matches the bubble header: memberMap > self > otherUser > uin > uid.
+ * box matches the bubble header: group memberMap/profiles (card → remark → nick)
+ * > self > otherUser > uin > uid.
  * Non-reply elements are returned by reference (no copy).
  */
 export function enrichReplyElements(
@@ -332,6 +339,8 @@ export function enrichReplyElements(
   memberMap?: ReadonlyMap<string, GroupMember>,
   replySources: MessageWire[] | ReplyPreviewIndex = [],
   showHistoricalNames = false,
+  profiles?: ReadonlyMap<string, SenderProfile>,
+  lookupByUin?: MemberUinLookup,
 ): unknown[] {
   if (!Array.isArray(elements) || elements.length === 0) return elements;
   let mutated = false;
@@ -350,7 +359,9 @@ export function enrichReplyElements(
         stringField(data, 'origSenderNick').trim() ||
         stringField(data, 'origCachedSenderName').trim()
       : '';
-    const nick = historical || resolveOrigSenderNick(data, conversation, user, memberMap);
+    const nick =
+      historical ||
+      resolveOrigSenderNick(data, conversation, user, memberMap, profiles, lookupByUin);
     const preview = needsPreview
       ? source?.elements.filter((item) => (item as { type?: string } | null)?.type !== 'reply')
       : undefined;
@@ -373,26 +384,61 @@ export function resolveOrigSenderNick(
   conversation: Conversation,
   user: User,
   memberMap?: ReadonlyMap<string, GroupMember>,
+  profiles?: ReadonlyMap<string, SenderProfile>,
+  lookupByUin?: MemberUinLookup,
 ): string | null {
   const uid = typeof data.origSenderUid === 'string' ? data.origSenderUid : '';
   const uinRaw = data.origSenderUin;
   const uin =
     typeof uinRaw === 'number' ? String(uinRaw) : typeof uinRaw === 'string' ? uinRaw : '';
+  const isSelf =
+    (Boolean(uin) && uin !== '0' && uin === user.identityValue) ||
+    (Boolean(uid) && Boolean(user.uid) && uid === user.uid);
 
-  // 1) Self — match by uin against the logged-in account's identityValue.
+  // 1) Group: resolve by memberMap (including self's group card) and local profiles first,
+  // keeping quote headers aligned with `messageSender` (群名片 → 好友备注 → 昵称).
+  if (conversation.type === 'group') {
+    let member =
+      (uid ? memberMap?.get(uid) : undefined) ??
+      (isSelf && user.uid ? memberMap?.get(user.uid) : undefined);
+    if (!member && uin && uin !== '0') {
+      if (lookupByUin) {
+        member = lookupByUin(uin);
+      } else if (memberMap) {
+        for (const candidate of memberMap.values()) {
+          if (candidate.uin === uin || candidate.identityValue === uin) {
+            member = candidate;
+            break;
+          }
+        }
+      }
+    }
+    const profile = profiles?.get(uid || member?.id || (isSelf ? (user.uid ?? '') : ''));
+    const remark = member?.remark?.trim() || profile?.remark?.trim();
+    const nick = member?.nick?.trim() || profile?.nick?.trim();
+    const resolved =
+      member?.card?.trim() && member.displayName
+        ? member.displayName
+        : displayGroupMemberName(
+            member?.card,
+            remark,
+            nick,
+            member?.displayName && member.displayName !== uin ? member.displayName : '',
+          );
+    if (resolved && resolved !== uin) return resolved;
+    if (isSelf) return user.displayName || null;
+    if (uin && uin !== '0') return uin;
+    if (uid) return uid;
+    return null;
+  }
+
+  // 2) Self (non-group) — match by uin against the logged-in account's identityValue.
   // (`user.id` is `self:${uin}` so a uid-string comparison never matches.)
-  if (uin && uin !== '0' && uin === user.identityValue) {
+  if (isSelf) {
     return user.displayName || null;
   }
 
-  // 2) Group member directory — uid-keyed; the same map messageSender uses.
-  if (uid) {
-    const member = memberMap?.get(uid);
-    const memberName = member?.displayName;
-    if (memberName && memberName !== uin) return memberName;
-  }
-
-  // 3) c2c — only two participants. If we already ruled out self in step 1,
+  // 3) c2c — only two participants. If we already ruled out self in step 2,
   // by elimination the original sender of any quoted message in this direct
   // chat IS the peer. Skip the uid/uin equality dance (origSender* fields
   // are unreliable on c2c: QQ NT often leaves origSenderUid empty and the

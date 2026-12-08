@@ -5366,7 +5366,28 @@ export const accountRouter = router({
         requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId) !== services
       )
         throw new Error('账号或数据源已切换，请重新读取群成员');
-      return { ...result, members: result.members.map(groupMemberToWire) };
+      const uids = [...new Set(result.members.map((member) => member.uid).filter(Boolean))];
+      const profiles = new Map(
+        (uids.length ? await services.profile.profilesByUids(uids).catch(() => []) : []).map(
+          (profile) => [profile.uid, profile],
+        ),
+      );
+      if (
+        requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId) !== services
+      )
+        throw new Error('账号或数据源已切换，请重新读取群成员');
+      return {
+        ...result,
+        members: result.members.map((member) => {
+          const profile = profiles.get(member.uid);
+          const wire = groupMemberToWire(member);
+          return {
+            ...wire,
+            nick: wire.nick?.trim() || profile?.nick?.trim() || '',
+            ...(profile?.remark ? { remark: profile.remark } : {}),
+          };
+        }),
+      };
     }),
 
   groupMemberRoster: procedure

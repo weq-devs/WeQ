@@ -323,9 +323,9 @@ export async function resolveGroupSenderPage(
         ? {
             uid,
             uin,
-            card: active ? member.card : '',
+            card: member?.card ?? '',
             nick: profile?.nick || member?.nick || '',
-            remark: profile?.remark || (active ? member.remark : undefined),
+            remark: profile?.remark || member?.remark,
             adminFlag: active ? member.adminFlag : 0,
           }
         : undefined;

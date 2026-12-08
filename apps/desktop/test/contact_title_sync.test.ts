@@ -53,6 +53,32 @@ it('群预览发送人使用新的群名片或资料，私聊发送人保持原�
   expect(contactSenderName({ ...contact, chatType: ChatType.KCHATTYPEGROUP }, profiles)).toBe(
     '新备注',
   );
+  // 成员名册未加载时，若最近会话里已有与昵称不同的群名片，不先被好友备注覆盖造成跳变；
+  // 没有群名片（senderDisplayName === senderNick）时仍立即使用最新好友备注。
+  expect(
+    contactSenderName(
+      {
+        ...contact,
+        chatType: ChatType.KCHATTYPEGROUP,
+        senderDisplayName: '老王群名片',
+        senderNick: '王小明',
+        senderRemark: '旧备注',
+      },
+      profiles,
+    ),
+  ).toBe('老王群名片');
+  expect(
+    contactSenderName(
+      {
+        ...contact,
+        chatType: ChatType.KCHATTYPEGROUP,
+        senderDisplayName: '王小明',
+        senderNick: '王小明',
+        senderRemark: '旧备注',
+      },
+      profiles,
+    ),
+  ).toBe('新备注');
   expect(contactSenderName(contact, profiles, members)).toBe(contact.senderDisplayName);
 });
 it('设备标题不采用本人账号的昵称、备注或最近发送人信息', () => {

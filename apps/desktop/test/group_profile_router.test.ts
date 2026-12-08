@@ -175,9 +175,38 @@ it('成员预览要求当前账号与数据源，离线交由局部缓存读取'
     error: null,
   });
   expect(rpc.preview).toHaveBeenLastCalledWith('12345', false);
+  rpc.preview.mockResolvedValueOnce({
+    members: [
+      {
+        groupCode: 12345n,
+        uid: 'u_peer',
+        uin: 10002n,
+        card: '',
+        nick: '',
+        joinTime: 0,
+        lastSpeakTime: 0,
+        muteUntil: 0,
+        adminFlag: 0,
+        memberFlag: 0,
+        titleDisplay: null,
+        customTitle: '',
+        memberLevel: 1,
+      },
+    ],
+    source: 'local',
+    partial: false,
+    error: null,
+  });
+  rpc.profiles.mockResolvedValueOnce([{ uid: 'u_peer', remark: '好友备注', nick: '资料昵称' }]);
+  const enriched = await api.groupMemberPreview(target);
+  expect(enriched.members[0]).toMatchObject({
+    uid: 'u_peer',
+    remark: '好友备注',
+    nick: '资料昵称',
+  });
   rpc.configId = 'source-b';
   await expect(api.groupMemberPreview(target)).rejects.toThrow('数据源已切换');
-  expect(rpc.preview).toHaveBeenCalledTimes(1);
+  expect(rpc.preview).toHaveBeenCalledTimes(2);
 });
 it('成员预览不接收读取过程中切换数据源后的响应', async () => {
   rpc.preview.mockImplementation(async () => {

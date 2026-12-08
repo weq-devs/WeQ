@@ -49,7 +49,23 @@ export function contactSenderName(
   members?: Pick<ReadonlyMap<string, string>, 'get'>,
 ): string {
   const uid = contact.senderUid ?? '';
-  const resolved =
-    classifyChatType(contact.chatType) === 'group' ? members?.get(uid) || profiles.get(uid) : '';
-  return resolved || contact.senderDisplayName || contact.senderNick || '';
+  if (classifyChatType(contact.chatType) !== 'group') {
+    return contact.senderDisplayName || contact.senderNick || '';
+  }
+  const memberName = members?.get(uid);
+  if (memberName) return memberName;
+  const cachedDisplay = contact.senderDisplayName?.trim() || '';
+  const cachedNick = contact.senderNick?.trim() || '';
+  const cachedRemark = contact.senderRemark?.trim() || '';
+  // 成员名册尚未补全时，若最近会话里保存的展示名明显是群名片（区别于昵称与备注），
+  // 优先保留群名片，避免加载间隙被好友备注顶掉后再跳回群名片。
+  if (
+    cachedDisplay &&
+    cachedNick &&
+    cachedDisplay !== cachedNick &&
+    cachedDisplay !== cachedRemark
+  ) {
+    return cachedDisplay;
+  }
+  return profiles.get(uid) || cachedDisplay || cachedNick || '';
 }

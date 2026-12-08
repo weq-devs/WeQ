@@ -5624,6 +5624,7 @@ function MainWorkspace(): ReactElement {
               message,
               selectedConversation,
               memberMap,
+              profileByUid,
             );
             if (sender !== updated.sender || recallRevokerName !== updated.recallRevokerName)
               updated = { ...updated, sender, senderId: sender.id, recallRevokerName };
@@ -5639,6 +5640,8 @@ function MainWorkspace(): ReactElement {
                 memberMap,
                 replyIndex,
                 showHistoricalNames,
+                profileByUid,
+                lookupByUin,
               ),
             );
             if (elements !== updated.qqElements)

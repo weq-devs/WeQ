@@ -740,6 +740,28 @@ it('群邀请的两个人可分别从群名片和本地个人资料显示名称'
   expect(f.open.mock.calls[0]![0]).toMatchObject({ id: 'u_bob', identityValue: '10003' });
 });
 
+it('灰条中未加载进群成员列表的人优先使用本地资料缓存而非旧 XML 昵称', () => {
+  const f = mount(
+    h(
+      GrayTipNamesContext.Provider,
+      {
+        value: new Map([[bob.id, '本地好友备注']]),
+      },
+      h(GrayTipXmlMessage, {
+        conversation: { ...group, members: [{ ...alice, displayName: '邀请者群名片' }] },
+        element: {
+          type: 'grayTipXml',
+          data: {
+            grayTipXmlContent:
+              '<gtip><qq uin="u_alice" nm="旧群员名"/><nor txt="邀请"/><qq uin="u_bob" nm="旧受邀名"/><nor txt="加入了群聊。"/></gtip>',
+          },
+        },
+      }),
+    ),
+  );
+  expect(f.host.textContent).toBe('邀请者群名片邀请本地好友备注加入了群聊。');
+});
+
 it('灰条名片的合成布局', () => {
   const f = mount(
     h(

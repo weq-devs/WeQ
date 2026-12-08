@@ -96,16 +96,22 @@ describe('resolveGroupSenderPage', () => {
     expect(result.diagnostics).toEqual([{ stage: 'group_members', cause }]);
   });
 
-  it('ignores stale group cards and admin roles for departed members', async () => {
-    const result = await resolveGroupSenderPage(group, [row('left')], {
+  it('keeps historical group cards while dropping admin roles for departed members', async () => {
+    const result = await resolveGroupSenderPage(group, [row('left'), row('left_no_card')], {
       getMembersByUids: async () => [
         member('left', { card: 'old card', memberFlag: 1, adminFlag: 1 }),
+        member('left_no_card', { card: '', nick: 'member nick', memberFlag: 1, adminFlag: 1 }),
       ],
-      nicksByUids: async () => ({ left: 'current' }),
+      profilesByUids: async () => [
+        { uid: 'left', uin: 123n, nick: 'current', remark: 'friend remark' },
+        { uid: 'left_no_card', uin: 124n, nick: 'current 2', remark: 'friend remark 2' },
+      ],
     });
-    expect(result.senders[0]).toMatchObject({ displayName: 'current', uin: '123' });
+    expect(result.senders[0]).toMatchObject({ displayName: 'old card', uin: '123' });
     expect(result.senders[0]?.role).toBeUndefined();
     expect(result.senders[0]).toMatchObject({ groupNickname: 'old card', memberFlag: 1 });
+    expect(result.senders[1]).toMatchObject({ displayName: 'friend remark 2', uin: '123' });
+    expect(result.senders[1]?.role).toBeUndefined();
   });
 
   it('preserves fallback identities and the original lookup error', async () => {

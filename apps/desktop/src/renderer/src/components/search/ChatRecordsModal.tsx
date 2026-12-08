@@ -1461,6 +1461,8 @@ function messageFromHit(
       members,
       replyIndex,
       showHistorical,
+      undefined,
+      memberByUin,
     ) as Message['qqElements'],
     setEmojiList: hit.setEmojiList,
     decoration: hit.decoration,

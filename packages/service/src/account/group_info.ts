@@ -1017,7 +1017,115 @@ export class GroupInfoService {
    * 完整消息体需要走 Web 接口获取。
    */
   async getEssenceMessages(groupCode: bigint, limit = 50, offset = 0): Promise<GroupEssence[]> {
-    return this.session.groupEssence.listEssence(groupCode, limit, offset);
+    const rows = await this.session.groupEssence.listEssence(groupCode, limit, offset);
+    if (rows.length === 0) return rows;
+    const names = await this.resolveGroupDisplayNamesByUins(
+      groupCode,
+      rows.flatMap((row) => [
+        row.senderUin > 0n ? String(row.senderUin) : '',
+        row.operatorUin > 0n ? String(row.operatorUin) : '',
+      ]),
+    );
+    if (names.size === 0) return rows;
+    return rows.map((row) => ({
+      ...row,
+      senderNick: names.get(String(row.senderUin)) || row.senderNick,
+      operatorNick: names.get(String(row.operatorUin)) || row.operatorNick,
+    }));
+  }
+
+  private async profilesByUidsSafe(uids: readonly string[]) {
+    const reader = this.session?.profileInfo?.profilesByUids?.bind(this.session.profileInfo);
+    const byUid = new Map<string, { uin: bigint; nick: string; remark: string }>();
+    if (!reader || uids.length === 0) return byUid;
+    const unique = [...new Set(uids.filter(Boolean))];
+    for (let offset = 0; offset < unique.length; offset += 200) {
+      const rows = await reader(unique.slice(offset, offset + 200)).catch(() => []);
+      for (const row of rows) byUid.set(row.uid, row);
+    }
+    return byUid;
+  }
+
+  private async resolveGroupDisplayNamesByUids(groupCode: bigint, uids: readonly string[]) {
+    const names = new Map<string, string>();
+    const uins = new Map<string, string>();
+    const unique = [...new Set(uids.filter(Boolean))];
+    if (unique.length === 0) return { names, uins };
+    const members = new Map<string, GroupMember>();
+    const memberRows =
+      (await this.session?.groupMembers?.getMembersByUids?.(groupCode, unique).catch(() => [])) ??
+      [];
+    for (const m of memberRows) members.set(m.uid, m);
+    const needProfile = unique.filter((uid) => {
+      const m = members.get(uid);
+      return !m?.card?.trim() || !(m.uin > 0n);
+    });
+    const profiles = await this.profilesByUidsSafe(needProfile);
+    for (const uid of unique) {
+      const m = members.get(uid);
+      const p = profiles.get(uid);
+      const uin = m && m.uin > 0n ? String(m.uin) : p && p.uin > 0n ? String(p.uin) : '';
+      if (uin) uins.set(uid, uin);
+      const name = m?.card?.trim() || p?.remark?.trim() || m?.nick?.trim() || p?.nick?.trim() || '';
+      if (name) names.set(uid, name);
+    }
+    return { names, uins };
+  }
+
+  private async resolveGroupDisplayNamesByUins(groupCode: bigint, rawUins: readonly string[]) {
+    const names = new Map<string, string>();
+    const unique = [...new Set(rawUins.filter((u) => /^[1-9]\d{4,19}$/.test(u)))];
+    if (unique.length === 0 || (!this.session?.groupMembers && !this.session?.profileInfo)) {
+      return names;
+    }
+    const memberByUin = new Map<string, GroupMember>();
+    const readByUins = this.session?.groupMembers?.getMembersByUins?.bind(
+      this.session.groupMembers,
+    );
+    if (readByUins) {
+      for (let offset = 0; offset < unique.length; offset += 200) {
+        const chunk = unique.slice(offset, offset + 200).map((u) => BigInt(u));
+        const rows = await readByUins(groupCode, chunk).catch(() => []);
+        for (const m of rows) {
+          if (m.uin > 0n) memberByUin.set(String(m.uin), m);
+        }
+      }
+    }
+    const needProfile = unique.filter((uin) => !memberByUin.get(uin)?.card?.trim());
+    const uidByUin = new Map<string, string>();
+    for (const uin of needProfile) {
+      const uid = memberByUin.get(uin)?.uid || this.session?.uidMap?.uidByUin?.(BigInt(uin)) || '';
+      if (uid) uidByUin.set(uin, uid);
+    }
+    const profilesByUid = await this.profilesByUidsSafe([...uidByUin.values()]);
+    const profileByUin = new Map<string, { nick: string; remark: string }>();
+    for (const [uin, uid] of uidByUin) {
+      const p = profilesByUid.get(uid);
+      if (p) profileByUin.set(uin, p);
+    }
+    const readProfileByUin = this.session?.profileInfo?.getProfileByUin?.bind(
+      this.session.profileInfo,
+    );
+    if (readProfileByUin) {
+      const unresolved = needProfile.filter((uin) => !profileByUin.has(uin));
+      if (unresolved.length > 0) {
+        const lookedUp = await Promise.all(
+          unresolved.map(
+            async (uin) => [uin, await readProfileByUin(BigInt(uin)).catch(() => null)] as const,
+          ),
+        );
+        for (const [uin, p] of lookedUp) {
+          if (p) profileByUin.set(uin, p);
+        }
+      }
+    }
+    for (const uin of unique) {
+      const m = memberByUin.get(uin);
+      const p = profileByUin.get(uin);
+      const name = m?.card?.trim() || p?.remark?.trim() || m?.nick?.trim() || p?.nick?.trim() || '';
+      if (name) names.set(uin, name);
+    }
+    return names;
   }
 
   /**
@@ -1049,18 +1157,30 @@ export class GroupInfoService {
     pageLimit = 50,
   ): Promise<{ messages: GroupEssenceContentView[]; complete: boolean }> {
     const page = await this.readOnlineEssencePage(groupCode, pageStart, pageLimit);
+    const names =
+      /^[1-9]\d{0,19}$/.test(groupCode) && page.messages.length > 0
+        ? await this.resolveGroupDisplayNamesByUins(
+            BigInt(groupCode),
+            page.messages.flatMap((msg: unknown) => {
+              const m = msg as Record<string, unknown>;
+              return [String(m.sender_uin ?? ''), String(m.add_digest_uin ?? '')];
+            }),
+          )
+        : new Map<string, string>();
     return {
       complete: page.complete,
       messages: page.messages.map((msg: unknown) => {
         const m = msg as Record<string, unknown>;
+        const senderUin = m.sender_uin as string;
+        const operatorUin = m.add_digest_uin as string;
         return {
           msgSeq: m.msg_seq as number,
           msgRandom: m.msg_random as number,
-          senderUin: m.sender_uin as string,
-          senderNick: m.sender_nick as string,
+          senderUin,
+          senderNick: names.get(String(senderUin ?? '')) || (m.sender_nick as string),
           senderTime: m.sender_time as number,
-          operatorUin: m.add_digest_uin as string,
-          operatorNick: m.add_digest_nick as string,
+          operatorUin,
+          operatorNick: names.get(String(operatorUin ?? '')) || (m.add_digest_nick as string),
           operatorTime: m.add_digest_time as number,
           content: (m.msg_content as Array<Record<string, unknown>>).map((c) => ({
             type: c.msg_type as number,
@@ -1497,12 +1617,20 @@ export class GroupInfoService {
     let joinedAt: number | undefined;
     for (let offset = 0; ; offset += 300) {
       const page = await this.listMembersInGroup(groupCode, 300, offset);
+      const profiles = await this.profilesByUidsSafe(
+        page.filter((member) => !member.card.trim()).map((member) => member.uid),
+      );
       for (const member of page) {
+        const profile = profiles.get(member.uid);
         members.set(member.uid, {
           uid: member.uid,
           uin: member.uin.toString(),
           name:
-            member.card || member.nick || (member.uin > 0n ? member.uin.toString() : member.uid),
+            member.card.trim() ||
+            profile?.remark?.trim() ||
+            member.nick.trim() ||
+            profile?.nick?.trim() ||
+            (member.uin > 0n ? member.uin.toString() : member.uid),
           categoryId: 0,
         });
         if (
@@ -1786,22 +1914,15 @@ export class GroupInfoService {
 
     // Batch-resolve display names
     const uids = sorted.map(([uid]) => uid);
-    const memberMap = new Map<string, string>();
-    if (uids.length > 0) {
-      try {
-        const members = await this.session.groupMembers.getMembersByUids(groupCode, uids);
-        for (const m of members) {
-          memberMap.set(m.uid, m.card || m.nick || m.uid);
-        }
-      } catch {
-        /* fall through, use uin/uid as name */
-      }
-    }
+    const { names: memberMap, uins: resolvedUins } = await this.resolveGroupDisplayNamesByUids(
+      groupCode,
+      uids,
+    );
 
     return sorted.map(([uid, messageCount]) => ({
       uid,
-      uin: uins.get(uid) ?? '',
-      displayName: memberMap.get(uid) || uins.get(uid) || uid,
+      uin: uins.get(uid) || resolvedUins.get(uid) || '',
+      displayName: memberMap.get(uid) || uins.get(uid) || resolvedUins.get(uid) || uid,
       messageCount,
     }));
   }
@@ -2125,28 +2246,18 @@ export class GroupInfoService {
       maxEdges: opts?.maxEdges ?? DEFAULT_CONVERSATION_MAX_EDGES,
     });
 
-    const nameByUid = new Map<string, string>();
-    const uinByUid = new Map<string, string>();
     const uids = graph.nodes.map((n) => n.uid);
-    if (uids.length > 0) {
-      try {
-        const members = await this.session.groupMembers.getMembersByUids(groupCode, uids);
-        for (const m of members) {
-          const uin = m.uin > 0n ? String(m.uin) : '';
-          nameByUid.set(m.uid, m.card || m.nick || uin || m.uid);
-          if (uin) uinByUid.set(m.uid, uin);
-        }
-      } catch {
-        /* 查不到成员就用 uid 兜底 */
-      }
-    }
+    const { names: nameByUid, uins: uinByUid } = await this.resolveGroupDisplayNamesByUids(
+      groupCode,
+      uids,
+    );
 
     return {
       ...graph,
       nodes: graph.nodes.map((n) => ({
         ...n,
         uin: uinByUid.get(n.uid) ?? '',
-        displayName: nameByUid.get(n.uid) ?? n.uid,
+        displayName: nameByUid.get(n.uid) || uinByUid.get(n.uid) || n.uid,
       })),
     };
   }
@@ -2373,19 +2484,12 @@ export class GroupInfoService {
     const rankingLimit = opts?.rankingLimit ?? 15;
     const sorted = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, rankingLimit);
     const rankUids = sorted.map(([uid]) => uid);
-    const nameByUid = new Map<string, string>();
-    if (rankUids.length > 0) {
-      try {
-        const members = await this.session.groupMembers.getMembersByUids(groupCode, rankUids);
-        for (const m of members) {
-          nameByUid.set(m.uid, m.card || m.nick || m.uid);
-          // 消息里的 senderUin 可能缺失（老记录 / 匿名发言），名册通常还留着真实 QQ 号；
-          // 排行卡要靠它拼头像，缺了就只剩默认头像。
-          if (!uins.has(m.uid) && m.uin > 0n) uins.set(m.uid, String(m.uin));
-        }
-      } catch {
-        /* fall through, use uin/uid as name */
-      }
+    const { names: nameByUid, uins: resolvedUins } = await this.resolveGroupDisplayNamesByUids(
+      groupCode,
+      rankUids,
+    );
+    for (const [uid, uin] of resolvedUins) {
+      if (!uins.has(uid)) uins.set(uid, uin);
     }
     const ranking: GroupMessageRankingItem[] = sorted.map(([uid, messageCount]) => ({
       uid,
