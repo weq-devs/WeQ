@@ -1071,4 +1071,34 @@ describe('account monitor closed-session isolation', () => {
     f.monitor.stop();
     await flushPromises();
   });
+
+  it('同一 QQ 进程下 clientKey 过期不周期重拉，rkey 续期也不连带重拉 clientKey 和主页装扮', async () => {
+    const f = fixture(true);
+    tickets.rkeys.mockImplementation(async () => [{ type: 10, expiresAt: Date.now() + 3_600_000 }]);
+    tickets.clientKey.mockImplementation(async () => ({
+      expiresAt: Date.now() + 1_800_000,
+      ttlSeconds: 1800,
+    }));
+    f.monitor.start();
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(tickets.rkeys).toHaveBeenCalledTimes(1);
+      expect(tickets.clientKey).toHaveBeenCalledTimes(1);
+      expect(tickets.dress).toHaveBeenCalledTimes(1);
+
+      // 35 分钟后 clientKey 已过 30 分钟有效期，但不应触发后台周期续期。
+      await vi.advanceTimersByTimeAsync(35 * 60 * 1000);
+      expect(tickets.rkeys).toHaveBeenCalledTimes(1);
+      expect(tickets.clientKey).toHaveBeenCalledTimes(1);
+      expect(tickets.dress).toHaveBeenCalledTimes(1);
+
+      // 到达 rkey 提前续期窗口（55 分钟）时仅单独续拉 rkey，不重复拉 clientKey 与主页装扮。
+      await vi.advanceTimersByTimeAsync(25 * 60 * 1000);
+      expect(tickets.rkeys).toHaveBeenCalledTimes(2);
+      expect(tickets.clientKey).toHaveBeenCalledTimes(1);
+      expect(tickets.dress).toHaveBeenCalledTimes(1);
+    } finally {
+      f.monitor.stop();
+    }
+  });
 });

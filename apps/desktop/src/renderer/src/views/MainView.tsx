@@ -1350,8 +1350,8 @@ function MainWorkspace(): ReactElement {
     { selfUin: openedUin ?? '' },
     {
       enabled: onlineReady && Boolean(openedUin && specialCareUnavailable === null),
-      staleTime: 5 * 60 * 1000,
-      refetchOnWindowFocus: true,
+      staleTime: 30 * 60 * 1000,
+      refetchOnWindowFocus: false,
       retry: false,
     },
   );
