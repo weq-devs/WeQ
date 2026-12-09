@@ -141,6 +141,7 @@ export interface C2cMsgDbOptions {
 export class C2cMsgDb {
   private readonly qq: QqDb;
   private readonly table: string;
+  private hasChatTypeColumnCache: Promise<boolean> | null = null;
 
   async countIncomingAfter(
     part: C2cPartition,
@@ -968,6 +969,22 @@ export class C2cMsgDb {
   }
 
   /**
+   * 仅保留真实个人私聊（1 普通私聊 + 10/99/100/101 各类临时会话），排除住在
+   * `c2c_msg_table` 里的公众号(103)/服务号(118)/数据线(8,134)/AI助手(45)等。
+   * 兼容缺失 40010 列的旧库或精简夹具。
+   */
+  private async directChatTypeCondition(): Promise<string | null> {
+    if (!this.hasChatTypeColumnCache) {
+      this.hasChatTypeColumnCache = this.qq
+        .tableColumns(this.table)
+        .then((cols) => cols.has('40010'))
+        .catch(() => false);
+    }
+    if (!(await this.hasChatTypeColumnCache)) return null;
+    return `("40010" IS NULL OR "40010" IN (1, 10, 99, 100, 101))`;
+  }
+
+  /**
    * One-pass aggregation of the whole table (or a time window) into
    * `(peer, Beijing calendar day)` buckets. Direction follows the same self-proof
    * as {@link countByDirection}, so `mine` can be subtracted from `total` to get
@@ -982,6 +999,8 @@ export class C2cMsgDb {
   ): Promise<C2cPeerDayTally[]> {
     // 0 不是合法 sendTime；年度报告的「某年某月某日」故事不能落到 1970 上。
     const conditions: string[] = [`"40050" > 0`];
+    const directCond = await this.directChatTypeCondition();
+    if (directCond) conditions.push(directCond);
     const params: SqlValue[] = [];
     if (opts.startTime != null && opts.startTime > 0) {
       conditions.push(`"40050" >= ?`);
@@ -1085,6 +1104,8 @@ export class C2cMsgDb {
     opts: { startTime?: number; endTime?: number; gapSeconds?: number } = {},
   ): Promise<C2cInitiationTally[]> {
     const conditions: string[] = [`"40050" > 0`];
+    const directCond = await this.directChatTypeCondition();
+    if (directCond) conditions.push(directCond);
     const params: SqlValue[] = [];
     if (opts.startTime != null && opts.startTime > 0) {
       conditions.push(`"40050" >= ?`);
@@ -1126,11 +1147,17 @@ export class C2cMsgDb {
           mine: mine ? 1 : 0,
           theirs: mine ? 0 : 1,
           total: 1,
+          myMessages: mine ? 1 : 0,
+          theirMessages: mine ? 0 : 1,
         });
-      } else if (prevTime === 0 || sendTime - prevTime > gapSeconds) {
-        bucket.total++;
-        if (mine) bucket.mine++;
-        else bucket.theirs++;
+      } else {
+        if (mine) bucket.myMessages = (bucket.myMessages ?? 0) + 1;
+        else bucket.theirMessages = (bucket.theirMessages ?? 0) + 1;
+        if (prevTime === 0 || sendTime - prevTime > gapSeconds) {
+          bucket.total++;
+          if (mine) bucket.mine++;
+          else bucket.theirs++;
+        }
       }
       prevTime = sendTime;
     }
@@ -1225,6 +1252,46 @@ export class C2cMsgDb {
       if (uid) result[uid] = count;
     }
     return result;
+  }
+
+  /**
+   * 一次扫描统计全部个人私聊会话（含已删好友与临时会话，排除公众号/服务号/数据线/AI助手）
+   * 在指定时间窗内的总条数与自己发出的条数。
+   */
+  async countByPeerDirection(
+    opts: { startTime?: number; endTime?: number; senderUid?: string } = {},
+  ): Promise<Array<{ peerUid: string; total: number; mine: number }>> {
+    const conditions: string[] = [`"40021" IS NOT NULL`, `"40021" != ''`];
+    const directCond = await this.directChatTypeCondition();
+    if (directCond) conditions.push(directCond);
+    const params: SqlValue[] = [];
+    const mineExpr = opts.senderUid
+      ? `SUM(CASE WHEN "40020" = ? THEN 1 ELSE 0 END)`
+      : `SUM(CASE WHEN "40020" != "40021" AND "40020" != '' THEN 1 ELSE 0 END)`;
+    if (opts.senderUid) params.push(opts.senderUid);
+    if (opts.startTime != null && opts.startTime > 0) {
+      conditions.push(`"40050" >= ?`);
+      params.push(BigInt(opts.startTime));
+    }
+    if (opts.endTime != null && opts.endTime > 0) {
+      conditions.push(`"40050" <= ?`);
+      params.push(BigInt(opts.endTime));
+    }
+    const rows = await this.qq.query(
+      `SELECT "40021", COUNT(*) AS total, ${mineExpr} AS mine
+       FROM ${this.table}
+       WHERE ${conditions.join(' AND ')}
+       GROUP BY "40021"`,
+      params,
+    );
+    const out: Array<{ peerUid: string; total: number; mine: number }> = [];
+    for (const row of rows) {
+      const peerUid = String(row[0] ?? '');
+      const total = typeof row[1] === 'bigint' ? Number(row[1]) : Number(row[1] ?? 0);
+      const mine = typeof row[2] === 'bigint' ? Number(row[2]) : Number(row[2] ?? 0);
+      if (peerUid && total > 0) out.push({ peerUid, total, mine: Math.min(mine, total) });
+    }
+    return out;
   }
 
   /** Drop the cached native connection. Call on account switch / shutdown. */

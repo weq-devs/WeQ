@@ -9380,27 +9380,60 @@ function MainWorkspace(): ReactElement {
   );
 
   /**
-   * Ark 面板「推荐好友 / 推荐群」的可选项：把已经查好的好友（`buddies` + `profiles`
-   * 补昵称/备注）与全部群（`allGroups`）拍平成面板能直接过滤的列表。
+   * Ark 面板「推荐好友 / 推荐群」的可选项：把好友、私聊会话对象及已缓存的个人资料
+   * 与全部群（`allGroups`）拍平成面板能直接过滤的列表（好友优先，按 QQ 号去重）。
    *
    * 面板自己不碰 trpc（与 `arkLocation` 同一约定），所以这里只交数据、不做增量拉取：
-   * 好友上限 2000、群上限 2000，已经是主界面会话列表用的同一批数据。
+   * 复用主界面已加载的好友、会话与资料缓存，放宽到非好友私聊与已知联系人。
    */
   const arkContacts = useMemo<ArkContactSource>(() => {
     const profileByUid = new Map(
       (profiles.data ?? []).map((profile) => [profile.uid, profile] as const),
     );
-    const friends = (buddies.data ?? []).map((buddy) => {
+    const seenPersonIds = new Set<string>();
+    const friends: ArkContactSource['friends'] = [];
+    const pushPerson = (
+      id: string,
+      name: string,
+      originalName: string | undefined,
+      sub: string,
+    ) => {
+      const normalizedId = id.trim();
+      if (!normalizedId || seenPersonIds.has(normalizedId)) return;
+      seenPersonIds.add(normalizedId);
+      friends.push({
+        id: normalizedId,
+        name: name.trim() || normalizedId,
+        originalName,
+        sub,
+        avatarUrl: cachedAvatarUrl(avatarFromUin(normalizedId, 100) ?? undefined) ?? undefined,
+      });
+    };
+    for (const buddy of buddies.data ?? []) {
       const profile = profileByUid.get(buddy.uid);
-      return {
-        // 发给服务端的是 QQ 号（纯数字）；uid 只有当好友列表里没号时才退化使用。
-        id: buddy.uin,
-        name: (profile?.remark || profile?.nick || '').trim() || buddy.uin,
-        originalName: profile?.nick,
-        sub: `QQ ${buddy.uin}`,
-        avatarUrl: cachedAvatarUrl(avatarFromUin(buddy.uin, 100) ?? undefined) ?? undefined,
-      };
-    });
+      // 发给服务端的是 QQ 号（纯数字）；uid 只有当好友列表里没号时才退化使用。
+      const id = buddy.uin || profile?.uin || '';
+      pushPerson(id, profile?.remark || profile?.nick || '', profile?.nick, `QQ ${id}`);
+    }
+    for (const conv of conversations) {
+      if (conv.type !== 'direct') continue;
+      const uin = conv.otherUser.identityValue?.trim() ?? '';
+      if (!/^[1-9]\d*$/.test(uin)) continue;
+      const profile = profileByUid.get(conv.otherUser.id);
+      if (profile?.isBot) continue;
+      pushPerson(
+        uin,
+        profile?.remark || profile?.nick || conv.otherUser.displayName || '',
+        profile?.nick || conv.otherUser.username,
+        `QQ ${uin}`,
+      );
+    }
+    for (const profile of profiles.data ?? []) {
+      if (profile.isBot) continue;
+      const uin = profile.uin?.trim() ?? '';
+      if (!/^[1-9]\d*$/.test(uin)) continue;
+      pushPerson(uin, profile.remark || profile.nick || '', profile.nick, `QQ ${uin}`);
+    }
     const groups = (allGroups.data ?? []).map((group) => ({
       id: group.groupCode,
       name: (group.remark || group.groupName || '').trim() || group.groupCode,
@@ -9410,7 +9443,7 @@ function MainWorkspace(): ReactElement {
         cachedAvatarUrl(avatarFromGroupCode(group.groupCode, 100) ?? undefined) ?? undefined,
     }));
     return { friends, groups };
-  }, [buddies.data, profiles.data, allGroups.data]);
+  }, [buddies.data, conversations, profiles.data, allGroups.data]);
 
   /**
    * 闪传文件框「发送」—— 面板给一组本地文件 + 封面，这里补上目标会话走 IPC。

@@ -269,16 +269,24 @@ export function AgentLabView({
   const systemFaces = trpc.account.getSystemFaces.useQuery(undefined, { staleTime: Infinity });
   const faceDescToId = useMemo(() => buildFaceMap(systemFaces.data ?? []), [systemFaces.data]);
 
-  const buddyUids = useMemo(
-    () => (buddies.data ?? []).map((item) => item.uid).filter(Boolean),
-    [buddies.data],
+  // 后端旧版/损坏数据可能混入 undefined，统一在这里过滤一次，下面所有用法都走 personaList。
+  const personaList = useMemo(
+    () => (personas.data ?? []).filter((p): p is NonNullable<typeof p> => Boolean(p)),
+    [personas.data],
   );
-  // 好友资料按 IPC 的单次上限分批补全，避免克隆体头像回落成默认灰头像。
+
+  const profileUids = useMemo(() => {
+    const uids = new Set<string>();
+    for (const item of buddies.data ?? []) if (item.uid) uids.add(item.uid);
+    for (const persona of personaList) if (persona.sourceId) uids.add(persona.sourceId);
+    return [...uids];
+  }, [buddies.data, personaList]);
+  // 好友及已有克隆体来源（含非好友/已删好友）资料按 IPC 的单次上限分批补全，避免克隆体头像回落成默认灰头像。
   const { profileByUid: buddyProfiles, resolveProfiles } =
     useProfileResolver<AgentLabProfileWire>(NO_PRIMED_PROFILES);
   useEffect(() => {
-    resolveProfiles(buddyUids);
-  }, [buddyUids, resolveProfiles]);
+    resolveProfiles(profileUids);
+  }, [profileUids, resolveProfiles]);
   const profileByUid = useMemo(() => {
     const map = new Map<string, { uin: string; label: string; avatarUrl?: string }>();
     for (const row of buddyProfiles.values()) {
@@ -290,12 +298,6 @@ export function AgentLabView({
     }
     return map;
   }, [buddyProfiles]);
-
-  // 后端旧版/损坏数据可能混入 undefined，统一在这里过滤一次，下面所有用法都走 personaList。
-  const personaList = useMemo(
-    () => (personas.data ?? []).filter((p): p is NonNullable<typeof p> => Boolean(p)),
-    [personas.data],
-  );
 
   const flatModels: FlatModels = useMemo(() => {
     const build = (cap: 'chat' | 'embedding' | 'vision') =>

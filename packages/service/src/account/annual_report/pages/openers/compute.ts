@@ -10,19 +10,24 @@ import type { OpenerEntry, OpenersPageData } from './types';
 const MIN_BALANCE_STARTS = 4;
 
 /**
- * 排行只认「好友名单」：公众号 / 服务号这类单方推送号住在 c2c_msg_table 里，
- * 偶尔会自动回一句，单靠「双向来往」门槛挡不住它们。buddy_list 是「是不是
- * 好友」的权威来源，不在名单里的一律不进开场统计。名单拉取失败时退回不过滤
- * （宁可多算一个号，也不能把整页清空）。
+ * 排除已知机器人与账号自身，不再按 `buddy_list` 一刀切——已删好友、临时会话等
+ * 真实双向私聊同样计入；公众号/服务号/数据线/AI助手已在 `initiationTallies` 按 40010 排除。
  */
-async function buddyUidSet(q: import('../../types').ReportQueries): Promise<Set<string> | null> {
+async function excludedPeerUids(q: import('../../types').ReportQueries): Promise<Set<string>> {
+  const excluded = new Set<string>();
   try {
-    const buddies = await q.buddies.list();
-    const uids = new Set(buddies.map((buddy) => buddy.uid));
-    return uids.size > 0 ? uids : null;
+    const bots = await q.meta?.botUids?.();
+    if (bots) for (const uid of bots) if (uid) excluded.add(uid);
   } catch {
-    return null;
+    // 机器人名录缺失时退回不过滤
   }
+  try {
+    const self = await q.meta?.selfIdentity?.();
+    if (self?.uid) excluded.add(self.uid);
+  } catch {
+    // 身份读取失败时退回不过滤
+  }
+  return excluded;
 }
 
 /**
@@ -62,15 +67,19 @@ export const openersPage: ReportPageDefinition<OpenersPageData> = {
   },
   compute: async ({ year, q }) => {
     const { startSec, endSec } = reportYearUnixRange(year);
-    const tallies = await q.c2c.initiationTallies(startSec, endSec);
-    // 公众号 / 服务号不配出现在「谁先想到谁」里 —— 见 buddyUidSet。
-    const buddies = await buddyUidSet(q);
-    const candidates = tallies.filter(
-      (tally) =>
-        tally.total > 0 &&
-        (tally.mine > 0 || tally.theirs > 0) &&
-        (buddies === null || buddies.has(tally.peerUid)),
-    );
+    const [tallies, excluded] = await Promise.all([
+      q.c2c.initiationTallies(startSec, endSec),
+      excludedPeerUids(q),
+    ]);
+    const candidates = tallies.filter((tally) => {
+      if (tally.total <= 0 || (tally.mine <= 0 && tally.theirs <= 0)) return false;
+      if (excluded.has(tally.peerUid)) return false;
+      // 带消息方向计数时要求双向发过消息，排除从未回复过的单向陌生人/推送。
+      if (tally.myMessages !== undefined && tally.theirMessages !== undefined) {
+        return tally.myMessages > 0 && tally.theirMessages > 0;
+      }
+      return true;
+    });
 
     const peerCount = candidates.length;
     const selfStarts = candidates.reduce((sum, tally) => sum + tally.mine, 0);
