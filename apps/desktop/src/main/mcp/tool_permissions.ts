@@ -23,8 +23,11 @@ export const MCP_WRITE_TOOLS: ReadonlySet<string> = new Set([
   'send_file_message',
   'send_rich_message',
   'send_forward_message',
+  'recall_message',
   'send_poke',
   'set_message_reaction',
+  'export_conversation',
+  'sample_db_table',
 ]);
 
 const READ_ONLY_TOOLS = new Set([
@@ -45,6 +48,7 @@ const READ_ONLY_TOOLS = new Set([
   'search_in_conversation',
   'find_people_who_mentioned',
   'list_conversations',
+  'list_unread_conversations',
   'get_messages',
   'list_groups',
   'list_buddies',

@@ -142,3 +142,45 @@ it('扫描批次之间同库的交互读取可以先完成', async () => {
   await latest;
   expect(order).toEqual(['扫描批次', '交互读取', '扫描批次', '扫描批次']);
 });
+
+it('时间预算耗尽时保留已扫出候选并回查详情，调用方取消则直接抛 AbortError', async () => {
+  const { dbPath, nt } = fixture('buddy_msg_fts');
+  const execute = nt.executeSql;
+  const budget = new AbortController();
+  let pageCount = 0;
+  const spy = vi.spyOn(nt, 'executeSql').mockImplementation(async (path, statement, params) => {
+    const rows = await execute(path, statement, params);
+    if (statement.includes('page AS MATERIALIZED')) {
+      pageCount++;
+      // 第一页已覆盖最新插入的 2000/2001/2002，第二页扫描时模拟预算耗尽，停止继续扫更旧页
+      if (pageCount === 2) budget.abort(new DOMException('timeout', 'TimeoutError'));
+    }
+    return rows;
+  });
+  const db = new BuddyMsgFtsDb(nt, { dbPath });
+  const partial = await db.searchWithBudget('业务报表', 4, undefined, {
+    budgetSignal: budget.signal,
+  });
+  expect(partial.timedOut).toBe(true);
+  expect(pageCount).toBe(2);
+  expect(partial.hits.map(({ msgId }) => msgId)).toEqual([2002n, 2001n, 2000n]);
+
+  // 调用方主动取消时必须直接抛出 AbortError，不做收尾回查
+  spy.mockClear();
+  const caller = new AbortController();
+  const budget2 = new AbortController();
+  spy.mockImplementation(async (path, statement, params) => {
+    const rows = await execute(path, statement, params);
+    if (statement.includes('page AS MATERIALIZED')) {
+      caller.abort(new DOMException('client disconnected', 'AbortError'));
+    }
+    return rows;
+  });
+  await expect(
+    db.searchWithBudget('业务报表', 4, undefined, {
+      budgetSignal: budget2.signal,
+      callerSignal: caller.signal,
+    }),
+  ).rejects.toMatchObject({ name: 'AbortError' });
+  expect(spy).toHaveBeenCalledOnce();
+});

@@ -13,6 +13,7 @@ import type { AccountSession } from '@weq/account';
 import {
   type BuddyMsgFtsHit,
   type C2cPartition,
+  type FtsContentSearchBudget,
   withDatabaseSignal,
   withDatabaseWorkload,
 } from '@weq/db';
@@ -37,12 +38,40 @@ export class MsgSearchService {
     );
   }
 
+  /** 带时间预算的私聊检索：超时返回已扫出的部分结果与 timedOut 标记。 */
+  searchBuddyWithBudget(
+    keyword: string,
+    limit = 20,
+    budget: FtsContentSearchBudget = {},
+  ): Promise<{ hits: BuddyMsgFtsHit[]; timedOut: boolean }> {
+    return this.session.buddyMsgFts.searchWithBudget(
+      keyword,
+      limit,
+      this.indexes?.messageIndex('buddy'),
+      budget,
+    );
+  }
+
   /**
    * Find group messages whose text or filename matches `keyword`.
    */
   searchGroup(keyword: string, limit = 20, signal?: AbortSignal): Promise<BuddyMsgFtsHit[]> {
     return searchWithSignal(signal, () =>
       this.session.groupMsgFts.search(keyword, limit, this.indexes?.messageIndex('group')),
+    );
+  }
+
+  /** 带时间预算的群聊检索：超时返回已扫出的部分结果与 timedOut 标记。 */
+  searchGroupWithBudget(
+    keyword: string,
+    limit = 20,
+    budget: FtsContentSearchBudget = {},
+  ): Promise<{ hits: BuddyMsgFtsHit[]; timedOut: boolean }> {
+    return this.session.groupMsgFts.searchWithBudget(
+      keyword,
+      limit,
+      this.indexes?.messageIndex('group'),
+      budget,
     );
   }
 
@@ -68,6 +97,22 @@ export class MsgSearchService {
     );
   }
 
+  /** 带时间预算的单私聊会话检索：超时返回已扫出的部分结果与 timedOut 标记。 */
+  searchInBuddyConversationWithBudget(
+    targetUid: string,
+    keyword: string,
+    limit = 20,
+    budget: FtsContentSearchBudget = {},
+  ): Promise<{ hits: BuddyMsgFtsHit[]; timedOut: boolean }> {
+    return this.session.buddyMsgFts.searchInConversationWithBudget(
+      this.c2cPartition(targetUid),
+      keyword,
+      limit,
+      this.indexes?.messageIndex('buddy'),
+      budget,
+    );
+  }
+
   /** Resolve a peer uid to its indexed partition (sortNo), else fall back to uid. */
   private c2cPartition(targetUid: string): C2cPartition {
     const sortNo = this.session.uidMap.sortNoByUid(targetUid);
@@ -90,6 +135,22 @@ export class MsgSearchService {
         limit,
         this.indexes?.messageIndex('group'),
       ),
+    );
+  }
+
+  /** 带时间预算的单群聊会话检索：超时返回已扫出的部分结果与 timedOut 标记。 */
+  searchInGroupConversationWithBudget(
+    groupCode: string,
+    keyword: string,
+    limit = 20,
+    budget: FtsContentSearchBudget = {},
+  ): Promise<{ hits: BuddyMsgFtsHit[]; timedOut: boolean }> {
+    return this.session.groupMsgFts.searchInGroupWithBudget(
+      groupCode,
+      keyword,
+      limit,
+      this.indexes?.messageIndex('group'),
+      budget,
     );
   }
 

@@ -253,6 +253,38 @@ describe('SourceMsgSearchDb', () => {
     ).rejects.toMatchObject({ name: 'AbortError' });
     expect(execute).not.toHaveBeenCalled();
   });
+  it('stops waiting for shared missingRows validation when request signal aborts', async () => {
+    const f = fixture();
+    let releaseMissing!: () => void;
+    let missingStarted = false;
+    const query: SourceSearchQuery = async (_target, sql, params, purpose, signal) => {
+      signal?.throwIfAborted();
+      if (purpose === 'validation' && sql.includes('NOT IN')) {
+        missingStarted = true;
+        await new Promise<void>((resolve) => {
+          releaseMissing = resolve;
+        });
+        return [];
+      }
+      return f.nt.executeSql(f.path, sql, params);
+    };
+    search = new SourceMsgSearchDb({ nt: f.nt, dbPath: f.path, tableName: TABLE, query });
+    await search.sync();
+    // 写入一行变更触发文件修订变化，从而走 missingRows 共享校验
+    f.db.exec(`INSERT INTO ${TABLE} VALUES (999,999,2,'group',NULL,99999,1,234,'新消息',NULL)`);
+    const budget = new AbortController();
+    const legacy = new GroupMsgFtsDb(f.nt, { dbPath: f.path });
+    const pending = legacy.searchWithBudget('数据库', 20, search, {
+      budgetSignal: budget.signal,
+    });
+    while (!missingStarted) await new Promise((r) => setTimeout(r, 5));
+    const started = Date.now();
+    budget.abort(new DOMException('timeout', 'TimeoutError'));
+    const result = await pending;
+    expect(Date.now() - started).toBeLessThan(1_000);
+    expect(result).toEqual({ hits: [], timedOut: true });
+    releaseMissing();
+  });
   it('can enable acceleration after QQ catches up previously missing index rows without a schema change', async () => {
     const f = fixture(false);
     const clock = vi.spyOn(Date, 'now').mockReturnValue(1000000);
