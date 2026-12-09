@@ -282,6 +282,27 @@ export const FRONTEND_CAPABILITIES = [
     },
   ),
   frontendCapability(
+    'list_qzone_album_photos',
+    'qzone.self-albums',
+    '分页列出指定空间相册内的照片和视频（返回 picKey、名称、时间与媒体类型），需 QQ 在线。',
+    {
+      hostUin,
+      topicId: z.string().min(1).max(1024).describe('相册 ID（来自 list_qzone_albums）'),
+      pageStart: z.number().int().min(0).max(100_000).default(0),
+      pageNum: z.number().int().min(1).max(100).default(30),
+    },
+    async (input) => {
+      const account = capabilityAccount();
+      const { accountRouter } = await import('../ipc/routers/account');
+      return accountRouter.createCaller({ authorize: assertAccountToolScope }).qzoneAlbumMedia({
+        hostUin: input.hostUin ?? account.selfUin,
+        topicId: input.topicId,
+        pageStart: input.pageStart,
+        pageNum: input.pageNum,
+      });
+    },
+  ),
+  frontendCapability(
     'get_qzone_album_media',
     'qzone.self-albums',
     '按相册和媒体标识读取空间相册中的媒体详情。',

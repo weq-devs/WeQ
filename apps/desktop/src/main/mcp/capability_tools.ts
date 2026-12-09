@@ -25,7 +25,7 @@ export const listCapabilityInput = z.object({
   group: z.string().trim().min(1).max(64).optional(),
   query: z.string().trim().min(1).max(128).optional(),
   offset: z.number().int().min(0).max(10_000).default(0),
-  limit: z.number().int().min(1).max(50).default(15),
+  limit: z.number().int().min(1).max(200).default(15),
 });
 export const getCapabilityInput = z.object({ source, name });
 export const callCapabilityInput = getCapabilityInput.extend({

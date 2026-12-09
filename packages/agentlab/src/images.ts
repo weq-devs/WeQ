@@ -122,6 +122,8 @@ export interface AiImagePort {
     preferCached?: boolean;
     offlineOnly?: boolean;
     signal?: AbortSignal;
+    /** 可选视觉模型单次请求超时（毫秒），超时后自动回退 OCR。 */
+    visionTimeoutMs?: number;
     forceOcr?: boolean;
     refresh?: boolean;
     question?: string;
@@ -368,6 +370,9 @@ export class AiImageProcessor implements AiImagePort {
               const text = await visionImageCompletion(
                 {
                   ...endpoint,
+                  ...(input.visionTimeoutMs !== undefined
+                    ? { timeoutMs: input.visionTimeoutMs }
+                    : {}),
                   signal,
                   feature: `${input.feature}-image`,
                   onOutput: output && emit,

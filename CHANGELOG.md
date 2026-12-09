@@ -3,6 +3,10 @@
 ## Unreleased - 进行中
 
 - **表情直发、单图套气泡与手机竖屏发送优化**：收藏表情与商城表情在输入框为空时单击直接发送（全端同步），已有草稿时自动插入输入框混排，右键或长按菜单支持显式「插入输入框」以及收藏表情一键「在气泡中发送」；输入框仅含单张图片或收藏表情时，右键／长按发送按钮可选择「在气泡中发送」；手机竖屏有草稿或附件时在输入行右侧显示独立发送键，并拦截软键盘回车漏插换行与空编辑区占位 `<br>`，修复单图／收藏表情误套气泡的问题。
+- **MCP 稳定性与读写能力扩展**：
+  - 为 `search_messages`、`search_in_conversation`、`get_daily_digest` 与 `get_group_activity` 增加后台批量优先级、重型查询并发限流与可配置时间预算（超时返回已扫描部分结果，避免长时间阻塞前台和其他查询）；为 `analyze_chat_image` 接入取消信号与 25 秒视觉超时，超时自动回退 OCR；
+  - 新增只读工具 `list_unread_conversations`（复用桌面端统一未读来源，支持筛选免打扰与会话类型）与空间能力 `list_qzone_album_photos`；写授权下开放 `recall_message`、`export_conversation`、`sample_db_table`（严格只读、限 50 行、按实表列校验），并解除 OneBot `send_qzone_msg.images` 与 `_send_group_notice.image` 限制；
+  - 统一所有聊天媒体/语音/转发工具对私聊 QQ 号的解析；`get_dataline_messages` 支持 `includeIds`、`get_message_details` 支持回查漫游与设备发送缓存；`get_messages_by_date` 支持 `u_` 前缀自动推断私聊；`list_capabilities` 分页上限放宽至 200，MCP 网关按授权动态提供说明。
 - **MCP 读写工具与只读字段补齐**：
   - 在账号「读取和操作」授权下，通过能力目录开放 `send_file_message`、`send_media_message`、`send_rich_message`、`send_forward_message` 及 OneBot `upload_private_file` / `upload_group_file`，支持经 MCP 向私聊、群聊、临时会话与我的设备发送本地文件、媒体与富消息；
   - 外部只读 MCP 新增开放 `fetch_history_window`（支持私聊 QQ 号解析）、`ocr_image_text`（仅限聊天消息图片，禁止本机任意路径）、`get_flash_share_link` 与 `get_qq_show_url`；
