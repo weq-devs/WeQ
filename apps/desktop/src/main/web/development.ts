@@ -11,7 +11,7 @@ import {
 } from 'parse5';
 import type { AuthGate } from './auth';
 import { developmentStartupProgress } from './development_progress';
-import { acceptsGzip } from './compression';
+import { acceptsGzip, hashedWebCodePath } from './compression';
 import { allowRemoteMedia } from './remote_media_policy';
 import { lockRemoteViewport } from './remote_viewport';
 import { remoteReleaseDocument, startupResourceTracker } from './startup_assets';
@@ -74,6 +74,7 @@ export class DevelopmentWebProxy {
   private readonly requests = new Set<ClientRequest>();
   private readonly sockets = new Set<Duplex>();
   private cachedRelease?: { source: string; document: ReturnType<typeof remoteReleaseDocument> };
+  private readonly gzipCache = new Map<string, { etag: string; body: Buffer }>();
 
   constructor(
     url: string,
@@ -121,6 +122,7 @@ export class DevelopmentWebProxy {
     const path = (req.url ?? '').split('?')[0] ?? '';
     const release = remote && req.method === 'GET' && path === '/';
     const hmr = remote && req.method === 'GET' && remoteHmrClientPaths.has(path);
+    const hashedChunk = req.url === path && hashedWebCodePath.test(path);
     return new Promise((resolve) => {
       const outgoing = this.request(req, release || hmr);
       const finish = () => {
@@ -137,8 +139,13 @@ export class DevelopmentWebProxy {
         const status = upstream.statusCode ?? 502;
         const html = headers['content-type']?.includes('text/html');
         const cache = headers['cache-control'] ?? 'no-cache';
-        headers['cache-control'] =
-          html || status >= 400 ? 'no-store' : `private, ${cache.replace(/\bpublic,?\s*/i, '')}`;
+        if (html || status >= 400) {
+          headers['cache-control'] = 'no-store';
+        } else if (hashedChunk && status === 200) {
+          headers['cache-control'] = 'private, max-age=31536000, immutable';
+        } else {
+          headers['cache-control'] = `private, ${cache.replace(/\bpublic,?\s*/i, '')}`;
+        }
         upstream.once('error', () => res.destroy());
         const guardHmr = hmr && status === 200 && !html && !headers['content-encoding'];
         if ((!html && !guardHmr) || req.method === 'HEAD') {
@@ -148,12 +155,55 @@ export class DevelopmentWebProxy {
             /^(?:text\/|application\/(?:javascript|json)|image\/svg\+xml)/i.test(
               headers['content-type'] ?? '',
             );
-          if (compressible || status === 304)
+          if (hashedChunk) {
+            headers.vary = compressible || status === 304 ? 'Accept-Encoding' : undefined;
+            if (!headers.vary) delete headers.vary;
+          } else if (compressible || status === 304) {
             headers.vary = [headers.vary, 'Accept-Encoding'].filter(Boolean).join(', ');
+          }
           if (compressible && acceptsGzip(req.headers['accept-encoding'] ?? '')) {
             headers['content-encoding'] = 'gzip';
             delete headers['content-length'];
             if (req.method !== 'HEAD') {
+              const etag = typeof headers.etag === 'string' ? headers.etag : '';
+              if (hashedChunk && etag) {
+                delete headers['transfer-encoding'];
+                const hit = this.gzipCache.get(path);
+                if (hit && hit.etag === etag) {
+                  upstream.resume();
+                  headers['content-length'] = String(hit.body.length);
+                  res.writeHead(status, headers).end(hit.body);
+                  return;
+                }
+                const chunks: Buffer[] = [];
+                let size = 0;
+                let overflow = false;
+                upstream.on('data', (chunk: Buffer) => {
+                  size += chunk.length;
+                  if (size > 8 * 1024 * 1024) {
+                    overflow = true;
+                    chunks.length = 0;
+                  } else if (!overflow) {
+                    chunks.push(chunk);
+                  }
+                });
+                upstream.once('end', () => {
+                  if (res.destroyed) return;
+                  if (!overflow) {
+                    const compressed = gzipSync(Buffer.concat(chunks));
+                    if (this.gzipCache.size >= 64) {
+                      const oldest = this.gzipCache.keys().next().value;
+                      if (oldest) this.gzipCache.delete(oldest);
+                    }
+                    this.gzipCache.set(path, { etag, body: compressed });
+                    headers['content-length'] = String(compressed.length);
+                    res.writeHead(status, headers).end(compressed);
+                  } else {
+                    res.writeHead(502).end('开发资源过大');
+                  }
+                });
+                return;
+              }
               res.writeHead(status, headers);
               void pipeline(upstream, createGzip(), res).catch(() => res.destroy());
               return;
@@ -261,6 +311,7 @@ export class DevelopmentWebProxy {
     for (const socket of this.sockets) socket.destroy();
     this.requests.clear();
     this.sockets.clear();
+    this.gzipCache.clear();
   }
 }
 

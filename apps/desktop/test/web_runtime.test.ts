@@ -307,3 +307,49 @@ it('Remote 独立停止与恢复，仅关闭自身 HTTP 和订阅，保留本机
     }
   }
 });
+
+it('开发代理为哈希分包返回可共享的 immutable 缓存头并复用内存 gzip 结果', async () => {
+  const { createServer } = await import('node:http');
+  const { DevelopmentWebProxy } = await import('../src/main/web/development');
+  let hits = 0;
+  const upstream = createServer((req, res) => {
+    hits += 1;
+    res.writeHead(200, {
+      'Content-Type': 'text/javascript',
+      Vary: 'Origin',
+      ETag: 'W/"100-fixture"',
+    });
+    res.end('console.log("weq-dev-chunk");'.repeat(100));
+  });
+  await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+  const address = upstream.address();
+  if (!address || typeof address === 'string') throw new Error('missing upstream port');
+  const proxy = new DevelopmentWebProxy(`http://127.0.0.1:${address.port}`, {
+    isAuthed: () => true,
+    watchSession: () => () => {},
+  });
+  const frontend = createServer((req, res) => {
+    void proxy.handle(req, res);
+  });
+  await new Promise<void>((resolve) => frontend.listen(0, '127.0.0.1', resolve));
+  const frontAddr = frontend.address();
+  if (!frontAddr || typeof frontAddr === 'string') throw new Error('missing proxy port');
+  try {
+    const url = `http://127.0.0.1:${frontAddr.port}/assets/icons-D73NAoiW.js`;
+    for (let i = 0; i < 2; i += 1) {
+      const res = await fetch(url, {
+        headers: { 'Accept-Encoding': 'gzip', 'User-Agent': 'WeQRemote' },
+      });
+      expect(res.status).toBe(200);
+      expect(res.headers.get('cache-control')).toBe('private, max-age=31536000, immutable');
+      expect(res.headers.get('vary')).toBe('Accept-Encoding');
+      expect(res.headers.get('content-encoding')).toBe('gzip');
+      expect(await res.text()).toContain('weq-dev-chunk');
+    }
+    expect(hits).toBe(2);
+  } finally {
+    proxy.close();
+    frontend.close();
+    upstream.close();
+  }
+});
