@@ -1039,7 +1039,8 @@ export class C2cMsgDb {
   async sentWeekdayHourlyTallies(
     opts: { startTime?: number; endTime?: number } = {},
   ): Promise<SentWeekdayHourlyGrid> {
-    const conditions: string[] = [`"40050" > 0`, `"40020" != "40021"`, `"40020" != ''`];
+    // 复用 `weq_annual_sendtime_dir_c2c("40050","40040")` 覆盖索引，零回表并用纯整数算术替代 strftime。
+    const conditions: string[] = [`"40050" > 0`, `"40040" = 1`];
     const params: SqlValue[] = [];
     if (opts.startTime != null && opts.startTime > 0) {
       conditions.push(`"40050" >= ?`);
@@ -1050,8 +1051,8 @@ export class C2cMsgDb {
       params.push(BigInt(opts.endTime));
     }
     const rows = await this.qq.query(
-      `SELECT CAST(strftime('%w',"40050",'unixepoch','+8 hours') AS INTEGER) AS dow,
-              CAST(strftime('%H',"40050",'unixepoch','+8 hours') AS INTEGER) AS hour,
+      `SELECT ((("40050" + 28800) / 86400) + 4) % 7 AS dow,
+              (("40050" + 28800) / 3600) % 24 AS hour,
               COUNT(*) AS n
        FROM ${this.table}
        WHERE ${conditions.join(' AND ')}

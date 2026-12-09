@@ -942,15 +942,12 @@ export class GroupMsgDb {
   async sentWeekdayHourlyTallies(
     opts: { startTime?: number; endTime?: number; selfUin?: bigint; senderUid?: string } = {},
   ): Promise<SentWeekdayHourlyGrid> {
-    const mine = opts.senderUid
-      ? { clause: `"40020" = ? AND "40020" != ''`, value: opts.senderUid as SqlValue }
-      : opts.selfUin !== undefined && opts.selfUin > 0n
-        ? { clause: `"40033" = ?`, value: opts.selfUin as SqlValue }
-        : null;
-    if (!mine) return buildWeekdayHourlyGrid([]);
-
-    const conditions: string[] = [`"40050" > 0`, mine.clause];
-    const params: SqlValue[] = [mine.value];
+    if (!opts.senderUid && !(opts.selfUin !== undefined && opts.selfUin > 0n)) {
+      return buildWeekdayHourlyGrid([]);
+    }
+    // 复用 `weq_annual_sendtime_dir_group("40050","40040")` 覆盖索引，零回表且口径与总览页一致。
+    const conditions: string[] = [`"40050" > 0`, `"40040" = 1`];
+    const params: SqlValue[] = [];
     if (opts.startTime != null && opts.startTime > 0) {
       conditions.push(`"40050" >= ?`);
       params.push(BigInt(opts.startTime));
@@ -960,8 +957,8 @@ export class GroupMsgDb {
       params.push(BigInt(opts.endTime));
     }
     const rows = await this.qq.query(
-      `SELECT CAST(strftime('%w',"40050",'unixepoch','+8 hours') AS INTEGER) AS dow,
-              CAST(strftime('%H',"40050",'unixepoch','+8 hours') AS INTEGER) AS hour,
+      `SELECT ((("40050" + 28800) / 86400) + 4) % 7 AS dow,
+              (("40050" + 28800) / 3600) % 24 AS hour,
               COUNT(*) AS n
        FROM group_msg_table
        WHERE ${conditions.join(' AND ')}
