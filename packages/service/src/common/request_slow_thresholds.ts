@@ -6,7 +6,8 @@ const trpcQueries = new Map<string, number>([
   ['account.browseConversation', 5_000],
   ['account.contactMetrics.localMaxSeqs', 5_000],
   ['account.dressup.chatQqShows', 2_000],
-  ['account.dressup.peerHome', 5_000],
+  // SSO 主路径毫秒级；这条阈值留给 SSR 回退（几秒）。
+  ['account.dressup.peerHome', 3_000],
   ['account.dressup.peerQqShow', 3_000],
   ['account.dressup.peerStats', 5_000],
   ['account.dressup.rank', 2_000],

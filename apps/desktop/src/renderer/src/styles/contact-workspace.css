@@ -159,27 +159,56 @@
 }
 
 .weq-contact-dress-assets {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
+  gap: 10px;
+  width: 100%;
+  /* 额外类别的「+N」排在网格最后，不撑开一整行。 */
+  align-items: start;
 }
 
-.weq-contact-dress-assets button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: flex-start;
-  width: 88px;
-  height: 100px;
+.weq-contact-dress-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  margin: 0;
+}
+
+.weq-contact-dress-thumb {
+  display: grid;
+  width: 100%;
+  aspect-ratio: 88 / 100;
+  place-items: center;
   padding: 0;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
+  border: 1px solid color-mix(in srgb, var(--weq-fg-primary) 8%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--weq-bg-surface) 88%, var(--weq-fg-primary));
   color: var(--weq-fg-secondary);
   cursor: pointer;
+  overflow: hidden;
+  transition:
+    border-color 140ms ease,
+    transform 140ms ease;
 }
 
-.weq-contact-dress-assets img {
+.weq-contact-dress-thumb:hover {
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 45%, transparent);
+  transform: translateY(-1px);
+}
+
+.weq-contact-dress-thumb:focus-visible {
+  outline: 2px solid var(--weq-accent-effective);
+  outline-offset: 1px;
+}
+
+.weq-contact-dress-thumb.is-video {
+  display: grid;
+  place-items: center;
+  border-style: dashed;
+}
+
+.weq-contact-dress-thumb img {
   max-width: 100%;
   max-height: 100%;
   object-fit: contain;
@@ -191,6 +220,46 @@
   place-items: center;
   border-radius: inherit;
   background: var(--weq-bg-surface);
+}
+
+.weq-contact-dress-caption {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  text-align: left;
+}
+
+.weq-contact-dress-kind {
+  color: var(--weq-fg-muted);
+  font-size: 11px;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.weq-contact-dress-name {
+  color: var(--weq-fg-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.weq-contact-dress-more {
+  display: grid;
+  place-self: center;
+  min-width: 32px;
+  padding: 2px 8px;
+  border: 1px solid color-mix(in srgb, var(--weq-accent-effective) 18%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--weq-accent-effective) 8%, transparent);
+  color: var(--weq-fg-secondary);
+  font-size: 12px;
+  cursor: default;
 }
 
 .weq-profile-field-history {

@@ -93,18 +93,19 @@ export function GrayTipGroupMessage({
     case TipGroupElementType.KMEMBERADD: {
       const newMemberName = user1Display || memberName(user1Uid) || user1Uid;
       if (!newMemberName) return null;
-      const inviterUid = user2Uid?.trim();
-      const inviterName = user2Display || memberName(inviterUid) || inviterUid;
+      const operatorUid = user2Uid?.trim();
+      const operatorName = user2Display || memberName(operatorUid) || operatorUid;
       return (
         <Tip>
-          {inviterUid && inviterUid !== user1Uid?.trim() ? (
-            <>
-              {person(inviterUid, inviterName)}
-              <span className="px-1">邀请</span>
-            </>
-          ) : null}
           {person(user1Uid, newMemberName)}
           <span className="px-1">加入了群聊</span>
+          {operatorUid && operatorUid !== user1Uid?.trim() ? (
+            <>
+              <span>（</span>
+              {person(operatorUid, operatorName)}
+              <span>审核通过）</span>
+            </>
+          ) : null}
         </Tip>
       );
     }

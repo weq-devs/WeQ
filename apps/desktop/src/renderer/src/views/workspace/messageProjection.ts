@@ -670,7 +670,10 @@ export function elementText(element: unknown): string {
     case 'grayTipPoke':
       return stringField(data, 'grayTipXmlContent') || stringField(data, 'tipJson') || '[Poke]';
     case 'grayTipGroup': {
-      if (data.groupTipType === TipGroupElementType.KGROUPNAMEMODIFIED) {
+      if (
+        data.groupTipType === TipGroupElementType.KGROUPNAMEMODIFIED ||
+        data.groupTipType === TipGroupElementType.KMEMBERADD
+      ) {
         return groupTipText(data) ?? '[Group notice]';
       }
       const muteDuration = data.muteDuration as number | undefined;
@@ -685,9 +688,6 @@ export function elementText(element: unknown): string {
           return muteDuration > 0 ? `${user2} 被 ${user1} 禁言` : `${user1} 结束了 ${user2} 的禁言`;
         }
         return muteDuration > 0 ? `${user1} 开启了全员禁言` : `${user1} 关闭了全员禁言`;
-      }
-      if (data.groupTipType === 1 && user1) {
-        return `${user1} 加入了群聊`;
       }
       if (data.groupTipType === 2) {
         return '该群已被群主解散';
