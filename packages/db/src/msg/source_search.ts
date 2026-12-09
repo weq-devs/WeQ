@@ -47,6 +47,28 @@ const nonAsciiCased = (text: string) =>
   text.codePointAt(0)! > 127 && text.toLowerCase() !== text.toUpperCase();
 const MAX_INDEX_GAPS = 2048;
 
+function awaitWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    return Promise.reject(signal.reason ?? new DOMException('数据库读取已取消', 'AbortError'));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () =>
+      reject(signal.reason ?? new DOMException('数据库读取已取消', 'AbortError'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
 export interface SourceSearchPartition {
   column: '40021' | '40027' | '40035';
   value: string | bigint;
@@ -437,7 +459,10 @@ export class SourceMsgSearchDb {
       );
     };
     const revision = this.sourceRevision();
-    const missing = revision === undefined ? undefined : await this.missingRows(revision);
+    const missing =
+      revision === undefined
+        ? undefined
+        : await awaitWithSignal(this.missingRows(revision), databaseRequestSignal());
     let rows = await run(missing);
     if (missing && this.sourceRevision() !== revision) rows = await run();
     this.assertCurrent(rows, 10, generation);
