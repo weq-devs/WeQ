@@ -1169,17 +1169,19 @@ export const AI_TOOLS: AiTool[] = [
           const scopes: Array<'buddy' | 'group'> = scope === 'all' ? ['buddy', 'group'] : [scope];
           const collected: Awaited<ReturnType<typeof search.searchBuddy>> = [];
           const expired: Array<'buddy' | 'group'> = [];
+          const budget = { budgetSignal: ctx.budgetSignal, callerSignal };
           for (const part of scopes) {
             if (ctx.timedOut()) {
               expired.push(part);
               continue;
             }
             try {
-              const partHits =
+              const { hits: partHits, timedOut: partTimedOut } =
                 part === 'buddy'
-                  ? await search.searchBuddy(keyword, probe, ctx.signal)
-                  : await search.searchGroup(keyword, probe, ctx.signal);
+                  ? await search.searchBuddyWithBudget(keyword, probe, budget)
+                  : await search.searchGroupWithBudget(keyword, probe, budget);
               collected.push(...partHits);
+              if (partTimedOut) expired.push(part);
             } catch (error) {
               if (isBudgetTimeout(error, ctx.budgetSignal, callerSignal)) {
                 expired.push(part);
@@ -1276,22 +1278,23 @@ export const AI_TOOLS: AiTool[] = [
       const outcome = await runHeavyMcpQuery(
         { timeoutMs: effectiveTimeoutMs, signal: callerSignal },
         async (ctx) => {
+          const budget = { budgetSignal: ctx.budgetSignal, callerSignal };
           try {
-            const raw =
+            const { hits: raw, timedOut } =
               kind === 'group'
-                ? await svc.msgSearch.searchInGroupConversation(
+                ? await svc.msgSearch.searchInGroupConversationWithBudget(
                     resolvedConv,
                     keyword,
                     probe,
-                    ctx.signal,
+                    budget,
                   )
-                : await svc.msgSearch.searchInBuddyConversation(
+                : await svc.msgSearch.searchInBuddyConversationWithBudget(
                     resolvedConv,
                     keyword,
                     probe,
-                    ctx.signal,
+                    budget,
                   );
-            return { raw, timedOut: false };
+            return { raw, timedOut };
           } catch (error) {
             if (isBudgetTimeout(error, ctx.budgetSignal, callerSignal)) {
               return { raw: [], timedOut: true };
@@ -1332,7 +1335,10 @@ export const AI_TOOLS: AiTool[] = [
         hits: items,
         ...(outcome.timedOut
           ? {
-              hint: `会话内搜索超出 ${effectiveTimeoutMs} ms 时间预算；可改用 get_messages_by_date 按日期查看或调大 timeoutMs。`,
+              hint:
+                items.length > 0
+                  ? `会话内搜索超出 ${effectiveTimeoutMs} ms 时间预算，已返回先命中的部分结果；可改用 get_messages_by_date 按日期查看或调大 timeoutMs。`
+                  : `会话内搜索超出 ${effectiveTimeoutMs} ms 时间预算；可改用 get_messages_by_date 按日期查看或调大 timeoutMs。`,
             }
           : items.length === 0
             ? {
@@ -1360,21 +1366,51 @@ export const AI_TOOLS: AiTool[] = [
       days: z.number().int().min(0).max(3650).default(0).describe('只看最近 N 天；0=全部历史'),
       includeMe: z.boolean().default(false).describe('是否把我自己的发言也算进去（默认否）'),
       limit: z.number().int().min(1).max(50).default(15).describe('返回前几名发言人（最多 50）'),
+      timeoutMs: z
+        .number()
+        .int()
+        .min(MIN_HEAVY_QUERY_TIMEOUT_MS)
+        .max(MAX_HEAVY_QUERY_TIMEOUT_MS)
+        .optional()
+        .describe('可选时间预算（毫秒，默认 25000）；超时后按已命中的部分结果聚合返回'),
     }),
-    run: async ({ keyword, scope, days, includeMe, limit }) => {
+    run: async ({ keyword, scope, days, includeMe, limit, timeoutMs }) => {
       const svc = services();
-      const { signal } = toolExecutionOptions();
+      const { signal: callerSignal } = toolExecutionOptions();
+      const effectiveTimeoutMs = timeoutMs ?? DEFAULT_SEARCH_TIMEOUT_MS;
       // FTS 末尾会 slice(0, POOL)，聚合要尽量多的命中垫底 → 顶到池上限 500。
       const POOL = 500;
-      const raw =
-        scope === 'buddy'
-          ? await svc.msgSearch.searchBuddy(keyword, POOL, signal)
-          : scope === 'group'
-            ? await svc.msgSearch.searchGroup(keyword, POOL, signal)
-            : [
-                ...(await svc.msgSearch.searchBuddy(keyword, POOL, signal)),
-                ...(await svc.msgSearch.searchGroup(keyword, POOL, signal)),
-              ];
+      const { raw, timedOutScopes } = await runHeavyMcpQuery(
+        { timeoutMs: effectiveTimeoutMs, signal: callerSignal },
+        async (ctx) => {
+          const scopes: Array<'buddy' | 'group'> = scope === 'all' ? ['buddy', 'group'] : [scope];
+          const collected: Awaited<ReturnType<typeof svc.msgSearch.searchBuddy>> = [];
+          const expired: Array<'buddy' | 'group'> = [];
+          const budget = { budgetSignal: ctx.budgetSignal, callerSignal };
+          for (const part of scopes) {
+            if (ctx.timedOut()) {
+              expired.push(part);
+              continue;
+            }
+            try {
+              const { hits: partHits, timedOut: partTimedOut } =
+                part === 'buddy'
+                  ? await svc.msgSearch.searchBuddyWithBudget(keyword, POOL, budget)
+                  : await svc.msgSearch.searchGroupWithBudget(keyword, POOL, budget);
+              collected.push(...partHits);
+              if (partTimedOut) expired.push(part);
+            } catch (error) {
+              if (isBudgetTimeout(error, ctx.budgetSignal, callerSignal)) {
+                expired.push(part);
+                continue;
+              }
+              throw error;
+            }
+          }
+          return { raw: collected, timedOutScopes: expired };
+        },
+      );
+      const timedOut = timedOutScopes.length > 0;
 
       const selfUid = (await svc.profile.getSelfProfile())?.uid ?? '';
       const cutoff = days > 0 ? Math.floor(Date.now() / 1000) - days * 86400 : 0;
@@ -1428,6 +1464,9 @@ export const AI_TOOLS: AiTool[] = [
         coverage: RANK_COVERAGE,
         totalHits: hits.length,
         peopleCount: byUid.size,
+        ...(timedOut
+          ? { timedOut: true, partial: true, timedOutScopes, timeoutMs: effectiveTimeoutMs }
+          : {}),
         items: ranked.map((r) => ({
           name: r.uid === selfUid ? '我' : nameByUid[r.uid] || r.uid,
           uid: r.uid,
@@ -1436,8 +1475,11 @@ export const AI_TOOLS: AiTool[] = [
           scope: [...r.scopes].join('+'),
           sample: r.sample.slice(0, 80),
         })),
-        hint:
-          byUid.size === 0
+        hint: timedOut
+          ? byUid.size > 0
+            ? `按人检索超出 ${effectiveTimeoutMs} ms 时间预算（未完成：${timedOutScopes.join('、')}），已返回先命中记录的聚合结果；可限定 scope、缩短 days 或调大 timeoutMs。`
+            : `按人检索超出 ${effectiveTimeoutMs} ms 时间预算；可限定 scope、换更具体的关键词或调大 timeoutMs。`
+          : byUid.size === 0
             ? `没搜到含「${keyword}」的发言（这段时间内）；可换同义词、放宽 days、或把 includeMe 设 true 连自己一起看。`
             : raw.length >= POOL
               ? `命中较多、已按相关度取前 ${POOL} 条聚合；结果偏「谁高频提到」，个别少量提及者可能未纳入。`
@@ -2233,9 +2275,45 @@ export const AI_TOOLS: AiTool[] = [
       '传入对方 uid（可由 find_contact 解析人名得到）。返回详细统计数据（JSON），适合用 write_report 生成 HTML 可视化报告。',
     input: z.object({
       uid: z.string().min(1).describe('目标好友的 uid（可用 find_contact 把人名解析成 uid）'),
+      timeoutMs: z
+        .number()
+        .int()
+        .min(MIN_HEAVY_QUERY_TIMEOUT_MS)
+        .max(MAX_HEAVY_QUERY_TIMEOUT_MS)
+        .optional()
+        .describe('可选时间预算（毫秒，默认 35000）'),
     }),
-    run: async ({ uid }) => {
-      const analytics = await services().buddyAnalytics.getBuddyAnalytics(uid);
+    run: async ({ uid, timeoutMs }) => {
+      const svc = services();
+      const { signal: callerSignal } = toolExecutionOptions();
+      const effectiveTimeoutMs = timeoutMs ?? DEFAULT_ANALYTICS_TIMEOUT_MS;
+      const outcome = await runHeavyMcpQuery(
+        { timeoutMs: effectiveTimeoutMs, signal: callerSignal },
+        async (ctx) => {
+          try {
+            return {
+              analytics: await svc.buddyAnalytics.getBuddyAnalytics(uid),
+              timedOut: false,
+            };
+          } catch (error) {
+            if (isBudgetTimeout(error, ctx.budgetSignal, callerSignal)) {
+              return { analytics: null, timedOut: true };
+            }
+            throw error;
+          }
+        },
+      );
+      if (outcome.timedOut || !outcome.analytics) {
+        return {
+          ok: false,
+          uid,
+          timedOut: true,
+          partial: false,
+          timeoutMs: effectiveTimeoutMs,
+          hint: `私聊统计分析超出 ${effectiveTimeoutMs} ms 时间预算；可调大 timeoutMs，或改用 get_messages_by_date / search_in_conversation 查具体日期段。`,
+        };
+      }
+      const analytics = outcome.analytics;
       // 转换 bigint → string，其余保留
       return {
         peer: { uid: analytics.peer.uid, uin: analytics.peer.uin.toString() },
@@ -2274,10 +2352,45 @@ export const AI_TOOLS: AiTool[] = [
       '注意：这是**时间结构线索**，不含具体聊了什么——想看某段窗口的原话，用返回的 readWindows 里的日期接 get_messages_by_date。',
     input: z.object({
       uid: z.string().min(1).describe('目标好友的 uid（可用 find_contact 把人名解析成 uid）'),
+      timeoutMs: z
+        .number()
+        .int()
+        .min(MIN_HEAVY_QUERY_TIMEOUT_MS)
+        .max(MAX_HEAVY_QUERY_TIMEOUT_MS)
+        .optional()
+        .describe('可选时间预算（毫秒，默认 35000）'),
     }),
-    run: async ({ uid }) => {
+    run: async ({ uid, timeoutMs }) => {
       const svc = services();
-      const a = await svc.buddyAnalytics.getBuddyAnalytics(uid);
+      const { signal: callerSignal } = toolExecutionOptions();
+      const effectiveTimeoutMs = timeoutMs ?? DEFAULT_ANALYTICS_TIMEOUT_MS;
+      const outcome = await runHeavyMcpQuery(
+        { timeoutMs: effectiveTimeoutMs, signal: callerSignal },
+        async (ctx) => {
+          try {
+            return {
+              analytics: await svc.buddyAnalytics.getBuddyAnalytics(uid),
+              timedOut: false,
+            };
+          } catch (error) {
+            if (isBudgetTimeout(error, ctx.budgetSignal, callerSignal)) {
+              return { analytics: null, timedOut: true };
+            }
+            throw error;
+          }
+        },
+      );
+      if (outcome.timedOut || !outcome.analytics) {
+        return {
+          uid,
+          found: false,
+          timedOut: true,
+          partial: false,
+          timeoutMs: effectiveTimeoutMs,
+          hint: `好友关系时间线计算超出 ${effectiveTimeoutMs} ms 时间预算；可调大 timeoutMs，或直接用 get_messages_by_date 查看指定日期。`,
+        };
+      }
+      const a = outcome.analytics;
       const daily = [...a.daily].sort((x, y) => x.date.localeCompare(y.date)); // 只含有消息的日子，升序
       const now = Date.now();
       const dayMs = 86400_000;
@@ -2369,9 +2482,47 @@ export const AI_TOOLS: AiTool[] = [
     input: z.object({
       days: z.number().int().min(0).max(3650).default(7).describe('统计最近 N 天；0=全部历史'),
       limit: z.number().int().min(1).max(100).default(15).describe('返回前几名（最多 100）'),
+      timeoutMs: z
+        .number()
+        .int()
+        .min(MIN_HEAVY_QUERY_TIMEOUT_MS)
+        .max(MAX_HEAVY_QUERY_TIMEOUT_MS)
+        .optional()
+        .describe('可选时间预算（毫秒，默认 35000）'),
     }),
-    run: async ({ days, limit }) => {
-      const { windowStart, items } = await services().buddyAnalytics.rankFriendsByActivity(days);
+    run: async ({ days, limit, timeoutMs }) => {
+      const svc = services();
+      const { signal: callerSignal } = toolExecutionOptions();
+      const effectiveTimeoutMs = timeoutMs ?? DEFAULT_ANALYTICS_TIMEOUT_MS;
+      const outcome = await runHeavyMcpQuery(
+        { timeoutMs: effectiveTimeoutMs, signal: callerSignal },
+        async (ctx) => {
+          try {
+            return {
+              result: await svc.buddyAnalytics.rankFriendsByActivity(days),
+              timedOut: false,
+            };
+          } catch (error) {
+            if (isBudgetTimeout(error, ctx.budgetSignal, callerSignal)) {
+              return { result: null, timedOut: true };
+            }
+            throw error;
+          }
+        },
+      );
+      if (outcome.timedOut || !outcome.result) {
+        return {
+          range: rangeLabel(days, null),
+          coverage: RANK_COVERAGE,
+          timedOut: true,
+          partial: false,
+          timeoutMs: effectiveTimeoutMs,
+          activeFriends: 0,
+          items: [],
+          hint: `私聊活跃排行超出 ${effectiveTimeoutMs} ms 时间预算；建议传更小的 days（如 7 或 30）或调大 timeoutMs。`,
+        };
+      }
+      const { windowStart, items } = outcome.result;
       const top = items.slice(0, limit).map((it, i) => ({
         rank: i + 1,
         name: it.remark || it.nick || it.uin || it.uid,
@@ -2409,9 +2560,48 @@ export const AI_TOOLS: AiTool[] = [
         .default('me')
         .describe('me=按我的发言量排（我最活跃的群）；all=按群总消息量排（最热闹的群）'),
       limit: z.number().int().min(1).max(100).default(15).describe('返回前几名（最多 100）'),
+      timeoutMs: z
+        .number()
+        .int()
+        .min(MIN_HEAVY_QUERY_TIMEOUT_MS)
+        .max(MAX_HEAVY_QUERY_TIMEOUT_MS)
+        .optional()
+        .describe('可选时间预算（毫秒，默认 35000）'),
     }),
-    run: async ({ days, by, limit }) => {
-      const { windowStart, items } = await services().groupInfo.rankMyGroupsByActivity(days, by);
+    run: async ({ days, by, limit, timeoutMs }) => {
+      const svc = services();
+      const { signal: callerSignal } = toolExecutionOptions();
+      const effectiveTimeoutMs = timeoutMs ?? DEFAULT_ANALYTICS_TIMEOUT_MS;
+      const outcome = await runHeavyMcpQuery(
+        { timeoutMs: effectiveTimeoutMs, signal: callerSignal },
+        async (ctx) => {
+          try {
+            return {
+              result: await svc.groupInfo.rankMyGroupsByActivity(days, by),
+              timedOut: false,
+            };
+          } catch (error) {
+            if (isBudgetTimeout(error, ctx.budgetSignal, callerSignal)) {
+              return { result: null, timedOut: true };
+            }
+            throw error;
+          }
+        },
+      );
+      if (outcome.timedOut || !outcome.result) {
+        return {
+          range: rangeLabel(days, null),
+          coverage: RANK_COVERAGE,
+          countedBy: by === 'me' ? '我的发言量' : '群总消息量',
+          timedOut: true,
+          partial: false,
+          timeoutMs: effectiveTimeoutMs,
+          activeGroups: 0,
+          items: [],
+          hint: `群活跃排行超出 ${effectiveTimeoutMs} ms 时间预算；建议传更小的 days（如 7 或 30）或调大 timeoutMs。`,
+        };
+      }
+      const { windowStart, items } = outcome.result;
       const top = items.slice(0, limit).map((it, i) => ({
         rank: i + 1,
         groupName: it.groupName,
@@ -2560,8 +2750,8 @@ export const AI_TOOLS: AiTool[] = [
             };
           },
         );
-      const timedOut = skippedSections.length > 0;
 
+      const timedOut = skippedSections.length > 0;
       const totalMessages = daily.reduce((sum, d) => sum + d.count, 0);
 
       return {
@@ -2787,6 +2977,7 @@ export const AI_TOOLS: AiTool[] = [
         hourlyMine,
         groups,
         friends,
+        ...(timedOut ? { timedOut: true, partial: true, timeoutMs: effectiveTimeoutMs } : {}),
         coverage: {
           scope: '本地最近会话',
           conversationsScanned: scannedConversations,
@@ -2814,40 +3005,126 @@ export const AI_TOOLS: AiTool[] = [
     input: z.object({
       days: z.number().int().min(1).max(365).default(7).describe('周期天数：7=周报，30=月报'),
       topN: z.number().int().min(1).max(30).default(8).describe('好友/群榜各取前几名'),
+      timeoutMs: z
+        .number()
+        .int()
+        .min(MIN_HEAVY_QUERY_TIMEOUT_MS)
+        .max(MAX_HEAVY_QUERY_TIMEOUT_MS)
+        .optional()
+        .describe('可选时间预算（毫秒，默认 35000）；超时后返回已完成的分项汇总'),
     }),
-    run: async ({ days, topN }) => {
+    run: async ({ days, topN, timeoutMs }) => {
       const svc = services();
+      const { signal: callerSignal } = toolExecutionOptions();
+      const effectiveTimeoutMs = timeoutMs ?? DEFAULT_ANALYTICS_TIMEOUT_MS;
       const now = Math.floor(Date.now() / 1000);
       const span = days * 86400;
       const curWin = { startTime: now - span, endTime: now };
       const prevWin = { startTime: now - span * 2, endTime: now - span };
 
-      // 当前周期与上一等长周期各跑一次好友榜+群榜（复用 ①② 的聚合，各一条 SQL）。
-      const [curFriends, prevFriends, curGroups, prevGroups] = await Promise.all([
-        svc.buddyAnalytics.rankFriendsByActivity(days, curWin),
-        svc.buddyAnalytics.rankFriendsByActivity(days, prevWin),
-        svc.groupInfo.rankMyGroupsByActivity(days, 'me', curWin),
-        svc.groupInfo.rankMyGroupsByActivity(days, 'me', prevWin),
-      ]);
+      // 顺序在后台 bulk 优先级与时间预算下执行，避免 4 路并发全表聚合拖慢前台与点查；
+      // 先算当期再算上期对比，预算耗尽时返回已完成的分项。
+      const { curFriends, prevFriends, curGroups, prevGroups, skippedSections } =
+        await runHeavyMcpQuery(
+          { timeoutMs: effectiveTimeoutMs, signal: callerSignal },
+          async (ctx) => {
+            const state: {
+              curFriends: Awaited<
+                ReturnType<typeof svc.buddyAnalytics.rankFriendsByActivity>
+              > | null;
+              curGroups: Awaited<ReturnType<typeof svc.groupInfo.rankMyGroupsByActivity>> | null;
+              prevFriends: Awaited<
+                ReturnType<typeof svc.buddyAnalytics.rankFriendsByActivity>
+              > | null;
+              prevGroups: Awaited<ReturnType<typeof svc.groupInfo.rankMyGroupsByActivity>> | null;
+            } = {
+              curFriends: null,
+              curGroups: null,
+              prevFriends: null,
+              prevGroups: null,
+            };
+            const skipped: string[] = [];
+
+            const steps: Array<{ name: string; run: () => Promise<void> }> = [
+              {
+                name: 'currentFriends',
+                run: async () => {
+                  state.curFriends = await svc.buddyAnalytics.rankFriendsByActivity(days, curWin);
+                },
+              },
+              {
+                name: 'currentGroups',
+                run: async () => {
+                  state.curGroups = await svc.groupInfo.rankMyGroupsByActivity(days, 'me', curWin);
+                },
+              },
+              {
+                name: 'previousFriends',
+                run: async () => {
+                  state.prevFriends = await svc.buddyAnalytics.rankFriendsByActivity(days, prevWin);
+                },
+              },
+              {
+                name: 'previousGroups',
+                run: async () => {
+                  state.prevGroups = await svc.groupInfo.rankMyGroupsByActivity(
+                    days,
+                    'me',
+                    prevWin,
+                  );
+                },
+              },
+            ];
+
+            for (const step of steps) {
+              if (ctx.timedOut()) {
+                skipped.push(step.name);
+                continue;
+              }
+              try {
+                await step.run();
+              } catch (error) {
+                if (isBudgetTimeout(error, ctx.budgetSignal, callerSignal)) {
+                  skipped.push(step.name);
+                  continue;
+                }
+                throw error;
+              }
+            }
+
+            return {
+              ...state,
+              skippedSections: skipped,
+            };
+          },
+        );
+      const timedOut = skippedSections.length > 0;
 
       const sum = (ns: number[]): number => ns.reduce((a, b) => a + b, 0);
+      const curFriendItems = curFriends?.items ?? [];
+      const prevFriendItems = prevFriends?.items ?? [];
+      const curGroupItems = curGroups?.items ?? [];
+      const prevGroupItems = prevGroups?.items ?? [];
       // 私聊侧账号级汇总。
-      const c2cMine = sum(curFriends.items.map((f) => f.mine));
-      const c2cPeer = sum(curFriends.items.map((f) => f.peer));
+      const c2cMine = sum(curFriendItems.map((f) => f.mine));
+      const c2cPeer = sum(curFriendItems.map((f) => f.peer));
       const c2cTotal = c2cMine + c2cPeer;
-      const prevC2cTotal = sum(prevFriends.items.map((f) => f.total));
+      const prevC2cTotal = sum(prevFriendItems.map((f) => f.total));
       // 群侧账号级汇总（by='me'，即我在群里发的）。
-      const groupMine = sum(curGroups.items.map((g) => g.count));
-      const prevGroupMine = sum(prevGroups.items.map((g) => g.count));
+      const groupMine = sum(curGroupItems.map((g) => g.count));
+      const prevGroupMine = sum(prevGroupItems.map((g) => g.count));
 
       const delta = (
         cur: number,
-        prev: number,
-      ): { value: number; delta: number; deltaPct: number | null } => ({
-        value: cur,
-        delta: cur - prev,
-        deltaPct: prev > 0 ? Math.round(((cur - prev) / prev) * 100) : null,
-      });
+        prev: number | null,
+      ): { value: number; delta: number | null; deltaPct: number | null } =>
+        prev === null
+          ? { value: cur, delta: null, deltaPct: null }
+          : {
+              value: cur,
+              delta: cur - prev,
+              deltaPct: prev > 0 ? Math.round(((cur - prev) / prev) * 100) : null,
+            };
 
       const startD = fmtDate(curWin.startTime);
       const endD = fmtDate(now);
@@ -2856,15 +3133,18 @@ export const AI_TOOLS: AiTool[] = [
         range: `最近 ${days} 天（${startD} ~ ${endD}）`,
         comparedTo: `上一个 ${days} 天（${fmtDate(prevWin.startTime)} ~ ${startD}）`,
         coverage: RANK_COVERAGE,
+        ...(timedOut
+          ? { timedOut: true, partial: true, skippedSections, timeoutMs: effectiveTimeoutMs }
+          : {}),
         totals: {
-          c2cMessages: delta(c2cTotal, prevC2cTotal), // 私聊总消息（我+对方）
+          c2cMessages: delta(c2cTotal, prevFriends ? prevC2cTotal : null), // 私聊总消息（我+对方）
           c2cSent: c2cMine, // 私聊我发的
           c2cReceived: c2cPeer, // 私聊我收到的
-          groupMessagesByMe: delta(groupMine, prevGroupMine), // 我在群里发的
-          activeFriends: delta(curFriends.items.length, prevFriends.items.length),
-          activeGroups: delta(curGroups.items.length, prevGroups.items.length),
+          groupMessagesByMe: delta(groupMine, prevGroups ? prevGroupMine : null), // 我在群里发的
+          activeFriends: delta(curFriendItems.length, prevFriends ? prevFriendItems.length : null),
+          activeGroups: delta(curGroupItems.length, prevGroups ? prevGroupItems.length : null),
         },
-        topFriends: curFriends.items.slice(0, topN).map((f, i) => ({
+        topFriends: curFriendItems.slice(0, topN).map((f, i) => ({
           rank: i + 1,
           name: f.remark || f.nick || f.uin || f.uid,
           uid: f.uid,
@@ -2872,14 +3152,15 @@ export const AI_TOOLS: AiTool[] = [
           mine: f.mine,
           peer: f.peer,
         })),
-        topGroups: curGroups.items.slice(0, topN).map((g, i) => ({
+        topGroups: curGroupItems.slice(0, topN).map((g, i) => ({
           rank: i + 1,
           groupName: g.groupName,
           groupCode: g.groupCode,
           myMessages: g.count,
         })),
-        hint:
-          c2cTotal === 0 && groupMine === 0
+        hint: timedOut
+          ? `周期总览超出 ${effectiveTimeoutMs} ms 时间预算，已跳过：${skippedSections.join('、')}；可缩小 days 或调大 timeoutMs。`
+          : c2cTotal === 0 && groupMine === 0
             ? '该周期内没有你的聊天记录；确认账号数据已同步，或把 days 调大。'
             : 'delta 为对上一等长周期的增减、deltaPct 为百分比（上期为 0 时为 null）。可据此用 write_report 出一份带环比图表的 HTML 周报；想深挖某人/某群再用 get_buddy_analytics / get_group_activity。',
       };
@@ -2909,22 +3190,34 @@ export const AI_TOOLS: AiTool[] = [
         .describe('第二个日期段'),
       kind: z.enum(['c2c', 'group']).optional().describe('只比单个会话时传：c2c=私聊 / group=群聊'),
       conv: z.string().optional().describe('只比单个会话时传：私聊对方 uid 或群号（配合 kind）'),
+      timeoutMs: z
+        .number()
+        .int()
+        .min(MIN_HEAVY_QUERY_TIMEOUT_MS)
+        .max(MAX_HEAVY_QUERY_TIMEOUT_MS)
+        .optional()
+        .describe('可选时间预算（毫秒，默认 35000）；超时后返回已完成的分项对比'),
     }),
-    run: async ({ periodA, periodB, kind, conv }) => {
+    run: async ({ periodA, periodB, kind, conv, timeoutMs }) => {
       const svc = services();
+      const { signal: callerSignal } = toolExecutionOptions();
+      const effectiveTimeoutMs = timeoutMs ?? DEFAULT_ANALYTICS_TIMEOUT_MS;
       const winA = rangeWindow(periodA.start, periodA.end);
       const winB = rangeWindow(periodB.start, periodB.end);
       const selfUid = svc.msgs.selfUid();
 
       const diff = (
-        a: number,
-        b: number,
-      ): { a: number; b: number; delta: number; deltaPct: number | null } => ({
-        a,
-        b,
-        delta: a - b,
-        deltaPct: b > 0 ? Math.round(((a - b) / b) * 100) : null,
-      });
+        a: number | null,
+        b: number | null,
+      ): { a: number | null; b: number | null; delta: number | null; deltaPct: number | null } =>
+        a === null || b === null
+          ? { a, b, delta: null, deltaPct: null }
+          : {
+              a,
+              b,
+              delta: a - b,
+              deltaPct: b > 0 ? Math.round(((a - b) / b) * 100) : null,
+            };
 
       // ── 单会话对比 ──────────────────────────────────────────────
       if (kind && conv) {
@@ -2932,16 +3225,73 @@ export const AI_TOOLS: AiTool[] = [
           startTime: win.startSec,
           endTime: win.endSec - 1, // countConv 的 endTime 为闭区间上界
         });
-        const [totalA, mineA, totalB, mineB] = await Promise.all([
-          svc.msgs.countConv(kind, conv, w(winA)),
-          selfUid
-            ? svc.msgs.countConv(kind, conv, { ...w(winA), senderUid: selfUid })
-            : Promise.resolve(0),
-          svc.msgs.countConv(kind, conv, w(winB)),
-          selfUid
-            ? svc.msgs.countConv(kind, conv, { ...w(winB), senderUid: selfUid })
-            : Promise.resolve(0),
-        ]);
+        const { totalA, mineA, totalB, mineB, skippedSections } = await runHeavyMcpQuery(
+          { timeoutMs: effectiveTimeoutMs, signal: callerSignal },
+          async (ctx) => {
+            const state: {
+              totalA: number | null;
+              mineA: number | null;
+              totalB: number | null;
+              mineB: number | null;
+            } = {
+              totalA: null,
+              mineA: null,
+              totalB: null,
+              mineB: null,
+            };
+            const skipped: string[] = [];
+            const steps: Array<{ name: string; run: () => Promise<void> }> = [
+              {
+                name: 'periodATotal',
+                run: async () => {
+                  state.totalA = await svc.msgs.countConv(kind, conv, w(winA));
+                },
+              },
+              {
+                name: 'periodAMine',
+                run: async () => {
+                  state.mineA = selfUid
+                    ? await svc.msgs.countConv(kind, conv, { ...w(winA), senderUid: selfUid })
+                    : 0;
+                },
+              },
+              {
+                name: 'periodBTotal',
+                run: async () => {
+                  state.totalB = await svc.msgs.countConv(kind, conv, w(winB));
+                },
+              },
+              {
+                name: 'periodBMine',
+                run: async () => {
+                  state.mineB = selfUid
+                    ? await svc.msgs.countConv(kind, conv, { ...w(winB), senderUid: selfUid })
+                    : 0;
+                },
+              },
+            ];
+            for (const step of steps) {
+              if (ctx.timedOut()) {
+                skipped.push(step.name);
+                continue;
+              }
+              try {
+                await step.run();
+              } catch (error) {
+                if (isBudgetTimeout(error, ctx.budgetSignal, callerSignal)) {
+                  skipped.push(step.name);
+                  continue;
+                }
+                throw error;
+              }
+            }
+            return {
+              ...state,
+              skippedSections: skipped,
+            };
+          },
+        );
+        const timedOut = skippedSections.length > 0;
         return {
           scope: 'conversation',
           kind,
@@ -2949,11 +3299,18 @@ export const AI_TOOLS: AiTool[] = [
           periodA: winA.label,
           periodB: winB.label,
           coverage: RANK_COVERAGE,
+          ...(timedOut
+            ? { timedOut: true, partial: true, skippedSections, timeoutMs: effectiveTimeoutMs }
+            : {}),
           total: diff(totalA, totalB),
           mine: diff(mineA, mineB),
-          peer: diff(totalA - mineA, totalB - mineB),
-          hint:
-            totalA === 0 && totalB === 0
+          peer: diff(
+            totalA !== null && mineA !== null ? totalA - mineA : null,
+            totalB !== null && mineB !== null ? totalB - mineB : null,
+          ),
+          hint: timedOut
+            ? `日期段对比超出 ${effectiveTimeoutMs} ms 时间预算，已跳过：${skippedSections.join('、')}；可缩小区间或调大 timeoutMs。`
+            : totalA === 0 && totalB === 0
               ? '两段区间该会话都没有消息；确认 conv/kind 是否正确、数据是否已同步。'
               : 'a=periodA、b=periodB；delta=a-b、deltaPct 为相对 b 的百分比（b 为 0 时 null）。想看具体聊了什么用 get_messages_by_date。',
         };
@@ -2964,32 +3321,90 @@ export const AI_TOOLS: AiTool[] = [
         startTime: r.startSec,
         endTime: r.endSec - 1,
       });
-      const [fa, fb, ga, gb] = await Promise.all([
-        svc.buddyAnalytics.rankFriendsByActivity(0, win(winA)),
-        svc.buddyAnalytics.rankFriendsByActivity(0, win(winB)),
-        svc.groupInfo.rankMyGroupsByActivity(0, 'me', win(winA)),
-        svc.groupInfo.rankMyGroupsByActivity(0, 'me', win(winB)),
-      ]);
+      const { fa, fb, ga, gb, skippedSections } = await runHeavyMcpQuery(
+        { timeoutMs: effectiveTimeoutMs, signal: callerSignal },
+        async (ctx) => {
+          const state: {
+            fa: Awaited<ReturnType<typeof svc.buddyAnalytics.rankFriendsByActivity>> | null;
+            fb: Awaited<ReturnType<typeof svc.buddyAnalytics.rankFriendsByActivity>> | null;
+            ga: Awaited<ReturnType<typeof svc.groupInfo.rankMyGroupsByActivity>> | null;
+            gb: Awaited<ReturnType<typeof svc.groupInfo.rankMyGroupsByActivity>> | null;
+          } = {
+            fa: null,
+            fb: null,
+            ga: null,
+            gb: null,
+          };
+          const skipped: string[] = [];
+          const steps: Array<{ name: string; run: () => Promise<void> }> = [
+            {
+              name: 'periodAFriends',
+              run: async () => {
+                state.fa = await svc.buddyAnalytics.rankFriendsByActivity(0, win(winA));
+              },
+            },
+            {
+              name: 'periodBFriends',
+              run: async () => {
+                state.fb = await svc.buddyAnalytics.rankFriendsByActivity(0, win(winB));
+              },
+            },
+            {
+              name: 'periodAGroups',
+              run: async () => {
+                state.ga = await svc.groupInfo.rankMyGroupsByActivity(0, 'me', win(winA));
+              },
+            },
+            {
+              name: 'periodBGroups',
+              run: async () => {
+                state.gb = await svc.groupInfo.rankMyGroupsByActivity(0, 'me', win(winB));
+              },
+            },
+          ];
+          for (const step of steps) {
+            if (ctx.timedOut()) {
+              skipped.push(step.name);
+              continue;
+            }
+            try {
+              await step.run();
+            } catch (error) {
+              if (isBudgetTimeout(error, ctx.budgetSignal, callerSignal)) {
+                skipped.push(step.name);
+                continue;
+              }
+              throw error;
+            }
+          }
+          return { ...state, skippedSections: skipped };
+        },
+      );
+      const timedOut = skippedSections.length > 0;
       const sum = (ns: number[]): number => ns.reduce((s, n) => s + n, 0);
-      const c2cA = sum(fa.items.map((f) => f.total));
-      const c2cB = sum(fb.items.map((f) => f.total));
-      const mineA = sum(fa.items.map((f) => f.mine));
-      const mineB = sum(fb.items.map((f) => f.mine));
-      const grpA = sum(ga.items.map((g) => g.count));
-      const grpB = sum(gb.items.map((g) => g.count));
+      const c2cA = fa ? sum(fa.items.map((f) => f.total)) : null;
+      const c2cB = fb ? sum(fb.items.map((f) => f.total)) : null;
+      const mineA = fa ? sum(fa.items.map((f) => f.mine)) : null;
+      const mineB = fb ? sum(fb.items.map((f) => f.mine)) : null;
+      const grpA = ga ? sum(ga.items.map((g) => g.count)) : null;
+      const grpB = gb ? sum(gb.items.map((g) => g.count)) : null;
 
       return {
         scope: 'account',
         periodA: winA.label,
         periodB: winB.label,
         coverage: RANK_COVERAGE,
+        ...(timedOut
+          ? { timedOut: true, partial: true, skippedSections, timeoutMs: effectiveTimeoutMs }
+          : {}),
         c2cMessages: diff(c2cA, c2cB),
         c2cSentByMe: diff(mineA, mineB),
         groupMessagesByMe: diff(grpA, grpB),
-        activeFriends: diff(fa.items.length, fb.items.length),
-        activeGroups: diff(ga.items.length, gb.items.length),
-        hint:
-          c2cA === 0 && c2cB === 0 && grpA === 0 && grpB === 0
+        activeFriends: diff(fa ? fa.items.length : null, fb ? fb.items.length : null),
+        activeGroups: diff(ga ? ga.items.length : null, gb ? gb.items.length : null),
+        hint: timedOut
+          ? `日期段对比超出 ${effectiveTimeoutMs} ms 时间预算，已跳过：${skippedSections.join('、')}；可缩小区间、限定单个会话或调大 timeoutMs。`
+          : c2cA === 0 && c2cB === 0 && grpA === 0 && grpB === 0
             ? '两段区间都没有聊天记录；确认日期与数据同步。'
             : 'a=periodA、b=periodB；delta=a-b、deltaPct 为相对 b 的百分比。想按人/群看差异用 rank_friends_by_activity / rank_my_groups_by_activity。',
       };
