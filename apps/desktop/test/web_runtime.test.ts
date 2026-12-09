@@ -312,7 +312,7 @@ it('开发代理为哈希分包返回可共享的 immutable 缓存头并复用�
   const { createServer } = await import('node:http');
   const { DevelopmentWebProxy } = await import('../src/main/web/development');
   let hits = 0;
-  const upstream = createServer((req, res) => {
+  const upstream = createServer((_req, res) => {
     hits += 1;
     res.writeHead(200, {
       'Content-Type': 'text/javascript',
