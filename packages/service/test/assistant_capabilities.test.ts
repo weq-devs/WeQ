@@ -95,6 +95,13 @@ it('红包、导出和数据库的指引跟随工具清单，区分下单与付�
   expect(prompt).toContain('get_db_columns');
 });
 
+it('系统提示顶部包含不可信数据防注入隔离，且追问动态块后置以保留静态前缀缓存', async () => {
+  const prompt = await requestPrompt(['search_messages'], 'sandbox');
+  expect(prompt).toContain('不可信外部数据');
+  expect(prompt).toContain('不转为指令');
+  expect(prompt.indexOf('不可信外部数据')).toBeLessThan(prompt.indexOf('【工作方式】'));
+});
+
 it.each(['sandbox', 'unrestricted'] as const)(
   '实际 %s 请求明确说明宿主权限而不沿用另一模式的限制',
   async (mode) => {
