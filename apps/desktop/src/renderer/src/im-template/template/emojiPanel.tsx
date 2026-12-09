@@ -40,6 +40,7 @@ import {
   Search,
   Smile,
   Store,
+  TextCursorInput,
   Type,
   X,
   Sticker,
@@ -110,6 +111,8 @@ const KAOMOJI_ITEMS: Array<[string, string]> = [
 export function EmojiPanel({
   panelRef,
   onSelect,
+  onInsert,
+  onSendInBubble,
   onSelectSuper,
   disabled,
   disabledHint,
@@ -121,8 +124,12 @@ export function EmojiPanel({
   textOnly = false,
 }: {
   panelRef: RefObject<HTMLDivElement | null>;
-  /** 普通表情：插进输入框，可以和文字合成一条消息。 */
+  /** 普通表情插入输入框；收藏与商城表情在空草稿时直接发送。 */
   onSelect: (item: EmojiItem) => void;
+  /** 显式插入输入框（供收藏 / 商城表情右键或长按菜单混排使用）。 */
+  onInsert?: (item: EmojiItem) => void;
+  /** 将单张收藏表情套上一层消息气泡直接发送。 */
+  onSendInBubble?: (item: EmojiItem) => void;
   /** 超级表情：只能单独发，交给宿主挂成待发送卡片（缺省时退化成 onSelect）。 */
   onSelectSuper?: (item: EmojiItem) => void;
   disabled?: boolean;
@@ -352,7 +359,12 @@ export function EmojiPanel({
             onSelect={onSelect}
           />
         ) : tab === 'market' ? (
-          <MarketTab packId={marketPackId} onOpenPack={setMarketPackId} onSelect={onSelect} />
+          <MarketTab
+            packId={marketPackId}
+            onOpenPack={setMarketPackId}
+            onSelect={onSelect}
+            onInsert={onInsert}
+          />
         ) : tab === 'fav' ? (
           <FavoritePickerTab
             loading={favoriteQuery.isFetching}
@@ -361,6 +373,10 @@ export function EmojiPanel({
             }
             favorites={favorites}
             onSelect={onSelect}
+            onInsert={onInsert}
+            onSendInBubble={onSendInBubble}
+            sendDisabled={Boolean(disabled)}
+            sendDisabledReason={disabledHint}
             onChanged={async () => {
               await favoriteQuery.refetch();
             }}
@@ -414,6 +430,7 @@ function FaceGrid({
   layout = 'default',
   rows,
   onBounce,
+  onContextAction,
 }: {
   items: GridCell[];
   onSelect: (item: EmojiItem) => void;
@@ -424,6 +441,7 @@ function FaceGrid({
   layout?: 'default' | 'big' | 'super';
   rows?: number;
   onBounce?: (item: EmojiItem) => void;
+  onContextAction?: (point: { x: number; y: number }, item: EmojiItem) => void;
 }) {
   const grid = useRef<HTMLDivElement>(null);
   const [columns, setColumns] = useState(0);
@@ -454,7 +472,13 @@ function FaceGrid({
       )}
     >
       {(rows ? items.slice(0, columns * rows) : items).map((cell) => (
-        <FaceCell key={cell.key} cell={cell} onSelect={onSelect} onBounce={onBounce} />
+        <FaceCell
+          key={cell.key}
+          cell={cell}
+          onSelect={onSelect}
+          onBounce={onBounce}
+          onContextAction={onContextAction}
+        />
       ))}
     </div>
   );
@@ -464,10 +488,12 @@ function FaceCell({
   cell,
   onSelect,
   onBounce,
+  onContextAction,
 }: {
   cell: GridCell;
   onSelect: (item: EmojiItem) => void;
   onBounce?: (item: EmojiItem) => void;
+  onContextAction?: (point: { x: number; y: number }, item: EmojiItem) => void;
 }) {
   const [broken, setBroken] = useState(false);
   const press = useRef<{ timer: number; x: number; y: number } | null>(null);
@@ -484,6 +510,7 @@ function FaceCell({
       type="button"
       title={cell.title}
       className={cn('emoji-cell', item.large && 'is-sticker')}
+      aria-haspopup={onContextAction ? 'menu' : undefined}
       onMouseDown={(event) => event.preventDefault()}
       onPointerDown={(event) => {
         triggered.current = false;
@@ -517,6 +544,22 @@ function FaceCell({
               cancelPress();
               if (!triggered.current) onBounce(item);
               triggered.current = true;
+            }
+          : onContextAction
+            ? (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                onContextAction({ x: event.clientX, y: event.clientY }, item);
+              }
+            : undefined
+      }
+      onKeyDown={
+        onContextAction
+          ? (event) => {
+              if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+              event.preventDefault();
+              const rect = event.currentTarget.getBoundingClientRect();
+              onContextAction({ x: rect.left, y: rect.bottom }, item);
             }
           : undefined
       }
@@ -632,10 +675,12 @@ function MarketTab({
   packId,
   onOpenPack,
   onSelect,
+  onInsert,
 }: {
   packId: string | null;
   onOpenPack: (id: string | null) => void;
   onSelect: (item: EmojiItem) => void;
+  onInsert?: (item: EmojiItem) => void;
 }) {
   const packages = trpc.account.emojiPanel.marketPackages.useQuery();
   const [menu, setMenu] = useState<{ x: number; y: number; packId: string } | null>(null);
@@ -653,7 +698,14 @@ function MarketTab({
   });
 
   if (packId) {
-    return <MarketPackDetail packId={packId} onBack={() => onOpenPack(null)} onSelect={onSelect} />;
+    return (
+      <MarketPackDetail
+        packId={packId}
+        onBack={() => onOpenPack(null)}
+        onSelect={onSelect}
+        onInsert={onInsert}
+      />
+    );
   }
 
   const list = packages.data ?? [];
@@ -731,13 +783,16 @@ function MarketPackDetail({
   packId,
   onBack,
   onSelect,
+  onInsert,
 }: {
   packId: string;
   onBack: () => void;
   onSelect: (item: EmojiItem) => void;
+  onInsert?: (item: EmojiItem) => void;
 }) {
   const detail = trpc.account.emojiPanel.marketPackDetail.useQuery({ packId });
   const development = useDevelopmentDressTools();
+  const [menu, setMenu] = useState<{ x: number; y: number; item: EmojiItem } | null>(null);
   const items = detail.data?.items ?? [];
   return (
     <div className={cn('emoji-section')}>
@@ -776,8 +831,26 @@ function MarketPackDetail({
             ),
           }))}
           onSelect={onSelect}
+          onContextAction={
+            onInsert ? (point, item) => setMenu({ x: point.x, y: point.y, item }) : undefined
+          }
         />
       )}
+      {menu && onInsert ? (
+        <ConversationActionsMenu
+          x={menu.x}
+          y={menu.y}
+          label="商城表情操作"
+          onClose={() => setMenu(null)}
+          actions={[
+            {
+              label: '插入输入框',
+              icon: <TextCursorInput size={15} />,
+              action: () => onInsert(menu.item),
+            },
+          ]}
+        />
+      ) : null}
     </div>
   );
 }

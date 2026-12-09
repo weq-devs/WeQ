@@ -1330,9 +1330,71 @@ html:where([data-weq-layout='single'])[data-theme='dark']
   outline-offset: -2px;
 }
 
-/* 竖屏正文占满输入行，由键盘发送；展开编辑页仍保留独立发送入口。 */
+/* 竖屏空输入框占满整行；有草稿或附件时在右侧露出独立发送入口（支持长按套气泡发送）。 */
 
 :where(html[data-weq-layout='single']) .composer > .composer-send-controls > .composer-send {
+  display: none;
+}
+
+:where(html[data-weq-layout='single']) .composer.has-mobile-send:not(.has-single-send) {
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 8px;
+}
+
+:where(html[data-weq-layout='single'])
+  .composer.has-mobile-send:not(.has-single-send)
+  > :is(
+    .composer-quote-slot,
+    .composer-media-tray,
+    .composer-tools,
+    .emoji-panel,
+    .composer-plus-panel
+  ) {
+  grid-column: 1 / -1;
+}
+
+:where(
+  html[data-weq-layout='single']
+    .composer.has-mobile-send:not(.has-single-send)
+    > .composer-send-controls
+) {
+  grid-row: 1;
+}
+
+:where(html[data-weq-layout='single'])
+  .composer.has-mobile-send:not(.has-single-send)
+  > .composer-send-controls {
+  position: relative;
+  grid-column: 2;
+  grid-template-columns: max-content;
+  inset: auto;
+  align-self: end;
+}
+
+:where(html[data-weq-layout='single'])
+  .composer.has-mobile-send:not(.has-single-send)
+  > .composer-send-controls
+  > button {
+  grid-area: 1 / 1;
+}
+
+:where(html[data-weq-layout='single'])
+  .composer.has-mobile-send:not(.has-single-send)
+  > .composer-send-controls
+  > .composer-send {
+  display: grid;
+  width: 44px;
+  min-width: 44px;
+  height: 42px;
+  padding: 0;
+  border-radius: 8px;
+  place-items: center;
+}
+
+:where(html[data-weq-layout='single'])
+  .composer.has-mobile-send:not(.has-single-send)
+  .composer-send
+  strong {
   display: none;
 }
 

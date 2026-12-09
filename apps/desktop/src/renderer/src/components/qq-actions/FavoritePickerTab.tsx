@@ -3,10 +3,12 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpToLine,
   Download,
+  MessageSquare,
   Pencil,
   RefreshCw,
   Save,
   Smile,
+  TextCursorInput,
   Trash2,
   X,
   Heart,
@@ -40,12 +42,20 @@ function FavoritePickerTabBody({
   loading,
   localReadStatus,
   onSelect,
+  onInsert,
+  onSendInBubble,
+  sendDisabled = false,
+  sendDisabledReason,
   onChanged,
 }: {
   favorites?: PickerFavorite[];
   loading: boolean;
   localReadStatus?: 'waiting' | 'failed';
   onSelect: (item: EmojiItem) => void;
+  onInsert?: (item: EmojiItem) => void;
+  onSendInBubble?: (item: EmojiItem) => void;
+  sendDisabled?: boolean;
+  sendDisabledReason?: string;
   onChanged: () => Promise<void>;
 }) {
   const action = useQQAction('favorite-picker');
@@ -215,10 +225,31 @@ function FavoritePickerTabBody({
           label="收藏表情操作"
           onClose={() => setMenu(null)}
           actions={[
+            ...(onSendInBubble
+              ? [
+                  {
+                    label: '在气泡中发送',
+                    icon: <MessageSquare size={15} />,
+                    disabled: sendDisabled,
+                    reason: sendDisabled ? sendDisabledReason : undefined,
+                    action: () => onSendInBubble(menu.item),
+                  },
+                ]
+              : []),
+            ...(onInsert
+              ? [
+                  {
+                    label: '插入输入框',
+                    icon: <TextCursorInput size={15} />,
+                    action: () => onInsert(menu.item),
+                  },
+                ]
+              : []),
             {
               danger: 'outline',
               label: '删除',
               icon: <Trash2 size={15} />,
+              separatorBefore: Boolean(onSendInBubble || onInsert),
               disabled,
               reason: disabled ? '请连接 QQ 并读取收藏管理信息' : undefined,
               action: () => {

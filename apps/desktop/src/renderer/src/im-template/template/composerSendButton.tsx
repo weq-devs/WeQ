@@ -1,4 +1,9 @@
-import { useEffect, useReducer } from 'react';
+import {
+  useEffect,
+  useReducer,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+} from 'react';
 import { MessageSquareOff, SendHorizontal } from 'lucide-react';
 import { useClosingContent } from '../../hooks/useClosingContent';
 import { cn } from './classNames';
@@ -23,6 +28,9 @@ export function ComposerSendButton({
   restriction,
   active,
   onSend,
+  hasMenu = false,
+  onContextMenu,
+  onKeyDown,
 }: {
   variant: 'desktop' | 'expanded';
   disabled: boolean;
@@ -30,6 +38,9 @@ export function ComposerSendButton({
   restriction: ComposerSpeechRestriction | null;
   active: boolean;
   onSend: () => void;
+  hasMenu?: boolean;
+  onContextMenu?: (event: ReactMouseEvent<HTMLButtonElement>) => void;
+  onKeyDown?: (event: ReactKeyboardEvent<HTMLButtonElement>) => void;
 }) {
   const [, tick] = useReducer((value: number) => value + 1, 0);
   const until = restriction?.kind === 'personal' ? restriction.until : null;
@@ -55,9 +66,12 @@ export function ComposerSendButton({
       data-muted={muted ? restriction?.kind : undefined}
       title={hint}
       aria-label={hint}
+      aria-haspopup={hasMenu ? 'menu' : undefined}
       disabled={disabled || muted}
       onMouseDown={(event) => event.preventDefault()}
       onClick={onSend}
+      onContextMenu={onContextMenu}
+      onKeyDown={onKeyDown}
     >
       {muted ? (
         <MessageSquareOff size={17} aria-hidden="true" />

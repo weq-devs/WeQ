@@ -143,13 +143,20 @@ afterEach(() => {
   host.remove();
   vi.unstubAllGlobals();
 });
-function render() {
+function render(extra?: {
+  onInsert?: (item: unknown) => void;
+  onSendInBubble?: (item: unknown) => void;
+  sendDisabled?: boolean;
+}) {
   act(() =>
     root.render(
       h(FavoritePickerTab, {
         favorites: [favorite],
         loading: false,
         onSelect: select,
+        onInsert: extra?.onInsert as never,
+        onSendInBubble: extra?.onSendInBubble as never,
+        sendDisabled: extra?.sendDisabled,
         onChanged: changed,
       }),
     ),
@@ -262,4 +269,32 @@ it('在线顺序与成员优先于旧本地列表，删除项不再出现在选�
   state.rows = [];
   render();
   expect(host.querySelector('[aria-haspopup="menu"]')).toBeNull();
+});
+
+it('菜单提供在气泡中发送与插入输入框，且发送受限时仅禁用在气泡中发送', () => {
+  const onInsert = vi.fn();
+  const onSendInBubble = vi.fn();
+  render({ onInsert, onSendInBubble, sendDisabled: false });
+  openMenu();
+  expect([...host.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent)).toEqual([
+    '在气泡中发送',
+    '插入输入框',
+    '删除',
+    '备注',
+    '移到最前',
+    '保存',
+  ]);
+  act(() => button('在气泡中发送').click());
+  expect(onSendInBubble).toHaveBeenCalledWith(
+    expect.objectContaining({ token: '[[chat:fav:personal::ori:aaaaaa.png]]' }),
+  );
+  openMenu();
+  act(() => button('插入输入框').click());
+  expect(onInsert).toHaveBeenCalledWith(
+    expect.objectContaining({ token: '[[chat:fav:personal::ori:aaaaaa.png]]' }),
+  );
+  render({ onInsert, onSendInBubble, sendDisabled: true });
+  openMenu();
+  expect(button('在气泡中发送').disabled).toBe(true);
+  expect(button('插入输入框').disabled).toBe(false);
 });

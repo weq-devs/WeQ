@@ -2,6 +2,7 @@
 
 ## Unreleased - 进行中
 
+- **表情直发、单图套气泡与手机竖屏发送优化**：收藏表情与商城表情在输入框为空时单击直接发送（全端同步），已有草稿时自动插入输入框混排，右键或长按菜单支持显式「插入输入框」以及收藏表情一键「在气泡中发送」；输入框仅含单张图片或收藏表情时，右键／长按发送按钮可选择「在气泡中发送」；手机竖屏有草稿或附件时在输入行右侧显示独立发送键，并拦截软键盘回车漏插换行与空编辑区占位 `<br>`，修复单图／收藏表情误套气泡的问题。
 - **MCP 读写工具与只读字段补齐**：
   - 在账号「读取和操作」授权下，通过能力目录开放 `send_file_message`、`send_media_message`、`send_rich_message`、`send_forward_message` 及 OneBot `upload_private_file` / `upload_group_file`，支持经 MCP 向私聊、群聊、临时会话与我的设备发送本地文件、媒体与富消息；
   - 外部只读 MCP 新增开放 `fetch_history_window`（支持私聊 QQ 号解析）、`ocr_image_text`（仅限聊天消息图片，禁止本机任意路径）、`get_flash_share_link` 与 `get_qq_show_url`；

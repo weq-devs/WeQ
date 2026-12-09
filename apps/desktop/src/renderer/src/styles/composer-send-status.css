@@ -38,18 +38,30 @@
   overflow-wrap: anywhere;
 }
 
-/* 普通竖屏输入用软键盘发送，提示留在输入框右上侧。 */
-:where(html[data-weq-layout='single']) .composer:not(.has-single-send) > .composer-send-controls {
+/* 竖屏空输入框无发送键，提示留在输入框右上侧；有发送键时提示停在发送键正上方。 */
+:where(html[data-weq-layout='single'])
+  .composer:not(.has-single-send, .has-mobile-send)
+  > .composer-send-controls {
   grid-template-columns: minmax(0, 1fr);
   inset-inline: 12px;
   bottom: calc(100% + 6px);
 }
 
 :where(html[data-weq-layout='single'])
-  .composer:not(.has-single-send)
+  .composer:not(.has-single-send, .has-mobile-send)
   > .composer-send-controls
   > .composer-send-notice {
   inset-block: auto 0;
+  translate: none;
+}
+
+:where(html[data-weq-layout='single'])
+  .composer.has-mobile-send:not(.has-single-send)
+  > .composer-send-controls
+  > .composer-send-notice {
+  grid-area: auto;
+  inset-inline-end: 0;
+  inset-block: auto calc(100% + 10px);
   translate: none;
 }
 

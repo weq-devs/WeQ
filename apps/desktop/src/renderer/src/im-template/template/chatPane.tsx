@@ -122,6 +122,7 @@ import {
   Link2,
   MapPin,
   ClipboardCopy,
+  MessageSquare,
   MessageSquareText,
   Mic,
   PhoneCall,
@@ -296,7 +297,11 @@ import {
   removeUnusedComposerImages,
 } from '../../lib/composerDraftMedia';
 import { localKeyOf, planNeedsLocalMedia, type LocalMediaRef } from './composerSend';
-import { composerSubmission, type ComposerSubmitOptions } from './composerSubmission';
+import {
+  canSendSingleMediaInBubble,
+  composerSubmission,
+  type ComposerSubmitOptions,
+} from './composerSubmission';
 import { prepareReeditDraft } from './composerReedit';
 import { ComposerResizeHandle } from './composer';
 import {
@@ -1078,6 +1083,8 @@ function ChatPaneContent({
     x: number;
     y: number;
   } | null>(null);
+  const [sendButtonMenu, setSendButtonMenu] = useState<{ x: number; y: number } | null>(null);
+  const [singleMediaBubbleable, setSingleMediaBubbleable] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
   const { returnId, setReturnId, takeTranscriptDraft } = useVoiceMode()!;
   const conversationId = conversation?.id ?? null;
@@ -1094,6 +1101,7 @@ function ChatPaneContent({
     for (const listener of composerTextListeners.current) listener(value);
     const assetIds = composerAssetIds(value);
     setHasComposerBody(value.length > 0);
+    setSingleMediaBubbleable(canSendSingleMediaInBubble({ body: value }));
     setDraftMediaFingerprint(JSON.stringify([...assetIds].sort()));
     setVoiceComposer((current) => {
       if (!current) return current;
@@ -2476,6 +2484,7 @@ function ChatPaneContent({
     setLocationMenu(null);
     setLocationCardOpen(false);
     setLocationShareOpen(false);
+    setSendButtonMenu(null);
     setContextMenu(null);
     setMentionMenu(null);
     setClearMessagesConfirmOpen(false);
@@ -4013,6 +4022,52 @@ function ChatPaneContent({
     }
   }
 
+  function sendDirectEmoji(
+    item: EmojiItem,
+    options: { wrapInBubble?: boolean; omitQuote?: boolean } = {},
+  ) {
+    if (currentPreference.blocked || sending || readOnly) {
+      return;
+    }
+    if (sendGateReason || restoringDraftMedia || preparingMedia) {
+      setComposerSendNotice({
+        text:
+          sendGateReason ??
+          (restoringDraftMedia ? '正在恢复草稿附件，请稍候' : '正在准备附件，请稍候'),
+      });
+      return;
+    }
+    setComposerSendNotice(null);
+    const mobileEmojiMode = isMobileComposerViewport();
+    void submitMessage({
+      text: '',
+      extraTokens: [createEmojiToken(item)],
+      keepBody: true,
+      omitQuote: options.omitQuote,
+      wrapInBubble: options.wrapInBubble,
+      preserveFocus: mobileEmojiMode && emojiOpen,
+    });
+    if (!mobileEmojiMode) {
+      setEmojiOpen(false);
+    }
+  }
+
+  function selectPanelEmoji(item: EmojiItem) {
+    if (item.kind === 'fav' || item.kind === 'market') {
+      const editor = currentComposerEditor();
+      const currentBody = editor ? serializeComposer(editor) : bodyRef.current;
+      const hasDraft =
+        currentBody.length > 0 ||
+        mediaAttachmentRef.current.length > 0 ||
+        pendingSuperEmoji !== null;
+      if (!hasDraft && !sendGateReason && !readOnly && !restoringDraftMedia && !preparingMedia) {
+        sendDirectEmoji(item);
+        return;
+      }
+    }
+    insertEmoji(item);
+  }
+
   /**
    * 选中一枚超级表情。
    *
@@ -4170,6 +4225,8 @@ function ChatPaneContent({
       locals?: LocalMediaRef[];
       speechOnly?: boolean;
       sentSpeechText?: string;
+      /** 移动端在表情面板内直接发贴纸时不抢回输入框焦点，避免弹出软键盘。 */
+      preserveFocus?: boolean;
     } = {},
   ) {
     const editor = currentComposerEditor();
@@ -4240,6 +4297,7 @@ function ChatPaneContent({
     const readAfterSend = atLatest && isScrolledToBottom(2);
     if (readAfterSend) requestReadAtBottom();
     resetReadGesture();
+    setSendButtonMenu(null);
     setSending(true);
     void jumpAfterSuccessfulSend(conversation).catch((error) => {
       console.error('[composer] jump to latest failed:', error);
@@ -4266,9 +4324,13 @@ function ChatPaneContent({
         setMobileComposerExpanded(false);
         setEmojiOpen(false);
         setToolsOpen(false);
+      } else if (quote) {
+        setPendingQuote(null);
       }
-      restoreSendFocus();
-      window.requestAnimationFrame(restoreSendFocus);
+      if (!options.preserveFocus) {
+        restoreSendFocus();
+        window.requestAnimationFrame(restoreSendFocus);
+      }
       const locals = localMedia;
       // 读媒体期间切会话时不交给新会话的发送回调，也不清除它的新附件。
       if (!isCurrentComposer()) return;
@@ -4284,7 +4346,8 @@ function ChatPaneContent({
           mediaAttachmentRef.current.filter((item) => !stagedMedia.includes(item)),
         );
       }
-      if (singleToken || options.keepBody) window.requestAnimationFrame(restoreSendFocus);
+      if ((singleToken || options.keepBody) && !options.preserveFocus)
+        window.requestAnimationFrame(restoreSendFocus);
       // 每项独立交接，某一项失败不会阻断后面的附件；底层仍使用已有有序发送队列。
       const outgoing = [...(!empty ? [payloadBody] : []), ...stagedMedia];
       const sent = (async () => {
@@ -4633,6 +4696,33 @@ function ChatPaneContent({
     setComposerSendNotice(null);
     void submitMessage();
   }
+
+  const composerBeforeInputRef = useRef<(event: InputEvent) => void>(() => {});
+  composerBeforeInputRef.current = (event: InputEvent) => {
+    if (event.inputType !== 'insertParagraph' && event.inputType !== 'insertLineBreak') {
+      return;
+    }
+    if (composerComposing.current || event.isComposing) {
+      return;
+    }
+    if (readOnly) {
+      event.preventDefault();
+      return;
+    }
+    // 手机软键盘的发送/回车键有时绕过 keydown(Enter) 直接触发原生 beforeinput，
+    // React 的 onBeforeInput 不覆盖所有 insertParagraph/insertLineBreak，因此用原生监听。
+    event.preventDefault();
+    if (!slashMenu && !mentionMenu) {
+      requestComposerSend();
+    }
+  };
+  useEffect(() => {
+    const editor = composerEditorRef.current;
+    if (!editor) return;
+    const onBeforeInput = (event: InputEvent) => composerBeforeInputRef.current(event);
+    editor.addEventListener('beforeinput', onBeforeInput);
+    return () => editor.removeEventListener('beforeinput', onBeforeInput);
+  }, [conversation?.id, composerVisible]);
 
   function handleComposerKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
     if (readOnly) {
@@ -6237,6 +6327,44 @@ function ChatPaneContent({
         : hasSendableContent
           ? null
           : '请输入消息');
+  const canSendDraftInBubble =
+    composerSendBlockedReason === null &&
+    singleMediaBubbleable &&
+    !hasQuote &&
+    !hasSingleSend &&
+    mediaAttachments.length === 0;
+
+  function openSendButtonMenu(point: { x: number; y: number }) {
+    const editor = currentComposerEditor();
+    const currentBody = editor ? serializeComposer(editor) : bodyRef.current;
+    if (
+      composerSendBlockedReason !== null ||
+      !canSendSingleMediaInBubble({
+        body: currentBody,
+        hasQuote,
+        hasSingleSend,
+        hasMediaAttachments: mediaAttachments.length > 0,
+      })
+    ) {
+      return;
+    }
+    setSendButtonMenu(point);
+  }
+
+  function handleSendButtonContextMenu(event: ReactMouseEvent<HTMLButtonElement>) {
+    if (!canSendDraftInBubble) return;
+    event.preventDefault();
+    event.stopPropagation();
+    openSendButtonMenu({ x: event.clientX, y: event.clientY });
+  }
+
+  function handleSendButtonKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>) {
+    if (!canSendDraftInBubble) return;
+    if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+    event.preventDefault();
+    const rect = event.currentTarget.getBoundingClientRect();
+    openSendButtonMenu({ x: rect.left, y: rect.top });
+  }
   const visibleComposerSendNotice =
     tabActive && composerSendNotice?.text === composerSendBlockedReason
       ? composerSendBlockedReason
@@ -6278,6 +6406,8 @@ function ChatPaneContent({
     !mobileComposerExpanded &&
     !hasSingleSend &&
     !flashPanelInline;
+  const hasMobileSendButton =
+    !selectionMode && !voicePanelActive && !flashPanelInline && hasSendableContent;
   // 红包面板：群聊 / 私聊都能发，浮层形态（不占正文那一行）。
   const redPacketPanelActive = redPacketOpen && !mobileComposerExpanded;
   // 位置共享面板：私聊 / 群聊都能发起，浮层形态。
@@ -7490,6 +7620,7 @@ function ChatPaneContent({
               'single-line-editor',
             hasComposerExtensions && !selectionMode && 'has-extensions',
             pendingSuperEmoji && 'has-single-send',
+            hasMobileSendButton && 'has-mobile-send',
             mediaAttachments.length > 0 && 'has-media-attachments',
             hasQuote && 'has-quote',
             voicePanelActive && 'voice-open',
@@ -7974,6 +8105,21 @@ function ChatPaneContent({
               onClose={() => setComposerMenu(null)}
             />
           ) : null}
+          {sendButtonMenu && tabActive && canSendDraftInBubble ? (
+            <ConversationActionsMenu
+              label="发送方式"
+              x={sendButtonMenu.x}
+              y={sendButtonMenu.y}
+              onClose={() => setSendButtonMenu(null)}
+              actions={[
+                {
+                  label: '在气泡中发送',
+                  icon: <MessageSquare size={16} />,
+                  action: () => void submitMessage({ wrapInBubble: true }),
+                },
+              ]}
+            />
+          ) : null}
           {mediaAttachments.length > 0 ? (
             <ComposerMediaStage attachments={mediaAttachments} onRemove={removeMediaAttachment} />
           ) : pendingSuperEmoji && !mobileComposerExpanded ? (
@@ -7998,7 +8144,11 @@ function ChatPaneContent({
           {emojiOpen && !mobileComposerExpanded ? (
             <EmojiPanel
               panelRef={emojiPanelRef}
-              onSelect={insertEmoji}
+              onSelect={selectPanelEmoji}
+              onInsert={(item) => insertEmoji(item)}
+              onSendInBubble={(item) =>
+                sendDirectEmoji(item, { wrapInBubble: true, omitQuote: true })
+              }
               onSelectSuper={stageSuperEmoji}
               {...specialEmojiProps}
               onInsertCustomEmoji={
@@ -8238,6 +8388,9 @@ function ChatPaneContent({
               restriction={groupSpeechRestriction}
               active={tabActive && !mobileComposerExpanded}
               onSend={requestComposerSend}
+              hasMenu={canSendDraftInBubble}
+              onContextMenu={handleSendButtonContextMenu}
+              onKeyDown={handleSendButtonKeyDown}
             />
             <ComposerSendNotice
               text={mobileComposerExpanded ? null : visibleComposerSendNotice}
@@ -8409,6 +8562,9 @@ function ChatPaneContent({
                   restriction={groupSpeechRestriction}
                   active={tabActive}
                   onSend={requestComposerSend}
+                  hasMenu={canSendDraftInBubble}
+                  onContextMenu={handleSendButtonContextMenu}
+                  onKeyDown={handleSendButtonKeyDown}
                 />
                 <ComposerSendNotice
                   text={mobileComposerExpanded ? visibleComposerSendNotice : null}
@@ -8422,7 +8578,11 @@ function ChatPaneContent({
             {emojiOpen ? (
               <EmojiPanel
                 panelRef={emojiPanelRef}
-                onSelect={insertEmoji}
+                onSelect={selectPanelEmoji}
+                onInsert={(item) => insertEmoji(item)}
+                onSendInBubble={(item) =>
+                  sendDirectEmoji(item, { wrapInBubble: true, omitQuote: true })
+                }
                 onSelectSuper={stageSuperEmoji}
                 {...specialEmojiProps}
                 onInsertCustomEmoji={

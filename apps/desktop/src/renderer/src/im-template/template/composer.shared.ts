@@ -18,6 +18,11 @@ export function insertComposerNode(
 ) {
   if (focus) editor.focus();
 
+  // 空编辑器里可能残留浏览器占位 <br>/<div>，插图或表情前先清掉，避免序列化多出换行。
+  if (editor.childNodes.length > 0 && !serializeComposer(editor)) {
+    editor.replaceChildren();
+  }
+
   const range =
     !focus &&
     savedRange &&

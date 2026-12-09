@@ -26,9 +26,14 @@ vi.mock('../src/renderer/src/lib/composerDraftMedia', async (importOriginal) => 
 import { createTemplateDemoData } from './support/templateDemoData';
 import {
   focusComposerEnd,
+  insertComposerNode,
   restoreComposer,
   serializeComposer,
 } from '../src/renderer/src/im-template/template/composer.shared';
+import {
+  canSendSingleMediaInBubble,
+  composerSubmission,
+} from '../src/renderer/src/im-template/template/composerSubmission';
 import { useDialog } from '../src/renderer/src/components/Dialog.shared';
 import {
   buildComposerSendPlan,
@@ -175,11 +180,35 @@ const readingSettings = vi.hoisted(() => ({
   jumpToLatestAfterSend: undefined as boolean | undefined,
 }));
 vi.mock('../src/renderer/src/trpc/client', () => {
+  const queryData = (name: string | undefined) => {
+    if (name === 'getSettings') return readingSettings;
+    if (name === 'favorites')
+      return [
+        {
+          id: 'fav-1',
+          hash: 'aabbccddeeff',
+          scope: 'personal',
+          bucket: '',
+          oriFile: 'aabbccddeeff.png',
+          thumbFile: 'aabbccddeeff-thumb.png',
+          original: { scope: 'personal', bucket: '', file: 'aabbccddeeff.png' },
+        },
+      ];
+    if (name === 'marketPackages') return [{ packId: '100', name: '测试包', coverHash: '112233' }];
+    if (name === 'marketPackDetail')
+      return {
+        name: '测试包',
+        source: 'local',
+        count: 1,
+        items: [{ hash: '112233', name: '[测试贴纸]' }],
+      };
+    return undefined;
+  };
   const proxy = (path: string[] = []): unknown =>
     new Proxy(() => proxy(path), {
       get: (_target, key) =>
         key === 'useQuery'
-          ? () => ({ data: path.at(-1) === 'getSettings' ? readingSettings : undefined })
+          ? () => ({ data: queryData(path.at(-1)) })
           : key === 'useMutation'
             ? () => ({ mutate: vi.fn(), isLoading: false })
             : proxy([...path, String(key)]),
@@ -1214,6 +1243,205 @@ describe('输入区发送交接', () => {
       expect(serializeComposer(f.editor())).toBe('另一个会话');
       expect(document.activeElement).toBe(outside);
       expect(f.onDraftClear).not.toHaveBeenCalledWith('u_other');
+    } finally {
+      f.close();
+    }
+  });
+
+  it('单图与单收藏表情允许套气泡发送，文本、多图与引用不重复加换行', () => {
+    const pic = elementsToComposerText([
+      { kind: 'pic', fileName: 'a.png', fileSize: 12, width: 10, height: 10 },
+    ]);
+    const fav = '[[chat:fav:personal::ori:aaaaaa.png]]';
+    const mface = '[[chat:mface:100:abcdef]]';
+    expect(canSendSingleMediaInBubble({ body: pic })).toBe(true);
+    expect(canSendSingleMediaInBubble({ body: fav })).toBe(true);
+    expect(canSendSingleMediaInBubble({ body: '纯文本' })).toBe(false);
+    expect(canSendSingleMediaInBubble({ body: `${pic}配文` })).toBe(false);
+    expect(canSendSingleMediaInBubble({ body: `${pic}${pic}` })).toBe(false);
+    expect(canSendSingleMediaInBubble({ body: mface })).toBe(false);
+    expect(canSendSingleMediaInBubble({ body: pic, hasQuote: true })).toBe(false);
+    expect(
+      composerSubmission({
+        body: fav,
+        singleToken: null,
+        quoteToken: null,
+        options: { wrapInBubble: true },
+      }).payloadBody,
+    ).toBe(`${fav}\n`);
+    expect(
+      composerSubmission({
+        body: '纯文本',
+        singleToken: null,
+        quoteToken: null,
+        options: { wrapInBubble: true },
+      }).payloadBody,
+    ).toBe('纯文本');
+  });
+
+  it('往含占位换行的空编辑器插入图片节点时，不携带多余换行符', () => {
+    const pic = elementsToComposerText([
+      { kind: 'pic', fileName: 'clean.png', fileSize: 12, width: 10, height: 10 },
+    ]);
+    for (const placeholder of ['<br>', '<div><br></div>']) {
+      const editor = document.createElement('div');
+      editor.contentEditable = 'true';
+      editor.innerHTML = placeholder;
+      const image = document.createElement('img');
+      image.dataset.chatToken = pic;
+      insertComposerNode(editor, image, null, false);
+      expect(serializeComposer(editor)).toBe(pic);
+    }
+  });
+
+  it('发送按钮右键与键盘菜单在单图/单表情时支持在气泡中发送，普通正文不弹菜单', async () => {
+    const fav = '[[chat:fav:personal::ori:aaaaaa.png]]';
+    const f = mount();
+    try {
+      type(f.editor(), fav);
+      const send = () => f.host.querySelector<HTMLButtonElement>('.composer-send')!;
+      expect(send().getAttribute('aria-haspopup')).toBe('menu');
+      act(() => {
+        send().dispatchEvent(
+          new MouseEvent('contextmenu', { bubbles: true, clientX: 20, clientY: 20 }),
+        );
+      });
+      const bubbleItem = [
+        ...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+      ].find((item) => item.textContent === '在气泡中发送');
+      expect(bubbleItem).toBeDefined();
+      act(() => bubbleItem!.click());
+      expect(f.onSend).toHaveBeenLastCalledWith(`${fav}\n`, undefined);
+      await act(async () => f.finish());
+
+      type(f.editor(), '普通文本');
+      expect(send().getAttribute('aria-haspopup')).toBeNull();
+      act(() => {
+        send().dispatchEvent(
+          new MouseEvent('contextmenu', { bubbles: true, clientX: 20, clientY: 20 }),
+        );
+      });
+      expect(document.querySelector('[role="menu"]')).toBeNull();
+    } finally {
+      f.close();
+    }
+  });
+
+  it('非展开输入框在软键盘 beforeinput(insertParagraph) 时直接发送且不附带换行，竖屏随内容切换发送键状态', async () => {
+    stubNarrowViewport();
+    const fav = '[[chat:fav:personal::ori:aaaaaa.png]]';
+    const f = mount();
+    try {
+      type(f.editor(), '');
+      const composer = () => f.host.querySelector('.composer')!;
+      expect(composer().classList.contains('has-mobile-send')).toBe(false);
+      type(f.editor(), fav);
+      expect(composer().classList.contains('has-mobile-send')).toBe(true);
+      const beforeInput = new InputEvent('beforeinput', {
+        bubbles: true,
+        cancelable: true,
+        inputType: 'insertParagraph',
+      });
+      act(() => {
+        f.editor().dispatchEvent(beforeInput);
+      });
+      expect(beforeInput.defaultPrevented).toBe(true);
+      expect(f.onSend).toHaveBeenLastCalledWith(fav, undefined);
+      expect(composer().classList.contains('has-mobile-send')).toBe(false);
+      await act(async () => f.finish());
+    } finally {
+      f.close();
+    }
+  });
+
+  it('收藏与商城表情在空草稿时单击直发，有草稿时插入输入框，右键菜单可强制入框或套气泡直发', async () => {
+    const favToken = '[[chat:fav:personal::ori:aabbccddeeff.png]]';
+    const marketToken = '[[chat:mface:100:112233]]';
+    const f = mount();
+    try {
+      type(f.editor(), '');
+      const openEmoji = () =>
+        act(() =>
+          f.host.querySelector<HTMLButtonElement>('.composer-tools button[title="表情"]')!.click(),
+        );
+      openEmoji();
+      act(() =>
+        f.host.querySelector<HTMLButtonElement>('.emoji-tabs button[aria-label="收藏"]')!.click(),
+      );
+      act(() => f.host.querySelector<HTMLButtonElement>('.emoji-panel .emoji-cell')!.click());
+      expect(f.onSend).toHaveBeenLastCalledWith(favToken, undefined);
+      expect(serializeComposer(f.editor())).toBe('');
+      await act(async () => f.finish());
+
+      // 桌面端直发后收起面板；再次打开用右键菜单强制插入输入框（即使草稿为空）
+      openEmoji();
+      act(() => {
+        f.host
+          .querySelector<HTMLButtonElement>('.emoji-panel .emoji-cell')!
+          .dispatchEvent(
+            new MouseEvent('contextmenu', { bubbles: true, clientX: 16, clientY: 16 }),
+          );
+      });
+      const insertItem = [
+        ...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+      ].find((item) => item.textContent === '插入输入框');
+      expect(insertItem).toBeDefined();
+      act(() => insertItem!.click());
+      expect(serializeComposer(f.editor())).toBe(favToken);
+      expect(f.onSend).toHaveBeenCalledTimes(1);
+
+      // 草稿已有内容时，单击收藏表情自动插入输入框混排而不是直接发送
+      openEmoji();
+      act(() => f.host.querySelector<HTMLButtonElement>('.emoji-panel .emoji-cell')!.click());
+      expect(serializeComposer(f.editor())).toBe(`${favToken}${favToken}`);
+      expect(f.onSend).toHaveBeenCalledTimes(1);
+
+      // 右键「在气泡中发送」直接发送带换行的单表情，不清空已有草稿
+      openEmoji();
+      act(() => {
+        f.host
+          .querySelector<HTMLButtonElement>('.emoji-panel .emoji-cell')!
+          .dispatchEvent(
+            new MouseEvent('contextmenu', { bubbles: true, clientX: 16, clientY: 16 }),
+          );
+      });
+      const bubbleItem = [
+        ...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+      ].find((item) => item.textContent === '在气泡中发送');
+      expect(bubbleItem).toBeDefined();
+      act(() => bubbleItem!.click());
+      expect(f.onSend).toHaveBeenLastCalledWith(`${favToken}\n`, undefined);
+      expect(serializeComposer(f.editor())).toBe(`${favToken}${favToken}`);
+      await act(async () => f.finish());
+
+      // 商城表情：空草稿单击直发，右键菜单可插入输入框
+      type(f.editor(), '');
+      openEmoji();
+      act(() =>
+        f.host
+          .querySelector<HTMLButtonElement>('.emoji-tabs button[aria-label="商城表情"]')!
+          .click(),
+      );
+      act(() => f.host.querySelector<HTMLButtonElement>('.composer-preview-card')!.click());
+      act(() => f.host.querySelector<HTMLButtonElement>('.emoji-panel .emoji-cell')!.click());
+      expect(f.onSend).toHaveBeenLastCalledWith(marketToken, undefined);
+      await act(async () => f.finish());
+
+      openEmoji();
+      act(() => f.host.querySelector<HTMLButtonElement>('.composer-preview-card')!.click());
+      act(() => {
+        f.host
+          .querySelector<HTMLButtonElement>('.emoji-panel .emoji-cell')!
+          .dispatchEvent(
+            new MouseEvent('contextmenu', { bubbles: true, clientX: 16, clientY: 16 }),
+          );
+      });
+      const marketInsert = [
+        ...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+      ].find((item) => item.textContent === '插入输入框');
+      expect(marketInsert).toBeDefined();
+      act(() => marketInsert!.click());
+      expect(serializeComposer(f.editor())).toBe(marketToken);
     } finally {
       f.close();
     }

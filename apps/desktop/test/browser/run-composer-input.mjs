@@ -184,6 +184,7 @@ try {
             const box = node.getBoundingClientRect();
             const composer = node.closest('.composer');
             const parent = composer.getBoundingClientRect();
+            const sendBox = composer.querySelector('.composer-send').getBoundingClientRect();
             const style = getComputedStyle(node);
             const canvas = document.createElement('canvas');
             canvas.width = canvas.height = 1;
@@ -197,6 +198,9 @@ try {
             return {
               left: box.left - parent.left,
               right: parent.right - box.right,
+              sendRight: parent.right - sendBox.right,
+              sendGap: sendBox.left - box.right,
+              sendAligned: sendBox.top >= box.top - 1 && sendBox.bottom <= box.bottom + 1,
               paddingLeft: style.paddingLeft,
               paddingRight: style.paddingRight,
               radius: style.borderRadius,
@@ -206,8 +210,9 @@ try {
               shadow: style.boxShadow,
             };
           });
-          assert.equal(await send.isVisible(), false, '竖屏不显示独立发送键');
-          assert.equal(field.left, field.right, JSON.stringify(field));
+          assert.equal(await send.isVisible(), true, '竖屏有内容时应显示独立发送键');
+          assert(Math.abs(field.left - field.sendRight) <= 1, JSON.stringify(field));
+          assert(field.sendGap >= 7 && field.sendAligned, JSON.stringify(field));
           assert.equal(field.paddingLeft, field.paddingRight, '正文仍为发送键预留空白');
           assert.equal(field.radius, '8px');
           // 应用宝 QQ 官方安卓截图为浅灰底栏上的白色输入框，输入框应比底栏亮。
