@@ -7964,10 +7964,12 @@ html[data-theme='dark'] .chat-empty-logo {
 .weq-forward-preview {
   display: flex;
   flex-direction: column;
+  align-items: stretch;
   gap: 4px;
   width: 320px;
   min-width: 0;
   max-width: 100%;
+  box-sizing: border-box;
   padding: 10px 12px;
   border: 1px solid rgba(0, 0, 0, 0.12);
   border-radius: 10px;
@@ -7999,6 +8001,7 @@ html[data-theme='dark'] .chat-empty-logo {
   font-weight: 600;
   color: #1f2937;
   min-width: 0;
+  max-width: 100%;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -8012,6 +8015,7 @@ html[data-theme='dark'] .chat-empty-logo {
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+  max-width: 100%;
 }
 
 .weq-forward-preview-line {
@@ -8019,11 +8023,10 @@ html[data-theme='dark'] .chat-empty-logo {
   color: #4b5563;
   line-height: 1.45;
   min-width: 0;
+  max-width: 100%;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  overflow-wrap: anywhere;
-  word-break: break-all;
 }
 
 .weq-forward-preview-foot {
@@ -8031,6 +8034,8 @@ html[data-theme='dark'] .chat-empty-logo {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  min-width: 0;
+  max-width: 100%;
   margin-top: 4px;
   padding-top: 6px;
   border-top: 1px solid var(--weq-border-subtle);
@@ -8044,8 +8049,6 @@ html[data-theme='dark'] .chat-empty-logo {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  overflow-wrap: anywhere;
-  word-break: break-all;
 }
 
 .weq-forward-preview-detail {

@@ -226,10 +226,8 @@ function forwardResIdOf(data: Record<string, unknown>): string {
   return '';
 }
 
-function clampPreviewText(value: string, max: number): string {
-  const text = value.trim();
-  if (!text) return '';
-  return text.length > max ? `${text.slice(0, max)}...` : text;
+function normalizePreviewText(value: string): string {
+  return value.replace(/\s+/g, ' ').trim();
 }
 
 /**
@@ -259,12 +257,12 @@ export function ForwardMultiMsgPreview({
   parentRecord?: import('@weq/service').ForwardRecordTarget;
 }): ReactElement {
   const parsed = useMemo(() => parseForwardPreviewData(data), [data]);
-  const titleText = useMemo(() => clampPreviewText(parsed.mainTitle, 36), [parsed.mainTitle]);
+  const titleText = useMemo(() => normalizePreviewText(parsed.mainTitle), [parsed.mainTitle]);
   const previewLines = useMemo(
-    () => parsed.previewLines.slice(0, 4).map((line) => clampPreviewText(line, 25)),
+    () => parsed.previewLines.map(normalizePreviewText).filter(Boolean).slice(0, 4),
     [parsed.previewLines],
   );
-  const summaryText = useMemo(() => clampPreviewText(parsed.summary, 18), [parsed.summary]);
+  const summaryText = useMemo(() => normalizePreviewText(parsed.summary), [parsed.summary]);
   const resId = useMemo(() => forwardResIdOf(data), [data]);
   // 群号：主时间线由 MainView 提供；转发窗口里由 ForwardWindowFrame 再提供一次，
   // 所以嵌套转发也能把它继续传下去。
