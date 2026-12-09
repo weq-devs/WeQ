@@ -151,3 +151,29 @@ it('cancelling the dialog does not run the confirmed request', async () => {
   await expect(done).resolves.toBeNull();
   expect(send.mock.calls).toEqual([[[]]]);
 });
+
+it('skips private file reference forwarding when the destination is a dataline device', async () => {
+  const { messageSend, mediaUrl } = fixture();
+  const deviceForward = new ChatFileForward(
+    { messageSend, mediaUrl } as unknown as AccountServices,
+    { peerType: 'c2c', targetId: 'u_Wcc5rknRRqRO8y5gxMD6sA' },
+    new Set(),
+    () => undefined,
+  );
+  const directory = await mkdtemp(join(tmpdir(), 'weq-forward-device-'));
+  try {
+    const localPath = join(directory, 'clip.mp4');
+    await writeFile(localPath, 'abc');
+    vi.mocked(messageMediaLocations).mockResolvedValue([
+      { path: localPath, kind: 'saved', key: 'synthetic', available: true },
+    ]);
+    await expect(deviceForward.sendFile(source)).resolves.toMatchObject({ status: 'sent' });
+    expect(messageSend.prepareFileForward).not.toHaveBeenCalled();
+    expect(messageSend.sendPreparedFileForward).not.toHaveBeenCalled();
+    expect(messageSend.sendFile).toHaveBeenCalledWith(
+      expect.objectContaining({ targetId: 'u_Wcc5rknRRqRO8y5gxMD6sA', path: localPath }),
+    );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});

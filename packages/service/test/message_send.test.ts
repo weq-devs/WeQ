@@ -274,6 +274,82 @@ describe('设备文件发送', () => {
     ).rejects.toThrow(/真实 UID/);
     expect(native.calls).toHaveLength(0);
   });
+
+  it('sendMedia 给设备发送视频与图片（路径与字节）自动走设备 FTN 文件通道', async () => {
+    const videoPath = path.join(dir, 'clip.mp4');
+    await fsp.writeFile(videoPath, 'fake-mp4-bytes');
+    const native = fakeNative();
+    const ordinarySend = native.sendPacket;
+    native.sendPacket = async (pid, cmd, body) => {
+      if (cmd !== DATALINE_UPLOAD_CMD) return ordinarySend(pid, cmd, body);
+      native.calls.push({ pid, cmd, body: new Uint8Array(body) });
+      return Buffer.from(
+        encode(DATALINE_UPLOAD_RESPONSE, {
+          command: 1710,
+          upload: { retCode: 0, uuid: '/00000000-0000-0000-0000-000000000002', fileExists: true },
+        }),
+      );
+    };
+    const svc = new MessageSendService(native as never, fakeSession(), () => 1);
+    const uid = 'u_Wcc5rknRRqRO8y5gxMD6sA';
+    const fromPath = await svc.sendMedia({
+      peerType: 'c2c',
+      targetId: uid,
+      kind: 'video',
+      source: videoPath,
+    });
+    expect(fromPath).toMatchObject({
+      ok: true,
+      targetId: uid,
+      uid,
+      uploads: [{ kind: 'video', fileName: 'clip.mp4', fastUpload: true }],
+    });
+    expect(fromPath.hint).toContain('设备文件');
+
+    const fromBytes = await svc.sendMedia({
+      peerType: 'c2c',
+      targetId: uid,
+      kind: 'video',
+      source: new Uint8Array([1, 2, 3, 4]),
+      fileName: 'buffer.mp4',
+    });
+    expect(fromBytes).toMatchObject({
+      ok: true,
+      targetId: uid,
+      uploads: [{ kind: 'video', fileName: 'buffer.mp4', fileSize: 4, fastUpload: true }],
+    });
+
+    const imagePath = path.join(dir, 'photo.png');
+    await fsp.writeFile(imagePath, 'fake-png-bytes');
+    const imageOutcome = await svc.sendMedia({
+      peerType: 'c2c',
+      targetId: uid,
+      kind: 'image',
+      source: imagePath,
+    });
+    expect(imageOutcome).toMatchObject({
+      ok: true,
+      uploads: [{ kind: 'image', fileName: 'photo.png', fastUpload: true }],
+    });
+
+    await expect(
+      svc.sendMedia({
+        peerType: 'c2c',
+        targetId: uid,
+        kind: 'record',
+        source: new Uint8Array([1, 2, 3]),
+      }),
+    ).rejects.toThrow(/语音/);
+    await expect(
+      svc.sendMedia({
+        peerType: 'c2c',
+        targetId: uid,
+        tempGroupCode: '555',
+        kind: 'video',
+        source: videoPath,
+      }),
+    ).rejects.toThrow(/设备会话/);
+  });
 });
 
 describe('buildTextElements', () => {

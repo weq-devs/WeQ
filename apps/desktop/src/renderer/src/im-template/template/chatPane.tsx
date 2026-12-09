@@ -49,6 +49,7 @@ import { OverlayScrollbar } from '../../components/OverlayScrollbar';
 import { WindowedList } from '../../components/WindowedList';
 import { observeConversationPaging } from '../../lib/conversationPaging';
 import { isDataline } from '../../lib/deviceAvatar';
+import { isDatalineUid } from '@weq/codec';
 import { MessageImageProgress, MessageSelectionBar } from '../../components/MessageSelectionBar';
 import { MessageHistoryClosingContext } from '../../components/MessageHistorySurface.shared';
 import { useMediaSave } from '../../components/MediaSaveControls.shared';
@@ -193,7 +194,6 @@ import {
   writeComposerClipboard,
 } from './composerClipboard';
 import {
-  attachmentKindOf,
   attachmentToken,
   clipboardFiles,
   createAttachment,
@@ -203,9 +203,9 @@ import {
   formatFileSize,
   isImageFile,
   isUnsupportedImageFile,
-  MAX_BUFFERED_COMPOSER_MEDIA_BYTES,
   MAX_COMPOSER_ATTACHMENTS,
   releaseAttachment,
+  resolveComposerFileSendMode,
   voiceClipToken,
   type ComposerAttachment,
   type ComposerFileSendMode,
@@ -938,8 +938,8 @@ function ChatPaneContent({
   const restrictedSource = Boolean(sourceLabel);
   const dataLine = Boolean(
     conversation?.type === 'direct' &&
-      conversation.chatType !== undefined &&
-      isDataline(conversation.chatType),
+      ((conversation.chatType !== undefined && isDataline(conversation.chatType)) ||
+        isDatalineUid(conversation.id)),
   );
   const exportSelection = conversationExportSelection(conversation);
   const qqUnavailable = restrictedSource ? `${sourceLabel}暂不支持此 QQ 功能` : undefined;
@@ -1627,6 +1627,7 @@ function ChatPaneContent({
   /** 桌面端与手机端共用的位置按钮，点外关闭时排除自身。 */
   const locationMenuButtonRef = useRef<HTMLButtonElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const videoInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const flashFilesInputRef = useRef<HTMLInputElement | null>(null);
   const flashPhotoInputRef = useRef<HTMLInputElement | null>(null);
@@ -5133,26 +5134,19 @@ function ChatPaneContent({
     let sizeError: string | null = null;
     const usable: { file: File; sendAs?: ComposerFileSendMode }[] = [];
     for (const file of files) {
-      if (
-        file.size <= MAX_BUFFERED_COMPOSER_MEDIA_BYTES ||
-        sendAs === 'flashPhoto' ||
-        sendAs === 'bubbleVideo'
-      ) {
-        usable.push({ file, sendAs });
-        continue;
-      }
-      if (sendAs === 'emoji') {
-        sizeError ??= `${file.name} 超过 100 MB，已跳过`;
-        continue;
-      }
       const path = window.weq?.pathForFile?.(file);
-      if (!path && file.size > PICKED_BROWSER_FILE_MAX_BYTES) {
-        sizeError ??= `${file.name} 达到或超过 4 GiB，已跳过`;
+      const resolved = resolveComposerFileSendMode({
+        file,
+        sendAs,
+        dataLine,
+        hasLocalPath: Boolean(path),
+        maxBrowserFileBytes: PICKED_BROWSER_FILE_MAX_BYTES,
+      });
+      if (resolved.error) {
+        sizeError ??= resolved.error;
         continue;
       }
-      // 本机视频可按路径流式发送；其他大媒体走普通文件，避免按图片保存或整段读入内存。
-      const keepVideo = !sendAs && path && attachmentKindOf(file) === 'video';
-      usable.push({ file, sendAs: keepVideo ? undefined : 'file' });
+      usable.push({ file, sendAs: resolved.sendAs });
     }
     if (usable.length === 0) {
       setAttachmentError(sizeError);
@@ -5161,7 +5155,7 @@ function ChatPaneContent({
 
     // SVG 之类的「看起来是图、服务端不收」的文件按普通文件发：用户是拖着它 / 选了它
     // 要发出去，转成文件附件至少能到对面手里；直接当图片发只会在上传时失败。
-    if (!sendAs && usable.some(({ file }) => isUnsupportedImageFile(file))) {
+    if (!dataLine && !sendAs && usable.some(({ file }) => isUnsupportedImageFile(file))) {
       pushToast({
         tone: 'warning',
         title: 'SVG 按文件发送',
@@ -5258,11 +5252,16 @@ function ChatPaneContent({
     }
   }
 
-  function openMediaPicker(kind: 'image' | 'file') {
+  function openMediaPicker(kind: 'image' | 'video' | 'file') {
     if (currentPreference.blocked || sending) {
       return;
     }
-    (kind === 'image' ? imageInputRef : fileInputRef).current?.click();
+    (kind === 'image'
+      ? imageInputRef
+      : kind === 'video'
+        ? videoInputRef
+        : fileInputRef
+    ).current?.click();
   }
 
   function handleMediaPickerChange(event: ReactChangeEvent<HTMLInputElement>) {
@@ -6390,35 +6389,60 @@ function ChatPaneContent({
     onSendRandom: (draft: RandomFaceDraft) => void sendRandomFace(draft),
   };
 
-  const composerMenuActions = [
-    {
-      label: '发送图片',
-      icon: <ImageIcon size={16} />,
-      action: () => openMediaPicker('image'),
-      disabled: pendingSuperEmoji !== null,
-      reason: pendingSuperEmoji ? singleSendHint : undefined,
-    },
-    {
-      label: '发送文件',
-      icon: <FolderOpen size={16} />,
-      action: () => openMediaPicker('file'),
-    },
-    {
-      label: '闪照',
-      icon: <Flame size={16} />,
-      action: () => flashPhotoInputRef.current?.click(),
-      disabled: hasSingleSend,
-      reason: hasSingleSend ? singleSendHint : undefined,
-    },
-    {
-      label: '泡泡消息',
-      icon: <Sparkles size={16} />,
-      action: () => bubbleVideoInputRef.current?.click(),
-      disabled: hasSingleSend,
-      reason: hasSingleSend ? singleSendHint : undefined,
-    },
-    { label: 'QQ闪传', icon: <Zap size={16} />, action: openFlashPicker },
-  ];
+  const composerMenuActions = dataLine
+    ? [
+        {
+          label: '发送视频',
+          icon: <Video size={16} />,
+          action: () => openMediaPicker('video'),
+        },
+        {
+          label: '发送图片',
+          icon: <ImageIcon size={16} />,
+          action: () => openMediaPicker('image'),
+        },
+        {
+          label: '发送文件',
+          icon: <FolderOpen size={16} />,
+          action: () => openMediaPicker('file'),
+        },
+      ]
+    : [
+        {
+          label: '发送图片',
+          icon: <ImageIcon size={16} />,
+          action: () => openMediaPicker('image'),
+          disabled: pendingSuperEmoji !== null,
+          reason: pendingSuperEmoji ? singleSendHint : undefined,
+        },
+        {
+          label: '发送视频',
+          icon: <Video size={16} />,
+          action: () => openMediaPicker('video'),
+          disabled: pendingSuperEmoji !== null,
+          reason: pendingSuperEmoji ? singleSendHint : undefined,
+        },
+        {
+          label: '发送文件',
+          icon: <FolderOpen size={16} />,
+          action: () => openMediaPicker('file'),
+        },
+        {
+          label: '闪照',
+          icon: <Flame size={16} />,
+          action: () => flashPhotoInputRef.current?.click(),
+          disabled: hasSingleSend,
+          reason: hasSingleSend ? singleSendHint : undefined,
+        },
+        {
+          label: '泡泡消息',
+          icon: <Sparkles size={16} />,
+          action: () => bubbleVideoInputRef.current?.click(),
+          disabled: hasSingleSend,
+          reason: hasSingleSend ? singleSendHint : undefined,
+        },
+        { label: 'QQ闪传', icon: <Zap size={16} />, action: openFlashPicker },
+      ];
 
   function runComposerAction(action: ComposerButtonAction) {
     if (isComposerActionDisabled(action, composerActionContext)) {
@@ -8094,6 +8118,14 @@ function ChatPaneContent({
             multiple
             hidden
             accept="image/*"
+            onChange={handleMediaPickerChange}
+          />
+          <input
+            ref={videoInputRef}
+            type="file"
+            multiple
+            hidden
+            accept="video/*"
             onChange={handleMediaPickerChange}
           />
           <input

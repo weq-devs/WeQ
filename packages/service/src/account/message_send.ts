@@ -1,5 +1,8 @@
 import { OperationError } from '../common/operation_error';
 import { assertDatabaseWritable } from '@weq/db';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
 /**
  * MessageSendService —— 往群聊 / 私聊**发消息**（MessageSvc.PbSendMsg + 媒体上传）。
  *
@@ -1197,8 +1200,67 @@ export class MessageSendService {
     };
   }
 
-  /** 图片 / 语音 / 视频（自动上传 NTV2）。 */
+  /** 图片 / 语音 / 视频（普通会话上传 NTV2；设备会话的视频 / 图片改走设备文件 FTN）。 */
   async sendMedia(params: SendMediaParams): Promise<SendMessageOutcome> {
+    const deviceUid = String(params.targetId).trim();
+    const device = params.peerType === 'c2c' ? datalineDevice(deviceUid) : null;
+    if (device) {
+      if (params.tempGroupCode !== undefined) throw new Error('设备会话不能使用群临时会话路由');
+      if (params.kind === 'record')
+        throw new OperationError('设备会话不支持发送语音消息，请改发音频文件', 'expected');
+      const fallbackName = params.kind === 'video' ? 'video.mp4' : 'image.png';
+      const sendViaFile = async () => {
+        if (typeof params.source === 'string') {
+          return this.sendFile({
+            peerType: 'c2c',
+            targetId: deviceUid,
+            path: params.source,
+            ...(params.fileName?.trim() ? { fileName: params.fileName.trim() } : {}),
+          });
+        }
+        if (params.source.byteLength <= 0) throw new Error('设备媒体内容为空，无法发送');
+        const safeName = basename(params.fileName?.trim() || '') || fallbackName;
+        const tempDir = await mkdtemp(join(tmpdir(), 'weq-dataline-media-'));
+        try {
+          const tempPath = join(tempDir, safeName);
+          await writeFile(tempPath, params.source);
+          return await this.sendFile({
+            peerType: 'c2c',
+            targetId: deviceUid,
+            path: tempPath,
+            fileName: safeName,
+          });
+        } finally {
+          await rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
+        }
+      };
+      const outcome = await sendViaFile();
+      return {
+        ok: outcome.ok,
+        peerType: 'c2c',
+        targetId: deviceUid,
+        uid: deviceUid,
+        scene: 'c2c',
+        result: outcome.result ?? 0,
+        errMsg: outcome.errMsg ?? '',
+        random: outcome.random ?? 0,
+        groupSequence: 0,
+        privateSequence: outcome.privateSequence ?? 0,
+        timestamp: outcome.timestamp ?? Math.floor(Date.now() / 1000),
+        uploads: [
+          {
+            kind: params.kind,
+            fileName: outcome.fileName,
+            fileSize: outcome.fileSize,
+            md5Hex: outcome.md5Hex,
+            fastUpload: outcome.fastUpload,
+          },
+        ],
+        hint: outcome.ok
+          ? '设备会话已按设备文件发送。'
+          : outcome.errMsg || outcome.hint || '设备文件发送失败。',
+      };
+    }
     const element = buildMediaElement(params);
     return this.sendElements({
       peerType: params.peerType,

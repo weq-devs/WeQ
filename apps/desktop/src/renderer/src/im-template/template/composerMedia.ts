@@ -66,6 +66,42 @@ export const MAX_COMPOSER_ATTACHMENTS = 20;
 /** 内联图片和需要整段读取的媒体保留此上限。 */
 export const MAX_BUFFERED_COMPOSER_MEDIA_BYTES = 100 * 1024 * 1024;
 
+export function resolveComposerFileSendMode(input: {
+  file: File;
+  sendAs?: ComposerFileSendMode;
+  dataLine: boolean;
+  hasLocalPath: boolean;
+  maxBufferedBytes?: number;
+  maxBrowserFileBytes: number;
+}): { sendAs?: ComposerFileSendMode; error?: string } {
+  const maxBufferedBytes = input.maxBufferedBytes ?? MAX_BUFFERED_COMPOSER_MEDIA_BYTES;
+  if (input.dataLine) {
+    if (input.sendAs === 'flashPhoto') return { error: '设备会话暂不支持发送闪照' };
+    if (input.sendAs === 'bubbleVideo') return { error: '设备会话暂不支持发送泡泡消息' };
+    if (input.sendAs === 'emoji') return { error: '设备会话暂不支持发送自定义表情' };
+    if (!input.hasLocalPath && input.file.size > input.maxBrowserFileBytes) {
+      return { error: `${input.file.name} 达到或超过 4 GiB，已跳过` };
+    }
+    return { sendAs: 'file' };
+  }
+  if (
+    input.file.size <= maxBufferedBytes ||
+    input.sendAs === 'flashPhoto' ||
+    input.sendAs === 'bubbleVideo'
+  ) {
+    return { sendAs: input.sendAs };
+  }
+  if (input.sendAs === 'emoji') {
+    return { error: `${input.file.name} 超过 100 MB，已跳过` };
+  }
+  if (!input.hasLocalPath && input.file.size > input.maxBrowserFileBytes) {
+    return { error: `${input.file.name} 达到或超过 4 GiB，已跳过` };
+  }
+  // 本机视频可按路径流式发送；其他大媒体走普通文件，避免按图片保存或整段读入内存。
+  const keepVideo = !input.sendAs && input.hasLocalPath && attachmentKindOf(input.file) === 'video';
+  return { sendAs: keepVideo ? undefined : 'file' };
+}
+
 const IMAGE_MIME = /^image\//;
 const VIDEO_MIME = /^video\//;
 

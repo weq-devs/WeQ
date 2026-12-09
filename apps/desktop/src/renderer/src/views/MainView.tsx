@@ -8293,7 +8293,13 @@ function MainWorkspace(): ReactElement {
       collectSuperStickers(await client.account.emojiPanel.overview.query(), stickers);
     const images = await repeatImageSources(elements, Date.parse(createdAt), signal);
     if (!isCurrent()) throw new Error('账号或会话已切换，未发送');
-    return repeatSendPlan(elements, stickers, conversation.type === 'group', images);
+    return repeatSendPlan(
+      elements,
+      stickers,
+      conversation.type === 'group',
+      images,
+      isDatalineUid(conversation.id),
+    );
   }
 
   async function resolveMentions(
@@ -8495,7 +8501,12 @@ function MainWorkspace(): ReactElement {
           throw new Error('已取消转发此文件');
         }
         if (!('file' in sent)) throw new Error('未收到文件转发结果');
-        const keys = expectedKeysOf({ peerType: peer.peerType, ...sent.file, ok: true });
+        const keys = expectedKeysOf({
+          peerType: peer.peerType,
+          targetId: peer.targetId,
+          ...sent.file,
+          ok: true,
+        });
         if (keys.seqRejected) throw new Error('QQ 未分配消息序号，文件转发结果未确认');
         patch({ state: 'sent', fileSync: { fileId: sent.file.fileId, existingMsgIds }, ...keys });
         return sent.file;
@@ -9453,6 +9464,15 @@ function MainWorkspace(): ReactElement {
       });
       throw new Error('temp session flash photo unsupported');
     }
+    if (isDatalineUid(target.targetId)) {
+      pushToast({
+        tone: 'warning',
+        message: '设备会话暂不支持发闪照',
+        durationKind: 'success',
+        detail: '请通过「发送图片」或「发送文件」向设备传输图片。',
+      });
+      throw new Error('dataline flash photo unsupported');
+    }
     // 乐观气泡：先拿本地字节画一张预览图（与真实闪照气泡同形），上传完成后再换真图。
     const previewUrl = URL.createObjectURL(
       payload.file ??
@@ -9588,6 +9608,15 @@ function MainWorkspace(): ReactElement {
       });
       throw new Error('unsupported conversation');
     }
+    if (isDatalineUid(target.targetId)) {
+      pushToast({
+        tone: 'warning',
+        message: '设备会话暂不支持发送泡泡消息',
+        durationKind: 'success',
+        detail: '请通过「发送视频」或「发送文件」向设备传输视频。',
+      });
+      throw new Error('dataline bubble video unsupported');
+    }
 
     const bytes = new Uint8Array(payload.bytes ?? new Uint8Array(0));
     const previewUrl = URL.createObjectURL(
@@ -9712,6 +9741,15 @@ function MainWorkspace(): ReactElement {
         detail: '服务号 / 公众号这类聚合会话不能作为发送目标。',
       });
       throw new Error('unsupported conversation');
+    }
+    if (isDatalineUid(target.targetId)) {
+      pushToast({
+        tone: 'warning',
+        message: '设备会话暂不支持发送闪传',
+        durationKind: 'success',
+        detail: '请通过「发送文件」向设备传输文件。',
+      });
+      throw new Error('dataline flash transfer unsupported');
     }
 
     const first = payload.files[0];

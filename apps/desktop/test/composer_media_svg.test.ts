@@ -11,6 +11,7 @@ import {
   classifyFile,
   isImageFile,
   isUnsupportedImageFile,
+  resolveComposerFileSendMode,
 } from '../src/renderer/src/im-template/template/composerMedia';
 
 const fileOf = (name: string, type: string): File => new File(['<svg/>'], name, { type });
@@ -38,4 +39,53 @@ it('普通位图仍按图片处理，不被误伤', () => {
   }
   expect(classifyByName('pic.apng')).toBe('image');
   expect(classifyByName('pic.avif')).toBe('image');
+});
+
+it('设备会话把拖拽和选中的视频与图片统一转为文件发送，并拒绝不适用的特殊媒体模式', () => {
+  const video = new File(['v'], 'movie.mp4', { type: 'video/mp4' });
+  const image = new File(['i'], 'photo.png', { type: 'image/png' });
+  const huge = { name: 'big.mp4', type: 'video/mp4', size: 200 * 1024 * 1024 } as File;
+  const maxBrowserFileBytes = 4 * 1024 * 1024 * 1024;
+  expect(
+    resolveComposerFileSendMode({
+      file: video,
+      dataLine: true,
+      hasLocalPath: true,
+      maxBrowserFileBytes,
+    }),
+  ).toEqual({ sendAs: 'file' });
+  expect(
+    resolveComposerFileSendMode({
+      file: image,
+      dataLine: true,
+      hasLocalPath: false,
+      maxBrowserFileBytes,
+    }),
+  ).toEqual({ sendAs: 'file' });
+  expect(
+    resolveComposerFileSendMode({
+      file: huge,
+      dataLine: true,
+      hasLocalPath: false,
+      maxBrowserFileBytes,
+    }),
+  ).toEqual({ sendAs: 'file' });
+  expect(
+    resolveComposerFileSendMode({
+      file: video,
+      sendAs: 'bubbleVideo',
+      dataLine: true,
+      hasLocalPath: true,
+      maxBrowserFileBytes,
+    }).error,
+  ).toContain('泡泡消息');
+  expect(
+    resolveComposerFileSendMode({
+      file: image,
+      sendAs: 'flashPhoto',
+      dataLine: true,
+      hasLocalPath: true,
+      maxBrowserFileBytes,
+    }).error,
+  ).toContain('闪照');
 });
