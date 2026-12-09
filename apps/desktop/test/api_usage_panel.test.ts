@@ -179,7 +179,11 @@ it('能力检测显示中文名称，切换范围提交真实查询参数', () =
   ];
   const host = fixture();
   expect(host.querySelector('tbody th')?.textContent).toBe('模型与识别设置');
-  act(() => host.querySelector<HTMLButtonElement>('[aria-expanded="false"]')!.click());
+  act(() =>
+    host
+      .querySelector<HTMLButtonElement>('.weq-usage-category-toggle[aria-expanded="false"]')!
+      .click(),
+  );
   expect(host.querySelector('.weq-usage-category-details')?.textContent).toContain('能力检测');
   act(() => host.querySelector<HTMLButtonElement>('[role="radio"]')!.click());
   expect(state.queryInput).toEqual({ period: '24h' });
@@ -222,7 +226,11 @@ it('大量细分功能分页展示，不在轮询时一次渲染全部记录', (
   state.featureCount = 65;
   const host = fixture();
   expect(host.querySelectorAll('.weq-usage-category-details tr')).toHaveLength(0);
-  act(() => host.querySelector<HTMLButtonElement>('[aria-expanded="false"]')!.click());
+  act(() =>
+    host
+      .querySelector<HTMLButtonElement>('.weq-usage-category-toggle[aria-expanded="false"]')!
+      .click(),
+  );
   expect(host.querySelectorAll('.weq-usage-category-details th')).toHaveLength(50);
   act(() => host.querySelector<HTMLButtonElement>('[aria-label="意图感知明细下一页"]')!.click());
   expect(host.querySelectorAll('.weq-usage-category-details th')).toHaveLength(15);
