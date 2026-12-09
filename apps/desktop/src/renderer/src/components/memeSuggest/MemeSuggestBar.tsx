@@ -21,6 +21,7 @@ import {
   useEffect,
   useEffectEvent,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactElement,
@@ -97,6 +98,8 @@ type MemeItem = MemeSendItem & {
   thumbHeight: number;
 };
 
+const EMPTY_ITEMS: MemeItem[] = [];
+
 export function MemeSuggestBar({
   subscribeText,
   onSendMeme,
@@ -172,11 +175,13 @@ export function MemeSuggestBar({
     },
   );
   const items: MemeItem[] =
-    keyword !== '' && query.data && !query.data.unavailable ? (query.data.items as MemeItem[]) : [];
-  const activePayload = items.length ? { keyword, items } : null;
+    keyword !== '' && query.data && !query.data.unavailable
+      ? (query.data.items as MemeItem[])
+      : EMPTY_ITEMS;
+  const activePayload = useMemo(() => (items.length ? { keyword, items } : null), [keyword, items]);
   const displayed = useClosingContent(activePayload, scope, surfaceMotionTiming.exit);
   const closing = activePayload === null && displayed !== null;
-  const displayedItems = displayed?.items ?? [];
+  const displayedItems = displayed?.items ?? EMPTY_ITEMS;
   const displayedKeyword = displayed?.keyword ?? '';
 
   const scrollRef = useRef<HTMLDivElement>(null);
