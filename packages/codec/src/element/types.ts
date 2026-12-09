@@ -227,7 +227,7 @@ export enum GrayTipSubType {
 export enum TipGroupElementType {
   /** 未知 / 占位. 未观测. */
   KUNKNOWN = 0,
-  /** 成员入群：user1 是新成员，user2 是邀请人（无邀请人时 QQ 只写 user1）。 */
+  /** 成员入群：user1 是新成员，user2 是操作人（无操作人时 QQ 只写 user1）。 */
   KMEMBERADD = 1,
   /** 群已解散。 */
   KDISBANDED = 2,

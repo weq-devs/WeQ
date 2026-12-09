@@ -592,8 +592,8 @@ it('禁言灰条的目标和操作者各自定位，群名不是用户入口', (
   expect(rename.host.textContent).toContain('10003');
 });
 
-it('入群邀请和移出群聊分别打开参与者的名片', () => {
-  const invite = mount(
+it('入群审核和移出群聊分别打开参与者的名片', () => {
+  const join = mount(
     h(GrayTipGroupMessage, {
       conversation: group,
       user: self,
@@ -607,9 +607,10 @@ it('入群邀请和移出群聊分别打开参与者的名片', () => {
       },
     }),
   );
-  expect(invite.people()).toHaveLength(2);
-  for (const button of invite.people()) act(() => button.click());
-  expect(invite.open.mock.calls.map(([person]) => person.id)).toEqual([alice.id, bob.id]);
+  expect(join.host.textContent).toBe('同名加入了群聊（同名审核通过）');
+  expect(join.people()).toHaveLength(2);
+  for (const button of join.people()) act(() => button.click());
+  expect(join.open.mock.calls.map(([person]) => person.id)).toEqual([bob.id, alice.id]);
 
   const remove = mount(
     h(GrayTipGroupMessage, {

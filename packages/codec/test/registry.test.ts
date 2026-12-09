@@ -57,6 +57,33 @@ describe('raw decode + tag dictionary', () => {
 });
 
 describe('typed decode via ProtoMsg + decodeElement', () => {
+  it('保留入群通知的成员、操作人和 XML 邀请文案', () => {
+    const xml =
+      '<gtip><qq uin="u_inviter"/><nor txt="邀请"/><qq uin="u_member"/><nor txt="加入了群聊，并附带了30条聊天记录。"/></gtip>';
+    const bytes = new ProtoMsg(MsgBody).encode({
+      elements: [
+        {
+          elementType: 8,
+          subType: 4,
+          groupTipType: 1,
+          user1Uid: 'u_member',
+          user1Nick: '新成员',
+          user2Uid: 'u_admin',
+          user2Nick: '管理员',
+          groupTipFlag48511: 0,
+        },
+        { elementType: 8, subType: 12, grayTipXmlContent: xml },
+      ],
+    });
+    const elements = new ProtoMsg(MsgBody).decode(bytes).elements!.map(decodeElement);
+    expect(elements[0]).toMatchObject({
+      kind: 'grayTipGroup',
+      user1Uid: 'u_member',
+      user2Uid: 'u_admin',
+      groupTipFlag48511: 0,
+    });
+    expect(elements[1]).toMatchObject({ kind: 'grayTipXml', grayTipXmlContent: xml });
+  });
   it('parses the envelope into ElementWire structs', () => {
     const body = new ProtoMsg(MsgBody).decode(SAMPLE);
     expect(body.elements).toBeDefined();

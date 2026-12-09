@@ -207,8 +207,15 @@ function renderGrayTipGroupText(el: RenderElement): string {
     | undefined;
 
   switch (groupTipType) {
-    case TipGroupElementType.KMEMBERADD:
-      return u1 ? `${u1} 加入了群聊` : '';
+    case TipGroupElementType.KMEMBERADD: {
+      const memberUid = typeof d.user1Uid === 'string' ? d.user1Uid.trim() : '';
+      const operatorUid = typeof d.user2Uid === 'string' ? d.user2Uid.trim() : '';
+      const member = u1 || memberUid;
+      if (!member) return '';
+      return operatorUid && operatorUid !== memberUid
+        ? `${member} 加入了群聊（${u2 || operatorUid} 审核通过）`
+        : `${member} 加入了群聊`;
+    }
     case TipGroupElementType.KDISBANDED:
       return '该群已被群主解散';
     case TipGroupElementType.KQUITTE:

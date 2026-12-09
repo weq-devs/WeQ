@@ -247,10 +247,16 @@ export function groupTipText(
   }
 
   switch (num(el.groupTipType)) {
-    case TipGroupElementType.KMEMBERADD:
-      // 群成员加入：直接显示入群者昵称（与聊天区 elementText 一致），
-      // 不区分邀请/主动加入，也无需 user2。
-      return user1 ? `${user1} 加入了群聊` : null;
+    case TipGroupElementType.KMEMBERADD: {
+      const memberUid = str(el.user1Uid).trim();
+      const operatorUid = str(el.user2Uid).trim();
+      const member = user1 || displayNames.get(memberUid) || memberUid;
+      if (!member) return null;
+      const operator = user2 || displayNames.get(operatorUid) || operatorUid;
+      return operatorUid && operatorUid !== memberUid
+        ? `${member} 加入了群聊（${operator} 审核通过）`
+        : `${member} 加入了群聊`;
+    }
     case TipGroupElementType.KDISBANDED:
       return '该群已被群主解散';
     case TipGroupElementType.KQUITTE:
