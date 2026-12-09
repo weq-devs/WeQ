@@ -10,6 +10,7 @@
  */
 
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useTabPanelMotion } from '../../hooks/useTabPanelMotion';
 import { ArrowLeft, CircleAlert, Coins, Gift as GiftIcon, Sparkles, X } from 'lucide-react';
 import type { GroupGiftItem, GroupGiftPanelResult } from '@weqbot/protocol';
 import { client } from '../../trpc/client';
@@ -118,6 +119,8 @@ export function GroupGiftPanel({
   const activeTab = tabs.find((tab) => tab.id === activeId) ?? tabs[0];
   const gifts = useMemo(() => (activeTab ? uniqueGifts(activeTab.gifts) : []), [activeTab]);
 
+  const { panel: giftBodyRef } = useTabPanelMotion(activeTab?.id ?? '');
+
   return (
     <OverlayLayer presentation="modal" className="weq-gift-layer" onClose={onClose}>
       <div className="weq-gift-dialog" role="dialog" aria-label="群礼物">
@@ -172,7 +175,7 @@ export function GroupGiftPanel({
               </div>
             )}
 
-            <div className="weq-gift-body">
+            <div ref={giftBodyRef} className="weq-gift-body">
               {loading && !panel ? (
                 <div className="weq-gift-skeleton" aria-hidden>
                   {SKELETON_KEYS.map((key) => (

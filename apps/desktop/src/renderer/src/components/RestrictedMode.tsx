@@ -15,6 +15,7 @@ import { LoadingIndicator } from './LoadingIndicator';
 import { RestrictedQqAction } from './RestrictedQqAction';
 import { QqProxyRecovery, QqProxySettingsLink } from './QqProxyConnection';
 import { useQqProxyStatus } from '../hooks/useQqProxyStatus';
+import { useSurfaceRemovalFade } from '../hooks/useSurfaceRemovalFade';
 import {
   QQ_PROXY_CONNECTING,
   QQ_PROXY_WAITING,
@@ -924,11 +925,14 @@ export function RestrictedModeHost() {
                   ? 'QQ 代理未连接'
                   : 'QQ 代理未运行';
 
+  useSurfaceRemovalFade(panel, { enabled: showDetails });
+
   return (
     showDetails && (
       <section
         id={QQ_STATUS_DETAILS_ID}
         ref={panel}
+        data-weq-surface-motion="enter"
         role="dialog"
         aria-modal="false"
         aria-labelledby={titleId}

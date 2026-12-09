@@ -1,4 +1,5 @@
 /** 通用 API 用量：记录范围、请求状态、趋势与功能／服务商明细。 */
+import { AnimatedDetails } from '../../components/AnimatedDetails';
 import { NumericText } from '../../components/NumericText';
 import { useId, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import {
@@ -403,7 +404,7 @@ export function UsageReport({ data: d }: { data: UsageStats }): ReactElement {
           </p>
           <p>本机 WeQ 的所有账号与应用请求</p>
         </div>
-        <details className="weq-usage-retention">
+        <AnimatedDetails className="weq-usage-retention">
           <summary>统计说明</summary>
           {d.history.firstRecordAt !== null ? (
             <p>
@@ -412,7 +413,7 @@ export function UsageReport({ data: d }: { data: UsageStats }): ReactElement {
           ) : null}
           {d.history.legacyMayBeIncomplete ? <p>旧版达到过保留上限，更早的记录可能缺失。</p> : null}
           <p>API 请求记录持续保留。本地推理、未知 token 用量不计入 token 总数。</p>
-        </details>
+        </AnimatedDetails>
         {d.totalCalls === 0 ? (
           <p className="weq-set-note">所选时段暂无 API 请求</p>
         ) : (
@@ -574,7 +575,7 @@ export function UsageReport({ data: d }: { data: UsageStats }): ReactElement {
           </Card>
           {clones.length > 0 ? (
             <Card>
-              <details
+              <AnimatedDetails
                 className="weq-usage-personas"
                 onToggle={(event) => setPersonasOpen(event.currentTarget.open)}
               >
@@ -587,7 +588,7 @@ export function UsageReport({ data: d }: { data: UsageStats }): ReactElement {
                   </span>
                 </summary>
                 {personasOpen ? <PersonaUsage rows={clones} /> : null}
-              </details>
+              </AnimatedDetails>
             </Card>
           ) : null}
         </>

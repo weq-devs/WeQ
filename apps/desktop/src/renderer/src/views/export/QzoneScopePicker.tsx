@@ -1,3 +1,4 @@
+import { AnimatedDetails } from '../../components/AnimatedDetails';
 import { NumericText } from '../../components/NumericText';
 import { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, RefreshCw, Search } from 'lucide-react';
@@ -137,7 +138,7 @@ export function QzoneScopePicker({
             )}
           />
           {outside.length ? (
-            <details>
+            <AnimatedDetails>
               <summary>
                 当前列表之外已选{' '}
                 {<span className="weq-number weq-number-inherit">{outside.length}</span>} 条
@@ -154,7 +155,7 @@ export function QzoneScopePicker({
                   </label>
                 )}
               />
-            </details>
+            </AnimatedDetails>
           ) : null}
           {busy ? (
             <p role="status">读取说说…</p>

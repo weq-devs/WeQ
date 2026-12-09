@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { Plus, Search, UsersRound, Download, Users, UserRound } from 'lucide-react';
-import { useContext, useEffect, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useSurfaceRemovalFade } from '../../hooks/useSurfaceRemovalFade';
 import { ContactDirectoryContext } from '../../lib/conversationDirectory';
 import { ContactRefreshButton } from '../../components/ContactRefreshButton';
 import { ReminderDot } from '../../components/ReminderBadge';
@@ -111,6 +112,9 @@ export function SidebarHeader({
     };
   }, [addOpen]);
 
+  const addMenuRef = useRef<HTMLDivElement>(null);
+  useSurfaceRemovalFade(addMenuRef, { enabled: addOpen });
+
   function renderAddMenu() {
     return (
       <div className={cn('sidebar-add-wrap')}>
@@ -125,7 +129,7 @@ export function SidebarHeader({
           <Plus size={24} />
         </button>
         {addOpen ? (
-          <div className={cn('sidebar-add-menu')}>
+          <div ref={addMenuRef} data-weq-surface-motion="enter" className={cn('sidebar-add-menu')}>
             <button
               type="button"
               onClick={() => {

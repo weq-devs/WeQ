@@ -16,6 +16,7 @@ import {
   useState,
   useDeferredValue,
   type ClipboardEvent,
+  type ReactNode,
 } from 'react';
 import { AtSign, ImagePlus, Smile, X } from 'lucide-react';
 import { chooseBrowserFiles } from '../lib/accountFilePicker';
@@ -24,6 +25,7 @@ import { emojiUrl } from '../lib/resourceUrl';
 import { visibleViewport } from '../lib/visibleViewport';
 import { trpc } from '../trpc/client';
 import { FacePicker, type FaceChoice } from './compose/FacePicker';
+import { useSurfaceRemovalFade } from '../hooks/useSurfaceRemovalFade';
 import { QqAvatar } from './QqAvatar';
 import '../styles/guild-compose.css';
 
@@ -277,12 +279,12 @@ export const GuildRichEditor = forwardRef<
           }}
         />
         {panel === 'face' && (
-          <div className="weq-guild-compose-popover weq-guild-compose-face-panel">
+          <GuildComposePopover className="weq-guild-compose-popover weq-guild-compose-face-panel">
             <FacePicker purpose="status" onPick={insertFace} />
-          </div>
+          </GuildComposePopover>
         )}
         {panel === 'mention' && (
-          <div className="weq-guild-compose-popover weq-guild-compose-mention-panel">
+          <GuildComposePopover className="weq-guild-compose-popover weq-guild-compose-mention-panel">
             <input
               className="weq-guild-compose-mention-search"
               aria-label="搜索成员"
@@ -327,7 +329,7 @@ export const GuildRichEditor = forwardRef<
                 </p>
               )}
             </div>
-          </div>
+          </GuildComposePopover>
         )}
       </div>
       {images.length > 0 && (
@@ -393,3 +395,13 @@ export const GuildRichEditor = forwardRef<
     </div>
   );
 });
+
+function GuildComposePopover({ className, children }: { className: string; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useSurfaceRemovalFade(ref);
+  return (
+    <div ref={ref} className={className}>
+      {children}
+    </div>
+  );
+}

@@ -1,3 +1,4 @@
+import { AnimatedDetails } from '../AnimatedDetails';
 import { taskDisplayTitle, taskInlineText, type TaskDisplay } from '@weq/service/task-display';
 import { NumericText } from '../NumericText';
 
@@ -28,9 +29,9 @@ export function TaskOriginalName({ name, display }: { name: string; display: Tas
   const original = display.fileName ? (display.subject ?? name) : name;
   if (original.length <= 40 && (!display.subject || display.subject === original)) return null;
   return (
-    <details className="weq-task-original-name">
+    <AnimatedDetails className="weq-task-original-name">
       <summary>完整名称</summary>
       <p>{original}</p>
-    </details>
+    </AnimatedDetails>
   );
 }

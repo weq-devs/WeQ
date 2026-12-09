@@ -12459,7 +12459,7 @@ function MainWorkspace(): ReactElement {
                     onNewSession={() => void createAssistantConversation()}
                   />
                 ) : null}
-                <RetainedTabs snapshotKey="main" activeKey={shell.view}>
+                <RetainedTabs snapshotKey="main" activeKey={shell.view} animateSwitch>
                   <TabActivity
                     active={
                       shell.view === 'contacts' ||

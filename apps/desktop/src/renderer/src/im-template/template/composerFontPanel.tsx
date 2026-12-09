@@ -1,5 +1,5 @@
 import { Check, Plus, Trash2, Type } from 'lucide-react';
-import { useId, useState, type RefObject } from 'react';
+import { useId, useRef, useState, type RefObject } from 'react';
 import { EmptyState } from '../../components/EmptyState';
 import { EditorDialog } from '../../components/EditorDialog';
 import { ConversationActionsMenu } from '../../components/ConversationActionsMenu';
@@ -7,6 +7,7 @@ import { DressSearchForm } from '../../components/DressSearchForm';
 import { ShimmerImage } from '../../components/ShimmerImage';
 import { observeCompactToolbar } from '../../components/CompactToolbar.shared';
 import { ActionIcon } from '../../components/qq-actions/shared';
+import { useSurfaceRemovalFade } from '../../hooks/useSurfaceRemovalFade';
 import { dressUrl } from '../../lib/resourceUrl';
 import { trpc } from '../../trpc/client';
 import { useFontFamily, type useComposerFont } from './composerFontPanel.shared';
@@ -80,10 +81,15 @@ export function ComposerFontPanel({
   }
   const disabled = !preferences || save.isLoading || remove.isLoading;
   const mixedSize = preferences?.size === 'mixed';
+  const rootRef = useRef<HTMLDivElement>(null);
+  useSurfaceRemovalFade(rootRef);
 
   return (
     <div
-      ref={panelRef}
+      ref={(node) => {
+        rootRef.current = node;
+        panelRef.current = node;
+      }}
       className="emoji-panel composer-font-panel"
       role="group"
       aria-label="个性字体"

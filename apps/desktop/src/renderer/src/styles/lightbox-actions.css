@@ -347,6 +347,25 @@ html[data-theme='dark'] .weq-ocr-cover {
   border-radius: 6px;
   background: color-mix(in srgb, var(--weq-accent-effective, #4c8dff) 14%, transparent);
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+  animation: weq-qr-box-in var(--weq-motion-enter, 160ms)
+    var(--weq-motion-ease, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+@keyframes weq-qr-box-in {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .weq-qr-box {
+    animation: none;
+  }
 }
 
 .weq-qr-box-index {

@@ -53,6 +53,8 @@ import { ConversationActionsMenu } from '../../components/ConversationActionsMen
 import { DressSearchForm } from '../../components/DressSearchForm';
 import { ShimmerImage } from '../../components/ShimmerImage';
 import { useDevelopmentDressTools } from '../../hooks/useDevelopmentDressTools';
+import { useSurfaceRemovalFade } from '../../hooks/useSurfaceRemovalFade';
+import { fadeInSurface } from '../../lib/surfaceMotion';
 import { mediaUrl } from '../../lib/resourceUrl';
 import { filterByName } from '../../lib/nameSearch';
 import '../../styles/composer-emoji-catalog.css';
@@ -144,11 +146,13 @@ export function EmojiPanel({
 }) {
   const [selectedTab, setSelectedTab] = usePreferenceState('emojiPanelTab');
   const [bounceFace, setBounceFace] = useState<EmojiItem | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const bounceReturnScroll = useRef(0);
   const [marketPackId, setMarketPackId] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [faceQuery, setFaceQuery] = useState('');
+  useSurfaceRemovalFade(rootRef);
 
   const tabs = TABS.filter(({ id }) => {
     if (id === 'poke') return Boolean(onSendPoke);
@@ -226,10 +230,22 @@ export function EmojiPanel({
       item: faceItemToEmoji(item, large),
     }));
 
+  const emojiBodyView = `${tab}:${bounceFace ? 'bounce' : ''}:${marketPackId ?? ''}`;
+  const previousEmojiBodyView = useRef(emojiBodyView);
+  useLayoutEffect(() => {
+    if (previousEmojiBodyView.current === emojiBodyView) return;
+    previousEmojiBodyView.current = emojiBodyView;
+    const motion = fadeInSurface(bodyRef.current);
+    return () => motion?.cancel();
+  }, [emojiBodyView]);
+
   return (
     <div
       className={cn('emoji-panel', showFaceSearch && 'emoji-panel-searchable')}
-      ref={panelRef}
+      ref={(node) => {
+        rootRef.current = node;
+        if (panelRef) panelRef.current = node;
+      }}
       aria-label="表情面板"
     >
       <header ref={observeCompactToolbar} className="emoji-panel-header">

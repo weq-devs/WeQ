@@ -20,6 +20,7 @@
  */
 
 import { useSurfaceRemovalFade } from '../../hooks/useSurfaceRemovalFade';
+import { useTabPanelMotion } from '../../hooks/useTabPanelMotion';
 import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTabActive } from '../../components/RetainedTabs.shared';
@@ -237,6 +238,9 @@ function ContactSearch({
     };
   }, [tabActive, open]);
 
+  const listVisible = Boolean(tabActive && open && anchor && results.length > 0);
+  useSurfaceRemovalFade(listRef, { enabled: listVisible });
+
   function handleType(text: string): void {
     setQuery(text);
     setOpen(true);
@@ -298,10 +302,11 @@ function ContactSearch({
         </span>
       ) : null}
 
-      {tabActive && open && anchor && results.length > 0
+      {listVisible && anchor
         ? createPortal(
             <ul
               ref={listRef}
+              data-weq-surface-motion="enter"
               data-weq-escape-surface
               className={cn('ark-contact-list')}
               role="listbox"
@@ -427,6 +432,7 @@ export function ArkPanel({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const { panel: arkBodyRef } = useTabPanelMotion<HTMLFormElement>(tab);
   useSurfaceRemovalFade(rootRef);
 
   // 好友 / 群
@@ -713,7 +719,7 @@ export function ArkPanel({
         </button>
       </nav>
 
-      <form className={cn('ark-body')} onSubmit={handleFormSubmit}>
+      <form ref={arkBodyRef} className={cn('ark-body')} onSubmit={handleFormSubmit}>
         {tab === 'friend' ? (
           <>
             <Field

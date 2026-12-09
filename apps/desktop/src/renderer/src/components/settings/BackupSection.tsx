@@ -1,3 +1,4 @@
+import { AnimatedDetails } from '../AnimatedDetails';
 import { NumericText } from '../NumericText';
 import { preciseTimeFormatter as eventTimeFormatter } from '@weq/time';
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
@@ -781,14 +782,14 @@ export function BackupSection({ api = backupApi }: { api?: BackupApi }) {
               ) : null}
               {confirmation.message ? <p>{confirmation.message}</p> : null}
               {confirm === 'import' && preview?.warnings.length ? (
-                <details>
+                <AnimatedDetails>
                   <BackupDisclosure>查看导入提示</BackupDisclosure>
                   <ul className="weq-backup-list">
                     {preview.warnings.map((warning) => (
                       <li key={warning}>{warning}</li>
                     ))}
                   </ul>
-                </details>
+                </AnimatedDetails>
               ) : null}
               {error ? (
                 <p role="alert" className="weq-backup-error">

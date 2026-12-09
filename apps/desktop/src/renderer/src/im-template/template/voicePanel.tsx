@@ -39,6 +39,7 @@ import {
 import type { ReactNode } from 'react';
 import { cn } from './classNames';
 import { voiceModeContext } from './voicePanel.shared';
+import { fadeInSurface } from '../../lib/surfaceMotion';
 import { pcm16Samples, startRemoteMedia, needsNativeRemoteMedia } from '../../lib/remoteMedia';
 import {
   decodeAudio,
@@ -1327,10 +1328,20 @@ export function VoicePanel({
       start({ id: conversationId, label: conversationLabel }, 'space');
   }
 
+  const voiceBodyRef = useRef<HTMLDivElement>(null);
+  const previousVoiceTab = useRef(tab);
+  useLayoutEffect(() => {
+    if (previousVoiceTab.current === tab) return;
+    previousVoiceTab.current = tab;
+    const motion = fadeInSurface(voiceBodyRef.current);
+    return () => motion?.cancel();
+  }, [tab]);
+
   return (
     <div
       className={cn('voice-panel')}
       ref={rootRef}
+      data-weq-surface-motion="enter"
       tabIndex={-1}
       onKeyDown={startWithSpace}
       aria-label="语音"
@@ -1364,7 +1375,7 @@ export function VoicePanel({
         ) : null}
       </div>
       {tab !== 'record' ? (
-        <div className="voice-synthesis">
+        <div ref={voiceBodyRef} className="voice-synthesis">
           <div className="voice-synthesis-field">
             <span className="voice-synthesis-label">
               <span className="voice-tts-count" aria-hidden="true">
@@ -1418,6 +1429,7 @@ export function VoicePanel({
         </div>
       ) : (
         <div
+          ref={voiceBodyRef}
           className="voice-panel-body"
           data-wave-phase={panelPhase}
           data-transcript-ready={transcriptReady}

@@ -1,3 +1,4 @@
+import { AnimatedDetails } from './AnimatedDetails';
 import { FormSelect } from './FormSelect';
 import { useId, useRef, useState } from 'react';
 import { Copy, ExternalLink, FolderOpen, Play, X } from 'lucide-react';
@@ -162,7 +163,7 @@ export function QqDebugCopyPermissions({
       )}
       {error && <p role="alert">{error}</p>}
       {permission === 'screenCapture' && (
-        <details className="weq-qq-debug-permission-troubleshoot">
+        <AnimatedDetails className="weq-qq-debug-permission-troubleshoot">
           <summary>仍无法截图</summary>
           <p className="weq-qq-debug-message">
             先退出原版和副本，再手动运行以下命令，重新添加副本并授权。该命令也会清除原版 QQ
@@ -172,7 +173,7 @@ export function QqDebugCopyPermissions({
           <p className="weq-qq-debug-message">
             副本更新或重新签名后可能需要再次授权。若仍失败，可先用 macOS 系统截图，再粘贴到 QQ。
           </p>
-        </details>
+        </AnimatedDetails>
       )}
     </section>
   );

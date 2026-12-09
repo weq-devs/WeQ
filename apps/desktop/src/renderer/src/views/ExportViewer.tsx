@@ -1,3 +1,4 @@
+import { AnimatedDetails } from '../components/AnimatedDetails';
 import { ToolbarLabel } from '../components/CompactToolbar';
 import { observeCompactToolbar } from '../components/CompactToolbar.shared';
 import { NumericText } from '../components/NumericText';
@@ -50,7 +51,7 @@ function Part({
   const [saving, setSaving] = useState(false);
   if (part.type === 'forward')
     return (
-      <details className="weq-ev-forward">
+      <AnimatedDetails className="weq-ev-forward">
         <summary>
           合并转发
           <NumericText>
@@ -60,7 +61,7 @@ function Part({
         {part.messages?.map((message) => (
           <Message key={message.key} message={message} id={id} onError={onError} />
         ))}
-      </details>
+      </AnimatedDetails>
     );
   if (part.type === 'text') return <span data-privacy-sensitive>{part.text}</span>;
   const unavailable = (

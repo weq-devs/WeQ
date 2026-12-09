@@ -23,6 +23,7 @@ import {
 } from 'react';
 import { Check, Copy, Eraser, Play } from 'lucide-react';
 import { useDraftProtection } from '../lib/draftClose';
+import { useTabPanelMotion } from '../hooks/useTabPanelMotion';
 import { lookupTag } from '@weq/codec/dictionary';
 import '../styles/reverse-tool.css';
 import {
@@ -218,6 +219,7 @@ export function ReverseTool(): ReactElement {
   }, [result]);
 
   const fieldCount = useMemo(() => (result ? groupRvNodes(result.nodes).length : 0), [result]);
+  const { panel: jsonRef } = useTabPanelMotion(`${format}:${detail}`);
 
   return (
     <div className="weq-wtools-rv">
@@ -344,7 +346,7 @@ export function ReverseTool(): ReactElement {
               ))}
             </div>
           </div>
-          <div className="weq-wtools-rv-json">
+          <div ref={jsonRef} className="weq-wtools-rv-json">
             <DetailCtx.Provider value={detail}>
               <RvObject key={parseSeq} nodes={result.nodes} path="root" depth={0} comma={false} />
             </DetailCtx.Provider>

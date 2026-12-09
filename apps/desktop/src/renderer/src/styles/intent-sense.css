@@ -233,6 +233,8 @@ html[data-theme='dark'] .weq-intent-pill:is(.is-loading, .is-placeholder) {
   color: var(--weq-fg-secondary);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
+  animation: weq-intent-pop var(--weq-motion-enter, 160ms)
+    var(--weq-motion-ease, cubic-bezier(0.22, 1, 0.36, 1));
 }
 .weq-int-batch > span {
   min-width: 0;
@@ -758,6 +760,32 @@ html[data-theme='dark'] .weq-affinity-pill.tier-unrated {
 .weq-int-history-slot {
   min-height: 0;
   overflow: hidden;
+  animation: weq-int-history-in var(--weq-motion-enter, 160ms)
+    var(--weq-motion-ease, cubic-bezier(0.22, 1, 0.36, 1));
+}
+.weq-int-suggest.is-history-closing .weq-int-history-slot {
+  pointer-events: none;
+  animation: weq-int-history-out var(--weq-motion-exit, 120ms) ease-in forwards;
+}
+@keyframes weq-int-history-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes weq-int-history-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(8px);
+  }
 }
 .weq-int-history {
   box-sizing: border-box;
@@ -971,6 +999,9 @@ html[data-theme='dark'] .weq-affinity-pill.tier-unrated {
   .weq-intent-loading-reel,
   .weq-intent-loading-icon > :is(path, circle, line, polyline, polygon, rect, ellipse),
   .weq-intent-popover,
+  .weq-int-batch,
+  .weq-int-history-slot,
+  .weq-int-suggest.is-history-closing .weq-int-history-slot,
   .weq-affinity-pill.is-bumped,
   .weq-int-suggest-refresh.is-busy svg,
   .weq-intent-popover .weq-spin,

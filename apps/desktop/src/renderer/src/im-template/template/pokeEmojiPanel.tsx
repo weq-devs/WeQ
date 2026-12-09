@@ -19,10 +19,11 @@
  * `@weqbot/protocol` 的发送元素。
  */
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import { SendHorizontal } from 'lucide-react';
 import { FaceEmoji } from '../../components/FaceEmoji';
+import { useSurfaceRemovalFade } from '../../hooks/useSurfaceRemovalFade';
 import { emojiUrl, resourceUrl } from '../../lib/resourceUrl';
 import { POKE_COMBO_MAX, POKE_FACE_IDS, POKE_FACE_SUBTYPE } from '../../lib/pokeFace';
 import { cn } from './classNames';
@@ -77,6 +78,8 @@ export function PokeEmojiPanel({
   const [combo, setCombo] = useState(0);
   const [randomFaceId, setRandomFaceId] = useState<number | null>(null);
   const [randomInner, setRandomInner] = useState<string>('');
+  const rootRef = useRef<HTMLDivElement>(null);
+  useSurfaceRemovalFade(rootRef, { enabled: Boolean(panelRef) });
 
   const pokeSrc = resourceUrl('pokeemoji', `${pokeId}.png`);
   const selectedRandom = randomFaces.find((f) => f.faceId === randomFaceId) ?? null;
@@ -122,6 +125,7 @@ export function PokeEmojiPanel({
     <div
       className={cn('poke-panel')}
       ref={(node) => {
+        rootRef.current = node;
         if (panelRef) panelRef.current = node;
       }}
       role="dialog"

@@ -76,7 +76,7 @@ export type OverlayLayerProps = {
   title?: string;
   /** 是否激活。为假时整层不渲染，也不占层级。 */
   open?: boolean;
-  /** 业务子树随关闭立即卸载，短暂淡出浮层画面。 */
+  /** 业务子树随关闭立即卸载，短暂淡出浮层画面；默认开启，懒加载占位可显式传 false。 */
   fade?: boolean;
   /** 点遮罩空白处 / 按 Esc 时调用。不传则两种关闭都不响应。 */
   onClose?: () => void;
@@ -151,7 +151,7 @@ function OpenOverlayLayer({
   profileCard = false,
   profileTrigger,
   portalTarget,
-  fade = false,
+  fade = true,
 }: Omit<OverlayLayerProps, 'open'>): ReactElement {
   const document = useRenderDocument();
   const { layer, scope } = useOverlayLayerScope(true, { kind: layerKind });

@@ -1,3 +1,4 @@
+import { AnimatedDetails } from '../components/AnimatedDetails';
 import { NumericText } from '../components/NumericText';
 import { EmptyState } from '../components/EmptyState';
 import { TimeLabel } from '../components/TimeLabel';
@@ -194,7 +195,7 @@ function PersonaParamsPanel({
         <Chips items={deep.boundaries} />
       </Row>
 
-      <details className="weq-pp-samples">
+      <AnimatedDetails className="weq-pp-samples">
         <summary>
           代表样本 {<span className="weq-number weq-number-inherit">{fewShots.length}</span>} 组 /
           真实问答对抽样{' '}
@@ -210,7 +211,7 @@ function PersonaParamsPanel({
             </div>
           ))}
         </div>
-      </details>
+      </AnimatedDetails>
     </div>
   );
 }

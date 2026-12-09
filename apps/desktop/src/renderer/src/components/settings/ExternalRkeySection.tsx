@@ -1,3 +1,4 @@
+import { AnimatedDetails } from '../AnimatedDetails';
 import { ConnectionTestStatus } from './ConnectionTestStatus';
 /**
  * 设置 → 外部 RKEY 服务器.
@@ -230,7 +231,7 @@ export function ExternalRkeySection(): ReactElement {
           </button>
         }
       >
-        <details className="weq-set-about">
+        <AnimatedDetails className="weq-set-about">
           <summary>
             <span className="weq-set-about-summary">
               <CloudDownload size={15} strokeWidth={1.8} />
@@ -257,7 +258,7 @@ export function ExternalRkeySection(): ReactElement {
               自动回退到启用的外部服务器（并缓存结果，过期前不重复请求）。
             </li>
           </ul>
-        </details>
+        </AnimatedDetails>
         {settings.error ? (
           <QueryError
             message={`RKEY 配置读取失败：${settings.error.message}`}

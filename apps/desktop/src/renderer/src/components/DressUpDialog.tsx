@@ -15,6 +15,7 @@
  * 聊天背景与浮屏挂件一律离线可用(QQ 同款的直链 bootstrap 时已存进 config,浮屏挂件是 bundle 的)。
  */
 
+import { AnimatedDetails } from './AnimatedDetails';
 import { useTabPanelMotion } from '../hooks/useTabPanelMotion';
 import { filterByName } from '../lib/nameSearch';
 import { NumericText } from './NumericText';
@@ -1057,7 +1058,7 @@ export function DressUpDialog({
                   {kind === 'background' ? renderOpacity('background') : null}
                   {kind === 'screen' ? renderOpacity('widget') : null}
                   {!hasScope && exceptions.length ? (
-                    <details className="weq-dress-current-exceptions">
+                    <AnimatedDetails className="weq-dress-current-exceptions">
                       <summary>
                         <ChevronDown size={14} aria-hidden />
                         <span>
@@ -1098,7 +1099,7 @@ export function DressUpDialog({
                           );
                         })}
                       </ul>
-                    </details>
+                    </AnimatedDetails>
                   ) : null}
                 </div>
               </article>

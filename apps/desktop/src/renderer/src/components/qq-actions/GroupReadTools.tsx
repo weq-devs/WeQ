@@ -1,3 +1,4 @@
+import { AnimatedDetails } from '../AnimatedDetails';
 import { dateFormatter, clockFormatter } from '@weq/time';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
@@ -258,12 +259,16 @@ export function GroupReadTools({
       {content}
     </section>
   ) : (
-    <details className="weq-qq-actions" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
+    <AnimatedDetails
+      className="weq-qq-actions"
+      open={open}
+      onToggle={(e) => setOpen(e.currentTarget.open)}
+    >
       <summary className="weq-disclosure-summary">
         <ChevronRight className="weq-disclosure-chevron" size={14} aria-hidden />
         群打卡与 @全体额度
       </summary>
       {content}
-    </details>
+    </AnimatedDetails>
   );
 }

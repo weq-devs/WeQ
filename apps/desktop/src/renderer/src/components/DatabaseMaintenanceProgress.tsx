@@ -1,3 +1,4 @@
+import { AnimatedDetails } from './AnimatedDetails';
 import { useEffect, useState, type ReactNode } from 'react';
 import {
   AlertTriangle,
@@ -357,7 +358,7 @@ export function DatabaseMaintenanceProgress({
               key={key}
               className={`weq-db-progress-stage${active ? ' is-current' : ''}${pending ? ' is-pending' : ''}`}
             >
-              <details open={open}>
+              <AnimatedDetails open={open}>
                 <summary
                   aria-disabled={pending || undefined}
                   tabIndex={pending ? -1 : undefined}
@@ -402,13 +403,13 @@ export function DatabaseMaintenanceProgress({
                   completedChecks.has(step) ? null : renderStep(step, sharedHeading),
                 )}
                 {completedChecks.size ? (
-                  <details key={run} className="weq-db-progress-substeps">
+                  <AnimatedDetails key={run} className="weq-db-progress-substeps">
                     <summary>
                       <ChevronRight className="weq-db-progress-chevron" size={14} aria-hidden />
                       <span>最近完成的表与索引检查</span>
                     </summary>
                     {[...completedChecks].map((step) => renderStep(step, false))}
-                  </details>
+                  </AnimatedDetails>
                 ) : null}
                 {groups.map(([groupKey, group]) => {
                   const active =
@@ -417,7 +418,7 @@ export function DatabaseMaintenanceProgress({
                     group.steps.includes(currentStep);
                   const needsAttention = group.steps.some(attention);
                   return (
-                    <details
+                    <AnimatedDetails
                       key={groupKey}
                       className="weq-db-progress-substeps"
                       open={active || needsAttention || undefined}
@@ -428,10 +429,10 @@ export function DatabaseMaintenanceProgress({
                         <strong>{active ? '进行中' : needsAttention ? '需查看' : '已完成'}</strong>
                       </summary>
                       {group.steps.map((step) => renderStep(step, false, true))}
-                    </details>
+                    </AnimatedDetails>
                   );
                 })}
-              </details>
+              </AnimatedDetails>
             </li>
           );
         })}

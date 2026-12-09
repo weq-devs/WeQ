@@ -186,6 +186,7 @@ import type {
   DragEvent as ReactDragEvent,
   KeyboardEvent as ReactKeyboardEvent,
   MouseEvent as ReactMouseEvent,
+  ReactNode,
   RefObject,
 } from 'react';
 import { loadLayoutNumber, saveLayoutNumber } from './layoutStorage';
@@ -256,6 +257,7 @@ export type BubbleVideoSendPayload = {
 };
 import { ComposerQuoteBar, type ComposerQuote } from './composerQuote';
 import { useClosingContent } from '../../hooks/useClosingContent';
+import { useSurfaceRemovalFade } from '../../hooks/useSurfaceRemovalFade';
 import {
   animateComposerQuote,
   composerQuoteToken,
@@ -7347,10 +7349,9 @@ function ChatPaneContent({
 
       {showNewMessagePill ||
       (showBottomJump && mediaSettings.data?.showScrollToBottomButton !== false) ? (
-        <div
-          className="new-message-pill"
-          role="group"
-          aria-label={bottomUnreadCount > 0 ? '新消息' : '定位到底部'}
+        <NewMessagePill
+          active={tabActive}
+          ariaLabel={bottomUnreadCount > 0 ? '新消息' : '定位到底部'}
         >
           {onPreviewLatest ? (
             <button
@@ -7381,7 +7382,7 @@ function ChatPaneContent({
               </span>
             ) : null}
           </button>
-        </div>
+        </NewMessagePill>
       ) : null}
 
       {jumpStops.length || joinEffectGroup ? (
@@ -7579,6 +7580,7 @@ function ChatPaneContent({
       onSendMeme ? (
         <MemeSuggestBar
           subscribeText={subscribeComposerText}
+          scope={`${conversation.type}:${conversation.id}`}
           onSendMeme={(item) => onSendMeme(conversation, item)}
         />
       ) : null}
@@ -9011,6 +9013,24 @@ export function ConfirmDialog({
   );
 }
 
+function NewMessagePill({
+  active,
+  ariaLabel,
+  children,
+}: {
+  active: boolean;
+  ariaLabel: string;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useSurfaceRemovalFade(ref, { enabled: active });
+  return (
+    <div ref={ref} className="new-message-pill" role="group" aria-label={ariaLabel}>
+      {children}
+    </div>
+  );
+}
+
 function ComposerPlusPanel({
   panelRef,
   actions,
@@ -9024,9 +9044,18 @@ function ComposerPlusPanel({
 }) {
   const pageSize = 8;
   const pageCount = Math.ceil(actions.length / pageSize);
+  const rootRef = useRef<HTMLDivElement>(null);
+  useSurfaceRemovalFade(rootRef);
 
   return (
-    <div className={cn('composer-plus-panel', pageCount <= 1 && 'single-page')} ref={panelRef}>
+    <div
+      className={cn('composer-plus-panel', pageCount <= 1 && 'single-page')}
+      data-weq-surface-motion="enter"
+      ref={(node) => {
+        rootRef.current = node;
+        panelRef.current = node;
+      }}
+    >
       <div className={cn('composer-plus-grid')}>
         {actions.map((action) => {
           const Icon = action.icon;
@@ -9074,8 +9103,15 @@ export function MentionMenu({
   onLoadMore?: () => void;
 }) {
   const singleColumn = useMobileWebLayout();
+  useSurfaceRemovalFade(menuRef);
   return (
-    <div className={cn('mention-menu')} ref={menuRef} role="listbox" aria-label="提及群成员">
+    <div
+      className={cn('mention-menu')}
+      ref={menuRef}
+      data-weq-surface-motion="enter"
+      role="listbox"
+      aria-label="提及群成员"
+    >
       {menu.members.length ? (
         <WindowedList
           items={menu.members}

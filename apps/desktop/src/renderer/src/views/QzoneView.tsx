@@ -1,4 +1,5 @@
 /** Qzone's known web capabilities, rendered in the local WeQ UI. */
+import { AnimatedDetails } from '../components/AnimatedDetails';
 import { ToolbarLabel } from '../components/CompactToolbar';
 import { observeCompactToolbar } from '../components/CompactToolbar.shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -3925,7 +3926,7 @@ function FeedTimeline({
             ) : null}
           </div>
           {unclassified.length ? (
-            <details
+            <AnimatedDetails
               className="weq-qzn-related-unknown"
               onToggle={(event) => setUnknownOpen(event.currentTarget.open)}
             >
@@ -3948,7 +3949,7 @@ function FeedTimeline({
                     />
                   ))
                 : null}
-            </details>
+            </AnimatedDetails>
           ) : null}
         </>
       ) : null}
@@ -4177,7 +4178,7 @@ function RelatedCard({
       : activity.excerpt;
   const Icon = RELATED_TABS.find((item) => item.value === activity.kind)?.icon ?? MessageCircle;
   return (
-    <details
+    <AnimatedDetails
       className="weq-qzn-related-card"
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
@@ -4252,7 +4253,7 @@ function RelatedCard({
           </>
         ) : null}
       </div>
-    </details>
+    </AnimatedDetails>
   );
 }
 

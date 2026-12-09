@@ -1,3 +1,4 @@
+import { AnimatedDetails } from './AnimatedDetails';
 import {
   Fragment,
   memo,
@@ -136,7 +137,7 @@ export function ModelRequestLog({
         blocks.map((block) => (
           <section key={block.id} className={`weq-model-log-block is-${block.level ?? 'info'}`}>
             {block.collapsed ? (
-              <details>
+              <AnimatedDetails>
                 <summary>
                   {block.ts !== undefined ? (
                     <time>
@@ -150,7 +151,7 @@ export function ModelRequestLog({
                   {block.label}
                 </summary>
                 <ModelLogText block={block} running={running} />
-              </details>
+              </AnimatedDetails>
             ) : (
               <>
                 <header>

@@ -28,6 +28,7 @@ import { HexDump } from './HexDump';
 import { decodeAnyBytes } from './ReverseTool.shared';
 import { RvTree } from './ReverseTool';
 import { ProcessPicker } from './ProcessPicker';
+import { useTabPanelMotion } from '../hooks/useTabPanelMotion';
 import '../styles/udp-capture.css';
 
 /** 后端传回的帧（与主进程 `CaptureFrameWire` 同形）。 */
@@ -123,6 +124,7 @@ function DatagramDetail({ frame }: { frame: UdpFrameWire }): ReactElement {
   const raw = useMemo(() => hexToBytes(frame.rawHex), [frame.rawHex]);
   const decoded = useMemo(() => (payload.length ? decodeAnyBytes(payload) : null), [payload]);
   const kind = frameKind(frame);
+  const { panel: detailBodyRef } = useTabPanelMotion(tab);
 
   return (
     <div className="weq-udp-detail">
@@ -146,7 +148,7 @@ function DatagramDetail({ frame }: { frame: UdpFrameWire }): ReactElement {
           </button>
         ))}
       </div>
-      <div className="weq-udp-detail-body">
+      <div ref={detailBodyRef} className="weq-udp-detail-body">
         {tab === 'overview' ? (
           <table className="weq-udp-kv">
             <tbody>

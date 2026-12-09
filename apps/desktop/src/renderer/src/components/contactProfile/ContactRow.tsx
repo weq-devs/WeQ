@@ -7,6 +7,7 @@
  * - 协议字段不进正文，由 `ContactTechnicalDetails` 收进默认折叠的技术详情。
  */
 
+import { AnimatedDetails } from '../AnimatedDetails';
 import { useId, type ReactNode } from 'react';
 import { CopyButton } from '../CopyButton';
 import { EmptyState } from '../EmptyState';
@@ -158,10 +159,10 @@ export function ContactSection({
 export function ContactTechnicalDetails({ children }: { children: ReactNode }) {
   const id = useId();
   return (
-    <details className="weq-profile-tech" aria-labelledby={id}>
+    <AnimatedDetails className="weq-profile-tech" aria-labelledby={id}>
       <summary id={id}>技术详情</summary>
       <div className="weq-profile-tech-body">{children}</div>
-    </details>
+    </AnimatedDetails>
   );
 }
 

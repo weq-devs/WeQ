@@ -14,6 +14,7 @@ import { NumericText } from '../NumericText';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { trpc, client } from '../../trpc/client';
 import { modelSelectionKey } from '@weq/agentlab/model-selection';
+import { useSurfaceRemovalFade } from '../../hooks/useSurfaceRemovalFade';
 import { useAutomaticAiRestricted } from '../../lib/dataSaver';
 import { RefreshCw } from 'lucide-react';
 import type { IntentAnalysisProgress } from '@weq/service';
@@ -441,13 +442,22 @@ export function IntentSenseProvider({
   );
 
   const visibleBatch = effective && batch?.scope === `${kind}:${conv}:${engineKey}` ? batch : null;
+  const showBatchNotice = Boolean(
+    visibleBatch && !visibleBatch.running && (visibleBatch.error || (visibleBatch.failed ?? 0) > 0),
+  );
+  const batchRef = useRef<HTMLDivElement>(null);
+  useSurfaceRemovalFade(batchRef, { enabled: showBatchNotice });
   return (
     <IntentSenseContext.Provider value={value}>
       {children}
-      {visibleBatch &&
-      !visibleBatch.running &&
-      (visibleBatch.error || (visibleBatch.failed ?? 0) > 0) ? (
-        <div className="weq-int-batch" role="status" aria-live="polite" aria-atomic="true">
+      {showBatchNotice && visibleBatch ? (
+        <div
+          ref={batchRef}
+          className="weq-int-batch"
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+        >
           <span
             title={
               visibleBatch.total === undefined

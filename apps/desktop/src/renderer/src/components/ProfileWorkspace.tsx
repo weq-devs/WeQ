@@ -1,6 +1,7 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { TabActivity } from './RetainedTabs';
 import { DraftCloseContext, useDraftClose } from '../lib/draftClose';
+import { fadeInSurface } from '../lib/surfaceMotion';
 import '../styles/profile-workspace.css';
 
 /**
@@ -33,6 +34,7 @@ export function ProfileWorkspace<K extends string>({
 }) {
   const [visited, setVisited] = useState<Set<K>>(() => new Set([selected]));
   const scroll = useRef<HTMLDivElement>(null);
+  const previousSelected = useRef(selected);
   const positions = useRef(new Map<K, number>());
   const tabs = useRef<HTMLDivElement>(null);
   const closing = useDraftClose(() => {}, null);
@@ -71,7 +73,10 @@ export function ProfileWorkspace<K extends string>({
     const node = scroll.current;
     if (!node) return;
     node.scrollTop = positions.current.get(selected) ?? 0;
+    const motion = previousSelected.current !== selected ? fadeInSurface(node) : undefined;
+    previousSelected.current = selected;
     return () => {
+      motion?.cancel();
       positions.current.set(selected, node.scrollTop);
     };
   }, [selected]);

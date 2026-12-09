@@ -13,6 +13,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactElement } from 're
 import { Loader2, RefreshCw, Search, X } from 'lucide-react';
 import { client } from '../trpc/client';
 import { Modal } from './Dialog';
+import { useTabPanelMotion } from '../hooks/useTabPanelMotion';
 
 interface UdpProcessWire {
   pid: number;
@@ -94,6 +95,7 @@ export function ProcessPicker({
   }, [tab, avsdk, all, query]);
 
   const hint = tab === 'recommended' ? avsdk?.hint : null;
+  const { panel: listRef } = useTabPanelMotion(tab);
 
   return (
     <Modal width={620} centered onClose={onClose} title="选择要抓包的进程">
@@ -146,7 +148,7 @@ export function ProcessPicker({
         ) : null}
         {hint && !loading ? <div className="weq-udp-picker-hint">{hint}</div> : null}
 
-        <div className="weq-udp-picker-list">
+        <div ref={listRef} className="weq-udp-picker-list">
           {loading ? (
             <div className="weq-udp-picker-empty">
               <Loader2 size={16} className="weq-udp-spin" /> 正在扫描…

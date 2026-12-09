@@ -1,3 +1,4 @@
+import { AnimatedDetails } from '../components/AnimatedDetails';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { QzoneProfile } from '@weqbot/protocol/web';
 import { Pencil, RefreshCw, Save, UserRound } from 'lucide-react';
@@ -189,7 +190,7 @@ export function QzoneHomeOverview({
       </ul>
       <div className="weq-qzn-home-note">
         {greeting ? (
-          <details className="weq-qzn-home-greeting">
+          <AnimatedDetails className="weq-qzn-home-greeting">
             <summary>
               主人寄语
               <span data-privacy-sensitive>
@@ -199,7 +200,7 @@ export function QzoneHomeOverview({
             <p data-privacy-sensitive>
               <QzoneInlineText content={greeting} />
             </p>
-          </details>
+          </AnimatedDetails>
         ) : null}
         {error && !data && available ? (
           <OverviewError message="空间统计读取失败" retry={() => void refetch()} />

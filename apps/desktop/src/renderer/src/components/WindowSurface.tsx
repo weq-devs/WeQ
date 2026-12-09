@@ -23,6 +23,7 @@ import '../styles/window-surface.css';
 import { useSurfaceOutside } from '../lib/surfaceOutside';
 import { visibleViewport } from '../lib/visibleViewport';
 import { useMobileWebViewport } from '../hooks/useMobileWebViewport';
+import { useSurfaceRemovalFade } from '../hooks/useSurfaceRemovalFade';
 import { IS_WEB } from '../lib/target.shared';
 
 type Box = { x: number; y: number; width: number; height: number };
@@ -80,6 +81,7 @@ export function WindowSurface({
   onClose,
   role = 'dialog',
   dismissOnOutside = true,
+  exitFade = true,
 }: {
   children: ReactNode;
   open?: boolean;
@@ -94,6 +96,7 @@ export function WindowSurface({
   onClose?: () => void;
   role?: 'dialog' | 'presentation';
   dismissOnOutside?: boolean;
+  exitFade?: boolean;
 }) {
   const document = useRenderDocument();
   const view = document.defaultView;
@@ -101,6 +104,7 @@ export function WindowSurface({
   const active = tabActive && open;
   const card = useRef<HTMLDivElement>(null);
   const layerRef = useRef<HTMLDivElement>(null);
+  useSurfaceRemovalFade(layerRef, { enabled: active && exitFade });
   useMobileWebViewport(layerRef, active && IS_WEB);
   const placement = useOverlayAnchor(card, active, false, anchor);
   const origin = mode === 'floating' && centered ? null : placement.anchor;

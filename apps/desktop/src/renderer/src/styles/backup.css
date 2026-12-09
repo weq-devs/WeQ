@@ -24,7 +24,7 @@
   display: block;
   overflow-wrap: anywhere;
 }
-.weq-backup details > .weq-set-note {
+.weq-backup details .weq-set-note {
   margin: 10px 0 0;
 }
 .weq-backup details > summary {

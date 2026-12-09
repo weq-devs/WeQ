@@ -1,3 +1,4 @@
+import { AnimatedDetails } from '../AnimatedDetails';
 import { NumericText } from '../NumericText';
 import { QQLevel } from '../QQLevel';
 import { EmptyState } from '../EmptyState';
@@ -287,7 +288,7 @@ function CollectionRecord({
       {!changes.added.length && !changes.removed.length && !changes.changed.length ? (
         <span>条目内容未变</span>
       ) : null}
-      <details>
+      <AnimatedDetails>
         <summary className="weq-disclosure-summary">
           <ChevronRight className="weq-disclosure-chevron" size={14} aria-hidden />
           <span>
@@ -295,7 +296,7 @@ function CollectionRecord({
           </span>
         </summary>
         {items.length ? <ItemList items={items} /> : <span>无条目</span>}
-      </details>
+      </AnimatedDetails>
     </div>
   );
 }

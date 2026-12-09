@@ -1,3 +1,4 @@
+import { AnimatedDetails } from '../../components/AnimatedDetails';
 import { useExportTransferProgress } from '../../lib/transferActivity';
 /**
  * 导出任务中心（重构版）。
@@ -696,12 +697,12 @@ function TaskDetail({
       <div className="weq-exp-detail-stages">
         {mounted.filter((s) => !foldStage(s)).map(renderStage)}
         {foldedStages.length ? (
-          <details className="weq-task-finished-stages">
+          <AnimatedDetails className="weq-task-finished-stages">
             <summary>
               <NumericText>{`已完成或跳过 ${foldedStages.length} 个步骤`}</NumericText>
             </summary>
             {foldedStages.map(renderStage)}
-          </details>
+          </AnimatedDetails>
         ) : null}
       </div>
 

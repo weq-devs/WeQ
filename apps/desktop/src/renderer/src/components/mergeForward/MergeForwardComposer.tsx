@@ -1,4 +1,5 @@
 import { CompositionButton } from './CompositionButton';
+import { useSurfaceRemovalFade } from '../../hooks/useSurfaceRemovalFade';
 import type { MessageFontSizeEffect } from '@weq/codec';
 /**
  * MergeForwardComposer —— 合并转发的**核心编辑组件**（SnowLuma 式分段编辑器）。
@@ -2349,6 +2350,7 @@ function PortaledPopover({
   const ref = useRef<HTMLDivElement | null>(null);
   const layer = useOverlayLayer(true);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  useSurfaceRemovalFade(ref, { enabled: pos !== null });
   // 搜索结果加载完 / 手动表单展开会让浮层变高，重新量一次位置，免得底部越出视口。
   const [sizeTick, setSizeTick] = useState(0);
 
@@ -2402,6 +2404,7 @@ function PortaledPopover({
   return createPortal(
     <div
       ref={ref}
+      data-weq-surface-motion={pos ? 'enter' : undefined}
       className={className}
       style={{
         position: 'fixed',

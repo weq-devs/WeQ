@@ -22,9 +22,10 @@
  */
 
 import { EmptyState } from '../../components/EmptyState';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import { SendHorizontal, Smile } from 'lucide-react';
+import { useSurfaceRemovalFade } from '../../hooks/useSurfaceRemovalFade';
 import { trpc } from '../../trpc/client';
 import { formatBounceCount } from '../../lib/bounceCount';
 import { cn } from './classNames';
@@ -76,6 +77,8 @@ export function BounceEmojiPanel({
   );
   const [countText, setCountText] = useState('1');
   const [touched, setTouched] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  useSurfaceRemovalFade(rootRef, { enabled: Boolean(panelRef) });
 
   /** 弹射只对系统表情有意义（字符表情没有图可弹），unicode 那些组整组排除。 */
   const groups = useMemo(
@@ -132,6 +135,7 @@ export function BounceEmojiPanel({
     <div
       className={cn('bounce-panel')}
       ref={(node) => {
+        rootRef.current = node;
         if (panelRef) panelRef.current = node;
       }}
       role="dialog"

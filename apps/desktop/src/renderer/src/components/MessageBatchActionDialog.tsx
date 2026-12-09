@@ -1,3 +1,4 @@
+import { AnimatedDetails } from './AnimatedDetails';
 import { usePreferenceState } from '../lib/clientPreferences';
 import { useId, useRef, useState, type ReactNode } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
@@ -205,7 +206,7 @@ function MessageBatchGroup({
       : undefined;
   return (
     <div className="weq-message-batch-group">
-      <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <AnimatedDetails onToggle={(event) => setOpen(event.currentTarget.open)}>
         <summary
           className="weq-message-batch-summary"
           data-switch={group.include !== undefined || undefined}
@@ -239,7 +240,7 @@ function MessageBatchGroup({
             />
           </div>
         ) : null}
-      </details>
+      </AnimatedDetails>
       {group.include !== undefined ? (
         <button
           type="button"

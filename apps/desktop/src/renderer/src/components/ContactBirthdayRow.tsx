@@ -1,3 +1,4 @@
+import { AnimatedDetails } from './AnimatedDetails';
 import { formatPartialDate } from '@weq/time';
 import { ChevronRight } from 'lucide-react';
 import {
@@ -58,7 +59,7 @@ export function ContactBirthdayRow({ birth }: { birth: ContactBirth }) {
           <span className="weq-birth-note">按星座推算</span>
         </div>
       ) : (
-        <details className="weq-birth-details">
+        <AnimatedDetails className="weq-birth-details">
           <summary className="weq-disclosure-summary">
             <ChevronRight className="weq-disclosure-chevron" size={13} aria-hidden />
             查看可能日期
@@ -69,7 +70,7 @@ export function ContactBirthdayRow({ birth }: { birth: ContactBirth }) {
               <BirthRangeValue range={range} includeYear={includeYear} />
             </div>
           ))}
-        </details>
+        </AnimatedDetails>
       )}
     </ContactRow>
   );

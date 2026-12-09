@@ -30,7 +30,8 @@ import { INTENT_TUNING, MAX_INTENT_CONTEXT_MESSAGES } from '@weq/service/intent-
 import type { Message } from '../../im-template/template/types';
 import { formatSuggestionAge } from '../../lib/suggestionExpiry';
 import { useAutomaticAiRestricted } from '../../lib/dataSaver';
-import { prefersReducedMotion } from '../../lib/surfaceMotion';
+import { useClosingContent } from '../../hooks/useClosingContent';
+import { prefersReducedMotion, surfaceMotionTiming } from '../../lib/surfaceMotion';
 import '../../styles/intent-sense.css';
 
 export function IntentSuggestionBar({
@@ -91,6 +92,12 @@ export function IntentSuggestionBar({
   const scope = JSON.stringify([kind, conv, status.data?.suggestionRevision ?? 0, active]);
   const historyOpen = tabActive && historyScope === scope;
   if (historyScope !== null && !historyOpen) setHistoryScope(null);
+  const historyPresent = useClosingContent(
+    historyOpen ? true : null,
+    scope,
+    surfaceMotionTiming.exit,
+  );
+  const historyClosing = !historyOpen && Boolean(historyPresent);
   useEffect(() => {
     const messageScroll = messageScrollRef?.current;
     if (!historyOpen || !messageScroll) return;
@@ -391,7 +398,7 @@ export function IntentSuggestionBar({
 
   return (
     <div
-      className={`weq-int-suggest${historyOpen ? ' is-history-open' : ''}`}
+      className={`weq-int-suggest${historyPresent ? ' is-history-open' : ''}${historyClosing ? ' is-history-closing' : ''}`}
       aria-label="推荐回复"
     >
       {detail?.scope === scope ? (
@@ -405,8 +412,13 @@ export function IntentSuggestionBar({
           onClose={() => setDetail(null)}
         />
       ) : null}
-      {historyOpen ? (
-        <div id={historyId} className="weq-int-history-slot">
+      {historyPresent ? (
+        <div
+          id={historyId}
+          className="weq-int-history-slot"
+          inert={historyClosing || undefined}
+          aria-hidden={historyClosing || undefined}
+        >
           <ReplySuggestionHistory
             key={`${kind}:${conv}`}
             history={history}
