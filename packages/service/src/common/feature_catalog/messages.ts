@@ -160,6 +160,7 @@ export const MESSAGE_FEATURES = [
   messageFeature('unread', '标记已读或未读', '按会话处理已读状态，手动未读保留提醒。', {
     context: ['account', 'conversation'],
     navigation: 'context',
+    tools: ['list_unread_conversations'],
   }),
   messageFeature('important', '重要消息', '在群聊中查看并定位提及、回复、文件等重要消息。', {
     context: ['account', 'group'],
@@ -210,6 +211,7 @@ export const MESSAGE_FEATURES = [
   }),
   messageFeature('recall', '撤回消息', '在 QQ 在线且有相应权限时撤回适用的消息。', {
     navigation: 'context',
+    tools: ['recall_message'],
   }),
   messageFeature(
     'recall.history',
