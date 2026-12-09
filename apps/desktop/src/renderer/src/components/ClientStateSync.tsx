@@ -10,6 +10,7 @@ import {
   remoteWorkspaceCheckPending,
   subscribeRemoteWorkspaceCheck,
 } from '../lib/remoteWorkspaceCheck';
+import { isWebTransportError } from '../lib/webTransportError';
 import {
   acceptAccountState,
   acceptPreferences,
@@ -178,7 +179,11 @@ export function ClientStateSync() {
         initialize = false;
         await initializePreferences().then(
           () => active && setReadFailed(false),
-          () => active && !remoteWorkspaceCheckPending() && setReadFailed(true),
+          (error) =>
+            active &&
+            !remoteWorkspaceCheckPending() &&
+            !isWebTransportError(error) &&
+            setReadFailed(true),
         );
       } else {
         await client.clientState.snapshot

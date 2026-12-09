@@ -2782,6 +2782,7 @@ function ExportToolBody({
                 }}
                 exports={uiTasks}
                 exportError={tasks.error?.message}
+                exportErrorCause={tasks.error}
                 loadingExports={tasks.isLoading}
                 onOpenClone={onOpenClone}
                 autoSelectId={autoSelectTaskId}
