@@ -1514,11 +1514,15 @@ function MainWorkspace(): ReactElement {
           (selection.kind === 'group' ? 'group' : 'c2c') !== change.kind
         )
           return;
+        const allowZeroSeq = change.kind === 'c2c' && isDatalineUid(change.conv);
         setLoaded((current) => {
           if (selectionRef.current !== selection) return current;
-          if (change.live && latestMessageWindowRef.current)
-            return mergeRoamingTimeline(change.kind, current, incoming);
-          return mergeRoamingWindow(change.kind, current, incoming);
+          if (
+            (change.live || incoming.some((row) => row.localSent)) &&
+            latestMessageWindowRef.current
+          )
+            return mergeRoamingTimeline(change.kind, current, incoming, { allowZeroSeq });
+          return mergeRoamingWindow(change.kind, current, incoming, { allowZeroSeq });
         });
       },
       onError(error) {

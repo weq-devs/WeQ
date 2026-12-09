@@ -203,7 +203,14 @@ export class RoamMsgCacheDb {
        )`,
       null,
     );
-    return rows.map((row) => parseProtocolMessage(row[0]!));
+    const latest = new Map<string, GapFetchedMessage>();
+    for (const row of rows) {
+      const message = parseProtocolMessage(row[0]!);
+      const key = `${message.kind}:${message.conv}`;
+      const previous = latest.get(key);
+      if (!previous || compareMessageOrder(message, previous) > 0) latest.set(key, message);
+    }
+    return [...latest.values()];
   }
 
   /** 只按发送索引读取未读区间内已确认的自发序号。 */

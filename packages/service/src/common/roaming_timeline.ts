@@ -25,6 +25,23 @@ export function timelineSeq(value: string): bigint | null {
   }
 }
 
+function isZeroSeqLocalSent(row: TimelineRow): boolean {
+  return row.localSent === true && row.msgSeq === '0' && row.ntSeqVerified === true;
+}
+
+function singleFileToken(row: TimelineRow): string | null {
+  if (row.elements?.length !== 1) return null;
+  const element = row.elements[0] as { type?: string; data?: { fileToken?: unknown } } | null;
+  if (element?.type !== 'file') return null;
+  const token = typeof element.data?.fileToken === 'string' ? element.data.fileToken.trim() : '';
+  return token || null;
+}
+
+function numericSendTime(row: TimelineRow): number | null {
+  const value = Number(row.sendTime);
+  return Number.isFinite(value) && value > 0 ? value : null;
+}
+
 /** Server history IDs can be client randoms, not local snowflake IDs. */
 export function timelineRowKey(row: TimelineRow): string {
   return row.source === 'roaming'
@@ -69,7 +86,22 @@ export function mergeRoamingWindow<T extends TimelineRow>(
   kind: 'c2c' | 'group',
   local: T[],
   cached: T[],
+  options: { allowZeroSeq?: boolean } = {},
 ): T[] {
+  if (options.allowZeroSeq) {
+    const times = local.map(numericSendTime).filter((time): time is number => time !== null);
+    const minTime = times.length ? Math.min(...times) : undefined;
+    const maxTime = times.length ? Math.max(...times) : undefined;
+    const incoming = cached.filter((row) => {
+      if (!isZeroSeqLocalSent(row)) return false;
+      if (minTime === undefined || maxTime === undefined) return false;
+      const time = numericSendTime(row);
+      return time !== null && time >= minTime && time <= maxTime;
+    });
+    return incoming.length
+      ? mergeRoamingTimeline(kind, local, incoming, { allowZeroSeq: true })
+      : local;
+  }
   const first = local.find((row) => timelineSeq(row.msgSeq) !== null);
   const last = local.findLast((row) => timelineSeq(row.msgSeq) !== null);
   if (!first || !last) return local;
@@ -125,7 +157,13 @@ export function mergeRoamingTimeline<T extends TimelineRow>(
   kind: 'c2c' | 'group',
   local: T[],
   cached: T[],
-  options: { descending?: boolean; limit?: number; min?: bigint; max?: bigint } = {},
+  options: {
+    descending?: boolean;
+    limit?: number;
+    min?: bigint;
+    max?: bigint;
+    allowZeroSeq?: boolean;
+  } = {},
 ): T[] {
   const identity = timelineMessageIdentity;
   const recordKey = (row: T) => `${row.msgSeq}:${row.msgId}`;
@@ -188,6 +226,18 @@ export function mergeRoamingTimeline<T extends TimelineRow>(
   const localIds = new Set(result.map((row) => row.msgId));
   const localIdentities = new Set(result.map(identity).filter(Boolean));
   const localVoices = new Set(result.map(sentVoiceIdentity).filter(Boolean));
+  const localFileTokens = new Set(
+    result
+      .filter((row) => row.source !== 'roaming')
+      .flatMap((row) =>
+        (row.elements ?? []).flatMap((element) => {
+          const el = element as { type?: string; data?: { fileToken?: unknown } } | null;
+          return el?.type === 'file' && typeof el.data?.fileToken === 'string' && el.data.fileToken
+            ? [el.data.fileToken]
+            : [];
+        }),
+      ),
+  );
   const nativeRandoms = new Set(
     [...local, ...cached]
       .filter((row) => row.sourceFormat && row.msgRandom && row.msgRandom !== '0')
@@ -209,9 +259,11 @@ export function mergeRoamingTimeline<T extends TimelineRow>(
     if (!row.livePush) historyIdentities.add(key);
   }
   for (const row of candidates) {
-    const seq = timelineSeq(row.msgSeq);
+    const zeroSeqSent = Boolean(options.allowZeroSeq && isZeroSeqLocalSent(row));
+    const seq = zeroSeqSent ? 0n : timelineSeq(row.msgSeq);
     const key = identity(row);
     const addedKey = row.sourceFormat || row.recall?.retained ? recordKey(row) : row.msgSeq;
+    const fileToken = zeroSeqSent ? singleFileToken(row) : null;
     if (
       seq === null ||
       (row.localSent && key !== null && syncedIdentities.has(key)) ||
@@ -224,6 +276,7 @@ export function mergeRoamingTimeline<T extends TimelineRow>(
           ? localIds.has(row.msgId) ||
             (row.sourceFormat === 'protocol' &&
               (localIdentities.has(key) ||
+                (fileToken !== null && localFileTokens.has(fileToken)) ||
                 (row.localSent && localVoices.has(sentVoiceIdentity(row)))))
           : localSeqs.has(row.msgSeq) ||
             nativeRandoms.has(

@@ -2302,7 +2302,15 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       );
       groupInfo.setAnalysisCache(gapHistory);
       const guildDirect = new GuildDirectService(session);
-      const msgs = new MsgService(session, deletedMsgs, antiRecall);
+      const msgs = new MsgService(
+        session,
+        deletedMsgs,
+        antiRecall,
+        undefined,
+        undefined,
+        undefined,
+        (conv) => gapHistory.cachedTimeline('c2c', conv, 0, 0, 200, true),
+      );
       const roamingBackfill = await createRoamingBackfill(
         userConfig,
         session,
@@ -2992,6 +3000,8 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           () => emojiService.listSystemFaces(),
           (identity) => overviewStatistics()?.send(exportConfigId, identity),
           () => (userConfig.getSetting('composerFont').size === 'mixed' ? 'mixed' : 'none'),
+          (token, name, size, path) =>
+            favoriteImportFiles.rememberSentFile(token, name, size, path),
         ),
         interaction: new InteractionService(platform.native.ntHelper, session, resolveOnlinePid),
         groupModeration: new GroupModerationService(
@@ -3498,7 +3508,15 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       );
       groupInfo.setAnalysisCache(gapHistory);
       const guildDirect = new GuildDirectService(session);
-      const msgs = new MsgService(session, deletedMsgs, antiRecall);
+      const msgs = new MsgService(
+        session,
+        deletedMsgs,
+        antiRecall,
+        undefined,
+        undefined,
+        undefined,
+        (conv) => gapHistory.cachedTimeline('c2c', conv, 0, 0, 200, true),
+      );
       const roamingBackfill = await createRoamingBackfill(
         userConfig,
         session,
@@ -4003,6 +4021,8 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           () => emojiService.listSystemFaces(),
           undefined,
           () => (userConfig.getSetting('composerFont').size === 'mixed' ? 'mixed' : 'none'),
+          (token, name, size, path) =>
+            favoriteImportFiles.rememberSentFile(token, name, size, path),
         ),
         interaction: new InteractionService(platform.native.ntHelper, session, livePid),
         groupModeration: new GroupModerationService(

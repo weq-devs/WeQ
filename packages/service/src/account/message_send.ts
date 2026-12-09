@@ -30,7 +30,12 @@ import { basename, join } from 'node:path';
  */
 import type { AccountSession } from '@weq/account';
 import type { NtHelperBinding } from '@weq/native';
-import { datalineDevice, encodeSelectedDressFont, isDatalineUid } from '@weq/codec';
+import {
+  DATALINE_SELF_UID,
+  datalineDevice,
+  encodeSelectedDressFont,
+  isDatalineUid,
+} from '@weq/codec';
 import type { ComposerFontSize } from '../bootstrap/user_config';
 import {
   READ_REPORT_BATCH_SIZE,
@@ -476,6 +481,8 @@ export interface SendFileParams {
   fileName?: string;
   /** 群文件目录；缺省 `/`（私聊忽略）。 */
   folderId?: string;
+  /** 是否将桌面源文件路径记入已发文件映射；临时暂存路径应传 false。 */
+  rememberLocalPath?: boolean;
   beforeSend?: () => void;
   onProgress?: (confirmed: number, total: number) => void;
   onUploaded?: () => void;
@@ -609,6 +616,12 @@ export class MessageSendService {
     private readonly listSystemFaces?: () => Promise<readonly { id: number; desc: string }[]>,
     private readonly recordSent?: (identity?: string) => void,
     private readonly composerFontSize: () => ComposerFontSize = () => 'none',
+    private readonly rememberSentFile?: (
+      token: string,
+      name: string,
+      size: number,
+      path: string,
+    ) => void,
   ) {}
 
   private recordConfirmed(
@@ -1229,6 +1242,7 @@ export class MessageSendService {
             targetId: deviceUid,
             path: tempPath,
             fileName: safeName,
+            rememberLocalPath: false,
           });
         } finally {
           await rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
@@ -1304,7 +1318,75 @@ export class MessageSendService {
         onUploaded: params.onUploaded,
         log: (message) => logger.info(message, { event: 'device-file-upload' }),
       });
+      logger.info(
+        result.fastUpload
+          ? `设备文件秒传命中（未上传字节）: ${result.fileName}`
+          : `设备文件已上传: ${result.fileName}`,
+        {
+          event: 'file-upload-summary',
+          scene: 'dataline',
+          device,
+          md5: result.md5Hex,
+          fileSize: result.fileSize,
+          fastUpload: result.fastUpload,
+          sent: result.sent,
+          result: result.receipt.result,
+        },
+      );
+      let hint = result.sent ? '文件已上传，设备消息已提交。' : undefined;
       if (result.sent) this.recordConfirmed('c2c', deviceUid, result.receipt);
+      if (result.sent && params.rememberLocalPath !== false) {
+        try {
+          this.rememberSentFile?.(result.fileId, result.fileName, result.fileSize, filePath);
+        } catch (error) {
+          logger.warn('sent dataline file path remember failed', {
+            event: 'sent-file-remember',
+            error: String(error),
+          });
+        }
+      }
+      if (result.sent && this.retainSent) {
+        const timestamp = result.receipt.timestamp || Math.floor(Date.now() / 1000);
+        const msgId = String(result.receipt.random > 0 ? result.receipt.random : Date.now());
+        try {
+          await this.retainSent({
+            kind: 'c2c',
+            conv: deviceUid,
+            msgId,
+            msgSeq: '0',
+            msgRandom: String(result.receipt.random),
+            senderUid: DATALINE_SELF_UID,
+            senderUin: String(this.selfUin()),
+            sendTime: String(timestamp),
+            elements: [
+              {
+                type: 'file',
+                data: {
+                  elementId: 0n,
+                  isSender: true,
+                  subType: 0,
+                  fileName: result.fileName,
+                  filePath: '',
+                  fileSize: result.fileSize,
+                  fileToken: result.fileId,
+                  md5Bytes2: result.md5Hex,
+                  uploadTime: timestamp,
+                },
+              },
+            ],
+            sourceFormat: 'protocol',
+            localSent: true,
+            ntSeqVerified: true,
+          });
+        } catch (error) {
+          // 已发出的设备文件不能因本地留存失败变成可重发的失败状态。
+          logger.warn('sent dataline file persistence failed', {
+            event: 'sent-message-persistence',
+            error: String(error),
+          });
+          hint = `${hint ? `${hint}；` : ''}消息已发送，但本地保存失败。`;
+        }
+      }
       return {
         ok: result.sent,
         peerType: 'c2c',
@@ -1323,7 +1405,7 @@ export class MessageSendService {
         random: result.receipt.random,
         privateSequence: result.receipt.privateSequence,
         timestamp: result.receipt.timestamp,
-        ...(result.sent ? { hint: '文件已上传，设备消息已提交。' } : {}),
+        ...(hint ? { hint } : {}),
       };
     }
     const groupTemp =

@@ -222,6 +222,7 @@ export class MsgService {
     readonly salvage?: MsgSalvageSource,
     readonly exportFilter?: MessageFilter,
     readonly exportSignal?: AbortSignal,
+    private readonly datalineSent?: (conv: string) => Promise<GapFetchedMessage[]>,
   ) {}
 
   withExportFilter(
@@ -229,7 +230,15 @@ export class MsgService {
     signal?: AbortSignal,
     salvage = this.salvage,
   ): MsgService {
-    return new MsgService(this.session, this.deleted, this.antiRecall, salvage, filter, signal);
+    return new MsgService(
+      this.session,
+      this.deleted,
+      this.antiRecall,
+      salvage,
+      filter,
+      signal,
+      this.datalineSent,
+    );
   }
 
   exportDatabasePath(kind: 'group' | 'c2c', conv: string): string {
@@ -556,6 +565,7 @@ export class MsgService {
       kind,
       rows.map((row) => normalize(row)),
       cached.map((row) => normalize(row, 'roaming')),
+      { allowZeroSeq: kind === 'c2c' && isDatalineUid(conv) },
     );
     if (descending) merged.reverse();
     const window = merged.slice(0, 300);
@@ -1110,9 +1120,11 @@ export class MsgService {
   /** 漫游来源仅标记 WeQ 缓存，绝不将缓存身份送入 QQ 原库。 */
   deleteCachedSentMessage(message: GapFetchedMessage, hidden = false): boolean {
     assertQqDatabaseWriteAllowed();
+    const allowZeroSeq =
+      message.kind === 'c2c' && isDatalineUid(message.conv) && message.localSent === true;
     if (
       !this.deleted ||
-      !/^[1-9]\d*$/.test(message.msgSeq) ||
+      !(allowZeroSeq ? /^\d+$/ : /^[1-9]\d*$/).test(message.msgSeq) ||
       BigInt(message.msgSeq) > 0xffffffffn ||
       !/^-?\d{1,20}$/.test(message.msgId) ||
       (message.kind === 'c2c' && !message.ntSeqVerified)
@@ -1132,8 +1144,9 @@ export class MsgService {
 
   restoreCachedSentMessage(messageId: string, kind: 'c2c' | 'group', conv: string): boolean {
     assertQqDatabaseWriteAllowed();
-    const match = /^roaming:(?:(?:native|protocol):)?([1-9]\d*):(-?\d+)$/.exec(messageId);
+    const match = /^roaming:(?:(?:native|protocol):)?(\d+):(-?\d+)$/.exec(messageId);
     if (!match || !this.deleted) return false;
+    if (match[1] === '0' && !(kind === 'c2c' && isDatalineUid(conv))) return false;
     let restored = false;
     for (const format of ['', 'native:', 'protocol:']) {
       const key = DeletedMsgStore.cachedKey(kind, conv, `roaming:${format}${match[1]}:${match[2]}`);
@@ -1433,11 +1446,58 @@ export class MsgService {
           );
     await this.enrichReplyMedia(rows, kind);
     const recalls = await this.recallMapFor(kind, conv, rows);
-    return rows.map((row) =>
+    const rendered = rows.map((row) =>
       kind === 'group'
         ? this.renderGroupWithState(row as GroupMsg, recalls)
         : this.renderC2cWithState(row as C2cMsg, recalls),
     );
+    if (kind !== 'c2c' || !isDatalineUid(conv) || !this.datalineSent) return rendered;
+    const cached = (await this.datalineSent(conv).catch(() => [])).filter(
+      (row) => row.localSent === true && row.msgSeq === '0',
+    );
+    if (!cached.length) return rendered;
+    const localIds = new Set(rendered.map((row) => String(row.msgId)));
+    const localFileTokens = new Set(
+      rendered.flatMap((row) =>
+        row.elements.flatMap((el) =>
+          el.type === 'file' && el.data.fileToken ? [el.data.fileToken] : [],
+        ),
+      ),
+    );
+    const extra: RenderC2cMsg[] = [];
+    for (const row of cached) {
+      if (localIds.has(row.msgId)) continue;
+      const fileToken =
+        row.elements.length === 1 && row.elements[0]?.type === 'file'
+          ? row.elements[0].data.fileToken
+          : '';
+      if (fileToken && localFileTokens.has(fileToken)) continue;
+      const msgId = BigInt(row.msgId);
+      const msgSeq = BigInt(row.msgSeq);
+      const sendTime = BigInt(row.sendTime);
+      if (before) {
+        if (msgSeq > before.msgSeq) continue;
+        if (msgSeq === before.msgSeq) {
+          if (sendTime > before.sendTime) continue;
+          if (sendTime === before.sendTime && msgId >= before.msgId) continue;
+        }
+      }
+      extra.push({
+        msgId,
+        msgSeq,
+        targetUid: conv,
+        targetUin: BigInt(row.senderUin || 0),
+        senderUid: row.senderUid,
+        senderUin: BigInt(row.senderUin || 0),
+        sendTime,
+        elements: row.elements,
+        ...(row.msgRandom && /^\d+$/.test(row.msgRandom)
+          ? { msgRandom: BigInt(row.msgRandom) }
+          : {}),
+      });
+    }
+    if (!extra.length) return rendered;
+    return [...rendered, ...extra].sort((a, b) => -compareMessageOrder(a, b)).slice(0, limit);
   }
 
   /** Latest local messages in a time interval, with rowid breaking ties within a second. */
@@ -1477,11 +1537,32 @@ export class MsgService {
   /** 以本地数据线消息为准，历史设备会话可能已从最近会话列表移除。 */
   async listDatalineConversations() {
     const db = this.session.datalineMsgs;
-    if (!(await db.hasTable())) return [];
+    const hasTable = await db.hasTable();
+    if (!hasTable && !this.datalineSent) return [];
     const sessions = await Promise.all(
       Object.keys(DATALINE_UID_TO_DEVICE).map(async (conv) => {
-        const [latest] = await db.listNewestHistory(this.c2cPartition(conv), 1);
-        return latest ? [{ conv, lastTime: latest.sendTime, lastSeq: latest.msgSeq }] : [];
+        const [localRows, cachedRows] = await Promise.all([
+          hasTable ? db.listNewestHistory(this.c2cPartition(conv), 1) : Promise.resolve([]),
+          this.datalineSent ? this.datalineSent(conv).catch(() => []) : Promise.resolve([]),
+        ]);
+        const local = localRows[0];
+        const sent = cachedRows
+          .filter((row) => row.localSent === true && row.msgSeq === '0')
+          .sort(compareMessageOrder)
+          .at(-1);
+        const sentTime = sent ? BigInt(sent.sendTime) : undefined;
+        if (local && sentTime !== undefined) {
+          return [
+            {
+              conv,
+              lastTime: sentTime > local.sendTime ? sentTime : local.sendTime,
+              lastSeq: local.msgSeq,
+            },
+          ];
+        }
+        if (local) return [{ conv, lastTime: local.sendTime, lastSeq: local.msgSeq }];
+        if (sentTime !== undefined) return [{ conv, lastTime: sentTime, lastSeq: 0n }];
+        return [];
       }),
     );
     return sessions.flat().sort((a, b) => Number(b.lastTime - a.lastTime));
