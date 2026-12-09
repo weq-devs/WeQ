@@ -28,6 +28,7 @@ import { senderNameAtTime } from './group_sender_history';
 import { nativeHistoryCursor, newestHistoryPage, type HistoryCursor } from './history';
 import { directoryTimePage } from './directory_times';
 import { listDeletedRefs } from './deleted_refs';
+import type { RawSentSpeechRow } from './group_interactions_agg';
 import type {
   C2cInitiationTally,
   C2cMsg,
@@ -45,7 +46,7 @@ import {
   readMessageSendStatuses,
   reportRowBatches,
   reportSpeechBatches,
-  tallyDressBlobs,
+  tallyDressFromTable,
   toBigint,
   toStr,
 } from './util';
@@ -1069,6 +1070,41 @@ export class C2cMsgDb {
    *
    * 逐批输出正文，只保留当前批次。
    */
+  async *rawSentSpeechBatches(
+    opts: { startTime?: number; endTime?: number } = {},
+  ): AsyncGenerator<RawSentSpeechRow[]> {
+    const conditions: string[] = [
+      `"40050" > 0`,
+      `"40020" != "40021"`,
+      `"40020" != ''`,
+      `length("40800") > 0`,
+    ];
+    const params: SqlValue[] = [];
+    if (opts.startTime != null && opts.startTime > 0) {
+      conditions.push(`"40050" >= ?`);
+      params.push(BigInt(opts.startTime));
+    }
+    if (opts.endTime != null && opts.endTime > 0) {
+      conditions.push(`"40050" < ?`);
+      params.push(BigInt(opts.endTime));
+    }
+    for await (const rows of reportRowBatches(
+      this.qq,
+      this.table,
+      '"40050","40800"',
+      conditions,
+      params,
+    )) {
+      const batch: RawSentSpeechRow[] = [];
+      for (const row of rows) {
+        if (row[1] instanceof Uint8Array && row[1].byteLength > 0) {
+          batch.push({ sendTime: toBigint(row[0]), body: row[1] });
+        }
+      }
+      if (batch.length > 0) yield batch;
+    }
+  }
+
   async *sentSpeechBatches(
     opts: { startTime?: number; endTime?: number } = {},
   ): AsyncGenerator<SentSpeechRow[]> {
@@ -1206,10 +1242,7 @@ export class C2cMsgDb {
       conditions.push(`"40050" < ?`);
       params.push(BigInt(opts.endTime));
     }
-    return tallyDressBlobs(
-      reportRowBatches(this.qq, this.table, '"40801","40800","40050"', conditions, params),
-      emptyDressTally(),
-    );
+    return tallyDressFromTable(this.qq, this.table, conditions, params, emptyDressTally());
   }
 
   /**

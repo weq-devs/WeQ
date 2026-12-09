@@ -31,6 +31,7 @@ test.each([
   'sourceSearchWorker.mjs',
   'sourceSearchRetirementWorker.mjs',
   'analysisReportsWorker.mjs',
+  'annualReportWorker.mjs',
 ])('packaged %s resolves the physical extraResource rather than asar', (name) => {
   fixture((root, add) => {
     const physical = join(root, 'out/main', name);

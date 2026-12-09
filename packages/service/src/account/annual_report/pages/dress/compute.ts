@@ -24,7 +24,7 @@ export const dressPage: ReportPageDefinition<DressPageData> = {
     id: 'dress',
     title: '你最喜欢的装扮',
     description: '这一年，你把哪身行头穿得最久、穿得最开心。',
-    order: 2,
+    order: 12,
     version: '0.2.0',
     apiVersion: 1,
     category: '装扮',

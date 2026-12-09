@@ -12,6 +12,7 @@ import type {
   ReportQzoneCapability,
   ReportQzonePost,
 } from './types';
+import type { AnnualReportWorkerClient } from './worker_client';
 
 /** 私聊 / 群聊两份 7×24 矩阵原位相加，缺行缺列按全零补齐。 */
 function mergeWeekdayHourlyGrids(parts: SentWeekdayHourlyGrid[]): SentWeekdayHourlyGrid {
@@ -44,6 +45,8 @@ export function createReportQueries(
     resolveDressNames?: DressNameResolver;
     resolveEmojiNames?: (faceIds: number[]) => Promise<Record<number, string>>;
     qzone?: ReportQzoneCapability;
+    worker?: AnnualReportWorkerClient;
+    signal?: AbortSignal;
   } = {},
 ): ReportQueries {
   // 自己的 uid 在会话打开时就解析好了（见 AccountSession.selfUid）—— uid 目录
@@ -222,6 +225,22 @@ export function createReportQueries(
           ...(selfUid ? { senderUid: selfUid } : selfUin > 0n ? { selfUin } : {}),
         });
       },
+      ...(options.worker
+        ? {
+            summarizeVoice: (startTime: number, endTime: number, signal?: AbortSignal) => {
+              const worker = options.worker!;
+              async function* rawBatches() {
+                yield* session.c2cMsgs.rawSentSpeechBatches({ startTime, endTime });
+                yield* session.groupMsgs.rawSentSpeechBatches({
+                  startTime,
+                  endTime,
+                  ...(selfUid ? { senderUid: selfUid } : selfUin > 0n ? { selfUin } : {}),
+                });
+              }
+              return worker.runVoice(rawBatches(), signal ?? options.signal);
+            },
+          }
+        : {}),
     },
     group: {
       /**
@@ -334,12 +353,17 @@ export function createReportQueries(
         const key = `${startTime}:${endTime}`;
         let running = interactionCache.get(key);
         if (!running) {
-          running = session.groupMsgs.tallyInteractions({
-            startTime,
-            endTime,
+          const identity = {
             senderUid: selfUid || undefined,
             selfUin: selfUin > 0n ? selfUin : undefined,
-          });
+          };
+          running = options.worker
+            ? options.worker.runInteractions(
+                session.groupMsgs.rawInteractionGroupBatches({ startTime, endTime }),
+                identity,
+                options.signal,
+              )
+            : session.groupMsgs.tallyInteractions({ startTime, endTime, ...identity });
           interactionCache.set(key, running);
           // 失败时清掉缓存，页面重试可以重新扫；成功结果保留供重进页面复用。
           void running.catch(() => {

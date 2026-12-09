@@ -46,7 +46,7 @@ export const openersPage: ReportPageDefinition<OpenersPageData> = {
     id: 'openers',
     title: '谁先开口',
     description: '每场聊天都有一个先开口的人。这一年，是谁总先想起谁。',
-    order: 5,
+    order: 6,
     version: '0.1.0',
     apiVersion: 1,
     category: '私聊',

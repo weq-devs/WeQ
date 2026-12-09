@@ -67,6 +67,11 @@ export type {
   RecallConvSummary,
 } from './anti_recall';
 
+export {
+  createGroupInteractionAggregator,
+  type RawInteractionRow,
+  type RawSentSpeechRow,
+} from './group_interactions_agg';
 export { decodeBody, decodeDress, emptyDressTally, mergeDressTally, tallyDressBlobs } from './util';
 export type {
   C2cMsg,

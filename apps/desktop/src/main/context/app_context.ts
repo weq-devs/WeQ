@@ -19,6 +19,7 @@
  */
 
 import { archiveScheduledExportBatch } from '../task_archive';
+import { resolveChildWorkerPath } from '../worker_path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { AccountQqSync } from '../qq_sync/account';
 import type { LiveMessage } from '../qq_sync/live_messages';
@@ -2542,6 +2543,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         annualReport: new AnnualReportService(session, {
           pageCacheDirectory: join(userConfig.cacheDir('annual-report'), exportConfigId),
           preferences: userConfig.getSharedPreference('annualReport'),
+          workerPath: resolveAnnualReportWorkerPath(),
           resolveDressNames: createDressNameResolver(dressInstall),
           qzone: createReportQzoneCapability(webQuery, session.context.uin, () => {
             const record = accountConfig.getRecord();
@@ -3599,6 +3601,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         annualReport: new AnnualReportService(session, {
           pageCacheDirectory: join(userConfig.cacheDir('annual-report'), exportConfigId),
           preferences: userConfig.getSharedPreference('annualReport'),
+          workerPath: resolveAnnualReportWorkerPath(),
           resolveDressNames: createDressNameResolver(dressInstall),
           qzone: createReportQzoneCapability(webQuery, session.context.uin, () => {
             const record = accountConfig.getRecord();
@@ -4685,6 +4688,14 @@ export async function rescanSigner(): Promise<SignerWarmupResult | null> {
   return state.signerWarmup;
 }
 import { createAccountImagePort, withImageTaskConfiguration } from '../ai_images';
+
+function resolveAnnualReportWorkerPath(): string | undefined {
+  try {
+    return resolveChildWorkerPath('annualReportWorker.mjs', import.meta.dirname);
+  } catch {
+    return undefined;
+  }
+}
 
 /** 释放已关闭窗口的账号和该运行作用域的共享设置监听。 */
 export async function disposeAppContext(): Promise<void> {

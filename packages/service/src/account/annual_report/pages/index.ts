@@ -18,18 +18,18 @@ import { qzonePage } from './qzone/compute';
 /** The only service-side registration point for official report pages. */
 export const reportPages: ReadonlyArray<ReportPageDefinition> = [
   overviewPage,
-  dressPage,
+  rhythmPage,
   sparkPage,
   friendsPage,
+  monthsPage,
   openersPage,
-  rhythmPage,
-  voicePage,
   homePage,
+  matePage,
   atPage,
   pokePage,
   echoPage,
-  monthsPage,
-  matePage,
+  dressPage,
+  voicePage,
   qzonePage,
   endPage,
 ];

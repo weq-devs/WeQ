@@ -27,7 +27,7 @@ export const homePage: ReportPageDefinition<HomePageData> = {
     id: 'home',
     title: '我的主场',
     description: '这一年，你把哪个群聊成了自己的主场。',
-    order: 8,
+    order: 7,
     version: '0.2.1',
     apiVersion: 1,
     category: '群聊',

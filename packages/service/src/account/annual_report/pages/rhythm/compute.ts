@@ -64,7 +64,7 @@ export const rhythmPage: ReportPageDefinition<RhythmPageData> = {
     id: 'rhythm',
     title: '我的作息',
     description: '一天 24 小时，你的话总有自己的时区。',
-    order: 6,
+    order: 2,
     version: '0.1.0',
     apiVersion: 1,
     category: '自己',
