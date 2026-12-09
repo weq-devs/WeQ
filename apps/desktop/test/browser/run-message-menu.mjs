@@ -84,6 +84,29 @@ try {
       mode,
     );
   };
+  for (const [width, theme] of [
+    [1280, 'light'],
+    [390, 'dark'],
+  ]) {
+    await page.setViewportSize({ width, height: 844 });
+    await open(30, 30, width < 760, theme);
+    await page.getByRole('menuitem', { name: '查看详情', exact: true }).click();
+    const details = page.getByRole('dialog', { name: '消息详情' });
+    const sender = details.locator('.weq-message-detail-sender');
+    assert.equal(
+      await sender.locator('.avatar').evaluate((node) => getComputedStyle(node).width),
+      '32px',
+    );
+    assert.equal(
+      await sender.locator('time').evaluate((node) => getComputedStyle(node).fontSize),
+      '12px',
+    );
+    await details.getByRole('radio', { name: '结构化数据' }).click();
+    const preview = details.locator('pre');
+    assert.match(await preview.textContent(), /\*\*hello\*\*/);
+    assert.equal(await preview.evaluate((node) => getComputedStyle(node).fontSize), '12px');
+    await details.getByRole('button', { name: '关闭', exact: true }).click();
+  }
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 844 });
     for (const theme of ['light', 'dark']) {
