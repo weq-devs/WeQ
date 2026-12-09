@@ -408,8 +408,14 @@ it.each([false, true])(
     if (!Array.isArray(parts)) throw new Error('预期图文请求');
     expect(parts.filter((part) => part.type === 'image_url')).toHaveLength(2);
     const messages = JSON.parse(parts[0]?.text ?? '').messages;
-    expect(messages[0].attachments).toEqual([{ kind: 'image', imageId: '1:0' }]);
-    expect(messages[1].attachments).toEqual([{ kind: 'image', imageId: '2:0' }]);
+    expect(messages[0].attachments).toEqual([{ kind: 'image', imageId: '1-1' }]);
+    expect(messages[1].attachments).toEqual([{ kind: 'image', imageId: '2-1' }]);
+    expect(
+      parts
+        .filter((part) => part.type === 'text')
+        .map((part) => part.text)
+        .slice(1),
+    ).toEqual(['[图片 1-1]', '[图片 2-1]']);
     if (rejectImages) expect(requests[3]?.messages[1]?.content).toContain('合成行程截图');
     expect(JSON.stringify(service.getSuggestionDetails('c2c', 'peer'))).not.toContain('base64');
   },

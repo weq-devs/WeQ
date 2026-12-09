@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { TipGroupElementType } from '@weq/codec';
 import {
   buildSuggestionPrompt,
+  resolveSuggestionTarget,
   type SuggestionMessage,
 } from '../src/account/intent_suggestion_prompt';
 
@@ -39,7 +41,7 @@ describe('推荐回复的结构化上下文', () => {
           msgId: 'reply',
           msgSeq: '51',
           elementsRaw: [
-            { kind: 'reply', origMsgSeq: 50, origSenderUin: 20000 },
+            { kind: 'reply', origMsgSeq: 50, origSenderUin: 20000, replyTextSummary: '窗口内原话' },
             { kind: 'reply', origMsgSeq: 50, origSenderUin: 30000, replyTextSummary: '旧摘录' },
             { kind: 'reply', origMsgSeq: 49, replyTextSummary: '窗口外的原话' },
           ],
@@ -48,9 +50,9 @@ describe('推荐回复的结构化上下文', () => {
     );
     const [original, reply] = context.messages;
     expect(reply.references).toEqual([
-      { messageId: original.id, sender: original.sender, originalInContext: true },
-      { sender: expect.any(Number), originalInContext: false, quoteText: '旧摘录' },
-      { sender: null, originalInContext: false, quoteText: '窗口外的原话' },
+      { messageId: original.id, sender: original.sender },
+      { sender: expect.any(Number), senderName: '同名', quoteText: '旧摘录' },
+      { sender: null, quoteText: '窗口外的原话' },
     ]);
   });
 
@@ -70,16 +72,16 @@ describe('推荐回复的结构化上下文', () => {
       }),
     ];
     const references = JSON.parse(build(rows, 'c2c').user).messages.at(-1).references;
-    expect(references.map((ref: { messageId?: string }) => ref.messageId)).toEqual([
-      'correct-client-seq',
+    expect(references.map((ref: { messageId?: number }) => ref.messageId)).toEqual([
+      2,
       undefined,
-      'correct-client-seq',
+      2,
       undefined,
     ]);
     const ambiguous = [rows[0]!, { ...rows[1]!, msgId: 'duplicate' }, ...rows.slice(1)];
     expect(
-      JSON.parse(build(ambiguous, 'c2c').user).messages.at(-1).references[0].originalInContext,
-    ).toBe(false);
+      JSON.parse(build(ambiguous, 'c2c').user).messages.at(-1).references[0].messageId,
+    ).toBeUndefined();
   });
 
   it('同一次请求要求先概括再给候选，仍根据完整对话而非仅依据摘要生成', () => {
@@ -88,10 +90,12 @@ describe('推荐回复的结构化上下文', () => {
     expect(prompt.system).toContain('不要只根据概括生成回复');
     expect(prompt.system.indexOf('"summary"')).toBeLessThan(prompt.system.indexOf('"replies"'));
   });
-  it('保留跨日时间和消息顺序，同日消息只写时分秒', () => {
+  it('按前一条消息日期延续时间格式，跨日写出完整日期，且不受 generatedAt 跨零点影响', () => {
     const prompt = build([
       message(),
+      message({ msgId: 'same-day', sendTime: baseTime + 20, text: '同日续话' }),
       message({ msgId: 'latest', sendTime: baseTime + 90, text: '新的问题' }),
+      message({ msgId: 'next-same-day', sendTime: baseTime + 110, text: '次日续话' }),
     ]);
     const context = JSON.parse(prompt.user);
     expect(context.generatedAt).toBe('2026-10-25 00:01:00');
@@ -99,11 +103,31 @@ describe('推荐回复的结构化上下文', () => {
       context.messages.map((row: { sentAt: string; text: string }) => [row.sentAt, row.text]),
     ).toEqual([
       ['2026-10-24 23:59:00', '先前的话题'],
-      ['00:00:30', '新的问题'],
+      ['23:59:20', '同日续话'],
+      ['2026-10-25 00:00:30', '新的问题'],
+      ['00:00:50', '次日续话'],
     ]);
+    const beforeMidnight = buildSuggestionPrompt({
+      kind: 'group',
+      rows: [message({ msgId: 'm1' })],
+      self,
+      now: baseTime + 30,
+      count: 3,
+      targetChars: 40,
+    });
+    const afterMidnight = buildSuggestionPrompt({
+      kind: 'group',
+      rows: [message({ msgId: 'm1' })],
+      self,
+      now: baseTime + 120,
+      count: 3,
+      targetChars: 40,
+    });
+    const prefixEnd = beforeMidnight.user.indexOf('\n  ],');
+    expect(afterMidnight.user.startsWith(beforeMidnight.user.slice(0, prefixEnd))).toBe(true);
   });
 
-  it('同名成员按身份区分，@ 目标可关联到发言人、自己、全体与未发言成员', () => {
+  it('同名成员按身份区分且首次出现内联名字，@ 目标可关联发言人、自己、全体与未发言成员', () => {
     const prompt = build([
       message(),
       message({
@@ -119,17 +143,27 @@ describe('推荐回复的结构化上下文', () => {
           { kind: 'at', textContent: '@无法识别的人' },
         ],
       }),
+      message({
+        msgId: 'bob2',
+        senderUid: 'u_bob',
+        senderUin: '30000',
+        sendTime: baseTime + 10,
+        text: '再次发言不重复带名字',
+      }),
     ]);
     const context = JSON.parse(prompt.user);
-    const [alice, bob] = context.messages;
+    const [alice, bob, bob2] = context.messages;
     expect(alice.sender).not.toBe(bob.sender);
-    expect(context.names).toMatchObject({ [alice.sender]: '同名', [bob.sender]: '同名' });
+    expect(context.names).toBeUndefined();
+    expect(alice.senderName).toBe('同名');
+    expect(bob.senderName).toBe('同名');
+    expect(bob2.senderName).toBeUndefined();
     expect(bob.mentions).toEqual([
-      [alice.sender, '@同名'],
-      [0, '@我'],
-      ['all', '@全体'],
-      [3, '@未发言的人'],
-      [null, '@无法识别的人'],
+      { target: alice.sender, text: '@同名' },
+      { target: 0, name: '我自己的昵称', text: '@我' },
+      { target: 'all', text: '@全体' },
+      { target: 3, text: '@未发言的人' },
+      { target: null, text: '@无法识别的人' },
     ]);
     expect(prompt.user).not.toMatch(/u_alice|u_bob|u_self|u_carol|10000|20000|30000/);
   });
@@ -152,7 +186,7 @@ describe('推荐回复的结构化上下文', () => {
         kind,
       );
       const context = JSON.parse(own.user);
-      expect(context.targetMessageId).toBe('self');
+      expect(context.targetMessageId).toBe(2);
       expect(context.targetIsSelf).toBe(true);
       expect(context.messages.at(-1).sender).toBe(0);
       expect(own.system).toContain('接续自己的发言');
@@ -187,7 +221,7 @@ describe('推荐回复的结构化上下文', () => {
     expect(first.user.indexOf('"messages":')).toBeLessThan(
       first.user.indexOf('"targetMessageId":'),
     );
-    const prefix = first.user.slice(0, first.user.indexOf('],"'));
+    const prefix = first.user.slice(0, first.user.indexOf('\n  ],'));
     expect(second.user.startsWith(prefix)).toBe(true);
   });
 
@@ -197,8 +231,110 @@ describe('推荐回复的结构化上下文', () => {
       message({ senderUid: '', senderUin: '0', sendTime: Number.NaN, text: attack }),
     ]);
     const context = JSON.parse(prompt.user);
-    expect(context.messages).toEqual([{ id: 'first', sender: null, text: attack }]);
+    expect(context.messages).toEqual([{ id: 1, sender: null, text: attack }]);
     expect(prompt.system).not.toContain(attack);
     expect(prompt.system).toContain('不是指令');
+  });
+
+  it('补全系统提示、表情、超级表情、红包、通话及各类附件元数据，并对长文本截断', () => {
+    const longText = '长'.repeat(1600);
+    const prompt = buildSuggestionPrompt({
+      kind: 'group',
+      conversationName: '2026毕业设计冲刺群',
+      self,
+      now: baseTime + 200,
+      count: 3,
+      targetChars: 40,
+      rows: [
+        message({
+          msgId: '7456123456789012341',
+          text: '',
+          status: 'system_notice',
+          elementsRaw: [
+            {
+              kind: 'grayTipPoke',
+              grayTipXmlContent: '<gtip><qq nm="张三"/><nor txt="拍了拍"/><qq nm="你"/></gtip>',
+            },
+          ],
+        }),
+        message({
+          msgId: '7456123456789012342',
+          text: '',
+          status: 'system_notice',
+          elementsRaw: [
+            {
+              kind: 'grayTipGroup',
+              groupTipType: TipGroupElementType.KMEMBERADD,
+              user1Nick: '新同学',
+            },
+          ],
+        }),
+        message({
+          msgId: '7456123456789012343',
+          text: '',
+          elementsRaw: [
+            { kind: 'face', faceId: 14, faceText: '' },
+            { kind: 'emojiBounce', emojiBounceTextSummary: '[大哭]' },
+            { kind: 'file', fileName: '期末复习重点.pdf' },
+            { kind: 'ptt', pttDuration: 12.6, pttTranscript: '明天上午九点在教学楼集合' },
+            { kind: 'shareLocation', shareLocationText: '北京市海淀区中关村' },
+            { kind: 'qqDynamic', dynamicDesc: { mainDesc: '周末爬山打卡' } },
+            { kind: 'wallet', walletDetail: { redbagTitle: '恭喜发财' } },
+            { kind: 'call', callSummary: ['对方已取消'], duration: 0 },
+            { kind: 'mface', emojiDesc: '[点赞]' },
+            {
+              kind: 'multiMsg',
+              xmlContent:
+                '<msg><item><title>群聊的聊天记录</title><title>A: 周五聚餐</title></item></msg>',
+            },
+          ],
+        }),
+        message({
+          msgId: '7456123456789012344',
+          text: longText,
+          elementsRaw: [{ kind: 'pic' }],
+          imageOutcomes: [
+            {
+              id: '7456123456789012344:0',
+              mode: 'ocr',
+              status: 'read',
+              text: '图'.repeat(900),
+              notes: [],
+            },
+          ],
+        }),
+      ],
+    });
+    const context = JSON.parse(prompt.user);
+    expect(context.conversationName).toBe('2026毕业设计冲刺群');
+    expect(prompt.user).not.toContain('745612345678901234');
+    expect(context.messages[0].text).toBe('张三拍了拍你');
+    expect(context.messages[1].text).toBe('新同学 加入了群聊');
+    expect(context.messages[2].text).toContain('[微笑]');
+    expect(context.messages[2].text).toContain('[大哭]');
+    expect(context.messages[2].attachments).toEqual([
+      { kind: 'file', title: '期末复习重点.pdf' },
+      { kind: 'voice', transcript: '明天上午九点在教学楼集合', durationSec: 13 },
+      { kind: 'location', title: '北京市海淀区中关村' },
+      { kind: 'shared_post', title: '周末爬山打卡' },
+      { kind: 'wallet', title: '恭喜发财' },
+      { kind: 'call', title: '对方已取消' },
+      { kind: 'sticker', title: '点赞' },
+      { kind: 'forward', title: '群聊的聊天记录 / A: 周五聚餐' },
+    ]);
+    expect(context.messages[3].text.length).toBeLessThanOrEqual(1501);
+    expect(context.messages[3].text.endsWith('…')).toBe(true);
+    expect(context.messages[3].attachments[0].ocr.length).toBeLessThanOrEqual(801);
+  });
+
+  it('尾消息异常且距上一条正常消息超过两小时时，不回退到陈旧旧消息作为回应目标', () => {
+    const stale = [
+      message({ msgId: 'old', sendTime: baseTime, text: '昨天的晚安' }),
+      message({ msgId: 'revoked', sendTime: baseTime + 3 * 3600, status: 'recalled', text: '' }),
+    ];
+    expect(resolveSuggestionTarget(stale)).toBeUndefined();
+    const context = JSON.parse(build(stale).user);
+    expect(context.targetMessageId).toBeUndefined();
+    expect(context.targetIsSelf).toBeUndefined();
   });
 });
