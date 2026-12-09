@@ -1059,10 +1059,7 @@ export function QqFile({
       : '准备保存…';
   const fileRef = useRef<HTMLDivElement>(null);
   return (
-    <div
-      ref={fileRef}
-      className={cn('qq-media-file', hasDownloadAction && 'qq-media-file-downloadable')}
-    >
+    <div ref={fileRef} className="qq-media-file qq-media-file-downloadable">
       <MessageLayoutChange
         anchor={fileRef}
         details={[['.qq-media-file-size', working, downloading, showError, errorText]]}
@@ -1107,14 +1104,15 @@ export function QqFile({
           </span>
         </span>
       </button>
-      {hasDownloadAction ? (
-        <div
-          className="qq-file-action"
-          data-paused={paused || undefined}
-          onClick={(event) => event.stopPropagation()}
-          onMouseDown={(event) => event.stopPropagation()}
-        >
-          {progress ? (
+      <div
+        className="qq-file-action"
+        data-paused={paused || undefined}
+        aria-hidden={!hasDownloadAction || undefined}
+        onClick={(event) => event.stopPropagation()}
+        onMouseDown={(event) => event.stopPropagation()}
+      >
+        {hasDownloadAction ? (
+          progress ? (
             <FileDownloadRing
               progress={progress}
               onCancel={mediaSave.isBusy(source) ? () => void mediaSave.cancel(source) : undefined}
@@ -1154,9 +1152,9 @@ export function QqFile({
             >
               <Download size={15} aria-hidden />
             </button>
-          ) : null}
-        </div>
-      ) : null}
+          ) : null
+        ) : null}
+      </div>
     </div>
   );
 }

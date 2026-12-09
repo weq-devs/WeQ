@@ -2066,12 +2066,33 @@ describe('sendFile（群文件 / 私聊文件）', () => {
     };
   }
 
-  it('群文件：上传 + 发布，回执带上 fileId / md5 / fastUpload', async () => {
+  it('群文件：上传 + 发布，回执带上 fileId / md5 / fastUpload 并登记发送文件来源', async () => {
     const filePath = path.join(dir, 'sent.txt');
     const body = 'hello 群文件\n';
     await fsp.writeFile(filePath, body);
     const native = groupFileNative();
-    const svc = new MessageSendService(native as never, fakeSession(), () => 1);
+    const retainedFiles: unknown[] = [];
+    const svc = new MessageSendService(
+      native as never,
+      fakeSession(),
+      () => 1,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      async (entry) => {
+        retainedFiles.push(entry);
+      },
+    );
 
     const outcome = await svc.sendFile({ peerType: 'group', targetId: '555', path: filePath });
 
@@ -2087,6 +2108,9 @@ describe('sendFile（群文件 / 私聊文件）', () => {
     expect(native.calls.map((c) => `${c.command.toString(16)}_${c.subCommand}`)).toEqual([
       '6d6_0',
       '6d9_4',
+    ]);
+    expect(retainedFiles).toEqual([
+      { kind: 'group', conv: '555', fileToken: 'fileid-1', senderUid: 'u_me' },
     ]);
   });
 
@@ -2187,7 +2211,31 @@ describe('sendFile（群文件 / 私聊文件）', () => {
         );
       },
     };
-    const svc = new MessageSendService(native as never, fakeSession(), () => 1);
+    const retainedMessages: unknown[] = [];
+    const retainedFiles: unknown[] = [];
+    const svc = new MessageSendService(
+      native as never,
+      fakeSession(),
+      () => 1,
+      undefined,
+      async (message) => {
+        retainedMessages.push(message);
+      },
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      async (entry) => {
+        retainedFiles.push(entry);
+      },
+    );
     const outcome = await svc.sendFile({
       peerType: 'c2c',
       targetId: 'u_friend',
@@ -2199,6 +2247,29 @@ describe('sendFile（群文件 / 私聊文件）', () => {
     expect(outcome.peerType).toBe('c2c');
     expect(outcome.uid).toBe('u_friend');
     expect(outcome.fileId).toBe('temp-uuid-1');
+    expect(retainedFiles).toEqual([
+      { kind: 'c2c', conv: 'u_friend', fileToken: 'temp-uuid-1', senderUid: 'u_me' },
+    ]);
+    expect(retainedMessages).toHaveLength(1);
+    expect(retainedMessages[0]).toMatchObject({
+      kind: 'c2c',
+      conv: 'u_friend',
+      msgSeq: '88',
+      senderUid: 'u_me',
+      sourceFormat: 'protocol',
+      localSent: true,
+      ntSeqVerified: true,
+      elements: [
+        {
+          type: 'file',
+          data: {
+            fileName: 'temp-file.txt',
+            fileToken: 'temp-uuid-1',
+            fileHash: 'temp-hash-1',
+          },
+        },
+      ],
+    });
     expect(oidbCalls).toEqual(['e37_1700', 'e37_800']);
     expect(ssoCalls.map((c) => c.cmd)).toEqual(['MessageSvc.PbSendMsg']);
     const sent = decode(SEND_MESSAGE_REQUEST, ssoCalls[0]!.body) as {

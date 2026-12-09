@@ -3006,6 +3006,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           () => (userConfig.getSetting('composerFont').size === 'mixed' ? 'mixed' : 'none'),
           (token, name, size, path) =>
             favoriteImportFiles.rememberSentFile(token, name, size, path),
+          (entry) => gapHistory.retainSentFile(entry),
         ),
         interaction: new InteractionService(platform.native.ntHelper, session, resolveOnlinePid),
         groupModeration: new GroupModerationService(
@@ -4028,6 +4029,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           () => (userConfig.getSetting('composerFont').size === 'mixed' ? 'mixed' : 'none'),
           (token, name, size, path) =>
             favoriteImportFiles.rememberSentFile(token, name, size, path),
+          (entry) => gapHistory.retainSentFile(entry),
         ),
         interaction: new InteractionService(platform.native.ntHelper, session, livePid),
         groupModeration: new GroupModerationService(

@@ -27,7 +27,7 @@ import {
   renderProtocolMessageDecoration,
   type RenderElement,
 } from './msg_view';
-import { RoamMsgCacheDb } from './roam_msg_cache';
+import { RoamMsgCacheDb, type SentFileRecord } from './roam_msg_cache';
 import type { UnreadSequenceRange } from './unread_info';
 import type { DeletedMsgStore } from './deleted_msgs';
 import { mediaElementFromRenderElement, type MediaElement } from './media_url';
@@ -313,6 +313,11 @@ export class GapHistoryService {
   /** Batch coverage is committed only after this durable cache write succeeds. */
   async retainForBatch(messages: GapFetchedMessage[]): Promise<void> {
     for (let i = 0; i < messages.length; i += 80) await this.cache.store(messages.slice(i, i + 80));
+  }
+
+  /** 记录通过 WeQ 发出的文件标识，供后续漫游记录识别来源而不标成「漫游」。 */
+  async retainSentFile(entry: SentFileRecord): Promise<void> {
+    await this.cache.recordSentFile(entry);
   }
 
   async cachedForExport(

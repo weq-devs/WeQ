@@ -80,6 +80,7 @@ import {
 import { getLogger } from '../common/logger';
 import { bundledSystemFaceText, suppliedSystemFaceText } from '../common/system_face_text';
 import { toGapMessage, type GapFetchedMessage } from './gap_history';
+import type { SentFileRecord } from './roam_msg_cache';
 import type { MediaDownloadService } from './media_download';
 import type { SentMediaKind, StagedSentMedia } from './sent_media_cache';
 
@@ -622,6 +623,7 @@ export class MessageSendService {
       size: number,
       path: string,
     ) => void,
+    private readonly retainSentFile?: (entry: SentFileRecord) => Promise<void>,
   ) {}
 
   private recordConfirmed(
@@ -1439,7 +1441,24 @@ export class MessageSendService {
         onProgress: params.onProgress,
         onUploaded: params.onUploaded,
       });
-      if (result.published) this.recordConfirmed('group', String(target.uin));
+      if (result.published) {
+        this.recordConfirmed('group', String(target.uin));
+        if (this.retainSentFile && result.fileId) {
+          try {
+            await this.retainSentFile({
+              kind: 'group',
+              conv: String(target.uin),
+              fileToken: result.fileId,
+              senderUid: this.session.selfUid ?? '',
+            });
+          } catch (error) {
+            logger.warn('sent group file origin persistence failed', {
+              event: 'sent-message-persistence',
+              error: String(error),
+            });
+          }
+        }
+      }
       logger.info(
         result.fastUpload
           ? `群文件秒传命中（服务端已有同 md5 资源，未上传字节）: ${result.fileName}`
@@ -1515,7 +1534,70 @@ export class MessageSendService {
     );
 
     const receipt = result.receipt;
-    if (result.sent) this.recordConfirmed(target.scene, target.uid, receipt);
+    let hint = result.finalized
+      ? undefined
+      : 'finalize（0xE37_800）失败，已按不带 field6 的版本发出；文件本身仍可下载。';
+    if (result.sent) {
+      this.recordConfirmed(target.scene, target.uid, receipt);
+      if (this.retainSentFile && result.fileId) {
+        try {
+          await this.retainSentFile({
+            kind: 'c2c',
+            conv: target.uid,
+            fileToken: result.fileId,
+            senderUid: selfUid,
+          });
+        } catch (error) {
+          logger.warn('sent private file origin persistence failed', {
+            event: 'sent-message-persistence',
+            error: String(error),
+          });
+        }
+      }
+      if (this.retainSent && receipt && receipt.privateSequence > 0) {
+        const timestamp = receipt.timestamp || Math.floor(Date.now() / 1000);
+        const msgId = String(receipt.random > 0 ? receipt.random : Date.now());
+        try {
+          await this.retainSent({
+            kind: 'c2c',
+            conv: target.uid,
+            msgId,
+            msgSeq: String(receipt.privateSequence),
+            msgRandom: String(receipt.random),
+            senderUid: selfUid,
+            senderUin: String(selfUin),
+            sendTime: String(timestamp),
+            elements: [
+              {
+                type: 'file',
+                data: {
+                  elementId: 0n,
+                  isSender: true,
+                  subType: 0,
+                  fileName: result.fileName,
+                  filePath: '',
+                  fileSize: result.fileSize,
+                  fileToken: result.fileId,
+                  ...(result.fileHash ? { fileHash: result.fileHash } : {}),
+                  ...(result.md5Hex ? { md5Bytes2: result.md5Hex } : {}),
+                  uploadTime: timestamp,
+                },
+              },
+            ],
+            sourceFormat: 'protocol',
+            localSent: true,
+            ntSeqVerified: true,
+          });
+        } catch (error) {
+          // 已发出的私聊文件不能因本地留存失败变成可重发的失败状态。
+          logger.warn('sent private file persistence failed', {
+            event: 'sent-message-persistence',
+            error: String(error),
+          });
+          hint = `${hint ? `${hint}；` : ''}消息已发送，但本地保存失败。`;
+        }
+      }
+    }
     return {
       ok: result.sent,
       peerType: target.peerType,
@@ -1540,9 +1622,7 @@ export class MessageSendService {
             timestamp: receipt.timestamp,
           }
         : {}),
-      ...(result.finalized
-        ? {}
-        : { hint: 'finalize（0xE37_800）失败，已按不带 field6 的版本发出；文件本身仍可下载。' }),
+      ...(hint ? { hint } : {}),
     };
   }
 
@@ -1618,13 +1698,94 @@ export class MessageSendService {
       params.file,
     );
     if (result.ok) {
-      if (target.scene === 'group') this.recordConfirmed('group', String(target.uin));
-      else if ('random' in result) {
-        this.recordConfirmed(target.scene, target.uid, {
-          random: result.random ?? 0,
-          privateSequence: result.privateSequence ?? 0,
-          groupSequence: 0,
-        });
+      if (target.scene === 'group') {
+        this.recordConfirmed('group', String(target.uin));
+        if (this.retainSentFile && result.fileId) {
+          try {
+            await this.retainSentFile({
+              kind: 'group',
+              conv: String(target.uin),
+              fileToken: result.fileId,
+              senderUid: this.session.selfUid ?? '',
+            });
+          } catch (error) {
+            logger.warn('sent forwarded group file origin persistence failed', {
+              event: 'sent-message-persistence',
+              error: String(error),
+            });
+          }
+        }
+      } else {
+        if ('random' in result) {
+          this.recordConfirmed(target.scene, target.uid, {
+            random: result.random ?? 0,
+            privateSequence: result.privateSequence ?? 0,
+            groupSequence: 0,
+          });
+        }
+        if (this.retainSentFile && result.fileId) {
+          try {
+            await this.retainSentFile({
+              kind: 'c2c',
+              conv: target.uid,
+              fileToken: result.fileId,
+              senderUid: this.session.selfUid ?? '',
+            });
+          } catch (error) {
+            logger.warn('sent forwarded private file origin persistence failed', {
+              event: 'sent-message-persistence',
+              error: String(error),
+            });
+          }
+        }
+        if (
+          this.retainSent &&
+          this.session.selfUid &&
+          'privateSequence' in result &&
+          result.privateSequence &&
+          result.privateSequence > 0
+        ) {
+          const timestamp = Math.floor(Date.now() / 1000);
+          const random = result.random ?? 0;
+          const msgId = String(random > 0 ? random : Date.now());
+          try {
+            await this.retainSent({
+              kind: 'c2c',
+              conv: target.uid,
+              msgId,
+              msgSeq: String(result.privateSequence),
+              msgRandom: String(random),
+              senderUid: this.session.selfUid,
+              senderUin: String(this.selfUin()),
+              sendTime: String(timestamp),
+              elements: [
+                {
+                  type: 'file',
+                  data: {
+                    elementId: 0n,
+                    isSender: true,
+                    subType: 0,
+                    fileName: params.file.fileName,
+                    filePath: '',
+                    fileSize: params.file.fileSize,
+                    fileToken: result.fileId,
+                    ...(params.file.fileHash ? { fileHash: params.file.fileHash } : {}),
+                    ...(params.file.md5Hex ? { md5Bytes2: params.file.md5Hex } : {}),
+                    uploadTime: timestamp,
+                  },
+                },
+              ],
+              sourceFormat: 'protocol',
+              localSent: true,
+              ntSeqVerified: true,
+            });
+          } catch (error) {
+            logger.warn('sent forwarded private file persistence failed', {
+              event: 'sent-message-persistence',
+              error: String(error),
+            });
+          }
+        }
       }
     }
     return result;

@@ -615,6 +615,77 @@ describe('offline roaming timeline cache pages', () => {
       });
     },
   );
+  it('已发文件记录的 fileToken 在漫游查询、导出与按 ID 回查中都补标 sentFromWeq', async () => {
+    const { cache, path, nt } = setup();
+    await cache.recordSentFile({
+      kind: 'group',
+      conv: 'synthetic-conversation',
+      fileToken: '/sent-group-file-token',
+      senderUid: 'u_sender',
+    });
+    const ownFile: GapFetchedMessage = {
+      ...message(13353, 'group'),
+      msgId: '99001',
+      msgRandom: '99001',
+      senderUid: 'u_sender',
+      sourceFormat: 'protocol',
+      elements: [
+        {
+          type: 'file',
+          data: {
+            elementId: 0n,
+            fileName: 'master.mp3',
+            filePath: '',
+            fileSize: 6_900_000,
+            fileToken: '/sent-group-file-token',
+          },
+        },
+      ],
+    };
+    const otherSenderFile: GapFetchedMessage = {
+      ...ownFile,
+      msgSeq: '13354',
+      msgId: '99002',
+      msgRandom: '99002',
+      senderUid: 'u_other',
+    };
+    const unrelatedFile: GapFetchedMessage = {
+      ...ownFile,
+      msgSeq: '13355',
+      msgId: '99003',
+      msgRandom: '99003',
+      elements: [
+        {
+          type: 'file',
+          data: {
+            elementId: 0n,
+            fileName: 'other.mp3',
+            filePath: '',
+            fileSize: 1024,
+            fileToken: '/other-file-token',
+          },
+        },
+      ],
+    };
+    await cache.store([ownFile, otherSenderFile, unrelatedFile]);
+
+    const reopened = new RoamMsgCacheDb(nt, path);
+    const queried = await reopened.query('group', 'synthetic-conversation', 13353, 13355);
+    expect(queried.map((row) => [row.msgSeq, row.sentFromWeq])).toEqual([
+      ['13353', true],
+      ['13354', undefined],
+      ['13355', undefined],
+    ]);
+    const exported = await reopened.allForExport('group', 'synthetic-conversation');
+    expect(exported.map((row) => [row.msgSeq, row.sentFromWeq])).toEqual([
+      ['13353', true],
+      ['13354', undefined],
+      ['13355', undefined],
+    ]);
+    expect((await reopened.findByMsgId('99001'))?.sentFromWeq).toBe(true);
+    expect((await reopened.findByMsgId('99002'))?.sentFromWeq).toBeUndefined();
+    expect((await reopened.findByMsgId('99003'))?.sentFromWeq).toBeUndefined();
+  });
   it('reads group cache pages in either direction, including cache-only history', async () => {
     const { cache, history } = setup();
     await cache.store(Array.from({ length: 120 }, (_, i) => message(i + 1)));
