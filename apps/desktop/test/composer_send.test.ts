@@ -1446,4 +1446,76 @@ describe('输入区发送交接', () => {
       f.close();
     }
   });
+
+  it('输入框仅挂着引用消息或外部附件时，单击收藏与商城表情插入输入框而不直接发送', async () => {
+    const favToken = '[[chat:fav:personal::ori:aabbccddeeff.png]]';
+    const marketToken = '[[chat:mface:100:112233]]';
+    const f = mount();
+    try {
+      f.render({
+        messages: [
+          {
+            id: 'quoted-emoji',
+            conversationId: f.props.conversation.id,
+            senderId: f.props.user.id,
+            body: '被引用消息',
+            msgSeq: '201',
+            clientSeq: '9',
+            createdAt: '2026-10-18T12:00:00Z',
+          },
+        ],
+      });
+      type(f.editor(), '');
+      act(() =>
+        f.host
+          .querySelector('[data-message-id="quoted-emoji"] .message-bubble')!
+          .dispatchEvent(
+            new MouseEvent('contextmenu', { bubbles: true, clientX: 100, clientY: 100 }),
+          ),
+      );
+      act(() => document.querySelector<HTMLButtonElement>('[aria-label="引用"]')!.click());
+      expect(f.host.querySelector('.composer-quote-slot')).not.toBeNull();
+
+      const openEmoji = () =>
+        act(() =>
+          f.host.querySelector<HTMLButtonElement>('.composer-tools button[title="表情"]')!.click(),
+        );
+      openEmoji();
+      act(() =>
+        f.host.querySelector<HTMLButtonElement>('.emoji-tabs button[aria-label="收藏"]')!.click(),
+      );
+      act(() => f.host.querySelector<HTMLButtonElement>('.emoji-panel .emoji-cell')!.click());
+      expect(f.onSend).not.toHaveBeenCalled();
+      expect(serializeComposer(f.editor())).toBe(favToken);
+      expect(f.host.querySelector('.composer-quote-slot')).not.toBeNull();
+
+      // 清空正文仍保留引用时，单击商城表情同样插入输入框而不直发
+      type(f.editor(), '');
+      openEmoji();
+      act(() =>
+        f.host
+          .querySelector<HTMLButtonElement>('.emoji-tabs button[aria-label="商城表情"]')!
+          .click(),
+      );
+      act(() => f.host.querySelector<HTMLButtonElement>('.composer-preview-card')!.click());
+      act(() => f.host.querySelector<HTMLButtonElement>('.emoji-panel .emoji-cell')!.click());
+      expect(f.onSend).not.toHaveBeenCalled();
+      expect(serializeComposer(f.editor())).toBe(marketToken);
+      expect(f.host.querySelector('.composer-quote-slot')).not.toBeNull();
+
+      // 移除引用并存在外部附件时，单击收藏表情同样只插入输入框
+      act(() => f.host.querySelector<HTMLButtonElement>('.composer-quote-slot button')!.click());
+      type(f.editor(), '');
+      f.render({ hasExternalAttachments: true });
+      openEmoji();
+      act(() =>
+        f.host.querySelector<HTMLButtonElement>('.emoji-tabs button[aria-label="收藏"]')!.click(),
+      );
+      act(() => f.host.querySelector<HTMLButtonElement>('.emoji-panel .emoji-cell')!.click());
+      expect(f.onSend).not.toHaveBeenCalled();
+      expect(serializeComposer(f.editor())).toBe(favToken);
+    } finally {
+      f.close();
+    }
+  });
 });

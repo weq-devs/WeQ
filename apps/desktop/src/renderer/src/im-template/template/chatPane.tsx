@@ -4059,7 +4059,9 @@ function ChatPaneContent({
       const hasDraft =
         currentBody.length > 0 ||
         mediaAttachmentRef.current.length > 0 ||
-        pendingSuperEmoji !== null;
+        pendingSuperEmoji !== null ||
+        pendingQuoteRef.current !== null ||
+        hasExternalAttachments;
       if (!hasDraft && !sendGateReason && !readOnly && !restoringDraftMedia && !preparingMedia) {
         sendDirectEmoji(item);
         return;
