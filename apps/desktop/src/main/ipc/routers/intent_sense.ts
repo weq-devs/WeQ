@@ -124,6 +124,7 @@ export const configPatch = z.object({
   apiTimeoutSeconds: tuning('apiTimeoutSeconds'),
   apiCooldownSeconds: tuning('apiCooldownSeconds'),
   suggestionApiTimeoutSeconds: tuning('suggestionApiTimeoutSeconds'),
+  suggestionApiCooldownSeconds: tuning('suggestionApiCooldownSeconds'),
   suggestionDebounceSeconds: tuning('suggestionDebounceSeconds'),
   suggestionCacheSeconds: tuning('suggestionCacheSeconds'),
   suggestionExpiryMinutes: tuning('suggestionExpiryMinutes'),

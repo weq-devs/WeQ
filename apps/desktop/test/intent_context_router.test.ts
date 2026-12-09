@@ -23,6 +23,8 @@ it('推荐过期时间接受 -1 永不过期、0 立即过期和自定分钟，�
     await caller.setConfig({ suggestionExpiryMinutes: value });
     expect(service.setConfig).toHaveBeenLastCalledWith({ suggestionExpiryMinutes: value });
   }
+  await caller.setConfig({ suggestionApiCooldownSeconds: 15 });
+  expect(service.setConfig).toHaveBeenLastCalledWith({ suggestionApiCooldownSeconds: 15 });
   const calls = service.setConfig.mock.calls.length;
   for (const value of [
     -2,

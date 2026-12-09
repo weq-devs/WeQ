@@ -869,6 +869,7 @@ export class IntentSenseService {
         this.suggestionCache.clear();
         this.suggestionInFlight.clear();
         this.suggestionApiCooldownUntil = 0;
+        this.suggestionApiCooldownUntil = 0;
         this.lastSuggestionApiError = null;
       }
       if (kind === 'profile') {
@@ -2478,7 +2479,7 @@ export class IntentSenseService {
         durationMs: 0,
         inputMessages: rows.length,
       };
-      if (!endpoint || Date.now() < this.suggestionApiCooldownUntil) {
+      if (!endpoint || (!manualRefresh && Date.now() < this.suggestionApiCooldownUntil)) {
         if (endpoint) trace.error = '模型服务处于失败冷却期，本轮使用本地候选。';
         return fallbackLocal();
       }
@@ -2605,6 +2606,7 @@ export class IntentSenseService {
         log('响应汇总', trace.response);
         if (typeof body.model === 'string' && body.model.trim()) model = body.model;
         usage = parseApiUsage(body);
+        this.suggestionApiCooldownUntil = 0;
         this.lastSuggestionApiError = null;
         const parsed = extractJsonBlock(pickMessageText(body.choices?.[0]?.message)) as {
           summary?: unknown;
@@ -2640,7 +2642,8 @@ export class IntentSenseService {
         if (details.entry?.generation)
           details.entry.generation.requestDurationMs = requestDurationMs;
         trace.error = error instanceof Error ? error.message : String(error);
-        this.suggestionApiCooldownUntil = Date.now() + this.config.apiCooldownSeconds * 1000;
+        this.suggestionApiCooldownUntil =
+          Date.now() + this.config.suggestionApiCooldownSeconds * 1000;
         this.lastSuggestionApiError = error instanceof Error ? error.message : String(error);
         logger.debug('intent-sense suggestions failed', {
           event: 'intent-sense-suggestions-failed',
