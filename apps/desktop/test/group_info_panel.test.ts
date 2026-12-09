@@ -167,6 +167,31 @@ describe('群资料面板', () => {
     mountPanel();
     expect(document.querySelector('.group-info-member-row')?.textContent).toContain('测试成员');
   });
+  it('按实际角色显示管理身份，并保留 QQ 配置选出的头衔', () => {
+    const cases = [
+      [{ role: 'owner', customTitle: '项目组长' }, ['群主', '项目组长']],
+      [{ role: 'admin', titleDisplay: 315, levelName: '活跃成员' }, ['管理员', '活跃成员']],
+      [{ role: 'admin', titleDisplay: 333, customTitle: '讲师' }, ['管理员', '老师']],
+      [{ role: 'owner', titleDisplay: 300, customTitle: '项目组长' }, ['群主']],
+      [{ role: 'member', titleDisplay: 301, levelName: '新成员' }, ['新成员']],
+    ] as const;
+    const members = cases.map(([fields], index) => ({
+      ...CONVERSATION.members[0],
+      id: `uid-${index}`,
+      ...fields,
+    }));
+    mountPanel(undefined, undefined, {
+      conversation: { ...CONVERSATION, members },
+      onOpenMember: vi.fn(),
+    });
+    const rows = [...document.querySelectorAll('.group-info-member-row')];
+    expect(
+      rows.map((row) => [...row.querySelectorAll('small')].map((badge) => badge.textContent)),
+    ).toEqual(cases.map(([, labels]) => labels));
+    expect(rows[0]?.getAttribute('aria-description')).toBe('群主');
+    expect(rows[1]?.getAttribute('aria-description')).toBe('管理员');
+    expect(rows[4]?.hasAttribute('aria-description')).toBe(false);
+  });
   it('成员面板尺寸可见时请求名单，隐藏后释放，尺寸变化不重复请求', () => {
     let panelSize: ((width: number, height: number) => void) | undefined;
     vi.stubGlobal(
