@@ -19,6 +19,10 @@ export function isCapabilityTool(name: string): boolean {
 /** 有 QQ 操作授权的桌面 MCP 可通过目录调用这些已实现的操作。 */
 export const MCP_WRITE_TOOLS: ReadonlySet<string> = new Set([
   'send_text_message',
+  'send_media_message',
+  'send_file_message',
+  'send_rich_message',
+  'send_forward_message',
   'send_poke',
   'set_message_reaction',
 ]);
@@ -77,6 +81,7 @@ const READ_ONLY_TOOLS = new Set([
   'download_group_file',
   'transcribe_voice_message',
   'get_ocr_status',
+  'ocr_image_text',
   'analyze_chat_image',
   'list_dataline_conversations',
   'get_dataline_messages',
@@ -88,6 +93,9 @@ const READ_ONLY_TOOLS = new Set([
   'list_db_tables',
   'get_db_columns',
   'get_peer_stats',
+  'get_qq_show_url',
+  'get_flash_share_link',
+  'fetch_history_window',
   'get_group_honor',
   'get_group_albums',
   'get_group_album_photos',

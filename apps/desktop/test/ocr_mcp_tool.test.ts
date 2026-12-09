@@ -30,6 +30,7 @@ const mocks = vi.hoisted(() => ({
   findFile: vi.fn(),
   runLocalOcr: vi.fn(),
   getGroupMessageById: vi.fn(),
+  getC2cMessageById: vi.fn(),
   pic: null as unknown,
   /** 平台能力：本机有没有可用的本地识别引擎（null = 有）。 */
   localOcrBlocker: null as string | null,
@@ -50,7 +51,14 @@ vi.mock('../src/main/context/app_context', () => ({
   getAppContext: () => ({
     services: {
       accountConfig: { getRecord: () => mocks.record },
-      msgs: { getGroupMessageById: mocks.getGroupMessageById, getC2cMessageById: vi.fn() },
+      msgs: {
+        getGroupMessageById: mocks.getGroupMessageById,
+        getC2cMessageById: mocks.getC2cMessageById,
+      },
+      profile: {
+        getProfileByUin: async (uin: bigint) =>
+          uin === 123456n ? { uid: 'u_peer', uin: 123456n, nick: 'Peer' } : null,
+      },
       fileSearch: { findFile: mocks.findFile },
       chatImageOcr: { recognize: mocks.recognize },
     },
@@ -78,6 +86,7 @@ vi.mock('../src/main/ocr/local', () => ({
 vi.mock('../src/main/media_protocol', () => ({ resolveOcrChatImageFile: mocks.retrieveImage }));
 
 import { AI_TOOLS } from '../src/main/mcp/tools';
+import { withToolExecutionOptions } from '../src/main/mcp/account_scope';
 import { OcrResultCache } from '@weq/service';
 
 function tool(name: string) {
@@ -269,6 +278,25 @@ describe('ocr_image_text', () => {
     expect(out.source).toBe('local');
     expect(mocks.runLocalOcr).toHaveBeenCalledWith('/tmp/shot.png', mocks.localModel);
     await expect(ocr({ path: '/tmp/shot.png', engine: 'online' })).rejects.toThrow(/fileToken/);
+  });
+
+  it('外部 MCP 与沙箱模式禁止通过 path 读取本机图片，并支持私聊 QQ 号解析', async () => {
+    mocks.localModel = { modelId: 'ppocr-v5-mobile', paths: {} };
+    await expect(
+      withToolExecutionOptions({ externalMcp: true }, () => ocr({ path: '/tmp/shot.png' })),
+    ).rejects.toThrow('不支持识别本机路径文件');
+    await expect(
+      withToolExecutionOptions({ permissionMode: 'sandbox' }, () => ocr({ path: '/tmp/shot.png' })),
+    ).rejects.toThrow('不支持识别本机路径文件');
+    mocks.getC2cMessageById.mockResolvedValueOnce({
+      sendTime: 1_700_000_000n,
+      elements: [mocks.pic],
+    });
+    const out = await withToolExecutionOptions({ externalMcp: true }, () =>
+      ocr({ kind: 'c2c', conv: '123456', msgId: '789' }),
+    );
+    expect(mocks.getC2cMessageById).toHaveBeenCalledWith('u_peer', 789n);
+    expect(out).toMatchObject({ ok: true, source: 'online', text: '在线结果' });
   });
 
   it('两条腿都没有时返回 ok=false，而不是抛错', async () => {

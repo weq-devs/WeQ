@@ -435,9 +435,10 @@ export class DesktopMcpGateway {
           : tool.name === 'switch_account'
             ? '选择当前 MCP 会话的账号。目标就绪后返回，其他客户端与桌面窗口继续使用原账号。'
             : tool.description;
+      const schema = tool.externalInput ?? tool.input;
       server.registerTool(
         tool.name,
-        { description, inputSchema: tool.input.shape },
+        { description, inputSchema: schema.shape },
         async (args, { signal }) => {
           try {
             const value = await this.runTool(session, tool.name, args, signal);

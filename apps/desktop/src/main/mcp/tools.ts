@@ -56,6 +56,7 @@ import {
   isDatalineSelfUid,
   isDatalineUid,
   isGroupTempChatType,
+  messageFontSizeEffect,
   ProtoMsg,
 } from '@weq/codec';
 import { WalletFlag48417Wire } from '@weq/codec/proto/msg/element';
@@ -139,6 +140,8 @@ export interface AiTool {
   description: string;
   /** Zod object schema; `.shape` is handed to MCP / converted for the assistant. */
   input: z.ZodObject<z.ZodRawShape>;
+  /** 外部 MCP 与内置沙箱使用的收窄 schema（省略本机路径等敏感入参）。 */
+  externalInput?: z.ZodObject<z.ZodRawShape>;
   /** Returns plain JSON-serializable data (no bigint / Uint8Array). */
   run: (args: Record<string, unknown>) => Promise<unknown>;
   /**
@@ -504,6 +507,75 @@ async function resolveConv(
   return conv;
 }
 
+async function buddyCategoryNames(svc: AccountServices): Promise<Map<number, string>> {
+  const map = new Map<number, string>();
+  if (typeof svc.profile?.listCategories !== 'function') return map;
+  const categories = await svc.profile.listCategories();
+  for (const cat of categories) {
+    if (cat.name) map.set(cat.id, cat.name);
+  }
+  return map;
+}
+
+type SelfGroupRole = 'owner' | 'admin' | 'member';
+
+async function currentSelfUid(svc: AccountServices): Promise<string> {
+  const cached =
+    typeof svc.profile?.getCachedSelfProfile === 'function'
+      ? await svc.profile.getCachedSelfProfile()
+      : null;
+  if (cached?.uid) return cached.uid;
+  const live =
+    typeof svc.profile?.getSelfProfile === 'function' ? await svc.profile.getSelfProfile() : null;
+  return live?.uid ?? '';
+}
+
+async function selfGroupRoles(
+  svc: AccountServices,
+  groups: ReadonlyArray<{ groupCode: bigint; ownerUid?: string }>,
+): Promise<Map<string, SelfGroupRole>> {
+  const roles = new Map<string, SelfGroupRole>();
+  if (groups.length === 0) return roles;
+  const selfUid = await currentSelfUid(svc);
+  if (!selfUid) return roles;
+  const needMemberLookup = groups.some((g) => g.ownerUid !== selfUid);
+  const memberAdmin = new Map<string, number>();
+  if (needMemberLookup && typeof svc.groupInfo?.listUserGroups === 'function') {
+    const memberships = await svc.groupInfo.listUserGroups(selfUid, 'all', 0);
+    for (const m of memberships) {
+      memberAdmin.set(m.groupCode.toString(), m.adminFlag);
+    }
+  }
+  for (const g of groups) {
+    const code = g.groupCode.toString();
+    if (g.ownerUid && g.ownerUid === selfUid) {
+      roles.set(code, 'owner');
+    } else if (memberAdmin.has(code)) {
+      roles.set(code, (memberAdmin.get(code) ?? 0) > 0 ? 'admin' : 'member');
+    }
+  }
+  return roles;
+}
+
+function essenceContentSummary(
+  content: ReadonlyArray<{
+    type: number;
+    text?: string;
+    imageUrl?: string;
+    faceIndex?: number;
+    fileName?: string;
+  }>,
+): string {
+  const parts: string[] = [];
+  for (const item of content) {
+    if (item.text?.trim()) parts.push(item.text.trim());
+    else if (item.fileName?.trim()) parts.push(`[文件: ${item.fileName.trim()}]`);
+    else if (item.imageUrl) parts.push('[图片]');
+    else if (item.faceIndex !== undefined) parts.push(`[表情:${item.faceIndex}]`);
+  }
+  return parts.join(' ').trim();
+}
+
 /** 导出格式 → MIME（结果卡片显示用）。 */
 const EXPORT_MIME: Record<string, string> = {
   json: 'application/json',
@@ -785,6 +857,7 @@ function tool<I extends z.ZodRawShape>(def: {
   name: string;
   description: string;
   input: z.ZodObject<I>;
+  externalInput?: z.ZodObject<z.ZodRawShape>;
   run: (args: z.infer<z.ZodObject<I>>) => Promise<unknown>;
   assistantOnly?: boolean;
   structuredResult?: boolean;
@@ -958,7 +1031,7 @@ export const AI_TOOLS: AiTool[] = [
   tool({
     name: 'get_mail_message',
     description:
-      '只读预览 QQ 邮件，保留未读状态。返回邮件摘要与可用的附件 ID；bodyAvailable=false 表示 QQ 的简要详情未提供正文，可查看 snippet 或在邮箱中打开。会话邮件返回子邮件列表。提供正文时，可选提取指定主机的 HTTPS 链接。',
+      '读取 QQ 邮件详情。默认 allowMarkRead=false 仅做只读简要预览并保留未读状态；若返回 bodyAvailable=false 且需要完整正文或正文内链接，可显式传 allowMarkRead=true 走完整正文接口（QQ 邮箱服务端可能将该邮件标为已读）。会话邮件返回子邮件列表。提供正文时，可选提取指定主机的 HTTPS 链接。',
     input: z.object({
       id: z.string().min(1).max(2048).describe('list_mail_messages 返回的邮件 ID'),
       linkHosts: z
@@ -971,11 +1044,20 @@ export const AI_TOOLS: AiTool[] = [
         .max(10)
         .default([])
         .describe('允许返回的 HTTPS 链接主机名，精确匹配；省略时不提取链接'),
+      allowMarkRead: z
+        .boolean()
+        .default(false)
+        .describe('是否允许调用完整正文接口（可能将未读邮件标为已读）；默认 false 仅做只读预览'),
     }),
-    run: async ({ id, linkHosts }) =>
-      withMail(async (mail) =>
-        mailDetailForTool(await mail.preview(id, toolExecutionOptions().signal), linkHosts),
-      ),
+    run: async ({ id, linkHosts, allowMarkRead }) =>
+      withMail(async (mail) => {
+        const signal = toolExecutionOptions().signal;
+        if (allowMarkRead) {
+          const detail = await mail.read(id, signal, true);
+          return mailDetailForTool({ ...detail, bodyAvailable: !detail.thread }, linkHosts);
+        }
+        return mailDetailForTool(await mail.preview(id, signal), linkHosts);
+      }),
   }),
   tool({
     name: 'download_mail_attachment',
@@ -1399,28 +1481,42 @@ export const AI_TOOLS: AiTool[] = [
   tool({
     name: 'list_groups',
     description:
-      '列出当前账号加入的群聊（群号、群名等）。用来枚举/挑群，或把群名对上群号（只找某一个群更快的是 find_contact / search_groups）。拿到群号后接 get_messages / get_group_activity / list_group_members 等。',
+      '列出当前账号加入的群聊（群号、群名、当前账号群内角色 selfRole 等）。用来枚举/挑群，或把群名对上群号（只找某一个群更快的是 find_contact / search_groups）。拿到群号后接 get_messages / get_group_activity / list_group_members 等。',
     input: z.object({
       limit: z.number().int().min(1).max(500).default(100).describe('返回条数上限（最多 500）'),
       offset: z.number().int().min(0).default(0).describe('分页偏移'),
     }),
     run: async ({ limit, offset }) => {
-      const groups = await services().groupInfo.listAllGroups(limit, offset);
-      return groups.map(groupDetailToWire);
+      const svc = services();
+      const groups = await svc.groupInfo.listAllGroups(limit, offset);
+      const roles = await selfGroupRoles(svc, groups);
+      return groups.map((g) => {
+        const w = groupDetailToWire(g);
+        const selfRole = roles.get(w.groupCode);
+        return selfRole ? { ...w, selfRole } : w;
+      });
     },
   }),
 
   tool({
     name: 'list_buddies',
     description:
-      '列出当前账号的 QQ 好友（uid、uin、昵称、备注等）。用来枚举好友或把昵称对上 uid（只找某一个人更快的是 find_contact / search_buddies）。拿到 uid 后接 get_messages / inspect_timeline / get_user_profile 等。想要「和谁聊得最多」的排行用 rank_friends_by_activity，别自己遍历。',
+      '列出当前账号的 QQ 好友（uid、uin、分组 categoryId / categoryName 等）。用来枚举好友或把昵称对上 uid（只找某一个人更快的是 find_contact / search_buddies）。拿到 uid 后接 get_messages / inspect_timeline / get_user_profile 等。想要「和谁聊得最多」的排行用 rank_friends_by_activity，别自己遍历。',
     input: z.object({
       limit: z.number().int().min(1).max(500).default(100).describe('返回条数上限（最多 500）'),
       offset: z.number().int().min(0).default(0).describe('分页偏移'),
     }),
     run: async ({ limit, offset }) => {
-      const buddies = await services().profile.listBuddies(limit, offset);
-      return buddies.map(buddyToWire);
+      const svc = services();
+      const [buddies, categoryNames] = await Promise.all([
+        svc.profile.listBuddies(limit, offset),
+        buddyCategoryNames(svc),
+      ]);
+      return buddies.map((b) => {
+        const w = buddyToWire(b);
+        const categoryName = categoryNames.get(b.categoryId);
+        return categoryName ? { ...w, categoryName } : w;
+      });
     },
   }),
 
@@ -1428,7 +1524,7 @@ export const AI_TOOLS: AiTool[] = [
     name: 'search_buddies',
     description:
       '按昵称或备注模糊搜索好友（用于「找一下叫XX的好友」「我和谁的好友名字里有YY」等场景）。' +
-      '支持部分匹配、全拼与首字母，返回 uid、uin、昵称、备注。不传 query 时返回所有好友。',
+      '支持部分匹配、全拼与首字母，返回 uid、uin、昵称、备注与分组信息。不传 query 时返回所有好友。',
     input: z.object({
       query: z
         .string()
@@ -1438,7 +1534,11 @@ export const AI_TOOLS: AiTool[] = [
     }),
     run: async ({ query, limit }) => {
       const svc = services();
-      const buddies = await svc.profile.listBuddies(500, 0);
+      const [buddies, categoryNames] = await Promise.all([
+        svc.profile.listBuddies(500, 0),
+        buddyCategoryNames(svc),
+      ]);
+      const categoryByUid = new Map(buddies.map((b) => [b.uid, b.categoryId]));
       const profiles = await svc.profile.profilesByUids(buddies.map((b) => b.uid));
       const q = query.toLowerCase();
       const pinyin = createPinyinMatcher(query);
@@ -1449,13 +1549,19 @@ export const AI_TOOLS: AiTool[] = [
           p.remark?.toLowerCase().includes(q) ||
           pinyin?.test(p.nick, p.remark),
       );
-      return matched.slice(0, limit).map((p) => ({
-        uid: p.uid,
-        uin: p.uin.toString(),
-        nick: p.nick,
-        remark: p.remark,
-        qid: p.qid,
-      }));
+      return matched.slice(0, limit).map((p) => {
+        const categoryId = categoryByUid.get(p.uid);
+        const categoryName = categoryId !== undefined ? categoryNames.get(categoryId) : undefined;
+        return {
+          uid: p.uid,
+          uin: p.uin.toString(),
+          nick: p.nick,
+          remark: p.remark,
+          qid: p.qid,
+          ...(categoryId !== undefined ? { categoryId } : {}),
+          ...(categoryName ? { categoryName } : {}),
+        };
+      });
     },
   }),
 
@@ -1463,19 +1569,26 @@ export const AI_TOOLS: AiTool[] = [
     name: 'search_groups',
     description:
       '按群名模糊搜索群聊（用于「找一下XX群」「我加入的群里哪些名字包含YY」等场景）。' +
-      '支持部分匹配、全拼与首字母，返回 groupCode、groupName 等。不传 query 时返回所有群。',
+      '支持部分匹配、全拼与首字母，返回 groupCode、groupName 与当前账号群内角色 selfRole 等。不传 query 时返回所有群。',
     input: z.object({
       query: z.string().default('').describe('搜索关键词（群名，不区分大小写，空字符串=全部）'),
       limit: z.number().int().min(1).max(200).default(50).describe('返回条数上限（最多 200）'),
     }),
     run: async ({ query, limit }) => {
-      const all = await services().groupInfo.listAllGroups(500, 0);
+      const svc = services();
+      const all = await svc.groupInfo.listAllGroups(500, 0);
       const q = query.toLowerCase();
       const pinyin = createPinyinMatcher(query);
       const matched = all.filter(
         (g) => !q || g.groupName?.toLowerCase().includes(q) || pinyin?.test(g.groupName),
       );
-      return matched.slice(0, limit).map(groupDetailToWire);
+      const slice = matched.slice(0, limit);
+      const roles = await selfGroupRoles(svc, slice);
+      return slice.map((g) => {
+        const w = groupDetailToWire(g);
+        const selfRole = roles.get(w.groupCode);
+        return selfRole ? { ...w, selfRole } : w;
+      });
     },
   }),
 
@@ -1821,11 +1934,14 @@ export const AI_TOOLS: AiTool[] = [
         };
       }
       const w = groupDetailToWire(d);
+      const roles = await selfGroupRoles(services(), [d]);
+      const selfRole = roles.get(w.groupCode);
       return {
         found: true,
         groupCode: w.groupCode,
         groupName: w.groupName,
         ownerUid: w.ownerUid,
+        ...(selfRole ? { selfRole } : {}),
         memberCount: w.memberCount,
         maxMemberCount: w.maxMemberCount,
         ...(w.createTime ? { created: fmtTime(w.createTime) } : {}),
@@ -1841,18 +1957,55 @@ export const AI_TOOLS: AiTool[] = [
     name: 'get_group_essence',
     description:
       '列出某个群的精华消息（被群管理设为「精华」的发言），较新在前。传入群号（可用 find_contact 解析群名得到）。' +
-      '用来回答「群里有哪些精华消息」「谁的发言被设成精华了」。' +
-      '返回每条：sender 原发言人、senderUin、operator 设精华的人、time 设置时间、msgSeq。',
+      '默认 online=false 仅读取本地精华缓存（返回每条 sender / senderUin / operator / time / msgSeq）；' +
+      '传 online=true 时调用 QQ 在线接口拉取实时精华分页与正文摘要（需要在线 QQ，返回 source="online"、complete 与 items）。',
     input: z.object({
       groupCode: z.string().min(1).describe('群号'),
       limit: z.number().int().min(1).max(100).default(30).describe('返回条数上限（最多 100）'),
+      online: z
+        .boolean()
+        .default(false)
+        .describe('是否走在线接口拉取实时精华列表与正文摘要（需要在线 QQ）；false 只读本地缓存'),
+      pageStart: z
+        .number()
+        .int()
+        .min(0)
+        .default(0)
+        .describe('在线分页偏移（仅 online=true 时生效，从 0 起）'),
     }),
-    run: async ({ groupCode, limit }) => {
+    run: async ({ groupCode, limit, online, pageStart }) => {
       let gc: bigint;
       try {
         gc = BigInt(String(groupCode).trim());
       } catch {
         throw new Error(`群号必须是纯数字：${groupCode}（先用 find_contact 把群名解析成群号）`);
+      }
+      if (online) {
+        onlinePid();
+        const page = await services().groupInfo.getEssencePageWithContent(
+          gc.toString(),
+          pageStart,
+          limit,
+        );
+        const items = page.messages.map((m) => ({
+          sender: m.senderNick || m.senderUin,
+          senderUin: m.senderUin,
+          operator: m.operatorNick || m.operatorUin,
+          operatorUin: m.operatorUin,
+          senderTime: m.senderTime ? fmtTime(m.senderTime) : '',
+          time: m.operatorTime ? fmtTime(m.operatorTime) : '',
+          msgSeq: String(m.msgSeq),
+          text: essenceContentSummary(m.content),
+          canRemove: m.canRemove,
+        }));
+        return {
+          source: 'online' as const,
+          groupCode: gc.toString(),
+          pageStart,
+          complete: page.complete,
+          count: items.length,
+          items,
+        };
       }
       const list = await services().groupInfo.getEssenceMessages(gc, limit, 0);
       return list.map((e) => {
@@ -3087,8 +3240,14 @@ export const AI_TOOLS: AiTool[] = [
         .boolean()
         .default(true)
         .describe('是否在本机媒体缓存里定位图片/语音/视频/文件的本地路径（不发网络）'),
+      includeDecoration: z
+        .boolean()
+        .default(true)
+        .describe(
+          '是否附带该消息的本地装扮元信息（列 40801：气泡/字体/挂件 itemId、字体原始 wire 值与字号特效）',
+        ),
     }),
-    run: async ({ kind, conv, msgId, msgSeq, includePayload, includeMedia }) => {
+    run: async ({ kind, conv, msgId, msgSeq, includePayload, includeMedia, includeDecoration }) => {
       if (!msgId && !msgSeq) throw new Error('请提供 msgId 或 msgSeq。');
       const svc = services();
       const resolvedConv = await resolveConv(svc, kind, conv);
@@ -3102,7 +3261,12 @@ export const AI_TOOLS: AiTool[] = [
         elements: RenderElement[];
         deletedKind?: 'weq' | 'qq';
         recall?: { revokeUid: string; sameSender: boolean; recallTs: number | bigint };
-        setEmojiList?: ReadonlyArray<{ emojiId: unknown; setNum: unknown; isSelfSet: unknown }>;
+        setEmojiList?: ReadonlyArray<{
+          emojiId: unknown;
+          emojiType?: unknown;
+          setNum: unknown;
+          isSelfSet: unknown;
+        }>;
       };
       let row: DetailRow | null = null;
       if (msgId) {
@@ -3249,11 +3413,38 @@ export const AI_TOOLS: AiTool[] = [
         };
       }
       if ('setEmojiList' in row && Array.isArray(row.setEmojiList) && row.setEmojiList.length) {
-        out.reactions = row.setEmojiList.map((e) => ({
-          emojiId: e.emojiId,
-          count: e.setNum,
-          mine: e.isSelfSet,
-        }));
+        out.reactions = row.setEmojiList.map((e) => {
+          const emojiType =
+            typeof e.emojiType === 'number' && Number.isFinite(e.emojiType)
+              ? e.emojiType
+              : undefined;
+          const emojiTypeLabel =
+            emojiType === 1 ? 'sysface' : emojiType === 2 ? 'unicode' : undefined;
+          return {
+            emojiId: e.emojiId,
+            ...(emojiType !== undefined ? { emojiType } : {}),
+            ...(emojiTypeLabel ? { emojiTypeLabel } : {}),
+            count: e.setNum,
+            mine: e.isSelfSet,
+          };
+        });
+      }
+      if (includeDecoration !== false && typeof svc.msgs.getMsgDecoration === 'function') {
+        const decoration = await svc.msgs.getMsgDecoration(row.msgId).catch(() => null);
+        if (decoration) {
+          const fontSizeEffect = messageFontSizeEffect(decoration);
+          out.decoration = {
+            bubbleId: decoration.bubbleId,
+            fontId: decoration.fontId,
+            widgetId: decoration.widgetId,
+            fontId1Raw: decoration.fontId1Raw,
+            fontId2Raw: decoration.fontId2Raw,
+            ...(decoration.fontSizeRaw !== undefined
+              ? { fontSizeRaw: decoration.fontSizeRaw }
+              : {}),
+            ...(fontSizeEffect ? { fontSizeEffect } : {}),
+          };
+        }
       }
       return out;
     },
@@ -3528,7 +3719,7 @@ export const AI_TOOLS: AiTool[] = [
       '\n只读：不写数据库、不上传文件（在线那条腿只是把图片的 CDN 地址报给腾讯自己的识别服务）。',
     input: z.object({
       kind: z.enum(['c2c', 'group']).optional().describe('会话类型（数据线设备 uid 也按 c2c）'),
-      conv: z.string().optional().describe('私聊为对方 uid，群聊为群号'),
+      conv: z.string().optional().describe('私聊为对方 uid 或 QQ 号，群聊为群号'),
       msgId: z.string().optional().describe('目标消息 msgId（40001，数字字符串）'),
       imageIndex: z
         .number()
@@ -3550,7 +3741,33 @@ export const AI_TOOLS: AiTool[] = [
         .describe('是否附带每段文字的像素坐标框（text / x / y / width / height / confidence）'),
       refresh: z.boolean().optional(),
     }),
+    externalInput: z.object({
+      kind: z.enum(['c2c', 'group']).describe('会话类型（数据线设备 uid 也按 c2c）'),
+      conv: z.string().min(1).describe('私聊为对方 uid 或 QQ 号，群聊为群号'),
+      msgId: z.string().min(1).describe('目标消息 msgId（40001，数字字符串）'),
+      imageIndex: z
+        .number()
+        .int()
+        .nonnegative()
+        .optional()
+        .describe('同一条消息里第几张图（0 起，按元素顺序；不传 = 第一张）'),
+      engine: z
+        .enum(['auto', 'online', 'local'])
+        .default('auto')
+        .describe('auto=在线优先、本地兜底；online / local=只走那一条'),
+      includeBoxes: z
+        .boolean()
+        .default(false)
+        .describe('是否附带每段文字的像素坐标框（text / x / y / width / height / confidence）'),
+      refresh: z.boolean().optional(),
+    }),
     run: async ({ kind, conv, msgId, imageIndex, path, engine, includeBoxes, refresh }) => {
+      const execOptions = toolExecutionOptions();
+      if (path && (execOptions.externalMcp || execOptions.permissionMode === 'sandbox')) {
+        throw new Error(
+          '外部 MCP 与沙箱模式不支持识别本机路径文件，请传 kind + conv + msgId 定位聊天图片。',
+        );
+      }
       const svc = services();
       const local = resolveLocalOcrModel();
 
@@ -3580,16 +3797,17 @@ export const AI_TOOLS: AiTool[] = [
         }
         const id = safeBigint(msgId);
         if (id === null) throw new Error(`msgId 无效：${msgId}（应为数字字符串）`);
+        const resolvedConv = await resolveConv(svc, kind, conv);
         const row =
           kind === 'group'
-            ? await svc.msgs.getGroupMessageById(conv, id)
-            : await svc.msgs.getC2cMessageById(conv, id);
+            ? await svc.msgs.getGroupMessageById(resolvedConv, id)
+            : await svc.msgs.getC2cMessageById(resolvedConv, id);
         if (!row) {
           return {
             ok: false,
             found: false,
             kind,
-            conv,
+            conv: resolvedConv,
             msgId,
             hint: '本地消息表里没有这条消息（msgId 不在该会话/库中）。',
           };
@@ -3602,7 +3820,7 @@ export const AI_TOOLS: AiTool[] = [
             ok: false,
             found: true,
             kind,
-            conv,
+            conv: resolvedConv,
             msgId,
             error: '这条消息里没有图片元素。',
           };
@@ -3614,7 +3832,7 @@ export const AI_TOOLS: AiTool[] = [
             ok: false,
             found: true,
             kind,
-            conv,
+            conv: resolvedConv,
             msgId,
             error: `这条消息只有 ${pics.length} 张图，imageIndex=${index} 超出范围。`,
           };
@@ -4763,10 +4981,10 @@ export const AI_TOOLS: AiTool[] = [
     description:
       '【从服务端拉取一段历史消息】（SsoGetGroupMsg / SsoGetC2cMsg，按 msgSeq 窗口，单次最多约 30 条）。' +
       '用于本地库有 seq 缺口、或想看比本地更早的消息。拉到的消息会写入本机漫游缓存，下次直接命中。' +
-      'kind: c2c=私聊（conv 传对方 uid），group=群聊（conv 传群号）。需要在线 QQ。',
+      'kind: c2c=私聊（conv 支持对方 uid 或 QQ 号），group=群聊（conv 传群号）。需要在线 QQ。',
     input: z.object({
       kind: z.enum(['c2c', 'group']).describe('会话类型'),
-      conv: z.string().min(1).describe('私聊为对方 uid，群聊为群号'),
+      conv: z.string().min(1).describe('私聊为对方 uid 或 QQ 号，群聊为群号'),
       startSeq: z.number().int().min(0).describe('窗口起始 seq（含，旧端）'),
       endSeq: z
         .number()
@@ -4775,12 +4993,14 @@ export const AI_TOOLS: AiTool[] = [
         .describe('窗口结束 seq（含，新端；end-start ≤ 30，更大的缺口返回 nextStartSeq 分页继续）'),
     }),
     run: async ({ kind, conv, startSeq, endSeq }) => {
-      const result = await services().gapHistory.fetch(kind, conv, startSeq, endSeq);
+      const svc = services();
+      const resolvedConv = await resolveConv(svc, kind, conv);
+      const result = await svc.gapHistory.fetch(kind, resolvedConv, startSeq, endSeq);
       if (!result.ok) {
         return {
           ok: false,
           kind,
-          conv,
+          conv: resolvedConv,
           startSeq,
           endSeq,
           reason: result.reason,
@@ -4791,7 +5011,7 @@ export const AI_TOOLS: AiTool[] = [
       return {
         ok: true,
         kind,
-        conv,
+        conv: resolvedConv,
         fetched: result.fetched,
         count: result.messages.length,
         ...(result.nextStartSeq !== null ? { nextStartSeq: result.nextStartSeq } : {}),
@@ -4924,7 +5144,8 @@ export const AI_TOOLS: AiTool[] = [
   tool({
     name: 'send_media_message',
     description:
-      '给群聊或私聊发送【图片 / 语音 / 视频】：先把本地文件传到 QQ 的富媒体上传服务（NTV2 + highway），再把消息发出去。' +
+      '给群聊、私聊或我的设备发送【图片 / 语音 / 视频】：普通私聊/群聊走富媒体上传服务（NTV2 + highway）；' +
+      '目标为设备伪 uid（我的手机/电脑/平板）时，图片与视频走设备专用 FTN 文件通道发送（不支持语音气泡）。' +
       '⚠️ 真实发送，不能撤回；需要该账号 QQ 在线（媒体上传走在线实例）。' +
       '\n【path 怎么给】必须是**本机**上的文件路径（绝对路径，或 ~/ 开头）。支持：图片 jpg/png/gif/webp/bmp；' +
       '语音 wav（自动转 SILK）或已是 SILK 的文件（mp3 等压缩格式不支持，仓库里没有转码器）；视频常见容器。' +
@@ -4934,8 +5155,8 @@ export const AI_TOOLS: AiTool[] = [
       '\n【结果怎么看】ok=false 就是没发出去（result / errMsg / hint 给出原因）。上传失败会直接报错（不会发半条）。' +
       '\n【uploads 是什么】每个媒体一项 { kind, fileName, fileSize, md5Hex, fastUpload }。fastUpload=true 表示服务端已按 md5 存着这份资源，这次是**秒传**（一个字节没传，直接用服务端回的 msgInfo）；=false 才是真的传了字节。收端说「已过期」时看这里就能分清是上传失败还是别的。',
     input: z.object({
-      peerType: z.enum(['c2c', 'group']).describe('c2c=私聊（需要 uid），group=群聊'),
-      targetId: z.string().min(1).describe('群号（群聊）或 QQ 号 / uid（私聊）'),
+      peerType: z.enum(['c2c', 'group']).describe('c2c=私聊或设备会话（需要 uid），group=群聊'),
+      targetId: z.string().min(1).describe('群号（群聊）或 QQ 号 / uid / 设备伪 uid（私聊）'),
       tempGroupCode: tempGroupCodeField,
       kind: z.enum(['image', 'record', 'video']).describe('image=图片，record=语音，video=视频'),
       path: z.string().min(1).describe('本机文件路径（绝对路径或 ~/ 开头）'),
@@ -5055,7 +5276,7 @@ export const AI_TOOLS: AiTool[] = [
   tool({
     name: 'send_file_message',
     description:
-      '给群聊或私聊发送【文件】：群文件（传进群文件库并发布成气泡）/ 私聊离线文件。' +
+      '给群聊、私聊或我的设备发送【文件】：群文件（传进群文件库并发布成气泡）/ 私聊离线文件 / 设备云端文件（FTN）。' +
       '⚠️ 真实发送，不能撤销；需要该账号 QQ 在线。' +
       '\n【和 send_media_message 的区别】文件走的是**另一条管线**（老 OIDB + highway 裸帧），不是 NTV2：' +
       '群文件 = 0x6D6_0 申请 → highway 71 → 0x6D9_4 发布；私聊文件 = 0xE37_1700 申请 → highway 95 → 0xE37_800 finalize → PbSendMsg（trans0x211 路由）。' +
@@ -5067,8 +5288,8 @@ export const AI_TOOLS: AiTool[] = [
       'fastUpload=true 表示服务端已按 md5 存着这份文件（**秒传**，一个字节没传）。' +
       '私聊还会给 finalized：=false 说明 0xE37_800 finalize 失败、已按不带 field6 的版本发出（文件仍可下载）。',
     input: z.object({
-      peerType: z.enum(['c2c', 'group']).describe('c2c=私聊（需要 uid），group=群聊'),
-      targetId: z.string().min(1).describe('群号（群聊）或 QQ 号 / uid（私聊）'),
+      peerType: z.enum(['c2c', 'group']).describe('c2c=私聊或设备会话（需要 uid），group=群聊'),
+      targetId: z.string().min(1).describe('群号（群聊）或 QQ 号 / uid / 设备伪 uid（私聊）'),
       tempGroupCode: tempGroupCodeField,
       path: z.string().min(1).describe('本机文件路径（绝对路径或 ~/ 开头）'),
       fileName: z.string().optional().describe('收端显示的文件名（可选，缺省用路径的文件名）'),

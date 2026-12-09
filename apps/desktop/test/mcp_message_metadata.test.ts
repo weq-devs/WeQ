@@ -95,23 +95,63 @@ const dataline = vi.hoisted(() => ({
   hasTable: vi.fn(async () => true),
   listNewestHistory: vi.fn(),
 }));
+const extraMocks = vi.hoisted(() => ({
+  getMsgDecoration: vi.fn(async (_msgId: bigint) => null as Record<string, unknown> | null),
+  listCategories: vi.fn(async () => [
+    { id: 1, name: '同学', buddyCount: 2, sortOrder: 1 },
+    { id: 2, name: '家人', buddyCount: 1, sortOrder: 2 },
+  ]),
+  listBuddies: vi.fn(async () => [
+    { uid: 'u_peer', qid: '', uin: 123456n, categoryId: 1 },
+    { uid: 'u_fam', qid: '', uin: 654321n, categoryId: 2 },
+  ]),
+  listAllGroups: vi.fn(async () => [] as Array<Record<string, unknown>>),
+  getGroupDetail: vi.fn(async (_gc: bigint) => null as Record<string, unknown> | null),
+  listUserGroups: vi.fn(
+    async (_uid: string) => [] as Array<{ groupCode: bigint; adminFlag: number }>,
+  ),
+  getEssenceMessages: vi.fn(async () => [] as Array<Record<string, unknown>>),
+  getEssencePageWithContent: vi.fn(async () => ({
+    complete: true,
+    messages: [] as Array<Record<string, unknown>>,
+  })),
+  gapFetch: vi.fn(async () => ({
+    ok: true,
+    fetched: 0,
+    nextStartSeq: null,
+    messages: [] as Array<Record<string, unknown>>,
+  })),
+}));
 
 vi.mock('../src/main/context/app_context', async () => {
   const { MsgService } = await import('@weq/service');
   const context = {
     account: { context: { uin: '1' } },
+    bootstrap: { userConfig: { getSettings: () => ({ autoAttachQq: true }) } },
     services: {
-      gapHistory: { findByMsgId: cacheRead },
+      accountConfig: { getRecord: () => ({ configId: 'fixture', qqOnline: true, qqPid: 1234 }) },
+      gapHistory: { findByMsgId: cacheRead, fetch: extraMocks.gapFetch },
       profile: {
         getSelfProfile: profileRead,
         getCachedSelfProfile: profileCache.read,
         getProfileByUin: async (uin: bigint) =>
           uin === 123456n ? { uid: 'u_peer', uin: 123456n, nick: 'Peer' } : null,
         nicksByUids: async () => ({}),
-        profilesByUids: async () => [],
+        profilesByUids: async () => [
+          { uid: 'u_peer', uin: 123456n, nick: 'Peer', remark: '同学甲', qid: '' },
+        ],
+        listBuddies: extraMocks.listBuddies,
+        listCategories: extraMocks.listCategories,
       },
       recentContacts: { getRecentContact: async () => recentContacts },
-      groupInfo: { listAllGroups: async () => [], getMembersByUids },
+      groupInfo: {
+        listAllGroups: extraMocks.listAllGroups,
+        getGroupDetail: extraMocks.getGroupDetail,
+        listUserGroups: extraMocks.listUserGroups,
+        getEssenceMessages: extraMocks.getEssenceMessages,
+        getEssencePageWithContent: extraMocks.getEssencePageWithContent,
+        getMembersByUids,
+      },
       msgs: Object.assign(
         new MsgService({
           groupMsgs: { listBySeqsInPartition: detailRows.groupBySeq, browse: browseGroup },
@@ -129,6 +169,7 @@ vi.mock('../src/main/context/app_context', async () => {
           getC2cMessageById: detailRows.c2cById,
           getLocalMessagePage: localMessagePage,
           getGroupBefore: legacyBefore,
+          getMsgDecoration: extraMocks.getMsgDecoration,
         },
       ),
     },
@@ -212,7 +253,7 @@ it('按北京时间读取历史日期并在同秒消息之间继续翻页', asyn
 });
 
 import { AI_TOOLS } from '../src/main/mcp/tools';
-import { mentionAllKind } from '../src/main/mcp/msg_rich';
+import { elementAiPayload, elementToAiText, mentionAllKind } from '../src/main/mcp/msg_rich';
 
 it('distinguishes native group-wide reminders from text and messages with a body', () => {
   const at: RenderElement = { type: 'at', data: { atTargetUid: 'all', textContent: '@全体成员' } };
@@ -448,4 +489,202 @@ it('get_message_details supports msgSeq lookup and c2c uin resolution', async ()
   await expect(parse({ kind: 'group', conv: '123', includeMedia: false })).rejects.toThrow(
     '请提供 msgId 或 msgSeq',
   );
+});
+
+it('get_message_details returns decoration (40801), reaction emojiType, and Ark summaries', async () => {
+  const tool = AI_TOOLS.find((item) => item.name === 'get_message_details')!;
+  const arkRaw = JSON.stringify({
+    app: 'com.tencent.structmsg',
+    prompt: '[分享] 测试文章',
+    meta: {
+      news: {
+        tag: '知乎',
+        title: 'WeQ MCP 升级说明',
+        desc: '支持卡片摘要与装扮详情',
+        jumpUrl: 'https://example.test/post',
+      },
+    },
+  });
+  const giftRaw = JSON.stringify({
+    app: 'com.tencent.giftmall.giftark',
+    meta: { giftData: { giftName: '玫瑰', giftMsg: '祝顺利' } },
+  });
+  detailRows.groupById.mockResolvedValueOnce({
+    ...detailRows.host,
+    targetGroupCode: '123',
+    elements: [
+      { type: 'ark', data: { arkData: arkRaw } },
+      { type: 'ark', data: { arkData: giftRaw } },
+    ],
+    setEmojiList: [
+      { emojiId: '128077', emojiType: 2, setNum: 3, isSelfSet: true },
+      { emojiId: '76', emojiType: 1, setNum: 1, isSelfSet: false },
+    ],
+  } as never);
+  extraMocks.getMsgDecoration.mockResolvedValueOnce({
+    bubbleId: 101,
+    fontId: 202,
+    widgetId: 303,
+    fontId1Raw: 202,
+    fontId2Raw: 65536,
+    fontSizeRaw: 2000,
+  });
+
+  const result = await tool.run(
+    tool.input.parse({
+      kind: 'group',
+      conv: '123',
+      msgId: String(detailRows.host.msgId),
+      includeMedia: false,
+    }),
+  );
+  expect(result).toMatchObject({
+    found: true,
+    text: '[卡片: 知乎: WeQ MCP 升级说明 - 支持卡片摘要与装扮详情] [礼物] 玫瑰 祝顺利',
+    decoration: {
+      bubbleId: 101,
+      fontId: 202,
+      widgetId: 303,
+      fontId1Raw: 202,
+      fontId2Raw: 65536,
+      fontSizeRaw: 2000,
+      fontSizeEffect: 'huge',
+    },
+    reactions: [
+      { emojiId: '128077', emojiType: 2, emojiTypeLabel: 'unicode', count: 3, mine: true },
+      { emojiId: '76', emojiType: 1, emojiTypeLabel: 'sysface', count: 1, mine: false },
+    ],
+    elements: [
+      {
+        kind: 'ark',
+        payload: {
+          source: '知乎',
+          title: 'WeQ MCP 升级说明',
+          desc: '支持卡片摘要与装扮详情',
+          jump: 'https://example.test/post',
+        },
+      },
+      {
+        kind: 'ark',
+        payload: { gift: { kind: 'direct', name: '玫瑰', message: '祝顺利' } },
+      },
+    ],
+  });
+  expect(elementToAiText({ type: 'ark', data: { arkData: arkRaw } } as RenderElement)).toContain(
+    'WeQ MCP 升级说明',
+  );
+  expect(
+    elementAiPayload({ type: 'ark', data: { arkData: arkRaw } } as RenderElement),
+  ).toMatchObject({ title: 'WeQ MCP 升级说明' });
+});
+
+it('list_buddies/search_buddies include categoryName and list_groups/get_group_info include selfRole', async () => {
+  const listBuddies = AI_TOOLS.find((item) => item.name === 'list_buddies')!;
+  const searchBuddies = AI_TOOLS.find((item) => item.name === 'search_buddies')!;
+  expect(await listBuddies.run(listBuddies.input.parse({}))).toMatchObject([
+    { uid: 'u_peer', categoryId: 1, categoryName: '同学' },
+    { uid: 'u_fam', categoryId: 2, categoryName: '家人' },
+  ]);
+  expect(await searchBuddies.run(searchBuddies.input.parse({ query: 'Peer' }))).toMatchObject([
+    { uid: 'u_peer', categoryId: 1, categoryName: '同学' },
+  ]);
+
+  const makeGroup = (code: bigint, name: string, ownerUid: string) => ({
+    groupCode: code,
+    groupName: name,
+    pinnedAnnounce: '',
+    description: '',
+    remark: '',
+    ownerUid,
+    createTime: 0,
+    maxMemberCount: 500,
+    memberCount: 10,
+    labels: [],
+    entranceQ: '',
+    leaveFlag: 0,
+    customLabels: [],
+  });
+  const groups = [
+    makeGroup(100n, '我建的群', 'u_self'),
+    makeGroup(200n, '我管理的群', 'u_other'),
+    makeGroup(300n, '普通群', 'u_other'),
+  ];
+  extraMocks.listAllGroups.mockResolvedValueOnce(groups);
+  extraMocks.listUserGroups.mockResolvedValueOnce([
+    { groupCode: 200n, adminFlag: 1 },
+    { groupCode: 300n, adminFlag: 0 },
+  ]);
+  const listGroups = AI_TOOLS.find((item) => item.name === 'list_groups')!;
+  expect(await listGroups.run(listGroups.input.parse({}))).toMatchObject([
+    { groupCode: '100', selfRole: 'owner' },
+    { groupCode: '200', selfRole: 'admin' },
+    { groupCode: '300', selfRole: 'member' },
+  ]);
+
+  extraMocks.getGroupDetail.mockResolvedValueOnce(groups[1]!);
+  extraMocks.listUserGroups.mockResolvedValueOnce([{ groupCode: 200n, adminFlag: 1 }]);
+  const groupInfo = AI_TOOLS.find((item) => item.name === 'get_group_info')!;
+  expect(await groupInfo.run(groupInfo.input.parse({ groupCode: '200' }))).toMatchObject({
+    found: true,
+    groupCode: '200',
+    selfRole: 'admin',
+  });
+});
+
+it('get_group_essence supports online paging and fetch_history_window resolves c2c uin', async () => {
+  const essence = AI_TOOLS.find((item) => item.name === 'get_group_essence')!;
+  extraMocks.getEssencePageWithContent.mockResolvedValueOnce({
+    complete: true,
+    messages: [
+      {
+        msgSeq: 42,
+        senderUin: '10002',
+        senderNick: '群友',
+        senderTime: 1792461600,
+        operatorUin: '10001',
+        operatorNick: '群主',
+        operatorTime: 1792461700,
+        content: [
+          { type: 1, text: '精华正文' },
+          { type: 3, imageUrl: 'https://example.test/a.png' },
+        ],
+        canRemove: true,
+      },
+    ],
+  });
+  const online = await essence.run(
+    essence.input.parse({ groupCode: '123', online: true, pageStart: 0, limit: 10 }),
+  );
+  expect(online).toMatchObject({
+    source: 'online',
+    groupCode: '123',
+    complete: true,
+    count: 1,
+    items: [{ msgSeq: '42', sender: '群友', operator: '群主', text: '精华正文 [图片]' }],
+  });
+
+  const fetchHistory = AI_TOOLS.find((item) => item.name === 'fetch_history_window')!;
+  extraMocks.gapFetch.mockResolvedValueOnce({
+    ok: true,
+    fetched: 1,
+    nextStartSeq: null,
+    messages: [
+      {
+        sendTime: '1792461600',
+        msgSeq: '50',
+        senderUin: '123456',
+        elements: [{ type: 'text', data: { textContent: '漫游消息' } }],
+      },
+    ],
+  });
+  const windowRes = await fetchHistory.run(
+    fetchHistory.input.parse({ kind: 'c2c', conv: '123456', startSeq: 48, endSeq: 52 }),
+  );
+  expect(extraMocks.gapFetch).toHaveBeenCalledWith('c2c', 'u_peer', 48, 52);
+  expect(windowRes).toMatchObject({
+    ok: true,
+    conv: 'u_peer',
+    fetched: 1,
+    messages: [{ msgSeq: '50', text: '漫游消息' }],
+  });
 });

@@ -2,6 +2,10 @@
 
 ## Unreleased - 进行中
 
+- **MCP 读写工具与只读字段补齐**：
+  - 在账号「读取和操作」授权下，通过能力目录开放 `send_file_message`、`send_media_message`、`send_rich_message`、`send_forward_message` 及 OneBot `upload_private_file` / `upload_group_file`，支持经 MCP 向私聊、群聊、临时会话与我的设备发送本地文件、媒体与富消息；
+  - 外部只读 MCP 新增开放 `fetch_history_window`（支持私聊 QQ 号解析）、`ocr_image_text`（仅限聊天消息图片，禁止本机任意路径）、`get_flash_share_link` 与 `get_qq_show_url`；
+  - `get_mail_message` 新增 `allowMarkRead` 显式选项以读取简要预览缺失的完整邮件正文；`get_message_details` 补充本地装扮（`40801`）、贴表情类型明细及常见 Ark 卡片文本摘要；`list_buddies` / `search_buddies` 补好友分组名、`list_groups` / `search_groups` / `get_group_info` 补当前账号群角色、`get_group_essence` 支持 `online` 在线分页与正文摘要。
 - **任务与连接状态**：修复网页与手机端连接中断时任务页重复显示 `Load failed` 及误报「QQ 在线能力受限 · 状态检查失败」的问题，并补齐回前台后的任务归档刷新。
 
 ## 2.8.3 - 2026-12-09

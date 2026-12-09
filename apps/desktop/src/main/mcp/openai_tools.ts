@@ -107,7 +107,11 @@ export function aiToolSpecs(
       (!options.names || options.names.includes(t.name)) && (unrestricted || isSandboxTool(t.name)),
   ).map((t) => ({
     type: 'function',
-    function: { name: t.name, description: t.description, parameters: objectToParameters(t.input) },
+    function: {
+      name: t.name,
+      description: t.description,
+      parameters: objectToParameters(unrestricted ? t.input : (t.externalInput ?? t.input)),
+    },
   }));
 }
 
@@ -149,10 +153,15 @@ function formatIssues(error: z.ZodError): string {
  * 外部 MCP 那边由 SDK 用同一份 schema 校验（见 `server.ts` 的 `inputSchema: t.input.shape`），
  * 这里补齐助手路径，两边行为保持一致。
  */
-export async function runAiTool(name: string, args: Record<string, unknown>): Promise<unknown> {
+export async function runAiTool(
+  name: string,
+  args: Record<string, unknown>,
+  restricted = false,
+): Promise<unknown> {
   const t = AI_TOOLS.find((x) => x.name === name);
   if (!t) throw new Error(`未知工具：${name}`);
-  const parsed = t.input.safeParse(args);
+  const schema = restricted ? (t.externalInput ?? t.input) : t.input;
+  const parsed = schema.safeParse(args);
   if (!parsed.success) {
     throw new Error(`工具 ${name} 的参数不合法：${formatIssues(parsed.error)}`);
   }
@@ -179,5 +188,5 @@ export async function runAssistantTool(
   if (!unrestricted && !isSandboxTool(name))
     throw new Error(`沙箱模式不允许工具 ${name}；需要在助手设置中明确启用任意权限。`);
   if (name.startsWith('mcp__')) return getExternalMcpHub().run(name, args, options.signal);
-  return runAiTool(name, args);
+  return runAiTool(name, args, !unrestricted);
 }

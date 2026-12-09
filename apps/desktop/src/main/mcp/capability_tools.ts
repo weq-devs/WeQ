@@ -71,15 +71,18 @@ function weqCapabilities() {
       const read =
         isReadOnlyTool(tool.name) && (assistant ? isSandboxTool(tool.name) : !tool.assistantOnly);
       if (!read && (!writes || !MCP_WRITE_TOOLS.has(tool.name))) return [];
+      const restricted = !assistant || options.permissionMode !== 'unrestricted';
+      const schema = restricted ? (tool.externalInput ?? tool.input) : tool.input;
       const features = featuresByTool.get(tool.name) ?? [];
       return [
         {
           ...tool,
+          input: schema,
           summary: summaryLine(tool.description),
           access: read ? ('read' as const) : ('write' as const),
           groups: [...new Set(features.map(({ domain }) => domain))],
           features,
-          run: (args: unknown) => tool.run(tool.input.parse(args)),
+          run: (args: unknown) => tool.run(schema.parse(args)),
         },
       ];
     }),
