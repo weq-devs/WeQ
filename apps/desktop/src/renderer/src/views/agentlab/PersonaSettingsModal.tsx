@@ -820,7 +820,7 @@ function ProfilePrompt({ initial }: { initial: string }) {
   useCloneSettingsSection('prompt', prompt, { customPrompt: prompt });
   return (
     <label className="weq-agentlab-field">
-      <span>额外提示</span>
+      <span>额外风格提示（仅调整语气与偏好，不影响回复格式）</span>
       <textarea
         value={prompt}
         onChange={(event) => setPrompt(event.target.value)}

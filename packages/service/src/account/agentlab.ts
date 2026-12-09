@@ -897,8 +897,7 @@ export class AgentLabService extends EventEmitter {
 
   /**
    * 从「某个克隆体的视角」把群历史渲染成 chat 轮次：自己发的 = assistant，
-   * 别人发的 = user 且带「名字」前缀（让模型分得清多个说话人）。M2 用现有 1:1 生成
-   * 管线跑群聊的过渡手法——真正的群感知 prompt 在 M3+ 再做。
+   * 其他成员连续发言合并为单条 user 轮次并逐行带「名字」前缀，避免产生连续多条 user 消息。
    */
   private renderGroupHistoryFor(
     personaId: string,
@@ -906,16 +905,30 @@ export class AgentLabService extends EventEmitter {
     messages: AgentLabGroupMessage[],
   ): AgentLabChatTurn[] {
     const nameById = new Map(members.map((m) => [m.memberId, m.displayName]));
-    return messages.map((m) => {
-      if (m.senderId === personaId) return { role: 'assistant', text: m.text };
+    const turns: AgentLabChatTurn[] = [];
+    for (const m of messages) {
+      if (m.senderId === personaId) {
+        turns.push({ role: 'assistant', text: m.text });
+        continue;
+      }
       const name = nameById.get(m.senderId) ?? '某人';
-      return {
+      const line = `「${name}」：${m.text}`;
+      const prev = turns.at(-1);
+      if (prev && prev.role === 'user') {
+        prev.text = `${prev.text}\n${line}`;
+        if (m.images?.length) prev.images = [...(prev.images ?? []), ...m.images];
+        if (m.imageOutcomes?.length)
+          prev.imageOutcomes = [...(prev.imageOutcomes ?? []), ...m.imageOutcomes];
+        continue;
+      }
+      turns.push({
         role: 'user',
-        text: `「${name}」：${m.text}`,
-        images: m.images,
-        imageOutcomes: m.imageOutcomes,
-      };
-    });
+        text: line,
+        ...(m.images?.length ? { images: [...m.images] } : {}),
+        ...(m.imageOutcomes?.length ? { imageOutcomes: [...m.imageOutcomes] } : {}),
+      });
+    }
+    return turns;
   }
 
   /** 单轮群聊最多引发几轮连锁（用户一句话 → 克隆体接话 → 别人再接…）。 */
@@ -2467,7 +2480,12 @@ export class AgentLabService extends EventEmitter {
             extractPersonaCard(endpoint, trainingName, artifacts.stats, artifacts.corpusText),
           ),
           modelStep('问答示例', version, () =>
-            extractFewShots(endpoint, trainingName, artifacts.stats, artifacts.corpusText),
+            extractFewShots(
+              endpoint,
+              trainingName,
+              artifacts.stats,
+              artifacts.c2cCorpus || artifacts.corpusText,
+            ),
           ),
         ] as const;
         work = [...critical];

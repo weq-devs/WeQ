@@ -109,7 +109,7 @@ export function aiToolSpecs(
     type: 'function',
     function: {
       name: t.name,
-      description: t.description,
+      description: unrestricted ? t.description : (t.externalDescription ?? t.description),
       parameters: objectToParameters(unrestricted ? t.input : (t.externalInput ?? t.input)),
     },
   }));

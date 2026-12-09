@@ -73,12 +73,16 @@ function weqCapabilities() {
       if (!read && (!writes || !MCP_WRITE_TOOLS.has(tool.name))) return [];
       const restricted = !assistant || options.permissionMode !== 'unrestricted';
       const schema = restricted ? (tool.externalInput ?? tool.input) : tool.input;
+      const description = restricted
+        ? (tool.externalDescription ?? tool.description)
+        : tool.description;
       const features = featuresByTool.get(tool.name) ?? [];
       return [
         {
           ...tool,
+          description,
           input: schema,
-          summary: summaryLine(tool.description),
+          summary: summaryLine(description),
           access: read ? ('read' as const) : ('write' as const),
           groups: [...new Set(features.map(({ domain }) => domain))],
           features,

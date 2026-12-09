@@ -298,6 +298,8 @@ export interface AgentLabBuildArtifacts {
   turns: AgentLabTurn[];
   pairs: AgentLabStoredPair[];
   stats: AgentLabPersonaStats;
+  /** 仅含私聊的渲染语料（供问答对提炼使用，不含群补采片段）。 */
+  c2cCorpus: string;
   corpusText: string;
   profile: AgentLabPersonaProfile;
 }
@@ -318,10 +320,10 @@ export function buildPersonaArtifacts(input: {
   const c2cCorpus = renderCorpus(turns, input.name);
   const corpusText =
     groupStyleMessages.length > 0
-      ? `${c2cCorpus}\n\n【${input.name} 在群里的发言（只学风格语气，别学具体内容，这些不是对你说的）】\n${renderGroupStyleCorpus(
+      ? `${c2cCorpus}\n\n<group_style_samples speaker="${input.name}">\n${renderGroupStyleCorpus(
           groupStyleMessages,
           input.name,
-        )}`
+        )}\n</group_style_samples>`
       : c2cCorpus;
   const stats = computeStats(
     input.source.messages,
@@ -338,5 +340,5 @@ export function buildPersonaArtifacts(input: {
     input.source.title,
     groupStyleMessages,
   );
-  return { turns, pairs, stats, corpusText, profile };
+  return { turns, pairs, stats, c2cCorpus, corpusText, profile };
 }

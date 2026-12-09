@@ -10,10 +10,13 @@
 import type { AgentLabPersonaNotes } from '@weq/agentlab';
 import { JsonStore } from '../common/json_store';
 
-/** corrections 上限（纠正规则，强约束注入 prompt）。 */
+/** corrections 上限（仅用于调整语气与称呼偏好，不覆盖输出格式与安全边界）。 */
 const MAX_CORRECTIONS = 20;
 /** episodes 上限（对话摘要，超出裁掉最旧的）。 */
 const MAX_EPISODES = 8;
+/** 拦截明显的二阶提示注入（试图改写 JSON 输出协议、要求承认是 AI 或忽略既有规则）。 */
+const UNSAFE_CORRECTION_RE =
+  /忽略.*(之前|以上|所有|系统).*(规则|指令|设定)|system\s*prompt|不要.*json|不用\s*json|改用\s*markdown|用\s*markdown|代码块|承认.*(是|自己).*(ai|模型)|输出.*(系统提示|设定)/i;
 
 interface PersonaNotesEntry {
   corrections: string[];
@@ -54,8 +57,8 @@ export class NotesStore {
     const entry = this.ensure(personaId);
     let changed = false;
     for (const raw of corrections) {
-      const c = raw.trim();
-      if (!c || entry.corrections.includes(c)) continue;
+      const c = raw.trim().slice(0, 80);
+      if (!c || UNSAFE_CORRECTION_RE.test(c) || entry.corrections.includes(c)) continue;
       entry.corrections.push(c);
       changed = true;
     }

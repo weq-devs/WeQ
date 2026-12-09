@@ -149,6 +149,8 @@ import {
 export interface AiTool {
   name: string;
   description: string;
+  /** 外部只读 MCP 与受限沙箱使用的描述（省略内部专有工具或本机路径说明）。 */
+  externalDescription?: string;
   /** Zod object schema; `.shape` is handed to MCP / converted for the assistant. */
   input: z.ZodObject<z.ZodRawShape>;
   /** 外部 MCP 与内置沙箱使用的收窄 schema（省略本机路径等敏感入参）。 */
@@ -867,6 +869,7 @@ async function resolveRedBagTarget(
 function tool<I extends z.ZodRawShape>(def: {
   name: string;
   description: string;
+  externalDescription?: string;
   input: z.ZodObject<I>;
   externalInput?: z.ZodObject<z.ZodRawShape>;
   run: (args: z.infer<z.ZodObject<I>>) => Promise<unknown>;
@@ -1001,7 +1004,8 @@ export const AI_TOOLS: AiTool[] = [
   }),
   tool({
     name: 'call_capability',
-    description: '调用当前会话提供的 WeQ 或 OneBot 能力。先按需查询 get_capability 后填写参数。',
+    description:
+      '调用当前会话提供的 WeQ 或 OneBot 能力。先按需查询 get_capability 后填写参数；写操作受当前会话权限限制，仅按用户明确要求执行。',
     input: callCapabilityInput,
     structuredResult: true,
     run: callCapability,
@@ -1138,12 +1142,8 @@ export const AI_TOOLS: AiTool[] = [
   tool({
     name: 'search_messages',
     description:
-      '在 QQ 本地消息索引里搜索关键词。scope: buddy=私聊, group=群聊, all=两者合并。' +
-      '每条命中附 kind、conv、msgId，可传给 get_message_details 读取原消息。' +
-      '\n【怎么用我】底层是**本地字面关键词匹配**，不理解整句问题：keyword 只能传一个最有辨识度、可能真出现在原话里的短词/短语，' +
-      '别把用户的问句、同义词列表或空格拼接的多词丢进来。想限定某个人/某个群里搜，改用 search_in_conversation 更准。' +
-      '\n【结果不能代表什么】一次零命中**不等于**内容不存在——可能是词没选对；要换更短/近义的关键词多试几次，或改用 get_messages 直接把相关会话读出来判断。' +
-      '命中的原话可作为「谁在何时说过某字面词」的直接证据，但**别拿前几十条命中当完整名单**（要「还有谁说过 X」用 find_people_who_mentioned），也别据此推断关系亲疏——那要接 inspect_timeline / get_messages 核验。',
+      '在 QQ 本地消息索引中做字面关键词搜索（scope: buddy/group/all），命中附 kind、conv、msgId 可交给 get_message_details 回查。' +
+      'keyword 传单个短词，零命中时可换词或改用 get_messages；限定单个会话用 search_in_conversation，按人统计用 find_people_who_mentioned。',
     input: z.object({
       keyword: z.string().min(1).describe('搜索关键词'),
       scope: z.enum(['all', 'buddy', 'group']).default('all').describe('搜索范围'),
@@ -1571,8 +1571,7 @@ export const AI_TOOLS: AiTool[] = [
         .boolean()
         .default(false)
         .describe(
-          '是否在每条消息上附带 msgId/msgSeq/clientSeq（前两个供 get_message_details 回查；' +
-            '私聊的 clientSeq 是引用回复要传给 send_text_message 的 replyToClientSeq；默认 false 更省 token）',
+          '是否在每条消息上附带 msgId/msgSeq/clientSeq（供 get_message_details 回查或私聊引用核对；默认 false 更省 token）',
         ),
     }),
     run: async ({ kind, conv, limit, before, includeIds }) => {
@@ -1899,7 +1898,7 @@ export const AI_TOOLS: AiTool[] = [
     description:
       '按名字/备注/群名模糊查找联系人与群，返回可直接用于 get_messages / search_in_conversation 的会话标识。' +
       '模糊查找支持全拼与首字母。' +
-      '当用户提到某个人名或群名（如「小枳壳」）时，先用这个把名字解析成会话（私聊对方 uid 或群号），再去读/搜该会话——' +
+      '当用户提到某个人名或群名（如「张三」）时，先用这个把名字解析成会话（私聊对方 uid 或群号），再去读/搜该会话——' +
       '不要把人名本身当作搜索关键词丢给 search_messages。',
     input: z.object({
       query: z.string().min(1).describe('要查找的名字、备注或群名（部分匹配，大小写不敏感）'),
@@ -2271,8 +2270,8 @@ export const AI_TOOLS: AiTool[] = [
   tool({
     name: 'get_buddy_analytics',
     description:
-      '获取与某个好友的私聊统计分析（消息总数、每日活跃度、时段分布、回复延迟、火花天数、常用词/表情等），用于生成私聊活跃度报告。' +
-      '传入对方 uid（可由 find_contact 解析人名得到）。返回详细统计数据（JSON），适合用 write_report 生成 HTML 可视化报告。',
+      '获取与某个好友的私聊统计分析（消息总数、每日活跃度、时段分布、回复延迟、火花天数、常用词/表情等）。' +
+      '传入对方 uid（可由 find_contact 解析得到），返回完整 JSON 统计数据。',
     input: z.object({
       uid: z.string().min(1).describe('目标好友的 uid（可用 find_contact 把人名解析成 uid）'),
       timeoutMs: z
@@ -2625,10 +2624,8 @@ export const AI_TOOLS: AiTool[] = [
   tool({
     name: 'get_group_activity',
     description:
-      '获取某个群聊的活跃度全量统计——活跃成员排行（已解析成群名片/昵称）、24 时段分布、每日消息趋势、热词词云。' +
-      '**默认统计全部历史**（days=0）；传 days>0 才只看最近 N 天。传入群号（可由 find_contact 解析群名得到）。' +
-      '内部走全量分页扫描（与「群聊分析」卡片同一套逻辑），不做 5000 条截断，故不会漏统计。' +
-      '返回统计数据（JSON），非常适合接着用 write_report 出一份带图表/排行/词云的 HTML 可视化报告。',
+      '获取某个群聊的活跃度全量统计（活跃成员排行、24 时段分布、每日消息趋势、热词词云）。' +
+      '默认统计全部历史（days=0），传 days>0 统计最近 N 天；传入群号（可由 find_contact 解析），全量扫描不截断。',
     input: z.object({
       groupCode: z.string().min(1).describe('群号（纯数字，可用 find_contact 把群名解析成群号）'),
       days: z
@@ -2756,12 +2753,12 @@ export const AI_TOOLS: AiTool[] = [
 
       return {
         groupCode,
-        ...(timedOut
-          ? { timedOut: true, partial: true, skippedSections, timeoutMs: effectiveTimeoutMs }
-          : {}),
         range: days && days > 0 ? `最近 ${days} 天` : '全部历史',
         totalMessages,
         activeDays: daily.length,
+        ...(timedOut
+          ? { timedOut: true, partial: true, skippedSections, timeoutMs: effectiveTimeoutMs }
+          : {}),
         // 排行已解析成群名片/昵称（displayName），报告里可直接展示，不必再自己查名字。
         topSenders: ranking.map((r) => ({
           name: r.displayName,
@@ -2785,11 +2782,7 @@ export const AI_TOOLS: AiTool[] = [
   tool({
     name: 'get_daily_digest',
     description:
-      '一站式「某天活跃总览」——回答「我今天在哪些群发了消息」「今天和哪些好友聊了天」「今日活跃日记」等。' +
-      '从最近会话中按北京时间查询当天的本地消息。date 默认今天，也可传 YYYY-MM-DD。coverage 说明覆盖的会话与读取上限。' +
-      '返回：totals 总览（我发了多少条/触达会话数/我发言的群数/聊过的好友数/首末活跃时刻/活跃小时数）、hourlyMine 我的逐小时分布、' +
-      'groups 当天动过的群（含 myCount 我在该群发言数、totalCount 群当天总条数、lastSnippet 最后一条摘要）、friends 当天私聊好友（含 myCount/peerCount）。' +
-      '适合接着用 write_report 出一份带图表/时间线的「活跃日记」HTML 报告。',
+      '按北京时间查询某天（date 默认今天，可传 YYYY-MM-DD）的活跃总览：包含 totals、逐小时分布、当天活跃群及私聊好友统计，附 coverage 覆盖范围说明。',
     input: z.object({
       date: z.string().default('').describe('某天 YYYY-MM-DD；空=今天'),
       timeoutMs: z
@@ -2963,7 +2956,6 @@ export const AI_TOOLS: AiTool[] = [
 
       return {
         date: label,
-        ...(timedOut ? { timedOut: true, partial: true, timeoutMs: effectiveTimeoutMs } : {}),
         self: { uin: selfUin.toString(), nick: self?.nick ?? '' },
         totals: {
           myMessages,
@@ -2997,11 +2989,7 @@ export const AI_TOOLS: AiTool[] = [
   tool({
     name: 'get_period_overview',
     description:
-      '【账号级周报/月报总览】一站式回答「帮我写份聊天数据周报」「我最近一个月的社交总览」。' +
-      '把最近一段时间跨【所有私聊 + 所有群】的活跃度汇总成一份账号级报告，并**自动和上一个等长周期对比**（环比升降）。' +
-      'days 控制周期长度（默认 7=周报，可 30=月报，等等）。内部只做聚合计数、不逐条扫消息，覆盖全部会话不漏。' +
-      '返回：range 周期说明、totals（私聊消息量/群消息量/我发的/收到的/活跃私聊数/活跃群数，各带对上周期的 delta 环比）、' +
-      'topFriends 私聊活跃榜、topGroups 我最活跃的群榜。非常适合接着用 write_report 出一份可视化 HTML 周报。',
+      '账号级周报/月报总览：跨全部私聊与群汇总最近 days 天（默认 7）活跃度并自动与上一等长周期对比，返回 range、totals（含 delta 环比）、topFriends 与 topGroups。',
     input: z.object({
       days: z.number().int().min(1).max(365).default(7).describe('周期天数：7=周报，30=月报'),
       topN: z.number().int().min(1).max(30).default(8).describe('好友/群榜各取前几名'),
@@ -3162,7 +3150,9 @@ export const AI_TOOLS: AiTool[] = [
           ? `周期总览超出 ${effectiveTimeoutMs} ms 时间预算，已跳过：${skippedSections.join('、')}；可缩小 days 或调大 timeoutMs。`
           : c2cTotal === 0 && groupMine === 0
             ? '该周期内没有你的聊天记录；确认账号数据已同步，或把 days 调大。'
-            : 'delta 为对上一等长周期的增减、deltaPct 为百分比（上期为 0 时为 null）。可据此用 write_report 出一份带环比图表的 HTML 周报；想深挖某人/某群再用 get_buddy_analytics / get_group_activity。',
+            : toolExecutionOptions().externalMcp
+              ? 'delta 为对上一等长周期的增减、deltaPct 为百分比（上期为 0 时为 null）；想深挖某人/某群可用 get_buddy_analytics / get_group_activity。'
+              : 'delta 为对上一等长周期的增减、deltaPct 为百分比（上期为 0 时为 null）。可据此用 write_report 出一份带环比图表的 HTML 周报；想深挖某人/某群再用 get_buddy_analytics / get_group_activity。',
       };
     },
   }),
@@ -3439,8 +3429,7 @@ export const AI_TOOLS: AiTool[] = [
         .boolean()
         .default(false)
         .describe(
-          '是否附带 msgId/msgSeq/clientSeq（前两个供 get_message_details 回查；' +
-            '私聊的 clientSeq 是引用回复要传给 send_text_message 的 replyToClientSeq；默认 false）',
+          '是否附带 msgId/msgSeq/clientSeq（供 get_message_details 回查或私聊引用核对；默认 false）',
         ),
     }),
     run: async ({ kind: rawKind, conv, date, limit, includeIds, before }) => {
@@ -3792,11 +3781,9 @@ export const AI_TOOLS: AiTool[] = [
   tool({
     name: 'get_forward_messages',
     description:
-      '展开一条「合并转发 / 聊天记录」消息的内容。先拿承载消息的 msgId——get_messages 开 includeIds 会返回，' +
-      '或 execute_sql 在对应会话表查 40001——再传 kind（c2c=私聊/group=群聊）+ msgId 到这里。' +
-      '优先读本地缓存；同时传入 conv（私聊 uid 或群号）时，缓存没有内容可从该会话的原消息在线补拉，需要 QQ 在线。' +
-      '返回 messages：time、sender、mine、text，嵌套的转发会按 depth 展开（受 maxDepth 限制），并附 hasMore/truncated。' +
-      '媒体只保留占位（[图片]/[语音]/[文件]），不返回媒体本体。',
+      '展开合并转发消息内容。传入 kind、承载消息的 msgId（来自 get_messages 的 includeIds=true 或 execute_sql 查 40001）及可选 conv（本地缺缓存时在线补拉，需 QQ 在线）。返回按 depth 展开的 messages 与 hasMore/truncated，媒体仅保留占位。',
+    externalDescription:
+      '展开合并转发消息内容。传入 kind、承载消息的 msgId（来自 get_messages 的 includeIds=true）及可选 conv（本地缺缓存时在线补拉，需 QQ 在线）。返回按 depth 展开的 messages 与 hasMore/truncated，媒体仅保留占位。',
     input: z.object({
       kind: z.enum(['c2c', 'group']).describe('承载消息所在会话类型'),
       msgId: z.string().min(1).describe('承载「合并转发」的那条消息 msgId（数据库 40001）'),
@@ -3920,15 +3907,8 @@ export const AI_TOOLS: AiTool[] = [
   tool({
     name: 'get_message_details',
     description:
-      '取回【某一条消息】的完整结构化详情：逐条 element 的可读文案（回复引用、markdown 正文、' +
-      '灰条/卡片等不再只是占位）、可选 payload 字段，以及本地媒体信息（图片/语音/视频/文件是否已在磁盘、' +
-      '语音转写文本、已缓存的图片 OCR 文本等）。戳一戳 payload 包含已确认的发起者和目标身份。' +
-      '\n【怎么定位消息】传 msgId 或 msgSeq 二选一：msgId 来自 get_messages / get_messages_by_date 的 includeIds=true 输出，' +
-      '或 list_recalled_messages / list_deleted_messages；已知会话与消息序号时可直接传 msgSeq（同序号多条时会返回候选列表）。' +
-      '\n【回复引用】includePayload=true 时，若在同一会话定位到唯一原消息，elements[].payload.original 返回 msgId、msgSeq、sendTime（Unix 秒）。' +
-      '用 original.msgId 回查；origMsgId 是引用字段，不是可回查的消息主键。没有 original 时，quoteText 只是引文预览。' +
-      'kind: c2c=私聊（conv 支持对方 uid 或 QQ 号，数据线设备 uid 也按 c2c 传），group=群聊（conv 传群号）。' +
-      '只读本地，不发网络；找不到时返回 found=false（消息可能不在该会话或尚未同步）。',
+      '读取单条本地消息的结构化详情（各 element 文案、可选 payload、回复引用原消息定位、戳一戳身份及本地媒体/转写/OCR 缓存）。' +
+      '按 kind + conv 加 msgId 或 msgSeq 二选一定位（同序号多条返回候选）；有 payload.original 时用 original.msgId 回查原消息。只读本地，找不到返回 found=false。',
     input: z.object({
       kind: z.enum(['c2c', 'group']).describe('会话类型（数据线设备 uid 也按 c2c）'),
       conv: z.string().min(1).describe('私聊为对方 uid 或 QQ 号，群聊为群号'),
@@ -4413,10 +4393,7 @@ export const AI_TOOLS: AiTool[] = [
   tool({
     name: 'get_ocr_status',
     description:
-      '查【图片文字识别】两条腿现在各能不能走，调 ocr_image_text 之前用它决定 engine 传什么。' +
-      '\n① `online`：在线接口（QQ 图片文字识别 OIDB 0xe07_0），需要该账号 QQ 在线 + 未开完全离线模式 + 物料齐全（a2 / d2 / d2key / guid）；精度更好，但 QQ 的图片链接只保留约 9 天。' +
-      '\n② `local`：本地离线模型（PP-OCR，设置 → 模型与识别 → 图片识别里下载并选中），在本机推理、不把图发出去；精度略低一档，CPU 推理较慢。' +
-      '\n只读，不发网络包，也不改设置。',
+      '只读查询当前图片文字识别的可用状态：online（QQ 在线识别，需 QQ 在线且未完全离线）与 local（本地离线 PP-OCR 模型），供调用 ocr_image_text 前选择 engine。',
     input: z.object({}),
     run: async () => {
       const blocker = ocrOnlineBlocker();
@@ -4451,16 +4428,11 @@ export const AI_TOOLS: AiTool[] = [
   tool({
     name: 'ocr_image_text',
     description:
-      '识别【图片里的文字】，**返回值明确标出这次走的是在线接口还是本地离线模型**。' +
-      '\n遵循全局「OCR 前先筛图」设置：开启时先筛图，无文字则返回 source=filter / skipped=true；筛图不可用或失败时继续 OCR，命中识别缓存则直接复用。' +
-      '\n仅在用户明确要求重新识别时设置 refresh=true，跳过旧结果与预筛图，实际执行 OCR。' +
-      '\n【两条腿】① 在线：把图片的 CDN 地址交给 QQ 的图片文字识别接口（OIDB 0xe07_0），精度更好，但需要该账号 QQ 在线、未开完全离线且物料齐全；服务端链接可能失效或临时下载失败。' +
-      '② 本地：用 WeQ 里已下载的 PP-OCR 离线模型在本机推理（设置 → 模型与识别 → 图片识别），不把图片发到任何服务，但精度略低一档、CPU 推理较慢。' +
-      '\n【怎么选】engine 默认 auto = 在线可用就先走在线，在线失败或不可用再回退本地；也可以指定 online / local 只走那一条（不可用时直接报错，不会偷偷换腿）。先调 get_ocr_status 看两条腿的可用性。' +
-      '\n【结果怎么看】`source`（`online` / `local`）+ `engine`（中文说明用的哪条腿）+ `offline`（`true` 即本地离线模型）三者标出实际通道；`notes` 说明中途有没有回退、以及为什么没用在线；`text` 是识别出的整段文字，`lineCount` 是段数，`boxes`（可选）带每段的像素坐标框。' +
-      '\n【怎么定图】给 kind + conv + msgId（msgId 来自 get_messages 的 includeIds 输出）定位聊天里的图片，同一条消息多张图时用 imageIndex 指定第几张（0 起）；也可以直接给 path —— 本机图片文件（绝对路径或 ~/ 开头）。注意 path 那种图**只能走本地模型**：在线那条腿要的是聊天图片的 fileToken，本机文件里没有。' +
-      '\n【取图】优先复用识别结果和已有图片。启用「OCR 时自动获取原图」后，缺失原图时用既有下载链路补取（含已配置的外部 rkey）；关闭时不自动下载原图，仍可使用缩略图或 QQ 在线识别。' +
-      '\n只读：不写数据库、不上传文件（在线那条腿只是把图片的 CDN 地址报给腾讯自己的识别服务）。',
+      '识别聊天图片或本机图片文件（path，仅限本地模型）中的文字；只读，优先复用缓存并遵循全局预筛图设置（refresh=true 时强制重识）。' +
+      'engine 默认 auto（在线优先、本地兜底），也可指定 online/local；返回 source、engine、offline、notes、text、lineCount 及可选 boxes。',
+    externalDescription:
+      '识别聊天消息图片中的文字（按 kind + conv + msgId + 可选 imageIndex 定位）；只读，优先复用缓存并遵循全局预筛图设置（refresh=true 时强制重识）。' +
+      'engine 默认 auto（在线优先、本地兜底），也可指定 online/local；返回 source、engine、offline、notes、text、lineCount 及可选 boxes。',
     input: z.object({
       kind: z.enum(['c2c', 'group']).optional().describe('会话类型（数据线设备 uid 也按 c2c）'),
       conv: z.string().optional().describe('私聊为对方 uid 或 QQ 号，群聊为群号'),
@@ -5145,16 +5117,7 @@ export const AI_TOOLS: AiTool[] = [
   tool({
     name: 'decode_blob',
     description:
-      '把一段 hex / base64 二进制按 protobuf 或 JCE（QQHook TarsParser 语义）逆向解码成可读 JSON。' +
-      'format=auto 时先按 protobuf 完整解析、失败再试 JCE；两者都不完整时退回 schema-free 猜测树。' +
-      '**自动递归展开嵌套**：LEN 字段里能再解一层 message 就直接内联展开（默认到 16 层），' +
-      '不用再手动把子字段 hex 拆出来二次调用。' +
-      '返回 fields 是 CyberChef 风格的纯 JSON：{ "字段号": 值 }，嵌套是内联对象、repeated 是数组；' +
-      '能当可读文本的 bytes 直接给字符串，其余给小写 hex（0x…），超大 bytes 会截断并在 truncatedHex 标出。' +
-      'tag ≥ 1001 的字段名单独放在 names 图例（tag → 字段名）里，避免污染数据树；小 tag 无全局含义、以嵌套上下文为准。' +
-      '**QQ 数据包开头的长度前缀会自动识别并剥离**（如 `00 00 00 D5 …`）：枚举 4/2/1 字节 × 大小端，' +
-      '只有「读出的值 = 整包或负载长度」且剥完能完整解析时才采用，宽度不硬编码；命中时结果里给 prefix 说明剥掉了什么。' +
-      '用于分析 execute_sql 查出来的 BLOB（如 40800 消息体）或任意十六进制/Base64 数据。',
+      '将 hex/base64 二进制按 protobuf、JCE 或 schema-free 猜测树递归解码为可读 JSON（自动剥离 QQ 长度前缀、返回 fields/names/prefix），可用于解析数据库 BLOB 或任意二进制片段。',
     input: z.object({
       data: z.string().min(1).describe('hex（允许空格/冒号/0x 前缀）或 base64'),
       encoding: z
@@ -5172,7 +5135,7 @@ export const AI_TOOLS: AiTool[] = [
         return {
           ok: false,
           error: result.error,
-          hint: '换更短的片段，或确认输入是完整字节（BLOB 列通常从 execute_sql 直接复制 hex）。',
+          hint: '换更短的片段，或确认输入是完整的 hex / base64 字节。',
         };
       }
       return {
@@ -5189,7 +5152,7 @@ export const AI_TOOLS: AiTool[] = [
             ? '未完整解析为 protobuf/JCE：上面是 schema-free 猜测。已自动试过剥离长度前缀；可调 format 强制，或检查字节是否被截断。'
             : result.prefix
               ? `已自动剥离 ${result.prefix.width} 字节长度前缀（${result.prefix.declared === 'total' ? '整包长度' : '负载长度'}）：fields 是剥离后的树。`
-              : 'fields 的键是 wire 字段号，嵌套已展开；names 给出其中 tag ≥ 1001 的 QQ 字段名。若想把该 blob 按已知表结构解码，可配合 execute_sql 看所在表/列名。',
+              : 'fields 的键是 wire 字段号，嵌套已展开；names 给出其中 tag ≥ 1001 的 QQ 字段名。',
       };
     },
   }),
@@ -7065,13 +7028,7 @@ export const AI_TOOLS: AiTool[] = [
   tool({
     name: 'decode_redbag_packet',
     description:
-      '解码一个 QQ 红包 `trpc.qqhb.qqhb_proxy.Handler.sso_handle` 包（发红包 / 抢红包走的那条 trpc），把加密载荷解成可读 JSON。' +
-      '输入是**抓包日志里那个裸 protobuf 字节的 hex**（形如 `{1:"hb_pc_pre_pack", 5:{1:<16B>, 2:<密文>}}`），上行 / 下行自动识别。' +
-      '\n【为什么不能用 decode_blob】红包载荷既不是 OIDB 信封也不是 JCE：它是「16 字节 salt + AES-128-CBC(PKCS#7)」，AES key/iv 由 salt 现场派生，' +
-      '所以直接丢密文给 decode_blob 只会得到乱码或猜测树。' +
-      '\n【返回什么】direction（request/response）、子命令或状态码、salt、明文 hex、以及明文的 protobuf JSON 树（风格同 decode_blob）。' +
-      '若是 `hb_pc_pre_pack` 的响应，额外给出二维码 PNG 的 base64（可直接拼成 data URL 显示）、边长与领取 token。' +
-      '\n【边界】只对 `hb_pc_pre_pack` 认识的字段做解释；其他子命令只给出 protobuf 树（没有样本，不猜字段含义）。',
+      '解码 QQ 红包 sso_handle 整包 hex（自动识别上行/下行并按 salt 派生密钥解密载荷），返回 direction、cmd/code、明文 hex 与 protobuf JSON 树；hb_pc_pre_pack 响应额外附二维码 PNG base64 与 token。',
     input: z.object({
       data: z.string().min(1).describe('sso_handle 包的 hex（允许空格 / 冒号 / 0x 前缀）'),
     }),
@@ -7128,16 +7085,13 @@ export const AI_TOOLS: AiTool[] = [
     },
   }),
 
+  // 抓包样本（trpc.qqhb.hbpanel.Hongbao.SsoGetToken）：服务端通常返回 9 条中文短句，
+  // 无权重字段；口令红包的 f5 直接存这句口令字符串。
   tool({
     name: 'get_red_bag_passwords',
     description:
-      '【口令红包的候选口令】拉一批服务端给的口令短句（`trpc.qqhb.hbpanel.Hongbao.SsoGetToken`），' +
-      '发口令红包时挑一条填进 pack_red_bag 的 password。' +
-      '\n【抓包样本】9 条中文短句，如「可爱不是长久之计，可爱我是长久之计」「近朱者赤，近你者甜」「发红包的人最帅」；' +
-      '顺序就是服务端给的顺序，没有权重信息。' +
-      '\n【怎么用】选定后把整句原样传给 pack_red_bag 的 password（口令红包的 f5 就是这句本身，不是祝福语）。' +
-      '也可以自己编一个口令——字段就是字符串，服务端没校验它必须来自这个池子（但没验证过自编口令能不能被领）。' +
-      '\n需要该账号 QQ 在线。',
+      '拉取 QQ 服务端返回的口令红包候选口令列表（需 QQ 在线）；发口令红包时可将选定短句传给 pack_red_bag 的 password。',
+    externalDescription: '只读拉取 QQ 服务端返回的口令红包候选口令列表（需 QQ 在线）。',
     input: z.object({}),
     run: async () => {
       const pid = onlinePid();
@@ -7146,7 +7100,9 @@ export const AI_TOOLS: AiTool[] = [
         ok: true,
         count: passwords.length,
         passwords,
-        hint: '挑一条传给 pack_red_bag 的 password（kind 会自动按口令红包走）。',
+        ...(toolExecutionOptions().externalMcp
+          ? {}
+          : { hint: '挑一条传给 pack_red_bag 的 password（kind 会自动按口令红包走）。' }),
       };
     },
   }),
@@ -7248,14 +7204,8 @@ export const AI_TOOLS: AiTool[] = [
   tool({
     name: 'get_red_bag_detail',
     description:
-      '【查看红包领取明细】读一个 QQ 红包的领取记录（PC 端那条 `hb_pc_detail`），返回总个数 / 总额、' +
-      '祝福语、发红包者、是否拼手气、以及完整的领取列表（谁、多少钱、什么时候领的）。' +
-      '\n【怎么定位红包】msgId 是该红包消息的 msgId，来自 get_messages / get_messages_by_date 的 includeIds=true 输出' +
-      '（或 execute_sql 查 40001 / list_deleted_messages 等）；kind 是该会话类型，conv 与读该消息时一致。' +
-      '红包本体里的 orderId / packetId / token 会自动解出来，调用方不用管。' +
-      '\n【只读】不领取、不改变红包状态；重复调用是安全的。但需要该账号 QQ **在线且已注入**（完全离线模式下不可用）。' +
-      '\n【结果怎么看】totalAmount / claims[].amount 的单位是**分**；selfClaim 是自己那一条（没领过是 null）；' +
-      'claimedCount 是已领人数，可能小于 totalNum（还有剩余）。失败会原样抛服务端业务错误，不会假装成功。',
+      '只读查看 QQ 红包领取明细（不领取、不改状态，需 QQ 在线且已注入）。传入 kind、conv 与红包消息 msgId（来自 get_messages/get_messages_by_date 的 includeIds=true）。' +
+      '返回总额/已领金额（单位均为分）、总个数、已领人数、祝福语、selfClaim 及完整领取列表。',
     input: z.object({
       kind: z.enum(['c2c', 'group']).describe('c2c=私聊，group=群聊'),
       conv: z.string().min(1).describe('私聊为对方 uid，群聊为群号'),

@@ -73,7 +73,7 @@ const WORKSPACE_SPECS: AssistantToolSpec[] = [
       parameters: {
         type: 'object',
         properties: {
-          title: { type: 'string', description: '计划标题（简短，如「查小枳壳最近在忙什么」）' },
+          title: { type: 'string', description: '计划标题（简短，如「查张三最近在忙什么」）' },
           question: { type: 'string', description: '对用户问题的理解，一句话' },
           steps: {
             type: 'array',
@@ -102,7 +102,7 @@ const WORKSPACE_SPECS: AssistantToolSpec[] = [
       name: 'update_work_notes',
       description:
         '（内部记忆，不写入对话）把你调查过程中读到的关键事实、确认的结论、还需核实的待查项' +
-        '记进工作笔记，防止后面忘记。每条一句话、具体（如「小枳壳的 uid=xxx」「3 月 5 日聊过考研」），' +
+        '记进工作笔记，防止后面忘记。每条一句话、具体（如「张三的 uid=xxx」「3 月 5 日聊过考研」），' +
         '不要记客套话；已记过的不要重复。只在有新信息值得记或需要修正时调用，每次传完整列表。',
       parameters: {
         type: 'object',

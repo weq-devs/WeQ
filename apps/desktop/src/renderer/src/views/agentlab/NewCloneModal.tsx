@@ -344,7 +344,7 @@ export function NewCloneModal({
             </div>
 
             <label className="weq-agentlab-field">
-              <span>额外提示（可选，拼进 system prompt）</span>
+              <span>额外风格提示（可选，仅调整语气与偏好，不影响回复格式）</span>
               <textarea
                 value={customPrompt}
                 onChange={(e) => setCustomPrompt(e.target.value)}

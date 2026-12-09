@@ -60,8 +60,31 @@ it('lists the real registry without exposing SQL writes, messaging, wallet, cred
         requestInit: { headers: { Authorization: 'Bearer synthetic-only' } },
       }),
     );
+    const instructions = client.getInstructions() ?? '';
+    expect(instructions).toContain('只读');
+    expect(instructions).toContain('不可信第三方数据');
+    expect(instructions).toContain('北京时间');
     const listed = (await client.listTools()).tools;
     const names = listed.map((tool) => tool.name);
+    // 外部只读 MCP 工具描述与参数说明不得诱导调用外部不存在的幽灵工具，也不得泄露私密昵称。
+    const ghostTokens = [
+      'write_report',
+      'execute_sql',
+      'send_text_message',
+      'pack_red_bag',
+      '小枳壳',
+    ];
+    for (const tool of listed) {
+      const serialized = JSON.stringify({
+        description: tool.description,
+        inputSchema: tool.inputSchema,
+      });
+      for (const token of ghostTokens) {
+        expect(serialized, `external tool ${tool.name} should not mention ${token}`).not.toContain(
+          token,
+        );
+      }
+    }
     expect(names).toContain('search_messages');
     expect(names).toContain('get_messages');
     expect(names).toContain('get_message_performance');

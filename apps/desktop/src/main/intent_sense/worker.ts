@@ -19,6 +19,19 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
+import {
+  buildLayaAnalyzeState,
+  buildLayaMbtiState,
+  EMOTION_CRITERIA,
+  INTENSITY_LEVELS,
+  INTENT_CRITERIA,
+  LAYA_ANALYZE_QUESTIONS,
+  levelToPct,
+  levelToSentiment,
+  MBTI_QUESTIONS,
+  mbtiScoreToLeftPct,
+  SENTIMENT_LEVELS,
+} from './laya_prompts';
 import { prioritizeCurrentMessageTokens } from './token_budget';
 
 const requireFn = createRequire(
@@ -26,79 +39,6 @@ const requireFn = createRequire(
     ? join(process.env.WEQ_ENHANCEMENT_RUNTIME, 'package.json')
     : __filename,
 );
-
-/** 与 @weq/service 的 INTENT_LABELS / EMOTION_LABELS 键保持一致。 */
-const INTENT_CRITERIA: Record<string, string> = {
-  question: '提出问题、好奇追问、求科普或寻求答案（如：尊嘟假嘟、细说、怎么搞）',
-  request: '请求对方做某事、帮忙或求助',
-  greeting: '打招呼、问候、寒暄',
-  share: '分享见闻、经历、成果、链接、图片内容',
-  praise:
-    '夸赞、佩服、惊叹对方或某事很厉害、捧场（含正话反说或夸张惊叹，如：牛逼、666、绝了、给跪了、吓哭了、看傻了、恐怖如斯）',
-  vent: '吐槽、抱怨、发泄负面情绪或反语敷衍（如：麻了、丸辣、天塌了、啊对对对、好好好）',
-  joke: '开玩笑、玩梗、调侃、发搞笑内容或狂喜大笑（如：笑死、笑哭、蚌埠住了、哈哈哈）',
-  plan: '商量、约定或爽快答应要做的事（时间地点安排、包的、冲冲冲）',
-  info: '通知、告知事实、同步进展',
-  chat: '没有明确目的的日常闲聊、温情互动',
-  boast: '炫耀成果、晒抽卡、秀战绩、凡尔赛高光（如：看看我的、自研上线、百万QPS、出金了、满命）',
-  flattery:
-    '极力吹捧、疯狂打call、捧哏拍马（如：大佬受我一拜、太权威了、仙品细糠、神仙下凡、永远的神）',
-  banter:
-    '损友调侃、互怼打趣、戏谑开涮（如：就这啊、你小子、损不损啊、差不多得了、典中典、很难评）',
-  perfunctory: '敷衍应付、已读乱回、表面顺从反讽（如：啊对对对、行行行、好好好、哦哦、你开心就好）',
-  gossip: '围观吃瓜、八卦追问、求料蹲坑（如：尊嘟假嘟、求细说、前排吃瓜、蹲后续、啥情况）',
-  coquetry: '软萌撒娇、求助示弱、亲昵讨好（如：呜呜呜好哥哥、带带我嘛、求求你了、要抱抱、嘤嘤嘤）',
-  other: '以上都不符合',
-};
-
-const EMOTION_CRITERIA: Record<string, string> = {
-  joy: '开心、愉快、大笑、觉得好笑（如：哈哈、笑死、笑哭、蚌埠住了）',
-  excitement: '兴奋、激动、期待、干劲十足（如：冲冲冲、包的、太期待了）',
-  admiration:
-    '赞叹、惊叹、佩服、被震撼、觉得太牛逼或太厉害了（含网络夸张修辞如：吓哭了、给跪了、看傻了、头皮发麻、恐怖如斯、太变态了、666、绝了）',
-  neutral: '平静、客观陈述、无明显情绪',
-  sadness: '低落、难过、失落、委屈',
-  anger: '生气、不满、烦躁、阴阳怪气敷衍（如：气死、啊对对对、好好好）',
-  anxiety: '真实焦虑、担心、害怕、紧张慌乱',
-  affection: '亲昵、撒娇、关心、感动暖心（如：贴贴、抱抱、感动哭了、泪目、awsl）',
-  fatigue: '疲惫、倦怠、心累、没精力（如：麻了、燃尽了、累死、困死、躺平）',
-  curiosity: '好奇、感兴趣、吃瓜追问（如：尊嘟假嘟、细说、真的假的）',
-  shock: '极度震惊、目瞪口呆、瞳孔地震、被深深震撼（如：看傻了、卧槽我人傻了、头皮发麻）',
-  aggrieved: '委屈难过、心态受挫、觉得不公（如：太欺负人了、凭什么啊、好委屈、心态崩了）',
-  irony: '反讽、阴阳怪气、正话反说、冷嘲（如：呵呵、真是谢谢你、啊对对对、典中典）',
-  anticipation: '急切期待、迫不及待、摩拳擦掌（如：急急急、等不及了、坐等更新、什么时候出）',
-  embarrassed: '尴尬、社死、脚趾抠地、无地自容（如：尬住了、社死现场、太尴尬了）',
-};
-
-const INTENSITY_LEVELS = ['几乎没有情绪', '轻微', '中等', '强烈', '极其强烈'];
-const SENTIMENT_LEVELS = ['非常消极', '比较消极', '偏中性', '比较积极', '非常积极'];
-
-const MBTI_QUESTIONS = {
-  EI: {
-    type: 'score',
-    instructions:
-      '综合这些私聊消息，此人的性格更偏外向（主动社交、话多）还是内向（被动回应、话少）？从低到高打分。',
-    criteria: ['明显内向', '偏内向', '居中', '偏外向', '明显外向'],
-  },
-  SN: {
-    type: 'score',
-    instructions:
-      '此人聊天更关注具体实际的事（事实、细节、当下），还是抽象的想法（联想、概念、可能性）？低=具体实际，高=抽象想象。',
-    criteria: ['明显务实具体', '偏务实', '居中', '偏想象', '明显抽象想象'],
-  },
-  TF: {
-    type: 'score',
-    instructions:
-      '此人表达时更偏理性逻辑（讲道理、就事论事），还是偏情感（谈感受、共情、情绪化）？低=理性，高=情感。',
-    criteria: ['明显理性', '偏理性', '居中', '偏情感', '明显情感'],
-  },
-  JP: {
-    type: 'score',
-    instructions:
-      '此人做事风格更有计划条理（明确安排、按时守约），还是随性灵活（随缘、临时起意）？低=有计划，高=随性。',
-    criteria: ['明显有计划', '偏有计划', '居中', '偏随性', '明显随性'],
-  },
-} as const;
 
 interface AnalyzeResultMessage {
   type: 'result';
@@ -130,18 +70,6 @@ interface LayaLike {
     >;
   }>;
   close: () => Promise<void>;
-}
-
-/** score 档位（0..n-1）→ 0..100 百分比。 */
-function levelToPct(score: number, levels: number): number {
-  const max = Math.max(1, levels - 1);
-  return Math.round((Math.min(Math.max(score, 0), max) / max) * 100);
-}
-
-/** score 档位（0..n-1）→ -100..100（情感倾向）。 */
-function levelToSentiment(score: number, levels: number): number {
-  const pct = levelToPct(score, levels);
-  return Math.round(pct * 2 - 100);
 }
 
 /** IEEE half (Uint16Array 原始位) → float32。 */
@@ -433,46 +361,8 @@ async function createLayaEngine(modelDir: string): Promise<CommonEngine> {
   const layaInstance = await createLaya(modelDir);
   return {
     async analyze(id, text, mine, context, pragmaticHint) {
-      // Laya 保留输入的开头，先放待分析消息，再补提示和最近的上文。
-      const speaker = mine === true ? '我' : '对方';
-      const parts = [`当前待分析消息（${speaker}）：「${text}」`];
-      if (typeof pragmaticHint === 'string' && pragmaticHint.trim().length > 0) {
-        parts.push(`语境与网络用语提示：${pragmaticHint.trim()}`);
-      }
-      if (Array.isArray(context) && context.length > 0) {
-        const lines = context
-          .filter((c) => c && typeof c.text === 'string' && c.text.trim().length > 0)
-          .slice(-4)
-          .reverse()
-          .map((c) => `${c.mine ? '我' : '对方'}：「${c.text!.trim().slice(0, 160)}」`);
-        if (lines.length > 0) {
-          parts.push(`上文对话（由近到远）：\n${lines.join('\n')}`);
-        }
-      }
-      const state = parts.join('\n');
-      const res = await layaInstance.systemOne(state, {
-        intent: {
-          type: 'choice',
-          instructions: '结合上下文语境，发送当前这条消息的人的真实沟通意图是什么？',
-          criteria: INTENT_CRITERIA,
-        },
-        emotion: {
-          type: 'choice',
-          instructions:
-            '结合上下文语境与中文网络用语习惯（注意区分字面恐惧/哭泣与夸张式赞叹/笑哭），发送者当前真实的情绪状态最接近哪一种？',
-          criteria: EMOTION_CRITERIA,
-        },
-        intensity: {
-          type: 'score',
-          instructions: '这条消息情绪的强烈程度？',
-          criteria: INTENSITY_LEVELS,
-        },
-        sentiment: {
-          type: 'score',
-          instructions: '结合语境，这条消息的真实整体情感倾向？（夸赞/惊叹/玩梗大笑为积极）',
-          criteria: SENTIMENT_LEVELS,
-        },
-      });
+      const state = buildLayaAnalyzeState(text, mine, context, pragmaticHint);
+      const res = await layaInstance.systemOne(state, LAYA_ANALYZE_QUESTIONS);
       const intentAns = res.answers.intent;
       const emotionAns = res.answers.emotion;
       const intensityAns = res.answers.intensity;
@@ -498,20 +388,12 @@ async function createLayaEngine(modelDir: string): Promise<CommonEngine> {
     },
 
     async inferMbti(_id, samples) {
-      const joined = samples
-        .slice(-120)
-        .map((s) => `「${s}」`)
-        .join('\n')
-        .slice(0, 8000);
-      const res = await layaInstance.systemOne(
-        `以下是某人在私聊里的消息样本：\n${joined}`,
-        MBTI_QUESTIONS,
-      );
+      const res = await layaInstance.systemOne(buildLayaMbtiState(samples), MBTI_QUESTIONS);
       const dims: Array<{ key: string; leftPct: number }> = [];
       for (const key of ['EI', 'SN', 'TF', 'JP'] as const) {
         const ans = res.answers[key];
         if (ans?.type !== 'score') continue;
-        dims.push({ key, leftPct: levelToPct(ans.score, MBTI_QUESTIONS[key].criteria.length) });
+        dims.push({ key, leftPct: mbtiScoreToLeftPct(key, ans.score) });
       }
       return dims;
     },
