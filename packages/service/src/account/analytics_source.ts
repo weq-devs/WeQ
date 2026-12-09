@@ -1,5 +1,11 @@
 import type { AccountSession } from '@weq/account';
-import type { BrowseCursor, BrowseFilter, C2cMsg, GroupMsg } from '@weq/db';
+import {
+  databaseRequestSignal,
+  type BrowseCursor,
+  type BrowseFilter,
+  type C2cMsg,
+  type GroupMsg,
+} from '@weq/db';
 import { mergeRoamingTimeline, timelineRowKey, type TimelineRow } from '../common/roaming_timeline';
 import { validateAnalyticsRange, type AnalyticsRange } from '../common/analytics_time';
 import type { GapFetchedMessage } from './gap_history';
@@ -61,6 +67,7 @@ export class AnalyticsMessageSource {
     scope: AnalyticsRange & Pick<BrowseFilter, 'sender' | 'senderUin'> = {},
     headersOnly = false,
   ): AsyncGenerator<AnalyticsMessage> {
+    databaseRequestSignal()?.throwIfAborted();
     const range = validateAnalyticsRange(scope);
     if (range.messageIds?.length === 0) return;
     const sortNo = kind === 'c2c' ? this.session.uidMap.sortNoByUid(conv) : undefined;
@@ -69,6 +76,7 @@ export class AnalyticsMessageSource {
     const localMatches = new Map<string, C2cMsg | GroupMsg>();
     // 查缓存身份对应的本地行，去重不依赖时间戳相同，也不受选区或时间过滤影响。
     for (let offset = 0; offset < cached.length; offset += 200) {
+      databaseRequestSignal()?.throwIfAborted();
       const page = cached.slice(offset, offset + 200);
       const seqs = [...new Set(page.map((row) => BigInt(row.msgSeq)))];
       const ids = [...new Set(page.map((row) => BigInt(row.msgId)))];
@@ -158,6 +166,7 @@ export class AnalyticsMessageSource {
       senderUin: scope.senderUin,
     };
     for (;;) {
+      databaseRequestSignal()?.throwIfAborted();
       const batch =
         kind === 'c2c'
           ? await this.session.c2cMsgs.browse(part, filter, cursor, 500, 'newer')

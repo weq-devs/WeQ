@@ -12,6 +12,7 @@ import { sampleDbTableForTool } from '../src/main/mcp/db_sample_tool';
 import { listCapabilityInput } from '../src/main/mcp/capability_tools';
 import { isMcpTool, isReadOnlyTool, MCP_WRITE_TOOLS } from '../src/main/mcp/tool_permissions';
 import { FRONTEND_CAPABILITIES } from '../src/main/mcp/frontend_capabilities';
+import { AI_TOOLS } from '../src/main/mcp/tools';
 import type { AccountServices } from '../src/main/context/app_context';
 
 describe('heavy_query_guard (Issue #138)', () => {
@@ -321,5 +322,27 @@ describe('MCP permissions, schemas, and frontend capabilities', () => {
 
     expect(FRONTEND_CAPABILITIES.some((cap) => cap.name === 'list_qzone_album_photos')).toBe(true);
     expect(listCapabilityInput.parse({ source: 'weq', limit: 200 }).limit).toBe(200);
+  });
+
+  it('exposes timeoutMs on every heavy-scan MCP tool in AI_TOOLS', () => {
+    const heavyToolNames = [
+      'search_messages',
+      'search_in_conversation',
+      'find_people_who_mentioned',
+      'get_buddy_analytics',
+      'inspect_timeline',
+      'rank_friends_by_activity',
+      'rank_my_groups_by_activity',
+      'get_group_activity',
+      'get_daily_digest',
+      'get_period_overview',
+      'compare_periods',
+      'sample_db_table',
+    ];
+    for (const name of heavyToolNames) {
+      const entry = AI_TOOLS.find((tool) => tool.name === name);
+      expect(entry, `missing tool ${name}`).toBeDefined();
+      expect(entry?.input.shape).toHaveProperty('timeoutMs');
+    }
   });
 });

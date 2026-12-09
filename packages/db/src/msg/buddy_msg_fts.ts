@@ -30,7 +30,13 @@ import { toBigint, toStr } from './util';
 import type { C2cPartition } from './c2c';
 import { QqDb } from '../qq_db';
 import { ftsRecordCandidates, type FtsRecordBounds } from './fts_record_candidates';
-import { ftsLikePattern, searchFtsContent, searchFtsFilePreview } from './fts_content_search';
+import {
+  ftsLikePattern,
+  searchFtsContent,
+  searchFtsContentWithBudget,
+  searchFtsFilePreview,
+  type FtsContentSearchBudget,
+} from './fts_content_search';
 import type { SourceMsgSearchDb } from './source_search';
 
 const SELECT_COLUMNS = `"40001","40010","40021","40020","41701","40050","41702","40003"`;
@@ -101,6 +107,32 @@ export class BuddyMsgFtsDb {
     return rankByRelevance(hits, needle).slice(0, limit);
   }
 
+  /** 带时间预算的私聊全文搜索：预算耗尽时返回已扫出的阶段性命中并标记 timedOut。 */
+  async searchWithBudget(
+    keyword: string,
+    limit = 20,
+    index?: SourceMsgSearchDb,
+    budget: FtsContentSearchBudget = {},
+  ): Promise<{ hits: BuddyMsgFtsHit[]; timedOut: boolean }> {
+    const needle = keyword.trim();
+    if (!needle) return { hits: [], timedOut: false };
+
+    const poolSize = Math.min(MAX_POOL, Math.max(limit * POOL_FACTOR, MIN_POOL));
+    const { rows, timedOut } = await searchFtsContentWithBudget(
+      this.qq,
+      {
+        table: 'buddy_msg_fts',
+        columns: SELECT_COLUMNS,
+        keyword: needle,
+        index,
+        poolSize,
+      },
+      budget,
+    );
+    const hits = rows.map(rowToHit);
+    return { hits: rankByRelevance(hits, needle).slice(0, limit), timedOut };
+  }
+
   /**
    * Search messages within a specific c2c conversation. Filters by the indexed
    * partition column `40027` (sortNo) on the fast path; `40021` (uid) is
@@ -133,6 +165,39 @@ export class BuddyMsgFtsDb {
 
     const hits = rows.map(rowToHit);
     return rankByRelevance(hits, needle).slice(0, limit);
+  }
+
+  /** 带时间预算的单私聊会话搜索：预算耗尽时返回已扫出的阶段性命中并标记 timedOut。 */
+  async searchInConversationWithBudget(
+    part: C2cPartition,
+    keyword: string,
+    limit = 20,
+    index?: SourceMsgSearchDb,
+    budget: FtsContentSearchBudget = {},
+  ): Promise<{ hits: BuddyMsgFtsHit[]; timedOut: boolean }> {
+    const needle = keyword.trim();
+    if (!needle) return { hits: [], timedOut: false };
+
+    const poolSize = Math.min(MAX_POOL, Math.max(limit * POOL_FACTOR, MIN_POOL));
+    const { rows, timedOut } = await searchFtsContentWithBudget(
+      this.qq,
+      {
+        table: 'buddy_msg_fts',
+        columns: SELECT_COLUMNS,
+        keyword: needle,
+        index,
+        poolSize,
+        partition:
+          'sortNo' in part
+            ? { column: '40027', value: part.sortNo }
+            : 'appId' in part
+              ? { column: '40035', value: part.appId }
+              : { column: '40021', value: part.uid },
+      },
+      budget,
+    );
+    const hits = rows.map(rowToHit);
+    return { hits: rankByRelevance(hits, needle).slice(0, limit), timedOut };
   }
 
   /**
