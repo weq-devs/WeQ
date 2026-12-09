@@ -21,6 +21,7 @@ import { z } from 'zod/v3';
 import { databasePerformance, type HistoryCursor } from '@weq/db';
 import { listSettings } from '@weq/service/settings-catalog';
 import { createPinyinMatcher } from '@weq/codec/pinyin-search';
+import { dressKind } from '@weqbot/protocol';
 import { getAppContext, type AccountServices } from '../context/app_context';
 import { fullModeAllowed } from '../context/full_mode';
 import { assertAccountToolScope, toolExecutionOptions } from './account_scope';
@@ -5753,13 +5754,35 @@ export const AI_TOOLS: AiTool[] = [
   tool({
     name: 'get_friend_dress',
     description:
-      '查询某个用户【正在使用的个性装扮】（好友装扮 SSR 页）：挂件/名片/浮屏/输入状态等。' +
+      '查询某个用户【正在使用的个性装扮】：优先走毫秒级 SSO 查询，失败才回退好友装扮 SSR 页。' +
+      '返回挂件/名片/浮屏/来电/戳一戳等服务端会解析的类别。' +
       '注意：气泡/字体/头像装扮服务端对他人查询永远回默认款（已剔除），查自己正在用的全部装扮用 get_self_dress。需要在线 QQ。',
     input: z.object({
       targetUin: z.string().min(1).describe('目标 QQ 号（纯数字）'),
     }),
     run: async ({ targetUin }) => {
-      const dress = await services().webQuery.getFriendDress(targetUin.trim());
+      const uin = targetUin.trim();
+      const svc = services();
+      // 与 peerHome 路由同一条优先级：SSO 成功就不用再打 SSR（空数组也认，
+      // 那表示对方确实没设可解析的装扮，而不是查询失败）。
+      try {
+        const using = await svc.peerDress.getUsingDress(uin);
+        return {
+          ok: true,
+          targetUin: using.targetUin,
+          source: 'sso' as const,
+          items: using.items.map((i) => ({
+            kind: dressKind(i.appId),
+            name: i.name,
+            itemId: i.itemId,
+            appId: i.appId,
+          })),
+          ...(using.items.length === 0 ? { hint: '对方没有可解析到的装扮（或全是默认款）。' } : {}),
+        };
+      } catch {
+        // SSO 不可用，回退 SSR。
+      }
+      const dress = await svc.webQuery.getFriendDress(uin);
       if (!dress) {
         return {
           ok: false,
@@ -5770,6 +5793,7 @@ export const AI_TOOLS: AiTool[] = [
       return {
         ok: true,
         targetUin: dress.targetUin,
+        source: 'ssr' as const,
         isSvip: dress.isSvip,
         items: dress.items.map((i) => ({
           kind: i.kind,

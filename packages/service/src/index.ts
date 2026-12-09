@@ -175,7 +175,7 @@ export type {
   DownloadRkey,
   ClientKey,
 } from './account/user_config';
-export { fetchHomeDress, toPeerDress } from './account/home_dress';
+export { fetchHomeDress, toPeerDress, toPeerDressFromUsing } from './account/home_dress';
 export { ensureCallBackground } from './account/call_background';
 export type { CallBackground } from './account/call_background';
 export {
@@ -222,7 +222,7 @@ export type {
   GroupCallVideoListener,
 } from './account/group_call_session';
 export { warmJiebaDict, segmentWords } from './account/text_segment';
-export type { HomeDressSnapshot, PeerDressSnapshot } from './account/home_dress';
+export type { HomeDressSnapshot, PeerDressExtra, PeerDressSnapshot } from './account/home_dress';
 export {
   vipInfoFromPrivileges,
   resolveVipBadge,
@@ -980,6 +980,7 @@ export { managedMediaDownload } from './account/managed_media_download';
 export { prepareFavoriteEmojiElements } from './account/favorite_emoji_send';
 export type { MediaElement, GroupFileDownload, DownloadOutcome } from './account/media_url';
 export { PeerStatsService } from './account/peer_stats';
+export { PeerDressService } from './account/peer_dress';
 export { ProfileExtrasService } from './account/profile_extras';
 export {
   ChatQqShowService,

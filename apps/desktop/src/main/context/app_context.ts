@@ -216,6 +216,7 @@ import {
   MessageSendService,
   FlashTransferFilesService,
   PeerStatsService,
+  PeerDressService,
   ProfileExtrasService,
   ChatQqShowService,
   ShowEmojiCatalog,
@@ -1422,6 +1423,8 @@ export interface AccountServices {
   roamingBackfill: RoamingBackfillManager;
   /** 他人的个性主页统计（QQ 等级 + 资料卡累计获赞），需在线 QQ 发包。 */
   peerStats: PeerStatsService;
+  /** 他人的个性装扮（毫秒级 SSO 查询），需在线 QQ 发包；失败由路由回退 SSR。 */
+  peerDress: PeerDressService;
   profileExtras: ProfileExtrasService;
   /** 聊天 QQ 秀形象 URL 的本地映射（个性主页共用，按设置天数过期）。 */
   qqShow: ChatQqShowService;
@@ -2915,6 +2918,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           ),
         ),
         peerStats: new PeerStatsService(platform.native.ntHelper, session, resolveOnlinePid),
+        peerDress: new PeerDressService(platform.native.ntHelper, resolveOnlinePid),
         profileExtras: new ProfileExtrasService(
           platform.native.ntHelper,
           session.context.uin,
@@ -3943,6 +3947,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           ),
         ),
         peerStats: new PeerStatsService(platform.native.ntHelper, session, livePid),
+        peerDress: new PeerDressService(platform.native.ntHelper, livePid),
         profileExtras: new ProfileExtrasService(
           platform.native.ntHelper,
           session.context.uin,
