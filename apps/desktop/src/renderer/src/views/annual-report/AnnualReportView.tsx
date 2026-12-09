@@ -34,7 +34,7 @@ import {
 } from './reportContext';
 import '../../styles/annual-report.css';
 import { useTabActive } from '../../components/RetainedTabs.shared';
-import { usePageState } from '../../components/PageSnapshots.shared';
+import { usePageDataCache, usePageState } from '../../components/PageSnapshots.shared';
 import { pageValue } from '../../lib/pageSnapshots';
 import { useMobileBack } from '../../hooks/useMobileNavigation';
 import { scheduleBackgroundLoad } from '../../lib/backgroundLoad';
@@ -42,6 +42,10 @@ import type { ExportSlide } from './exportHtml';
 import type { AnalysisScope } from '../analysis/model';
 
 type PageState = { status: 'idle' | 'loading' | 'ok' | 'error'; data?: unknown; error?: string };
+type CachedReportPage =
+  | { version: string; status: 'ok'; data: unknown }
+  | { version: string; status: 'unavailable' };
+type CachedReportPages = { pages: Record<string, CachedReportPage> };
 
 const ENTRY_SLIDE = 'entry';
 const reportSlideSchema = z.object({ year: pageValue.number, pageId: z.string() }).nullable();
@@ -247,6 +251,7 @@ function ReportDeckView({
   onRetry: () => void;
 }): ReactElement {
   const tabActive = useTabActive();
+  const pageCache = usePageDataCache();
   const pageOffset = entry ? 1 : 0;
   /**
    * manifest 里现在只带“候选页”（不再逐页探测资格）。真正会出现在 deck 里的
@@ -254,6 +259,21 @@ function ReportDeckView({
    * 这样年份选择不用等整份报告的资格扫描，翻页也不会遇到“今年没有这页”的哑页。
    */
   const candidatePages = manifestCurrent ? (manifest?.pages ?? EMPTY_PAGES) : EMPTY_PAGES;
+  const cacheKey = useMemo(
+    () => JSON.stringify(['report:pages', year, manifest?.scope ?? null]),
+    [year, manifest?.scope],
+  );
+  const deckKey = useMemo(
+    () =>
+      JSON.stringify([
+        year,
+        manifest?.scope ?? null,
+        candidatePages.map((page) => [page.id, page.version ?? '']),
+      ]),
+    [year, manifest?.scope, candidatePages],
+  );
+  const pageVersionsRef = useRef(new Map<string, string>());
+  pageVersionsRef.current = new Map(candidatePages.map((page) => [page.id, page.version ?? '']));
   const [savedSlide, setSavedSlide] = usePageState(
     'report:slide',
     null,
@@ -263,16 +283,26 @@ function ReportDeckView({
   );
   const savedSlideRef = useRef(savedSlide);
   savedSlideRef.current = savedSlide;
-  const restoredIndex = useCallback(() => {
+  const restoreSnapshot = useCallback(() => {
+    const cached = entry ? pageCache.read<CachedReportPages>(cacheKey)?.pages : undefined;
+    const pages: ReportManifest['pages'] = [];
+    const states: Record<string, PageState> = {};
+    for (const page of candidatePages) {
+      const version = page.version ?? '';
+      const hit = cached?.[page.id];
+      if (hit && hit.version === version) {
+        if (hit.status === 'unavailable') continue;
+        states[page.id] = { status: 'ok', data: hit.data };
+      }
+      pages.push(page);
+    }
     const saved = savedSlideRef.current;
-    if (saved?.year !== year) return 0;
-    const index = candidatePages.findIndex((page) => page.id === saved.pageId);
-    return index < 0 ? 0 : index + pageOffset;
-  }, [year, candidatePages, pageOffset]);
-  const [{ pages, index }, setDeck] = useState(() => ({
-    pages: candidatePages,
-    index: restoredIndex(),
-  }));
+    const savedIndex =
+      saved?.year === year ? pages.findIndex((page) => page.id === saved.pageId) : -1;
+    const index = savedIndex < 0 ? 0 : savedIndex + pageOffset;
+    return { deck: { pages, index }, states };
+  }, [entry, pageCache, cacheKey, candidatePages, year, pageOffset]);
+  const [{ pages, index }, setDeck] = useState(() => restoreSnapshot().deck);
   /** 该口径下所有候选页都因没有「自己发出的消息」被摘掉（可能有收到的消息）。 */
   const noOwnData = candidatePages.length > 0 && pages.length === 0;
   /**
@@ -289,7 +319,8 @@ function ReportDeckView({
     },
     [entry, pages, pageOffset, year, setSavedSlide],
   );
-  const [states, setStates] = useState<Record<string, PageState>>({});
+  const [states, setStates] = useState<Record<string, PageState>>(() => restoreSnapshot().states);
+  const appliedDeckKeyRef = useRef(deckKey);
   const generationRef = useRef(0);
   const fontRequest = useRef(0);
   const inFlight = useRef(new Map<string, Promise<void>>());
@@ -359,8 +390,11 @@ function ReportDeckView({
   }, []);
 
   useLayoutEffect(() => {
-    setDeck({ pages: candidatePages, index: restoredIndex() });
-    setStates({});
+    if (appliedDeckKeyRef.current === deckKey) return;
+    appliedDeckKeyRef.current = deckKey;
+    const restored = restoreSnapshot();
+    setDeck(restored.deck);
+    setStates(restored.states);
     inFlight.current.clear();
     pageScroll.current.clear();
     homeCardIndex.current = 0;
@@ -368,7 +402,7 @@ function ReportDeckView({
     setReportFontIdState(0);
     fontRequest.current++;
     clearReportFont([rootRef.current, overlayHostRef.current]);
-  }, [candidatePages, restoredIndex]);
+  }, [deckKey, restoreSnapshot]);
 
   /**
    * 全屏播放：把整个报告根节点交给 Fullscreen API。
@@ -448,13 +482,38 @@ function ReportDeckView({
     [entry, pageOffset, setSavedSlide, year],
   );
 
+  const cachePageResult = useCallback(
+    (
+      pageId: string,
+      entryValue: { status: 'ok'; data: unknown } | { status: 'unavailable' },
+    ): void => {
+      if (!entry) return;
+      const version = pageVersionsRef.current.get(pageId) ?? '';
+      const existing = pageCache.read<CachedReportPages>(cacheKey);
+      pageCache.write(cacheKey, {
+        pages: {
+          ...existing?.pages,
+          [pageId]:
+            entryValue.status === 'ok'
+              ? { version, status: 'ok', data: entryValue.data }
+              : { version, status: 'unavailable' },
+        },
+      } satisfies CachedReportPages);
+    },
+    [entry, pageCache, cacheKey],
+  );
+
   /** 加载一页；成功/失败都 resolve，让顺序队列继续往下走。 */
   const loadPage = useCallback(
     async (pageId: string): Promise<void> => {
       const currentGeneration = generationRef.current;
       const pending = inFlight.current.get(pageId);
       if (pending) return pending;
-      const work = (async () => {
+      let work!: Promise<void>;
+      const clearInFlight = () => {
+        if (inFlight.current.get(pageId) === work) inFlight.current.delete(pageId);
+      };
+      work = (async () => {
         setStates((current) => ({ ...current, [pageId]: { status: 'loading' } }));
         try {
           const result = await client.account.annualReport.getPageData.query({
@@ -462,10 +521,13 @@ function ReportDeckView({
             pageId,
             ...scope,
           });
+          clearInFlight();
           if (generationRef.current !== currentGeneration) return;
           if (result.status === 'ok') {
+            cachePageResult(pageId, { status: 'ok', data: result.data });
             setStates((current) => ({ ...current, [pageId]: { status: 'ok', data: result.data } }));
           } else if (result.status === 'unavailable') {
+            cachePageResult(pageId, { status: 'unavailable' });
             dropUnavailablePage(pageId);
           } else {
             setStates((current) => ({
@@ -474,6 +536,7 @@ function ReportDeckView({
             }));
           }
         } catch (error) {
+          clearInFlight();
           if (generationRef.current !== currentGeneration) return;
           setStates((current) => ({
             ...current,
@@ -482,16 +545,14 @@ function ReportDeckView({
               error: error instanceof Error ? error.message : String(error),
             },
           }));
+        } finally {
+          clearInFlight();
         }
       })();
       inFlight.current.set(pageId, work);
-      try {
-        await work;
-      } finally {
-        if (inFlight.current.get(pageId) === work) inFlight.current.delete(pageId);
-      }
+      await work;
     },
-    [year, dropUnavailablePage, scope],
+    [year, dropUnavailablePage, scope, cachePageResult],
   );
 
   const onEntry = entry && index === 0;
