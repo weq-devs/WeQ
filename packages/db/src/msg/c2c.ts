@@ -1070,6 +1070,11 @@ export class C2cMsgDb {
    *
    * 逐批输出正文，只保留当前批次。
    */
+  /** 原生 Rust「我的话」单遍扫描（私聊+群聊 + 结巴分词）；旧产物不支持时返回 null。 */
+  async summarizeVoiceNative(optionsJson: string): Promise<string | null> {
+    return this.qq.annualReportSummarizeVoice(optionsJson);
+  }
+
   async *rawSentSpeechBatches(
     opts: { startTime?: number; endTime?: number } = {},
   ): AsyncGenerator<RawSentSpeechRow[]> {

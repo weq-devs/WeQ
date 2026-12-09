@@ -144,6 +144,69 @@ function pickAtMeTop(map: Map<string, number>): GroupAtMeTop | null {
   return top;
 }
 
+export type NativePokeEvent = {
+  groupCode: string;
+  actionInitiator?: { uid: string; nickname: string } | null;
+  actionTarget?: { uid: string; nickname: string } | null;
+  actionAttributes?: Array<{ key: string; value: string }>;
+  grayTipXmlContent?: string;
+  tipJson?: string;
+};
+
+/** 对原生扫描回传的少量戳一戳原始灰条复用 `parsePokeParties` 聚合方向与冠军。 */
+export function tallyPokeEvents(
+  events: readonly NativePokeEvent[],
+  opts: { senderUid?: string; selfUin?: bigint },
+): Pick<GroupInteractionTally, 'poke' | 'pokeMe'> {
+  const selfUid = String(opts.senderUid ?? '').trim();
+  const selfUin = opts.selfUin !== undefined && opts.selfUin > 0n ? opts.selfUin : 0n;
+  const pokeTargets = new Map<string, PersonAgg>();
+  const pokeMeTargets = new Map<string, PersonAgg>();
+  let pokeTotal = 0;
+  let pokeMeTotal = 0;
+
+  for (const event of events) {
+    const parties = parsePokeParties({
+      actionInitiator: event.actionInitiator ?? undefined,
+      actionTarget: event.actionTarget ?? undefined,
+      actionAttributes: event.actionAttributes,
+      grayTipXmlContent: event.grayTipXmlContent,
+      tipJson: event.tipJson,
+    });
+    const iAmInitiator =
+      (selfUid !== '' && parties.initiatorUid === selfUid) ||
+      (selfUin > 0n && parties.initiatorUin !== '' && parties.initiatorUin === String(selfUin));
+    const targetIsMe =
+      (selfUid !== '' && parties.targetUid === selfUid) ||
+      (selfUin > 0n && parties.targetUin !== '' && parties.targetUin === String(selfUin));
+    if (iAmInitiator && !targetIsMe) {
+      pokeTotal += 1;
+      if (parties.targetUid !== '' || parties.targetUin !== '') {
+        bumpTarget(pokeTargets, {
+          groupCode: event.groupCode,
+          targetUid: parties.targetUid,
+          targetUin: parties.targetUin,
+          name: parties.targetName,
+        });
+      }
+    } else if (targetIsMe && !iAmInitiator) {
+      pokeMeTotal += 1;
+      if (parties.initiatorUid !== '' || parties.initiatorUin !== '') {
+        bumpTarget(pokeMeTargets, {
+          groupCode: event.groupCode,
+          targetUid: parties.initiatorUid,
+          targetUin: parties.initiatorUin,
+          name: parties.initiatorName,
+        });
+      }
+    }
+  }
+  return {
+    poke: { total: pokeTotal, top: pickTargetTop(pokeTargets) },
+    pokeMe: { total: pokeMeTotal, top: pickTargetTop(pokeMeTargets) },
+  };
+}
+
 /**
  * 纯内存群聊互动聚合器（@、戳一戳、复读）。主线程直跑与 Worker 线程共用同一实现。
  */

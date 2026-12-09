@@ -24,6 +24,8 @@ import { databaseRequestSignal } from '../query_schedule';
 import type { DatabaseAlgorithms, NtHelperBinding, SqlRow, SqlValue } from '@weq/native';
 import {
   createGroupInteractionAggregator,
+  tallyPokeEvents,
+  type NativePokeEvent,
   type RawInteractionRow,
   type RawSentSpeechRow,
 } from './group_interactions_agg';
@@ -1082,6 +1084,35 @@ export class GroupMsgDb {
    * 算一个回合。中途插一条不同正文会断掉当前回合，媒体 / 灰条等无正文行不
    * 参与比较（它们不打断）。
    */
+  /** 原生 Rust 零拷贝互动扫描；旧产物不支持时返回 null 交由 Worker / JS 回退。 */
+  async tallyInteractionsNative(
+    opts: { startTime?: number; endTime?: number; senderUid?: string; selfUin?: bigint } = {},
+  ): Promise<GroupInteractionTally | null> {
+    const raw = await this.qq.annualReportTallyInteractions(
+      JSON.stringify({
+        startTime: opts.startTime ?? null,
+        endTime: opts.endTime ?? null,
+        senderUid: opts.senderUid ?? null,
+        selfUin: opts.selfUin !== undefined && opts.selfUin > 0n ? String(opts.selfUin) : null,
+      }),
+    );
+    if (raw === null) return null;
+    const parsed = JSON.parse(raw) as {
+      pokeEvents: NativePokeEvent[];
+      at: GroupInteractionTally['at'];
+      atMe: GroupInteractionTally['atMe'];
+      echo: GroupInteractionTally['echo'];
+    };
+    const pokes = tallyPokeEvents(parsed.pokeEvents ?? [], opts);
+    return {
+      poke: pokes.poke,
+      pokeMe: pokes.pokeMe,
+      at: parsed.at,
+      atMe: parsed.atMe,
+      echo: parsed.echo,
+    };
+  }
+
   /** 按群输出未解码的原始 40800 正文行，供 Worker 线程异步解码聚合。 */
   async *rawInteractionGroupBatches(
     opts: { startTime?: number; endTime?: number } = {},

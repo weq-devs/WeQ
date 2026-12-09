@@ -209,6 +209,46 @@ export class QqDb {
     this.encrypted = !!opts.key && !!opts.algo;
   }
 
+  /** 原生年度报告群聊互动扫描；旧产物不支持时返回 null 交由上层回退。 */
+  async annualReportTallyInteractions(optionsJson: string): Promise<string | null> {
+    const fn = this.nt.annualReportTallyInteractions;
+    if (typeof fn !== 'function') return null;
+    return scheduleDatabase(
+      this.dbPath,
+      () =>
+        fn.call(
+          this.nt,
+          this.dbPath,
+          optionsJson,
+          this.encrypted ? this.key : null,
+          this.encrypted ? this.algo : null,
+        ),
+      this.nt,
+      queryDiagnosticSource('annual-report:interactions'),
+      { read: true, bulk: true },
+    );
+  }
+
+  /** 原生年度报告「我的话」扫描（含结巴分词）；旧产物不支持时返回 null 交由上层回退。 */
+  async annualReportSummarizeVoice(optionsJson: string): Promise<string | null> {
+    const fn = this.nt.annualReportSummarizeVoice;
+    if (typeof fn !== 'function') return null;
+    return scheduleDatabase(
+      this.dbPath,
+      () =>
+        fn.call(
+          this.nt,
+          this.dbPath,
+          optionsJson,
+          this.encrypted ? this.key : null,
+          this.encrypted ? this.algo : null,
+        ),
+      this.nt,
+      queryDiagnosticSource('annual-report:voice'),
+      { read: true, bulk: true },
+    );
+  }
+
   /**
    * Execute a SELECT against this database. Returns rows as positional
    * `SqlValue` arrays. Use `rowsToObjects` from `./row` if you have a

@@ -39,7 +39,7 @@ export {
   type Segmenter,
   type JiebaDictText,
 } from './segment';
-export { normalizeChatToken } from './stopwords';
+export { CHAT_FUNCTION_CHARS, CHAT_STOPWORDS, normalizeChatToken } from './stopwords';
 export { scoreReplyWillingness } from './willing';
 export {
   scoreReplyGate,
