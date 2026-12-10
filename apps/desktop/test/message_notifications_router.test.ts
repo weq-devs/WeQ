@@ -9,7 +9,7 @@ import {
 const f = vi.hoisted(() => ({
   values: { applicationBadge: true, messageNotifications: false, privacyMode: false },
   badge: vi.fn(() => true),
-  notify: vi.fn((_notice: WebNotice, _onClick: () => void) => true),
+  notify: vi.fn((_notice: WebNotice, _onClick: () => void, _conversation?: unknown) => true),
   policy: undefined as NotificationEvents | undefined,
 }));
 vi.mock('../src/main/context/app_context', () => ({
@@ -61,6 +61,7 @@ it('私聊与群聊系统通知分别服从事件表，不再由旧总开关覆�
     }),
   ).toBe(true);
   expect(f.notify).toHaveBeenCalledOnce();
+  expect(f.notify.mock.calls[0]?.[2]).toMatchObject({ kind: 'group', conv: '20001' });
 });
 const binding = { expectedAccountUin: '10001', expectedAccountConfigId: 'fixture' };
 it('私聊不能借用群友回复的系统通知开关', async () => {
@@ -103,6 +104,7 @@ it('原生桥复核共享开关、隐私和去重，关闭角标清零', async (
   expect(f.notify).toHaveBeenCalledWith(
     expect.objectContaining({ title: 'WeQ', body: '收到新消息' }),
     expect.any(Function),
+    undefined,
   );
   await api.badge({ ...binding, count: 8 });
   expect(f.badge).toHaveBeenLastCalledWith(8);
@@ -131,7 +133,8 @@ it('代理提醒和落库后的提醒共用宿主去重，两端提交也只发�
   expect(await first.notify(event)).toBe(true);
   expect(await second.notify({ ...event, anchorId: '987654321' })).toBe(true);
   expect(f.notify).toHaveBeenCalledOnce();
-  const [shownNotice, click] = f.notify.mock.calls[0]!;
+  const [shownNotice, click, conversation] = f.notify.mock.calls[0]!;
+  expect(conversation).toMatchObject({ kind: 'c2c', conv: 'u_peer' });
   click();
   expect(shownNotice.target).toEqual({
     kind: 'c2c',
