@@ -26,6 +26,7 @@ import { withQqFileWrite } from '@weq/db';
 import { z } from 'zod/v3';
 import { EventEmitter } from 'node:events';
 import { existsSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { connectLongTermAuthorization } from '../../authorization/client';
 import { open as openFile, writeFile } from 'node:fs/promises';
 import { observable } from '@trpc/server/observable';
@@ -170,6 +171,37 @@ function safeCaptureName(raw: string, fallback: string): string {
 }
 
 export const wonderfulToolsRouter = router({
+  exportAccountEnv: procedure.mutation(async () => {
+    const account = getAppContext().account;
+    if (!account) throw new Error('请先打开账号。');
+    const value = (text: string) => {
+      if (
+        /[\r\n]/.test(text) ||
+        (text.includes("'") && (text.includes('"') || /\\[nr]/.test(text)))
+      )
+        throw new Error('账号路径包含无法写入 .env 的字符。');
+      const quote = text.includes("'") ? '"' : "'";
+      return `${quote}${text}${quote}`;
+    };
+    const content = [
+      '# 当前账号的本地测试配置，包含数据库密钥，请妥善保管。',
+      `WEQ_TEST_QQ_ROOT=${value(dirname(dirname(account.msgDbPath)))}`,
+      `WEQ_TEST_DB_PATH=${value(account.msgDbPath)}`,
+      `WEQ_TEST_DB_KEY=${value(account.context.dbKey)}`,
+      `WEQ_TEST_UIN=${value(account.context.uin)}`,
+      `WEQ_TEST_UID=${value(account.selfUid)}`,
+      '',
+    ].join('\n');
+    const target = await getHost().pickSaveTarget({
+      locationKey: 'account-env',
+      defaultName: '.env',
+      extension: 'env',
+    });
+    if (!target) return { saved: false as const };
+    if (getAppContext().account !== account) throw new Error('账号或数据源已切换，请重新导出。');
+    await withQqFileWrite(target.path, () => writeFile(target.path, content, { mode: 0o600 }));
+    return { saved: true as const, path: target.path, downloadId: target.downloadId };
+  }),
   /**
    * 列出全部历史账号 + 各自的在线状态。逐个账号容错：单个账号探测失败
    * 不会拖垮整个列表。

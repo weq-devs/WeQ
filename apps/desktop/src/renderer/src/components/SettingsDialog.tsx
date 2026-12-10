@@ -110,6 +110,7 @@ import {
 import { ContactCardSettings } from './settings/ContactCardSettings';
 import { useRemoteClient } from '../lib/remoteClient';
 import { OverviewSettingsSection } from './settings/OverviewSettingsSection';
+import { AccountEnvExport } from './settings/AccountEnvExport';
 
 import {
   SettingsWorkspace,
@@ -397,6 +398,7 @@ function DiagnosticsSettingsSection({
       />
       <CallUdpTraceSettings />
       <SignerStatusCard />
+      <AccountEnvExport disabled={beforeLogin} />
       <Card
         title="Protobuf / JCE 逆向"
         icon={<Code2 size={15} strokeWidth={1.8} />}
