@@ -1,11 +1,53 @@
+.weq-exact-lookup > header {
+  justify-content: flex-start;
+}
+
+.weq-exact-lookup-title-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  color: var(--weq-accent-effective);
+  background: color-mix(in srgb, var(--weq-accent-effective) 12%, transparent);
+}
+
+.weq-exact-lookup-field {
+  position: relative;
+}
+
+.weq-exact-lookup-field > svg {
+  position: absolute;
+  inset-inline-start: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--weq-fg-secondary);
+  pointer-events: none;
+}
+
+.weq-exact-lookup .weq-exact-lookup-field > input {
+  padding-inline-start: 34px;
+}
+
 .weq-exact-lookup footer .weq-set-btn-primary {
   white-space: nowrap;
 }
 
 .weq-exact-lookup-result {
-  min-width: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
   padding-top: 16px;
   border-top: 1px solid var(--weq-border-subtle);
+}
+
+.weq-exact-lookup-avatar {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  color: var(--weq-fg-secondary);
 }
 
 .weq-exact-lookup-result h4 {
