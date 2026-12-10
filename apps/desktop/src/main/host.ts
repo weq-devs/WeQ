@@ -7,7 +7,7 @@
 import { type AccountRuntime, currentAccountRuntime } from './context/account_runtime';
 import { getAppContext } from './context/app_context';
 import { assertQqFileWriteAllowed } from '@weq/db';
-import { app, dialog, shell, nativeImage, Notification, type NativeImage } from 'electron';
+import { app, dialog, shell, nativeImage, Notification } from 'electron';
 import { makeSolidPng } from '@weqbot/protocol';
 import { applicationBadgeBitmap } from '../shared/message_notifications';
 import { getMainWindow } from './main_window';
@@ -23,7 +23,11 @@ import { scheduleDevelopmentRestart } from './development_restart';
 import { networkFetch } from '@weq/network';
 import { scheduleApplicationRelaunch } from './app_quit_lifecycle';
 import { appImageRelaunchCommand } from './linux_window_backend';
-import { conversationNotificationIcon } from './conversation_notification_icon';
+import {
+  type ConversationIcon,
+  conversationNotificationIcon,
+  conversationNotificationOptions,
+} from './conversation_notification_icon';
 import { globalClientState } from './ipc/routers/client_state';
 import { PRIVATE_MESSAGE_NOTICE } from '../shared/notification_copy';
 
@@ -189,9 +193,9 @@ function desktopStorageRoots(): StorageRoot[] {
 function showMessageToast(
   notice: { title: string; body: string },
   onClick: () => void,
-  icon?: NativeImage,
+  icon?: ConversationIcon,
 ): void {
-  const notification = new Notification({ title: notice.title, body: notice.body, icon });
+  const notification = new Notification(conversationNotificationOptions(notice, icon));
   messageNotifications.add(notification);
   notification.on('close', () => messageNotifications.delete(notification));
   notification.on('failed', (_event, error) => {
