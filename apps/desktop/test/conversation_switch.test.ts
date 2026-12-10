@@ -4073,7 +4073,7 @@ it.each([false, true])('代理通知按精确落库信号重读并高亮消息�
   }
 });
 
-it.each(['可显示', '不支持', '已隐藏'])(
+it.each(['可显示', '不支持', '已隐藏', '空壳同序号灰条'])(
   '通知先露出已选中的聊天，再处理消息定位（目标%s）',
   async (visibility) => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -4098,9 +4098,26 @@ it.each(['可显示', '不支持', '已隐藏'])(
       msgId: '11',
       msgSeq: '71',
       elements:
-        visibility === '不支持' ? [] : [{ type: 'text', data: { textContent: '通知原消息' } }],
+        visibility === '不支持' || visibility === '空壳同序号灰条'
+          ? []
+          : [{ type: 'text', data: { textContent: '通知原消息' } }],
     };
-    const before = vi.fn(() => [target, neighbor]);
+    const sameSeqGray = visibility === '空壳同序号灰条';
+    const gray: TestMessage = {
+      ...neighbor,
+      msgId: '12',
+      msgSeq: target.msgSeq,
+      sendTime: '1794200001',
+      senderUid: '',
+      senderUin: '0',
+      elements: [
+        {
+          type: 'grayTipPoke',
+          data: { grayTipXmlContent: '<gtip><nor txt="你戳了戳好友"/></gtip>' },
+        },
+      ],
+    };
+    const before = vi.fn(() => [target, ...(sameSeqGray ? [gray] : []), neighbor]);
     f.beforeReply = before;
     const toastState = useToast.getState();
     useToast.setState({ toasts: [], leaving: [] });
@@ -4119,7 +4136,10 @@ it.each(['可显示', '不支持', '已隐藏'])(
       await act(async () =>
         f.reads.at(-1)!.show({
           complete: true,
-          rows: visibility === '不支持' ? [neighbor] : [target, neighbor],
+          rows:
+            visibility === '不支持'
+              ? [neighbor]
+              : [target, ...(sameSeqGray ? [gray] : []), neighbor],
         }),
       );
       await click('[data-cover-chat]');
@@ -4139,7 +4159,16 @@ it.each(['可显示', '不支持', '已隐藏'])(
       });
       expect(host.querySelector('.message-scroll')).not.toBeNull();
       expect(before).toHaveBeenCalledTimes(visibility === '不支持' ? 1 : 0);
-      if (visibility !== '可显示') {
+      if (sameSeqGray) {
+        expect(host.querySelector('[data-message-id="11"]')).toBeNull();
+        expect(host.querySelector('[data-message-id="12"]')?.textContent).toContain('你戳了戳好友');
+        expect(host.querySelector('.weq-reply-target-flash')?.getAttribute('data-message-id')).toBe(
+          gray.msgId,
+        );
+        expect(
+          useToast.getState().toasts.some((toast) => toast.title === '这条消息在聊天中不可显示'),
+        ).toBe(false);
+      } else if (visibility !== '可显示') {
         expect(host.querySelector('[data-message-id="10"]')).not.toBeNull();
         expect(host.querySelector('[data-message-id="11"]')).toBeNull();
         expect(

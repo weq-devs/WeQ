@@ -6903,15 +6903,19 @@ function MainWorkspace(): ReactElement {
           const hidden = loadHiddenMessageIds(conv);
           const visible = (rowId: string) => !hidden.has(rowId) && hasMessage?.(rowId) !== false;
           if (visible(id)) return confirmMessagePosition(id);
+          const exact = findTimelineMessageById(rows, id, targetSeq);
           const nearby = targetSeq
             ? nearestBySeq(
                 rows.filter((row) => visible(timelineRowKey(row))),
                 targetSeq,
               )
             : null;
+          const sameSeqPlaceholder =
+            exact && !isRenderableMessage(exact) && nearby?.msgSeq === targetSeq;
           if (nearby) {
-            const result = await confirmMessagePosition(timelineRowKey(nearby), false);
+            const result = await confirmMessagePosition(timelineRowKey(nearby), sameSeqPlaceholder);
             if (!current() || result === 'cancelled') return 'cancelled';
+            if (sameSeqPlaceholder && result === 'positioned') return result;
           }
           pushLocateToast({
             tone: 'info',
