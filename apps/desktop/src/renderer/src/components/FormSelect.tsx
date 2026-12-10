@@ -216,12 +216,14 @@ function OptionList({
   selected,
   onChoose,
   label,
+  renderOptionIcon,
 }: {
   popup: ReturnType<typeof useOptionPopup<HTMLElement>>;
   groups: OptionGroup[];
   selected: string;
   onChoose: (index: number) => void;
   label: string;
+  renderOptionIcon?: (value: string) => ReactNode;
 }) {
   const anchor = popup.trigger.current;
   if (!popup.visible || !anchor) return null;
@@ -277,9 +279,16 @@ function OptionList({
                     if (!option.disabled) onChoose(index);
                   }}
                 >
-                  <span>
-                    {option.label}
-                    {option.detail && <small>{option.detail}</small>}
+                  <span className="weq-select-label">
+                    {renderOptionIcon && (
+                      <span className="weq-select-icon" aria-hidden="true">
+                        {renderOptionIcon(option.value)}
+                      </span>
+                    )}
+                    <span>
+                      {option.label}
+                      {option.detail && <small>{option.detail}</small>}
+                    </span>
                   </span>
                   {isSelected && <Check size={14} aria-hidden />}
                 </div>
@@ -301,6 +310,7 @@ type FormSelectProps = Omit<
   defaultValue?: string | number;
   required?: boolean;
   triggerLabel?: ReactNode;
+  renderOptionIcon?: (value: string) => ReactNode;
   onChange?: ChangeEventHandler<HTMLSelectElement>;
   ref?: Ref<HTMLButtonElement>;
 };
@@ -316,6 +326,7 @@ export function FormSelect({
   form,
   className,
   triggerLabel,
+  renderOptionIcon,
   ref,
   ...props
 }: FormSelectProps) {
@@ -434,7 +445,14 @@ export function FormSelect({
           else show();
         }}
       >
-        <span className="weq-select-value">{triggerLabel ?? selectedOption?.label}</span>
+        <span className="weq-select-label">
+          {selectedOption && renderOptionIcon && (
+            <span className="weq-select-icon" aria-hidden="true">
+              {renderOptionIcon(selectedOption.value)}
+            </span>
+          )}
+          <span className="weq-select-value">{triggerLabel ?? selectedOption?.label}</span>
+        </span>
         <ChevronDown className="weq-select-arrow" size={14} aria-hidden />
       </button>
       <select
@@ -464,6 +482,7 @@ export function FormSelect({
         selected={selectedOption?.value ?? ''}
         label={props['aria-label'] ?? props.title ?? '选项'}
         onChoose={choose}
+        renderOptionIcon={renderOptionIcon}
       />
     </>
   );
