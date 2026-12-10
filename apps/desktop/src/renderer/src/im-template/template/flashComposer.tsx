@@ -7,7 +7,7 @@
  * 元素 token 通路 —— 与 Ark 面板同款：面板收齐文件 + 封面，交给应用层去发。
  *
  * 交互：
- *   1. 点工具栏「QQ闪传」直接打开多选文件框；输入区也可追加文件，或拖入文件和文件夹。
+ *   1. 点工具栏「QQ闪传」打开面板，可选择或拖入文件和文件夹。
  *   2. 选好点「确认」→ 弹一张灯箱卡片：封面预览 + 文件清单，封面可以自己换（≤ 1MB，
  *      PNG / JPEG 原图直通，不重绘不压缩）；
  *   3. 点「发送」→ 应用层走 fileset 协议（封面先就绪、主文件后台传）。
@@ -43,7 +43,6 @@ import {
   SendHorizontal,
   Sparkles,
   X,
-  Zap,
 } from 'lucide-react';
 import { useOverlayLayer } from '../../lib/overlayStack';
 import { cn } from './classNames';
@@ -53,6 +52,7 @@ import { fileIconUrl } from '../../lib/resourceUrl';
 import { IS_WEB } from '../../lib/target.shared';
 import { stageAccountFile } from '../../lib/accountFilePicker';
 import { formatBytes } from '../../lib/format';
+import { FLASH_TRANSFER_MAX_FILES } from '../../../../shared/flash_transfer';
 import { type FlashDraftFile, flashDescOf, composeFlashCover } from './flashComposer.shared';
 
 /** 交给应用层的闪传载荷。 */
@@ -165,14 +165,12 @@ async function collectEntries(items: DataTransferItemList | null): Promise<File[
 
 export function FlashComposer({
   panelRef,
-  filesInputRef,
   canSend,
   sendHint,
   onSend,
   onClose,
 }: {
   panelRef?: RefObject<HTMLDivElement | null>;
-  filesInputRef: RefObject<HTMLInputElement | null>;
   canSend: boolean;
   sendHint: string;
   /** 交回应用层发送（走 fileset 协议）；**抛出即失败**，面板保留已选文件。 */
@@ -195,6 +193,8 @@ export function FlashComposer({
   useSurfaceRemovalFade(rootRef, { pinToViewport: true });
   useSurfaceRemovalFade(coverRef, { enabled: lightbox && tabActive });
   const coverInputRef = useRef<HTMLInputElement | null>(null);
+  const filesInputRef = useRef<HTMLInputElement | null>(null);
+  const directoryInputRef = useRef<HTMLInputElement | null>(null);
   const confirmButtonRef = useRef<HTMLButtonElement | null>(null);
   const sendButtonRef = useRef<HTMLButtonElement | null>(null);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
@@ -210,6 +210,8 @@ export function FlashComposer({
   }, [files, lightbox, tabActive]);
 
   const desc = useMemo(() => flashDescOf(files), [files]);
+  const fileLimitHint = `每条闪传最多发送 ${FLASH_TRANSFER_MAX_FILES} 个文件。`;
+  const overFileLimit = files.length > FLASH_TRANSFER_MAX_FILES;
   const title =
     name.trim() ||
     (files.length === 1 ? files[0]?.name : `${files[0]?.name ?? ''}等${files.length}个文件`);
@@ -266,6 +268,10 @@ export function FlashComposer({
   const addFromFiles = useCallback(
     async (picked: File[] | FileList | null) => {
       if (!picked) return;
+      if (picked.length > FLASH_TRANSFER_MAX_FILES) {
+        setError(fileLimitHint);
+        return;
+      }
       try {
         const draft: FlashDraftFile[] = [];
         let skipped = 0;
@@ -282,7 +288,7 @@ export function FlashComposer({
         setError(reason instanceof Error ? reason.message : String(reason));
       }
     },
-    [addFiles],
+    [addFiles, fileLimitHint],
   );
 
   /**
@@ -383,7 +389,7 @@ export function FlashComposer({
   }, [addFromFiles]);
 
   async function submit(): Promise<void> {
-    if (files.length === 0 || !canSend || sending) return;
+    if (files.length === 0 || overFileLimit || !canSend || sending) return;
     setSending(true);
     setError(null);
     try {
@@ -416,10 +422,6 @@ export function FlashComposer({
         }
       }}
     >
-      {/*
-        整块输入框就是落点：没有图标、没有说明、没有一排小按钮。空的时候它占满整格、
-        中间只有一句「点击打开文件选择」；已经有文件时就留一行，点它还能源源不断地加。
-      */}
       <div className={cn('flash-composer-body')}>
         {files.length > 0 ? (
           <ul className={cn('flash-file-list')}>
@@ -448,23 +450,28 @@ export function FlashComposer({
           </ul>
         ) : null}
 
-        <div
-          className={cn('flash-picker')}
-          onClick={() => filesInputRef.current?.click()}
-          role="button"
-          tabIndex={0}
-          onKeyDown={(event) => {
-            if (event.repeat) return;
-            if (event.key === 'Enter' || event.key === ' ') {
-              event.preventDefault();
-              filesInputRef.current?.click();
-            }
-          }}
-        >
-          <Zap size={22} strokeWidth={1.6} aria-hidden="true" />
-          <span>点击打开文件选择</span>
-          {/* 读不出本机路径的文件（剪贴板 / 虚拟位置）挑出来时才出现，别无其它说明文字。 */}
-          {error && !lightbox ? <em className={cn('flash-error')}>{error}</em> : null}
+        <div className={cn('flash-picker')}>
+          <div className={cn('flash-picker-actions')}>
+            <button
+              type="button"
+              className={cn('flash-btn ghost')}
+              onClick={() => filesInputRef.current?.click()}
+            >
+              选择文件
+            </button>
+            <button
+              type="button"
+              className={cn('flash-btn ghost')}
+              onClick={() => directoryInputRef.current?.click()}
+            >
+              选择文件夹
+            </button>
+          </div>
+          {!lightbox && (overFileLimit || error) ? (
+            <em className={cn('flash-error')} role="status">
+              {overFileLimit ? fileLimitHint : error}
+            </em>
+          ) : null}
         </div>
       </div>
 
@@ -474,6 +481,7 @@ export function FlashComposer({
             ref={confirmButtonRef}
             type="button"
             className={cn('flash-btn primary')}
+            disabled={overFileLimit}
             onClick={() => setLightbox(true)}
           >
             确认
@@ -481,7 +489,6 @@ export function FlashComposer({
         </footer>
       ) : null}
 
-      {/* 隐藏的文件选择器：多选；整个文件夹走拖拽那条路（递归展开）。 */}
       <input
         ref={filesInputRef}
         type="file"
@@ -490,6 +497,18 @@ export function FlashComposer({
         onChange={(event) => {
           addFromFiles(event.target.files);
           event.target.value = '';
+        }}
+      />
+      <input
+        ref={directoryInputRef}
+        type="file"
+        webkitdirectory=""
+        hidden
+        onChange={(event) => {
+          const picked = event.currentTarget.files;
+          if (picked?.length) void addFromFiles(picked);
+          else setError('所选文件夹没有可添加的文件。');
+          event.currentTarget.value = '';
         }}
       />
       <input

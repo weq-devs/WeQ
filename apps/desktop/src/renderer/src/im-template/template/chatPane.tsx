@@ -1639,7 +1639,6 @@ function ChatPaneContent({
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const videoInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const flashFilesInputRef = useRef<HTMLInputElement | null>(null);
   const flashPhotoInputRef = useRef<HTMLInputElement | null>(null);
   const bubbleVideoInputRef = useRef<HTMLInputElement | null>(null);
   const mentionMenuRef = useRef<HTMLDivElement | null>(null);
@@ -6037,9 +6036,7 @@ function ChatPaneContent({
     setEmojiOpen(false);
     setToolsOpen(false);
     setArkOpen(false);
-    // 同步挂载文件框，在菜单点击的用户手势内打开系统选择器。
-    flushSync(() => setFlashOpen(true));
-    flashFilesInputRef.current?.click();
+    setFlashOpen(true);
   }
 
   /**
@@ -8187,7 +8184,6 @@ function ChatPaneContent({
             <FlashComposer
               key={conversation.id}
               panelRef={flashPanelRef}
-              filesInputRef={flashFilesInputRef}
               canSend={!mediaSendDisabled}
               sendHint={sendTitle}
               onSend={sendFlashTransfer}

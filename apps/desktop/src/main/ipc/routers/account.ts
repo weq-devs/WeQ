@@ -21,6 +21,7 @@ import { plainContentText } from '@weq/service/message-plain-text';
 import { setReactionWithRecent } from '../../recent_reactions';
 import { ChatFileForward } from '../../chat_file_forward';
 import { chatFileForwardInput } from '../../../shared/chat_file_forward';
+import { FLASH_TRANSFER_MAX_FILES } from '../../../shared/flash_transfer';
 import { forwardCacheKindInput } from '../../../shared/forward_cache';
 import {
   albumAccessState,
@@ -7831,7 +7832,7 @@ export const accountRouter = router({
         files: z
           .array(z.object({ path: z.string().min(1), name: z.string().optional() }))
           .min(1)
-          .max(200),
+          .max(FLASH_TRANSFER_MAX_FILES),
         /** fileset 标题（卡片名）；缺省由服务层按文件名 / 数量拼。 */
         name: z.string().max(120).optional(),
         /** 封面 PNG（可带 `data:image/png;base64,` 前缀），≤ 1 MB。 */
