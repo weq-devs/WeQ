@@ -49,7 +49,7 @@ import { startOverviewStatistics } from './overview_statistics';
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { WINDOW_LAYOUTS, applyWindowLayout, type WindowLayout } from './window_layout';
-import { electronApp, optimizer, is } from '@electron-toolkit/utils';
+import { electronApp, is } from '@electron-toolkit/utils';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -106,7 +106,7 @@ import {
   registerWindowControlsRefresh,
   registerWindowControlsPreference,
 } from './window_controls_events';
-import { installWindowControls } from './window_controls';
+import { installWindowControls, watchWindowShortcuts } from './window_controls';
 import {
   createMainWindowLifecycle,
   shouldRevealMainWindowOnActivation,
@@ -1488,7 +1488,7 @@ async function startDesktop(): Promise<void> {
   });
 
   app.on('browser-window-created', (_, win) => {
-    optimizer.watchWindowShortcuts(win);
+    watchWindowShortcuts(win.webContents, is.dev);
     registerWindowUnloadConfirmation(win.webContents, {
       confirmDiscard: () =>
         dialog.showMessageBoxSync(win, {
