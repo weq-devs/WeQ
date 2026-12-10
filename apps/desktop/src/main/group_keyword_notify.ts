@@ -23,7 +23,10 @@ import { pushGroupKeywordJump } from './group_keyword_bus';
 import { getMainWindow } from './main_window';
 import { globalClientState } from './ipc/routers/client_state';
 import { PRIVATE_MESSAGE_NOTICE } from '../shared/notification_copy';
-import { conversationNotificationIcon } from './conversation_notification_icon';
+import {
+  conversationNotificationIcon,
+  conversationNotificationOptions,
+} from './conversation_notification_icon';
 
 const logger = getLogger().child({ scope: 'group-keyword' });
 
@@ -105,11 +108,9 @@ async function showNotification(
   )
     return;
   const hidden = isPrivate();
-  const notification = new Notification({
-    ...(hidden ? PRIVATE_MESSAGE_NOTICE : copy),
-    icon: hidden ? undefined : icon,
-    silent: false,
-  });
+  const notification = new Notification(
+    hidden ? PRIVATE_MESSAGE_NOTICE : conversationNotificationOptions(copy, icon),
+  );
   notification.on(
     'click',
     currentAccountRuntime().bind(() => {
