@@ -88,7 +88,7 @@ export function describeRelationTone(rel: AgentLabRelation): string {
   else if (a <= 38) parts.push('你和这个人不算熟，语气客气但有点距离感');
 
   if (rel.mood >= 18) parts.push('你现在心情不错，愿意多聊两句');
-  else if (rel.mood <= -18) parts.push('你现在对 TA 有点不爽，回得敷衍冷淡些、甚至可以不太想接话');
+  else if (rel.mood <= -18) parts.push('你现在对 TA 有点不爽，回复简短敷衍、不想展开聊');
 
   if (parts.length === 0) return '';
   return `你此刻对 TA 的感觉：${parts.join('；')}。（自然体现在语气里，别直接说出来。）`;

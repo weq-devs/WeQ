@@ -67,10 +67,49 @@
   min-width: 0;
   min-height: 0;
   padding: 6px 14px;
+  overflow: clip;
   border-top: 1px solid var(--weq-bar-border, #dedede);
   background: color-mix(in srgb, var(--weq-bg-surface) 62%, transparent);
   backdrop-filter: blur(20px) saturate(1.4);
   -webkit-backdrop-filter: blur(20px) saturate(1.4);
+  animation: weq-meme-suggest-in var(--weq-motion-enter, 160ms)
+    var(--weq-motion-ease, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.weq-meme-suggest.is-closing {
+  pointer-events: none;
+  animation: weq-meme-suggest-out var(--weq-motion-exit, 120ms) ease-in forwards;
+}
+
+@keyframes weq-meme-suggest-in {
+  from {
+    height: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+    opacity: 0;
+  }
+  to {
+    height: var(--weq-meme-suggest-bar-height);
+    padding-top: 6px;
+    padding-bottom: 6px;
+    opacity: 1;
+  }
+}
+
+@keyframes weq-meme-suggest-out {
+  from {
+    height: var(--weq-meme-suggest-bar-height);
+    padding-top: 6px;
+    padding-bottom: 6px;
+    opacity: 1;
+  }
+  to {
+    height: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+    border-top-color: transparent;
+    opacity: 0;
+  }
 }
 
 .weq-meme-suggest-lead {
@@ -109,6 +148,7 @@
 }
 
 .weq-meme-suggest-item {
+  position: relative;
   flex: 0 0 auto;
   scroll-snap-align: start;
   padding: 0;
@@ -133,6 +173,7 @@
   height: 100%;
   object-fit: cover;
   user-select: none;
+  transition: opacity var(--weq-motion-switch, 120ms) ease-out;
 }
 
 .weq-meme-suggest-item:hover:not(:disabled) {
@@ -183,7 +224,13 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .weq-meme-suggest,
+  .weq-meme-suggest.is-closing {
+    animation: none;
+  }
+
   .weq-meme-suggest-item,
+  .weq-meme-suggest-item img,
   .weq-meme-suggest-nav {
     transition: none;
   }

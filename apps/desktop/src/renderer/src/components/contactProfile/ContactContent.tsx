@@ -1,3 +1,4 @@
+import { AnimatedDetails } from '../AnimatedDetails';
 import { formatDateTime, timeDate } from '@weq/time';
 import { Fragment, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -670,7 +671,7 @@ function BotFeaturesRow({ person }: { person: ProfilePerson }) {
       <ContactRow label="欢迎语" value={data?.welcome} />
       {data?.commands.length ? (
         <ContactRow label="机器人命令">
-          <details className="weq-contact-command-list">
+          <AnimatedDetails className="weq-contact-command-list">
             <summary>
               共 {<span className="weq-number weq-number-inherit">{data.commands.length}</span>} 条
             </summary>
@@ -679,7 +680,7 @@ function BotFeaturesRow({ person }: { person: ProfilePerson }) {
                 <code>{command.command}</code> {command.description}
               </p>
             ))}
-          </details>
+          </AnimatedDetails>
         </ContactRow>
       ) : null}
     </>

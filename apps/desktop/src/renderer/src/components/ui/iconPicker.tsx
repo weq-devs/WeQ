@@ -19,6 +19,7 @@ import { ChevronDown } from 'lucide-react';
 import { useOverlayLayer } from '../../lib/overlayStack';
 import { useRenderDocument } from '../../lib/renderDocument';
 import { useTabActive } from '../RetainedTabs.shared';
+import { useSurfaceRemovalFade } from '../../hooks/useSurfaceRemovalFade';
 import '../../styles/icon-picker.css';
 
 export interface IconPickerOption {
@@ -65,6 +66,7 @@ export function IconPicker({
   const [pos, setPos] = useState<{ top: number; left: number; width: number } | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  useSurfaceRemovalFade(menuRef, { enabled: Boolean(open && pos) });
   /** 本次打开是否已做过「向上弹」校正（防止重复 setPos 死循环）。 */
   const adjustedRef = useRef(false);
   const layer = useOverlayLayer(open, 'menu');
@@ -167,6 +169,7 @@ export function IconPicker({
         ? createPortal(
             <div
               ref={menuRef}
+              data-weq-surface-motion="enter"
               className="weq-picker-menu"
               role="listbox"
               aria-label={ariaLabel}

@@ -20,6 +20,13 @@ import {
   type RenderElement,
 } from '@weq/service';
 import type { FileType } from '@weq/service';
+import {
+  giftArkDetail,
+  giftArkSummary,
+  parseArkData,
+  resolveArkCard,
+  resolveGiftArk,
+} from '@weq/service/ark-cards';
 
 export interface OcrCacheReader {
   getText(key: string): Promise<OcrCacheTextHit | null>;
@@ -99,6 +106,94 @@ function isPokeElement(
   );
 }
 
+interface ArkSummary {
+  text: string;
+  app?: string;
+  prompt?: string;
+  source?: string;
+  title?: string;
+  desc?: string;
+  summary?: string;
+  jump?: string;
+  gift?: Record<string, unknown>;
+}
+
+function compactText(value: string, max = 160): string {
+  const normalized = value.replace(/\s+/g, ' ').trim();
+  if (!normalized) return '';
+  return normalized.length <= max ? normalized : `${normalized.slice(0, max)}…`;
+}
+
+function summarizeArk(raw: unknown): ArkSummary | null {
+  const ark = parseArkData(raw);
+  if (!ark) return null;
+  const app = str(ark.app).trim() || undefined;
+  const prompt = compactText(str(ark.prompt), 120) || undefined;
+  const gift = resolveGiftArk(ark);
+  if (gift) {
+    const giftText = [giftArkSummary(gift), giftArkDetail(gift)].filter(Boolean).join(' ');
+    return {
+      text: giftText || '[礼物]',
+      ...(app ? { app } : {}),
+      ...(prompt ? { prompt } : {}),
+      gift:
+        gift.kind === 'direct'
+          ? { kind: gift.kind, name: gift.name, ...(gift.message ? { message: gift.message } : {}) }
+          : {
+              kind: gift.kind,
+              name: gift.name,
+              ...(gift.recipient ? { recipient: gift.recipient } : {}),
+              ...(gift.count !== undefined ? { count: gift.count } : {}),
+              allMembers: gift.allMembers,
+            },
+    };
+  }
+  const resolved = app && ark.meta ? resolveArkCard(app, ark.meta) : null;
+  const firstMeta = ark.meta
+    ? Object.values(ark.meta).find((v) => v && typeof v === 'object')
+    : undefined;
+  const metaStr = (key: string): string =>
+    firstMeta && typeof firstMeta[key] === 'string' ? firstMeta[key].trim() : '';
+  const source = compactText(
+    resolved?.values?.source ||
+      resolved?.values?.footerSource ||
+      metaStr('tag') ||
+      metaStr('source'),
+    60,
+  );
+  const title = compactText(
+    resolved?.values?.title || resolved?.values?.name || metaStr('title') || metaStr('nickname'),
+    120,
+  );
+  const desc = compactText(resolved?.values?.desc || metaStr('desc') || metaStr('digest'), 140);
+  const summary = compactText(resolved?.values?.summary || metaStr('summary'), 140);
+  const jump =
+    str(resolved?.values?.jump).trim() ||
+    metaStr('jumpUrl') ||
+    metaStr('qqdocurl') ||
+    metaStr('url') ||
+    undefined;
+  const detail = desc && desc !== title ? desc : summary && summary !== title ? summary : '';
+  const headline = [title, detail].filter(Boolean).join(' - ');
+  let text = '[卡片消息]';
+  if (headline) {
+    const body = source && !headline.includes(source) ? `${source}: ${headline}` : headline;
+    text = `[卡片: ${compactText(body, 180)}]`;
+  } else if (prompt) {
+    text = prompt.startsWith('[') && prompt.endsWith(']') ? prompt : `[卡片: ${prompt}]`;
+  }
+  return {
+    text,
+    ...(app ? { app } : {}),
+    ...(prompt ? { prompt } : {}),
+    ...(source ? { source } : {}),
+    ...(title ? { title } : {}),
+    ...(desc ? { desc } : {}),
+    ...(summary ? { summary } : {}),
+    ...(jump ? { jump } : {}),
+  };
+}
+
 /** One element → a human-readable line. Voice transcripts and reply quotes are
  *  included here even though the plain exporters collapse them. */
 export function elementToAiText(el: RenderElement): string {
@@ -119,6 +214,9 @@ export function elementToAiText(el: RenderElement): string {
     if (initiator) return `[戳一戳: ${initiator} 发起]`;
     if (target) return `[戳一戳: 目标 ${target}]`;
     return '[戳一戳]';
+  }
+  if (el.type === 'ark') {
+    return summarizeArk(el.data.arkData)?.text ?? elementToText(el);
   }
   return elementToText(el);
 }
@@ -199,6 +297,19 @@ export function elementAiPayload(el: RenderElement): Record<string, unknown> {
     }
     case 'ark':
       if (str(d.arkData)) out.payload = snippet(str(d.arkData));
+      {
+        const parsed = summarizeArk(d.arkData);
+        if (parsed) {
+          if (parsed.app) out.app = parsed.app;
+          if (parsed.prompt) out.prompt = parsed.prompt;
+          if (parsed.source) out.source = parsed.source;
+          if (parsed.title) out.title = parsed.title;
+          if (parsed.desc) out.desc = parsed.desc;
+          if (parsed.summary) out.summary = parsed.summary;
+          if (parsed.jump) out.jump = parsed.jump;
+          if (parsed.gift) out.gift = parsed.gift;
+        }
+      }
       break;
     case 'multiMsg':
       if (str(d.resId)) out.resId = str(d.resId);

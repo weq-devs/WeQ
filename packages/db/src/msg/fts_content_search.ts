@@ -1,11 +1,16 @@
 import type { SqlRow, SqlValue } from '@weq/native';
 import type { QqDb } from '../qq_db';
-import { databaseRequestSignal, withDatabasePriority } from '../query_schedule';
+import {
+  databaseRequestSignal,
+  withDatabasePriority,
+  withDatabaseWorkload,
+} from '../query_schedule';
 import { toBigint } from './util';
 import type { SourceMsgSearchDb, SourceSearchPartition } from './source_search';
 
 const SCAN_ROWS = 512;
 const DETAIL_ROWS = 64;
+const PARTIAL_DETAIL_GRACE_MS = 3_000;
 
 export const ftsLikePattern = (keyword: string) => `%${keyword.replace(/[\\%_]/g, '\\$&')}%`;
 
@@ -18,9 +23,29 @@ interface ContentSearch {
   partition?: SourceSearchPartition;
   index?: SourceMsgSearchDb;
 }
+
+export interface FtsContentSearchBudget {
+  /** 仅代表时间预算耗尽的取消信号；触发后停止继续翻页并尽量回传已命中候选。 */
+  budgetSignal?: AbortSignal;
+  /** 调用方主动取消信号；触发后直接抛出 AbortError，不做收尾回查。 */
+  callerSignal?: AbortSignal;
+}
+
+export interface FtsContentSearchResult {
+  rows: SqlRow[];
+  timedOut: boolean;
+}
+
 interface Candidate {
   rowId: bigint;
   time: bigint | null;
+}
+
+function combineSignals(signals: Array<AbortSignal | undefined>): AbortSignal | undefined {
+  const active = signals.filter((s): s is AbortSignal => Boolean(s));
+  if (active.length === 0) return undefined;
+  if (active.length === 1) return active[0];
+  return AbortSignal.any(active);
 }
 
 function newestFirst(left: Candidate, right: Candidate) {
@@ -35,7 +60,27 @@ function newestFirst(left: Candidate, right: Candidate) {
 /** LIMIT 约束候选池；稀疏命中按真实 rowid 分页，每批只回传命中的键和时间。 */
 export function searchFtsContent(qq: QqDb, input: ContentSearch): Promise<SqlRow[]> {
   const signal = databaseRequestSignal();
-  return withDatabasePriority('background', () => search(qq, input), signal);
+  return withDatabasePriority('background', () => search(qq, input, {}), signal).then(
+    (result) => result.rows,
+  );
+}
+
+/**
+ * 支持时间预算的 FTS 内容检索：预算耗尽且非调用方主动取消时，停止继续翻页并回查
+ * 已经收集到的候选行详情，返回阶段性结果与 timedOut 标记。
+ */
+export function searchFtsContentWithBudget(
+  qq: QqDb,
+  input: ContentSearch,
+  budget: FtsContentSearchBudget = {},
+): Promise<FtsContentSearchResult> {
+  const inheritedSignal = budget.budgetSignal ? undefined : databaseRequestSignal();
+  const scanSignal = combineSignals([inheritedSignal, budget.callerSignal, budget.budgetSignal]);
+  return withDatabasePriority(
+    'background',
+    () => withDatabaseWorkload('bulk', () => search(qq, input, budget)),
+    scanSignal,
+  );
 }
 
 export async function searchFtsFilePreview(
@@ -57,17 +102,34 @@ export async function searchFtsFilePreview(
 async function search(
   qq: QqDb,
   { table, columns, keyword, poolSize, filenameOnly, partition, index }: ContentSearch,
-): Promise<SqlRow[]> {
+  budget: FtsContentSearchBudget,
+): Promise<FtsContentSearchResult> {
   const signal = databaseRequestSignal();
-  const indexHits = await index?.likeCandidates({
-    keyword,
-    limit: poolSize,
-    fields: filenameOnly ? 'file' : 'both',
-    order: 'rowid',
-    partition,
-  });
-  signal?.throwIfAborted();
-  if (indexHits) return indexHits;
+  const { budgetSignal, callerSignal } = budget;
+  const budgetExpired = () => Boolean(budgetSignal?.aborted && !callerSignal?.aborted);
+  const throwIfCallerAborted = () => {
+    callerSignal?.throwIfAborted();
+    if (!budgetSignal) signal?.throwIfAborted();
+  };
+
+  throwIfCallerAborted();
+  if (budgetExpired()) return { rows: [], timedOut: true };
+
+  try {
+    const indexHits = await index?.likeCandidates({
+      keyword,
+      limit: poolSize,
+      fields: filenameOnly ? 'file' : 'both',
+      order: 'rowid',
+      partition,
+    });
+    throwIfCallerAborted();
+    if (indexHits) return { rows: indexHits, timedOut: false };
+  } catch (error) {
+    if (budgetExpired()) return { rows: [], timedOut: true };
+    throw error;
+  }
+
   const pattern = ftsLikePattern(keyword);
   const needle = '(SELECT pattern FROM needle)';
   const file = `"41702" LIKE ${needle} ESCAPE '\\'`;
@@ -84,21 +146,35 @@ async function search(
         partition ? [pattern, partition.value] : [pattern],
         poolSize,
       );
-      signal?.throwIfAborted();
-      if (limit === poolSize || rows.length < limit) return rows;
+      throwIfCallerAborted();
+      if (limit === poolSize || rows.length < limit) return { rows, timedOut: false };
     } catch (error) {
+      if (budgetExpired()) return { rows: [], timedOut: true };
       if (!(error instanceof Error) || !error.message.includes('database_query_execution_timeout'))
         throw error;
     }
   }
 
   let candidates: Candidate[] = [];
+  let timedOut = false;
   let cursor: SqlValue | undefined;
   let pageSize = SCAN_ROWS;
   // 有索引就按会话翻页；旧库或 UID 兜底没索引时，按全表 rowid 划定每批读取上限。
-  let indexed = Boolean(partition && (await qq.hasLeadingIndex(table, partition.column)));
+  let indexed = false;
+  if (partition) {
+    try {
+      indexed = await qq.hasLeadingIndex(table, partition.column);
+    } catch (error) {
+      if (budgetExpired()) return { rows: [], timedOut: true };
+      throw error;
+    }
+  }
   for (;;) {
-    signal?.throwIfAborted();
+    throwIfCallerAborted();
+    if (budgetExpired()) {
+      timedOut = true;
+      break;
+    }
     const args: SqlValue[] = partition ? [pattern, partition.value] : [pattern];
     const scope = partition && !indexed ? ', scope(value) AS (VALUES(?))' : '';
     const scopedMatch =
@@ -125,6 +201,10 @@ async function search(
         pageSize,
       );
     } catch (error) {
+      if (budgetExpired()) {
+        timedOut = true;
+        break;
+      }
       // 某些库的索引不能按 rowid 直接取页，超预算后从同一游标改走有界扫描。
       if (
         !indexed ||
@@ -135,7 +215,7 @@ async function search(
       indexed = false;
       continue;
     }
-    signal?.throwIfAborted();
+    throwIfCallerAborted();
     pageSize = page.limit;
     const end = page.rows.pop();
     cursor = end?.[0] ?? undefined;
@@ -145,23 +225,63 @@ async function search(
       candidates = candidates.sort(newestFirst).slice(0, poolSize);
     }
     if (cursor === undefined || Number(end?.[1]) < pageSize) break;
+    if (budgetExpired()) {
+      timedOut = true;
+      break;
+    }
     await new Promise<void>((done) => setImmediate(done));
   }
 
+  if (candidates.length === 0) return { rows: [], timedOut };
+
   const details = new Map<bigint, SqlRow>();
-  for (let i = 0; i < candidates.length; i += DETAIL_ROWS) {
-    signal?.throwIfAborted();
-    const ids = candidates.slice(i, i + DETAIL_ROWS).map(({ rowId }) => String(rowId));
-    const rows = await qq.query(
-      `${prefix} SELECT rowid,${columns} FROM ${table}
-       WHERE rowid IN (SELECT CAST(value AS INTEGER) FROM json_each(?)) AND ${match}`,
-      partition ? [pattern, JSON.stringify(ids), partition.value] : [pattern, JSON.stringify(ids)],
-    );
-    signal?.throwIfAborted();
-    for (const row of rows) details.set(toBigint(row[0]), row.slice(1));
+  const fetchDetails = async () => {
+    for (let i = 0; i < candidates.length; i += DETAIL_ROWS) {
+      throwIfCallerAborted();
+      const ids = candidates.slice(i, i + DETAIL_ROWS).map(({ rowId }) => String(rowId));
+      const rows = await qq.query(
+        `${prefix} SELECT rowid,${columns} FROM ${table}
+         WHERE rowid IN (SELECT CAST(value AS INTEGER) FROM json_each(?)) AND ${match}`,
+        partition
+          ? [pattern, JSON.stringify(ids), partition.value]
+          : [pattern, JSON.stringify(ids)],
+      );
+      throwIfCallerAborted();
+      for (const row of rows) details.set(toBigint(row[0]), row.slice(1));
+    }
+  };
+
+  if (timedOut) {
+    // 预算已耗尽，用短暂收尾宽限期按主键 rowid 取回已收集候选的完整字段。
+    const grace = new AbortController();
+    const timer = setTimeout(() => {
+      grace.abort(new DOMException('收尾回查超时', 'TimeoutError'));
+    }, PARTIAL_DETAIL_GRACE_MS);
+    timer.unref();
+    const detailSignal = combineSignals([callerSignal, grace.signal]);
+    try {
+      await withDatabasePriority(
+        'background',
+        () => withDatabaseWorkload('bulk', fetchDetails),
+        detailSignal,
+      );
+    } catch (error) {
+      if (callerSignal?.aborted) throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  } else {
+    try {
+      await fetchDetails();
+    } catch (error) {
+      if (budgetExpired()) timedOut = true;
+      else throw error;
+    }
   }
-  return candidates.flatMap(({ rowId }) => {
+
+  const rows = candidates.flatMap(({ rowId }) => {
     const detail = details.get(rowId);
     return detail ? [detail] : [];
   });
+  return { rows, timedOut };
 }

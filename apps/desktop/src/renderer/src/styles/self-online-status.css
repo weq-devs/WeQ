@@ -32,18 +32,17 @@ html[data-density='compact'] .weq-contact-self-status-row {
   border-radius: 3px;
 }
 .weq-self-status-layer.weq-nonmodal-layer.is-popover[tabindex] > .weq-self-status-dialog {
-  left: clamp(
-    8px,
-    var(--weq-popover-left, 8px),
-    calc(100vw - min(360px, calc(100vw - 16px)) - 8px)
-  );
-  width: min(360px, calc(100vw - 16px));
+  --weq-self-status-width: min(320px, calc(100vw - 16px));
+  left: clamp(8px, var(--weq-popover-left, 8px), calc(100vw - var(--weq-self-status-width) - 8px));
+  width: var(--weq-self-status-width);
   max-height: calc(100dvh - 16px);
   overflow: auto;
-  padding: 14px;
+  padding: 10px 12px;
   border: 1px solid var(--weq-border-subtle);
   border-radius: 12px;
   color: var(--weq-fg-primary);
+  font-size: 12px;
+  line-height: 1.5;
   background: var(--weq-bg-surface);
   box-shadow: var(--weq-shadow-card);
 }
@@ -52,16 +51,25 @@ html[data-density='compact'] .weq-contact-self-status-row {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 10px;
+  margin-bottom: 8px;
 }
 .weq-self-status-dialog h2 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   margin: 0;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
+}
+.weq-self-status-dialog h2 > svg {
+  color: var(--weq-accent-ink, var(--weq-accent-effective));
+}
+.weq-self-status-dialog p:is([role='alert'], [role='status']) {
+  overflow-wrap: anywhere;
 }
 .weq-self-status-form fieldset {
   display: grid;
-  gap: 12px;
+  gap: 8px;
   min-width: 0;
   margin: 0;
   padding: 0;
@@ -69,87 +77,91 @@ html[data-density='compact'] .weq-contact-self-status-row {
 }
 .weq-self-status-form label {
   display: grid;
-  gap: 6px;
+  gap: 4px;
   color: var(--weq-fg-secondary);
-  font-size: 13px;
-}
-.weq-self-status-custom-toggle,
-.weq-self-status-save {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 36px;
-  border: 1px solid var(--weq-border-strong);
-  border-radius: 8px;
-  color: var(--weq-fg-primary);
-  font: inherit;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
 }
 .weq-self-status-custom-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   width: 100%;
-  min-height: 44px;
-  padding: 7px 10px;
-  border-color: color-mix(in srgb, var(--weq-accent-effective) 30%, var(--weq-border-subtle));
-  background: color-mix(in srgb, var(--weq-accent-effective) 9%, var(--weq-bg-surface));
+  min-height: 30px;
+  padding: 4px 8px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 6px;
+  color: var(--weq-fg-primary);
+  background: var(--weq-bg-elevated);
+  font: inherit;
   text-align: start;
+  cursor: pointer;
 }
 .weq-self-status-custom-icon {
-  color: var(--weq-accent-effective);
+  color: var(--weq-accent-ink, var(--weq-accent-effective));
 }
 .weq-self-status-custom-toggle > span {
   flex: 1;
   min-width: 0;
 }
-.weq-self-status-custom-toggle > svg,
-.weq-self-status-save > svg {
+.weq-self-status-custom-toggle > svg {
   flex-shrink: 0;
 }
 .weq-self-status-custom-toggle:is([aria-pressed='true'], :hover:not(:disabled)) {
   border-color: var(--weq-accent-effective);
-  background: color-mix(in srgb, var(--weq-accent-effective) 15%, var(--weq-bg-surface));
+  background: color-mix(in srgb, var(--weq-accent-effective) 8%, var(--weq-bg-surface));
 }
-.weq-self-status-custom-toggle:focus-visible,
-.weq-self-status-save:focus-visible {
+.weq-self-status-custom-toggle:focus-visible {
   outline: 2px solid var(--weq-accent-effective);
   outline-offset: 2px;
 }
-.weq-self-status-custom-toggle:disabled,
-.weq-self-status-save:disabled {
+.weq-self-status-custom-toggle:disabled {
   opacity: 0.55;
   cursor: default;
 }
 .weq-self-status-dialog .weq-qq-write-custom {
-  padding: 9px;
+  gap: 4px;
+  width: 100%;
+  padding: 8px;
   border: 1px solid var(--weq-border-subtle);
   border-radius: 8px;
   background: var(--weq-bg-elevated);
 }
 .weq-self-status-form .weq-qq-write-input {
-  width: 100%;
-  max-width: none;
+  min-height: 30px;
+  padding: 4px 8px;
+  font-size: inherit;
+}
+.weq-self-status-form .weq-qq-write-face-trigger {
+  flex-basis: 40px;
+  width: 40px;
+  height: 30px;
+}
+.weq-self-status-dialog .weq-field-options {
+  font-size: inherit;
 }
 .weq-self-status-form footer {
   display: flex;
   justify-content: flex-end;
-  margin-top: 12px;
-  padding-top: 10px;
+  margin-top: 10px;
+  padding-top: 8px;
   border-top: 1px solid var(--weq-border-subtle);
-}
-.weq-self-status-save {
-  padding: 4px 12px;
-  border-color: var(--weq-accent-effective);
-  background: color-mix(in srgb, var(--weq-accent-effective) 13%, var(--weq-bg-surface));
-}
-.weq-self-status-save:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--weq-accent-effective) 22%, var(--weq-bg-surface));
 }
 .weq-self-status-error {
   display: flex;
   gap: 8px;
   align-items: center;
-  font-size: 12px;
+}
+.weq-self-status-error > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media (pointer: coarse) {
+  .weq-self-status-dialog :is(button.weq-qq-write-input, .weq-self-status-custom-toggle),
+  .weq-self-status-form footer > button {
+    min-height: 40px;
+  }
+  .weq-self-status-form .weq-qq-write-custom-line > :is(input, button) {
+    min-height: 40px;
+  }
 }
 .weq-self-online-status:is(.weq-title-online-status, .weq-mobile-online-status) > span {
   flex-wrap: nowrap;
@@ -161,16 +173,4 @@ html[data-density='compact'] .weq-contact-self-status-row {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.weq-self-status-dialog .weq-qq-write-field,
-.weq-self-status-dialog .weq-qq-write-custom {
-  min-width: 0;
-  width: 100%;
-}
-.weq-self-status-dialog .weq-qq-write-input {
-  min-width: 0;
-}
-html[data-theme='dark'] .weq-self-status-dialog {
-  background: var(--weq-bg-surface);
-  color: var(--weq-fg-primary);
 }

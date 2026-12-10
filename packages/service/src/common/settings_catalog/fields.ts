@@ -267,6 +267,7 @@ const INTENT_GROUPS = {
   'suggestion-generation': ['suggestionTemperature'],
   'suggestion-cache': [
     'suggestionApiTimeoutSeconds',
+    'suggestionApiCooldownSeconds',
     'suggestionDebounceSeconds',
     'suggestionCacheSeconds',
     'suggestionExpiryMinutes',

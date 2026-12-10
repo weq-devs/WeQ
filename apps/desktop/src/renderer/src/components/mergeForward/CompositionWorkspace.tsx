@@ -3,6 +3,7 @@ import { EmptyState } from '../EmptyState';
 import { eventTimeFormatter } from '@weq/time';
 import { CompositionButton } from './CompositionButton';
 import { LoadingIndicator } from '../LoadingIndicator';
+import { useTabPanelMotion } from '../../hooks/useTabPanelMotion';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -164,6 +165,7 @@ function CompositionWorkspaceBody({
     request: 0,
   });
   const kind = tab.request === materialTabRequest ? tab.kind : 'material';
+  const { panel: entriesPanel } = useTabPanelMotion(kind);
   const entries = trpc.mergeForward.archiveList.useQuery(
     { ...bound, kind },
     { enabled: visible && Boolean(binding), refetchOnWindowFocus: false },
@@ -652,6 +654,7 @@ function CompositionWorkspaceBody({
                 </CompositionButton>
               </div>
               <div
+                ref={entriesPanel}
                 className="weq-composition-entries"
                 role="tabpanel"
                 aria-label={kind === 'material' ? '素材库' : '合成记录'}

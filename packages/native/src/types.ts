@@ -1122,6 +1122,22 @@ export interface NtHelperBinding {
     algo: DatabaseAlgorithms,
     params?: SqlValue[] | null,
   ): Promise<SqlRow[]>;
+  /** 原生年度报告群聊互动扫描（@ / 戳一戳原始事件 / 复读）；旧产物缺席时回退 JS/Worker。 */
+  annualReportTallyInteractions?(
+    dbPath: string,
+    optionsJson: string,
+    key?: string | null,
+    algo?: DatabaseAlgorithms | null,
+    layout?: string | null,
+  ): Promise<string>;
+  /** 原生年度报告「我的话」扫描（40800 零拷贝解码 + 结巴分词）；旧产物缺席时回退 JS/Worker。 */
+  annualReportSummarizeVoice?(
+    dbPath: string,
+    optionsJson: string,
+    key?: string | null,
+    algo?: DatabaseAlgorithms | null,
+    layout?: string | null,
+  ): Promise<string>;
   executeSqlWrite(dbPath: string, sql: string, params?: SqlValue[] | null): Promise<number>;
   executeSqlWriteWithKey(
     dbPath: string,

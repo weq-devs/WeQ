@@ -12,6 +12,18 @@
   color: var(--weq-fg-primary);
   box-shadow: var(--weq-shadow-soft);
   overflow: hidden;
+  animation: weq-new-message-pill-in var(--weq-motion-enter, 160ms)
+    var(--weq-motion-ease, cubic-bezier(0.22, 1, 0.36, 1));
+}
+@keyframes weq-new-message-pill-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 .new-message-pill button {
   display: inline-flex;
@@ -68,6 +80,9 @@ html[data-theme='dark'] .new-message-pill {
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  .new-message-pill {
+    animation: none;
+  }
   .new-message-pill .new-message-preview {
     transition: none;
   }

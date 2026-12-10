@@ -218,6 +218,33 @@ export type ReportQueries = {
    */
   speech: {
     sentBatches(startTime: number, endTime: number): AsyncIterable<SentSpeechRow[]>;
+    /** 可选 Worker 聚合通道：把 40800 解码与分词下沉到独立线程。 */
+    summarizeVoice?(
+      startTime: number,
+      endTime: number,
+      signal?: AbortSignal,
+    ): Promise<{
+      sentTotal: number;
+      textMessages: number;
+      word: { word: string; count: number } | null;
+      cloud: Array<{ word: string; count: number }>;
+      faceTop: Array<{ faceId: number; count: number; fallbackName: string }>;
+      faceTotal: number;
+      pic: {
+        key: string;
+        fileName: string;
+        md5: string;
+        fileToken: string;
+        originalUrl: string;
+        sendTimeMs: number;
+        subType: number;
+        imgType: number;
+        width: number;
+        height: number;
+        count: number;
+      } | null;
+      picTotal: number;
+    }>;
   };
   /**
    * 群聊专用聚合 —— 年度报告「我的主场」页的素材。排行 SQL 封装在

@@ -25,7 +25,7 @@ export const listCapabilityInput = z.object({
   group: z.string().trim().min(1).max(64).optional(),
   query: z.string().trim().min(1).max(128).optional(),
   offset: z.number().int().min(0).max(10_000).default(0),
-  limit: z.number().int().min(1).max(50).default(15),
+  limit: z.number().int().min(1).max(200).default(15),
 });
 export const getCapabilityInput = z.object({ source, name });
 export const callCapabilityInput = getCapabilityInput.extend({
@@ -71,15 +71,22 @@ function weqCapabilities() {
       const read =
         isReadOnlyTool(tool.name) && (assistant ? isSandboxTool(tool.name) : !tool.assistantOnly);
       if (!read && (!writes || !MCP_WRITE_TOOLS.has(tool.name))) return [];
+      const restricted = !assistant || options.permissionMode !== 'unrestricted';
+      const schema = restricted ? (tool.externalInput ?? tool.input) : tool.input;
+      const description = restricted
+        ? (tool.externalDescription ?? tool.description)
+        : tool.description;
       const features = featuresByTool.get(tool.name) ?? [];
       return [
         {
           ...tool,
-          summary: summaryLine(tool.description),
+          description,
+          input: schema,
+          summary: summaryLine(description),
           access: read ? ('read' as const) : ('write' as const),
           groups: [...new Set(features.map(({ domain }) => domain))],
           features,
-          run: (args: unknown) => tool.run(tool.input.parse(args)),
+          run: (args: unknown) => tool.run(schema.parse(args)),
         },
       ];
     }),

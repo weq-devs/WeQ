@@ -23,25 +23,43 @@ function CreateCloneDialog({
   friendUids,
   apiBlockedReason,
 }: DirectoryProps & { friendUids?: string[] }) {
-  const buddies = trpc.account.listBuddies.useQuery(undefined);
+  const accountConfig = trpc.account.getAccountConfig.useQuery(undefined);
+  const expectedAccountUin = accountConfig.data?.uin ?? '';
+  const peers = trpc.account.analysisPeerDirectory.useQuery(
+    { expectedAccountUin },
+    { enabled: Boolean(expectedAccountUin) },
+  );
+  const buddies = trpc.account.listBuddies.useQuery(undefined, {
+    enabled: Boolean(peers.error) || (!accountConfig.isLoading && !expectedAccountUin),
+  });
+  const candidateRows = useMemo(() => {
+    if (peers.data) {
+      return peers.data.map(({ uid, uin, name }) => ({ uid, uin, fallbackName: name }));
+    }
+    return (buddies.data ?? []).map(({ uid, uin }) => ({ uid, uin, fallbackName: '' }));
+  }, [peers.data, buddies.data]);
   useEffect(() => {
-    if (buddies.data) resolveProfiles(buddies.data.map(({ uid }) => uid));
-  }, [buddies.data, resolveProfiles]);
+    if (candidateRows.length > 0) resolveProfiles(candidateRows.map(({ uid }) => uid));
+  }, [candidateRows, resolveProfiles]);
   const options = useMemo(
     () =>
-      (buddies.data ?? []).map(({ uid, uin }) => {
+      candidateRows.map(({ uid, uin, fallbackName }) => {
         const profile = profiles.get(uid);
         return {
           uid,
           uin: profile?.uin || uin,
-          label: profile?.remark || profile?.nick || profile?.uin || uin || uid,
+          label: profile?.remark || profile?.nick || fallbackName || profile?.uin || uin || uid,
           avatarUrl: profile?.avatarUrl,
         };
       }),
-    [buddies.data, profiles],
+    [candidateRows, profiles],
   );
-  if (buddies.isLoading)
-    return <DeferredSurfaceLoading title="新建好友克隆" centered width={520} onClose={onClose} />;
+  const loading =
+    accountConfig.isLoading ||
+    (Boolean(expectedAccountUin) && peers.isLoading && !peers.data && !peers.error) ||
+    (!peers.data && buddies.isLoading);
+  if (loading)
+    return <DeferredSurfaceLoading title="新建克隆体" centered width={520} onClose={onClose} />;
   return (
     <NewCloneModal
       buddies={options}

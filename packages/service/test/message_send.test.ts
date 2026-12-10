@@ -274,6 +274,201 @@ describe('设备文件发送', () => {
     ).rejects.toThrow(/真实 UID/);
     expect(native.calls).toHaveLength(0);
   });
+
+  it('sendMedia 给设备发送视频与图片（路径与字节）自动走设备 FTN 文件通道', async () => {
+    const videoPath = path.join(dir, 'clip.mp4');
+    await fsp.writeFile(videoPath, 'fake-mp4-bytes');
+    const native = fakeNative();
+    const ordinarySend = native.sendPacket;
+    native.sendPacket = async (pid, cmd, body) => {
+      if (cmd !== DATALINE_UPLOAD_CMD) return ordinarySend(pid, cmd, body);
+      native.calls.push({ pid, cmd, body: new Uint8Array(body) });
+      return Buffer.from(
+        encode(DATALINE_UPLOAD_RESPONSE, {
+          command: 1710,
+          upload: { retCode: 0, uuid: '/00000000-0000-0000-0000-000000000002', fileExists: true },
+        }),
+      );
+    };
+    const svc = new MessageSendService(native as never, fakeSession(), () => 1);
+    const uid = 'u_Wcc5rknRRqRO8y5gxMD6sA';
+    const fromPath = await svc.sendMedia({
+      peerType: 'c2c',
+      targetId: uid,
+      kind: 'video',
+      source: videoPath,
+    });
+    expect(fromPath).toMatchObject({
+      ok: true,
+      targetId: uid,
+      uid,
+      uploads: [{ kind: 'video', fileName: 'clip.mp4', fastUpload: true }],
+    });
+    expect(fromPath.hint).toContain('设备文件');
+
+    const fromBytes = await svc.sendMedia({
+      peerType: 'c2c',
+      targetId: uid,
+      kind: 'video',
+      source: new Uint8Array([1, 2, 3, 4]),
+      fileName: 'buffer.mp4',
+    });
+    expect(fromBytes).toMatchObject({
+      ok: true,
+      targetId: uid,
+      uploads: [{ kind: 'video', fileName: 'buffer.mp4', fileSize: 4, fastUpload: true }],
+    });
+
+    const imagePath = path.join(dir, 'photo.png');
+    await fsp.writeFile(imagePath, 'fake-png-bytes');
+    const imageOutcome = await svc.sendMedia({
+      peerType: 'c2c',
+      targetId: uid,
+      kind: 'image',
+      source: imagePath,
+    });
+    expect(imageOutcome).toMatchObject({
+      ok: true,
+      uploads: [{ kind: 'image', fileName: 'photo.png', fastUpload: true }],
+    });
+
+    await expect(
+      svc.sendMedia({
+        peerType: 'c2c',
+        targetId: uid,
+        kind: 'record',
+        source: new Uint8Array([1, 2, 3]),
+      }),
+    ).rejects.toThrow(/语音/);
+    await expect(
+      svc.sendMedia({
+        peerType: 'c2c',
+        targetId: uid,
+        tempGroupCode: '555',
+        kind: 'video',
+        source: videoPath,
+      }),
+    ).rejects.toThrow(/设备会话/);
+  });
+
+  it('设备文件与视频发送成功后持久化到本地发送缓存并记录桌面原路径', async () => {
+    const videoPath = path.join(dir, 'ipad-video.mp4');
+    await fsp.writeFile(videoPath, 'ipad-video-bytes');
+    const native = fakeNative();
+    const ordinarySend = native.sendPacket;
+    native.sendPacket = async (pid, cmd, body) => {
+      if (cmd !== DATALINE_UPLOAD_CMD) return ordinarySend(pid, cmd, body);
+      native.calls.push({ pid, cmd, body: new Uint8Array(body) });
+      return Buffer.from(
+        encode(DATALINE_UPLOAD_RESPONSE, {
+          command: 1710,
+          upload: { retCode: 0, uuid: '/00000000-0000-0000-0000-000000000099', fileExists: true },
+        }),
+      );
+    };
+    const retained: Array<Record<string, unknown>> = [];
+    const remembered: Array<[string, string, number, string]> = [];
+    const padUid = 'u_l7jpPIZxQo0mzJwoEt-SKw';
+    const svc = new MessageSendService(
+      native as never,
+      fakeSession(),
+      () => 1,
+      undefined,
+      async (message) => {
+        retained.push(message as unknown as Record<string, unknown>);
+      },
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      (token, name, size, localPath) => {
+        remembered.push([token, name, size, localPath]);
+      },
+    );
+    const fromPath = await svc.sendMedia({
+      peerType: 'c2c',
+      targetId: padUid,
+      kind: 'video',
+      source: videoPath,
+    });
+    expect(fromPath.ok).toBe(true);
+    expect(retained).toHaveLength(1);
+    expect(retained[0]).toMatchObject({
+      kind: 'c2c',
+      conv: padUid,
+      msgSeq: '0',
+      senderUid: 'u_rK7NMsbv2ZjEGPdCuOiCfw',
+      senderUin: '10001',
+      sourceFormat: 'protocol',
+      localSent: true,
+      ntSeqVerified: true,
+      elements: [
+        {
+          type: 'file',
+          data: {
+            fileName: 'ipad-video.mp4',
+            fileSize: 16,
+            fileToken: '/00000000-0000-0000-0000-000000000099',
+            isSender: true,
+          },
+        },
+      ],
+    });
+    expect(remembered).toEqual([
+      ['/00000000-0000-0000-0000-000000000099', 'ipad-video.mp4', 16, videoPath],
+    ]);
+
+    const fromBytes = await svc.sendMedia({
+      peerType: 'c2c',
+      targetId: padUid,
+      kind: 'video',
+      source: new Uint8Array([9, 8, 7]),
+      fileName: 'temp.mp4',
+    });
+    expect(fromBytes.ok).toBe(true);
+    expect(retained).toHaveLength(2);
+    expect(remembered).toHaveLength(1);
+  });
+
+  it('设备文件已发出但本地留存异常时不把已发送结果改报成失败', async () => {
+    const filePath = path.join(dir, 'ok.mp4');
+    await fsp.writeFile(filePath, 'ok-bytes');
+    const native = fakeNative();
+    const ordinarySend = native.sendPacket;
+    native.sendPacket = async (pid, cmd, body) => {
+      if (cmd !== DATALINE_UPLOAD_CMD) return ordinarySend(pid, cmd, body);
+      native.calls.push({ pid, cmd, body: new Uint8Array(body) });
+      return Buffer.from(
+        encode(DATALINE_UPLOAD_RESPONSE, {
+          command: 1710,
+          upload: { retCode: 0, uuid: '/00000000-0000-0000-0000-000000000098', fileExists: true },
+        }),
+      );
+    };
+    const svc = new MessageSendService(
+      native as never,
+      fakeSession(),
+      () => 1,
+      undefined,
+      async () => {
+        throw new Error('disk full');
+      },
+    );
+    const result = await svc.sendFile({
+      peerType: 'c2c',
+      targetId: 'u_l7jpPIZxQo0mzJwoEt-SKw',
+      path: filePath,
+    });
+    expect(result.ok).toBe(true);
+    expect(result.sent).toBe(true);
+    expect(result.hint).toContain('本地保存失败');
+  });
 });
 
 describe('buildTextElements', () => {
@@ -1871,12 +2066,33 @@ describe('sendFile（群文件 / 私聊文件）', () => {
     };
   }
 
-  it('群文件：上传 + 发布，回执带上 fileId / md5 / fastUpload', async () => {
+  it('群文件：上传 + 发布，回执带上 fileId / md5 / fastUpload 并登记发送文件来源', async () => {
     const filePath = path.join(dir, 'sent.txt');
     const body = 'hello 群文件\n';
     await fsp.writeFile(filePath, body);
     const native = groupFileNative();
-    const svc = new MessageSendService(native as never, fakeSession(), () => 1);
+    const retainedFiles: unknown[] = [];
+    const svc = new MessageSendService(
+      native as never,
+      fakeSession(),
+      () => 1,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      async (entry) => {
+        retainedFiles.push(entry);
+      },
+    );
 
     const outcome = await svc.sendFile({ peerType: 'group', targetId: '555', path: filePath });
 
@@ -1892,6 +2108,9 @@ describe('sendFile（群文件 / 私聊文件）', () => {
     expect(native.calls.map((c) => `${c.command.toString(16)}_${c.subCommand}`)).toEqual([
       '6d6_0',
       '6d9_4',
+    ]);
+    expect(retainedFiles).toEqual([
+      { kind: 'group', conv: '555', fileToken: 'fileid-1', senderUid: 'u_me' },
     ]);
   });
 
@@ -1992,7 +2211,31 @@ describe('sendFile（群文件 / 私聊文件）', () => {
         );
       },
     };
-    const svc = new MessageSendService(native as never, fakeSession(), () => 1);
+    const retainedMessages: unknown[] = [];
+    const retainedFiles: unknown[] = [];
+    const svc = new MessageSendService(
+      native as never,
+      fakeSession(),
+      () => 1,
+      undefined,
+      async (message) => {
+        retainedMessages.push(message);
+      },
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      async (entry) => {
+        retainedFiles.push(entry);
+      },
+    );
     const outcome = await svc.sendFile({
       peerType: 'c2c',
       targetId: 'u_friend',
@@ -2004,6 +2247,29 @@ describe('sendFile（群文件 / 私聊文件）', () => {
     expect(outcome.peerType).toBe('c2c');
     expect(outcome.uid).toBe('u_friend');
     expect(outcome.fileId).toBe('temp-uuid-1');
+    expect(retainedFiles).toEqual([
+      { kind: 'c2c', conv: 'u_friend', fileToken: 'temp-uuid-1', senderUid: 'u_me' },
+    ]);
+    expect(retainedMessages).toHaveLength(1);
+    expect(retainedMessages[0]).toMatchObject({
+      kind: 'c2c',
+      conv: 'u_friend',
+      msgSeq: '88',
+      senderUid: 'u_me',
+      sourceFormat: 'protocol',
+      localSent: true,
+      ntSeqVerified: true,
+      elements: [
+        {
+          type: 'file',
+          data: {
+            fileName: 'temp-file.txt',
+            fileToken: 'temp-uuid-1',
+            fileHash: 'temp-hash-1',
+          },
+        },
+      ],
+    });
     expect(oidbCalls).toEqual(['e37_1700', 'e37_800']);
     expect(ssoCalls.map((c) => c.cmd)).toEqual(['MessageSvc.PbSendMsg']);
     const sent = decode(SEND_MESSAGE_REQUEST, ssoCalls[0]!.body) as {

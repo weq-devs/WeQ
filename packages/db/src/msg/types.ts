@@ -232,6 +232,10 @@ export interface C2cInitiationTally {
   theirs: number;
   /** 双方开场次数合计。 */
   total: number;
+  /** 时间窗内我发出的消息条数（用于排除从未回复的单向消息）。 */
+  myMessages?: number;
+  /** 时间窗内对方发出的消息条数。 */
+  theirMessages?: number;
 }
 
 /**

@@ -73,6 +73,7 @@ export function MemberProfileCardFrame({
   return (
     <OverlayLayer
       profileCard={!loading}
+      fade={!loading}
       profileTrigger={anchor.trigger}
       presentation="popover"
       className="weq-member-pop-scrim"

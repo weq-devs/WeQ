@@ -46,7 +46,11 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function mount(group = false, draft = '') {
+async function mount(
+  group = false,
+  draft = '',
+  conversationOverride?: Parameters<typeof ChatPane>[0]['conversation'],
+) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('localStorage', new Storage());
   const demo = createTemplateDemoData();
@@ -64,7 +68,9 @@ async function mount(group = false, draft = '') {
     root.render(
       h(ChatPane, {
         user: demo.user,
-        conversation: demo.conversations.find((row) => row.type === (group ? 'group' : 'direct'))!,
+        conversation:
+          conversationOverride ??
+          demo.conversations.find((row) => row.type === (group ? 'group' : 'direct'))!,
         messages: [],
         draft,
         loading: false,
@@ -258,11 +264,11 @@ it('请求麦克风时锁定语音方式，收起再打开仍保留同一次录�
   expect(getUserMedia).toHaveBeenCalledOnce();
 });
 
-it('发送图片或文件提供五个选项，图片选择发送文件后仍生成文件消息', async () => {
+it('发送图片或文件提供六个选项，图片选择发送文件后仍生成文件消息', async () => {
   const { host, send } = await mount();
   clickTitle(host, '发送图片或文件');
   expect([...document.querySelectorAll('[role="menuitem"]')].map((row) => row.textContent)).toEqual(
-    ['发送图片', '发送文件', '闪照', '泡泡消息', 'QQ闪传'],
+    ['发送图片', '发送视频', '发送文件', '闪照', '泡泡消息', 'QQ闪传'],
   );
   const fileInput = host.querySelector<HTMLInputElement>('input[type="file"]:not([accept])')!;
   const picker = vi.spyOn(fileInput, 'click');
@@ -276,6 +282,36 @@ it('发送图片或文件提供五个选项，图片选择发送文件后仍生�
   expect(send).toHaveBeenCalledOnce();
   expect(composerTextToElements(send.mock.calls[0]![0])).toEqual([
     expect.objectContaining({ kind: 'file', fileName: 'fixture.png' }),
+  ]);
+});
+
+it('设备会话隐藏不支持的媒体模式，选择或粘贴视频统一生成文件消息', async () => {
+  const demo = createTemplateDemoData();
+  const direct = demo.conversations.find((row) => row.type === 'direct')!;
+  const deviceConversation = {
+    ...direct,
+    id: 'u_Wcc5rknRRqRO8y5gxMD6sA',
+    chatType: 8,
+    otherUser: { ...direct.otherUser, id: 'u_Wcc5rknRRqRO8y5gxMD6sA', displayName: '我的手机' },
+  };
+  const { host, send } = await mount(false, '', deviceConversation);
+  clickTitle(host, '发送图片或文件');
+  expect([...document.querySelectorAll('[role="menuitem"]')].map((row) => row.textContent)).toEqual(
+    ['发送视频', '发送图片', '发送文件'],
+  );
+  const videoInput = host.querySelector<HTMLInputElement>(
+    'input[type="file"][accept="video/*"][multiple]',
+  )!;
+  const picker = vi.spyOn(videoInput, 'click');
+  choose('发送视频');
+  expect(picker).toHaveBeenCalledOnce();
+  const clip = new File(['fake-video'], 'clip.mp4', { type: 'video/mp4' });
+  Object.defineProperty(videoInput, 'files', { configurable: true, value: [clip] });
+  await act(async () => videoInput.dispatchEvent(new Event('change', { bubbles: true })));
+  await sendWithEnter(host);
+  expect(send).toHaveBeenCalledOnce();
+  expect(composerTextToElements(send.mock.calls[0]![0])).toEqual([
+    expect.objectContaining({ kind: 'file', fileName: 'clip.mp4' }),
   ]);
 });
 

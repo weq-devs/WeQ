@@ -24,6 +24,11 @@ export type { BuddyMsgFtsDbOptions } from './buddy_msg_fts';
 export { GroupMsgFtsDb } from './group_msg_fts';
 export type { GroupMsgFtsDbOptions } from './group_msg_fts';
 
+export type {
+  FtsContentSearchBudget,
+  FtsContentSearchResult,
+} from './fts_content_search';
+
 export { MsgSearchIndexDb } from './search_index';
 export type { MsgSearchIndexOptions, MsgSearchIndexPage } from './search_index';
 export { SourceMsgSearchDb } from './source_search';
@@ -62,6 +67,11 @@ export type {
   RecallConvSummary,
 } from './anti_recall';
 
+export {
+  createGroupInteractionAggregator,
+  type RawInteractionRow,
+  type RawSentSpeechRow,
+} from './group_interactions_agg';
 export { decodeBody, decodeDress, emptyDressTally, mergeDressTally, tallyDressBlobs } from './util';
 export type {
   C2cMsg,

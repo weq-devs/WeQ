@@ -355,7 +355,7 @@ it('克隆回复默认不覆盖生成参数，只发送所选模型声明的思�
   expect(supported.reasoning_effort).toBe('high');
   expect(supported).not.toHaveProperty('temperature');
   expect(supported).not.toHaveProperty('max_tokens');
-  expect(supported.messages.slice(1, -2)).toEqual(
+  expect(supported.messages.slice(1, -1)).toEqual(
     history.map(({ role, text }) => ({ role, content: text })),
   );
   expect(await generate(['low'])).not.toHaveProperty('reasoning_effort');
@@ -397,13 +397,14 @@ it('克隆本轮资料变化不改固定前缀、历史和最终用户输入', a
   const second = await generate('纠正乙', Date.parse('2026-11-27T16:01:00Z'));
   expect(first[0]).toEqual(second[0]);
   expect(first[0].content).not.toContain('纠正甲');
-  expect(first.at(-2).content).toContain('纠正甲');
-  expect(second.at(-2).content).toContain('纠正乙');
-  expect(second.at(-2).content).not.toContain('纠正甲');
-  expect(first.at(-2).content).toContain('2026年11月27日');
-  expect(second.at(-2).content).toContain('2026年11月28日');
-  expect(first.slice(1, -2)).toEqual([{ role: 'user', content: '原历史' }]);
-  expect(first.at(-1)).toEqual({ role: 'user', content: '本轮原话' });
+  expect(first.at(-1).role).toBe('user');
+  expect(first.at(-1).content).toContain('纠正甲');
+  expect(second.at(-1).content).toContain('纠正乙');
+  expect(second.at(-1).content).not.toContain('纠正甲');
+  expect(first.at(-1).content).toContain('2026年11月27日');
+  expect(second.at(-1).content).toContain('2026年11月28日');
+  expect(first.at(-1).content).toContain('本轮原话');
+  expect(first.slice(1, -1)).toEqual([{ role: 'user', content: '原历史' }]);
   expect(history).toEqual([{ role: 'user', text: '原历史' }]);
 });
 

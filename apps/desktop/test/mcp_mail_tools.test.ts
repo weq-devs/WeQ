@@ -40,6 +40,17 @@ it('reads without marking, projects only requested HTTPS links, and downloads on
       { id, name: '../数据.zip', size: 3, available: true, sourceKey: 'not-for-clients' },
     ],
   }));
+  const read = vi.fn(async (mailId: string) =>
+    mailId === 'C1Tthread'
+      ? { ...summary, id: mailId, html: '', attachments: [], thread: [summary] }
+      : {
+          ...summary,
+          id: mailId,
+          unread: false,
+          html: '<p>完整正文</p><a href="https://files.example.test/full">下载完整包</a>',
+          attachments: [],
+        },
+  );
   const list = vi.fn(async () => ({ items: [summary], page: 0, hasMore: false }));
   const get = vi.fn((value: string) => {
     if (value !== id) throw new Error('unknown attachment');
@@ -50,7 +61,7 @@ it('reads without marking, projects only requested HTTPS links, and downloads on
       await writeFile(path, 'zip');
     },
   );
-  fake.services = { mail: { preview, list, attachments: { get }, download } };
+  fake.services = { mail: { preview, read, list, attachments: { get }, download } };
   const token = 'mcp-fixture-token';
   const port = await startMcpServer({ port: 0, token });
   const base = `http://127.0.0.1:${port}`;
@@ -91,6 +102,22 @@ it('reads without marking, projects only requested HTTPS links, and downloads on
     expect(body.text).not.toContain('hidden');
     expect(body.links).toEqual(['https://files.example.test/download?a=1&b=2']);
     expect(body.attachments[0]).not.toHaveProperty('sourceKey');
+    expect(read).not.toHaveBeenCalled();
+    const fullBody = await call('get_mail_message', {
+      id: summary.id,
+      allowMarkRead: true,
+      linkHosts: ['files.example.test'],
+    });
+    expect(read).toHaveBeenCalledWith(summary.id, expect.any(AbortSignal), true);
+    expect(fullBody.bodyAvailable).toBe(true);
+    expect(fullBody.text).toContain('完整正文');
+    expect(fullBody.links).toEqual(['https://files.example.test/full']);
+    const threadBody = await call('get_mail_message', {
+      id: 'C1Tthread',
+      allowMarkRead: true,
+    });
+    expect(threadBody.bodyAvailable).toBe(false);
+    expect(threadBody.thread).toHaveLength(1);
     const { downloadPath } = await call('download_mail_attachment', { id });
     expect((await fetch(new URL(downloadPath, base))).status).toBe(401);
     expect(download).not.toHaveBeenCalled();

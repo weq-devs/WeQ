@@ -138,9 +138,16 @@ export const INTENT_TUNING = {
   suggestionApiTimeoutSeconds: {
     group: 'suggestions',
     label: '推荐 API 请求超时（秒）',
-    default: 20,
+    default: 30,
     min: 5,
     max: 120,
+  },
+  suggestionApiCooldownSeconds: {
+    group: 'suggestions',
+    label: '推荐 API 失败冷却（秒）',
+    default: 15,
+    min: 0,
+    max: 300,
   },
   suggestionDebounceSeconds: {
     group: 'suggestions',
@@ -167,7 +174,7 @@ export const INTENT_TUNING = {
   suggestionExpiryMinutes: {
     group: 'suggestions',
     label: '最近推荐过期时间（分钟）',
-    default: 1,
+    default: 10,
     min: -1,
     max: 5256000,
   },
@@ -219,6 +226,8 @@ export const INTENT_TUNING_HELP: Partial<Record<IntentTuningKey, string>> = {
   apiBatchMessages: '单次请求实际分析的目标数，与补齐范围、每条上文数量独立。',
   apiTimeoutSeconds: '意图分析的单次时限；与服务商时限取较短值。',
   suggestionApiTimeoutSeconds: '只限制推荐生成；与服务商时限取较短值。',
+  suggestionApiCooldownSeconds:
+    '自动推荐失败后的等待时长；0 表示不额外冷却，手动刷新不受冷却限制。',
   suggestionDebounceSeconds:
     '会话内收到新消息后等待合并连发消息的时长；0 表示不等待，首次进入已有会话与手动刷新不受影响。',
   profileTemperature: '用于推断 MBTI 倾向、互动风格和话题。逐条情绪分析使用意图感知的设置。',

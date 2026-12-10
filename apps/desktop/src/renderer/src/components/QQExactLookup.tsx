@@ -1,7 +1,9 @@
 import { useId, useState } from 'react';
-import { AlertCircle, Loader2, Search } from 'lucide-react';
+import { AlertCircle, Hash, Loader2, Search, UserRound, UsersRound } from 'lucide-react';
 import { trpc } from '../trpc/client';
 import { useQQWriteSession } from '../hooks/useQQWriteSession';
+import { avatarFromGroupCode, avatarFromUin } from '../lib/avatarResolver';
+import { AvatarPicture } from './AvatarPicture';
 import { Modal } from './Dialog';
 import { QQLevel } from './QQLevel';
 import { withQQAccountScope } from './qq-actions/shared.shared';
@@ -26,7 +28,9 @@ function QQExactLookupBody({
     null,
   );
   const valid = /^[1-9]\d{0,9}$/.test(number) && BigInt(number) <= 0xffffffffn;
-  const title = kind === 'user' ? 'QQ 号搜索' : '群号搜索';
+  const numberLabel = kind === 'group' ? '群号' : 'QQ 号';
+  const title = `${numberLabel}搜索`;
+  const LookupIcon = kind === 'group' ? UsersRound : UserRound;
   const result = trpc.account.qqWrite.exactProfile.useQuery(
     { ...session.binding!, kind: submitted?.kind ?? kind, target: submitted?.target ?? '' },
     {
@@ -36,6 +40,8 @@ function QQExactLookupBody({
       refetchOnWindowFocus: false,
     },
   );
+  const profile = submitted && !result.isFetching && !result.error ? result.data : undefined;
+  const isGroup = profile?.kind === 'group';
   return (
     <Modal
       centered
@@ -46,6 +52,9 @@ function QQExactLookupBody({
       onClose={onClose}
     >
       <header>
+        <span className="weq-exact-lookup-title-icon" aria-hidden>
+          <LookupIcon size={20} />
+        </span>
         <h3 id={titleId}>{title}</h3>
       </header>
       <form
@@ -58,21 +67,24 @@ function QQExactLookupBody({
         }}
       >
         <label>
-          {kind === 'user' ? 'QQ 号' : '群号'}
-          <input
-            autoFocus
-            inputMode="numeric"
-            className="weq-set-input weq-number weq-number-inherit"
-            placeholder={kind === 'user' ? '输入 QQ 号' : '输入群号'}
-            autoComplete="off"
-            maxLength={10}
-            required
-            value={number}
-            onChange={(event) => {
-              setNumber(event.target.value.replace(/\D/g, ''));
-              setSubmitted(null);
-            }}
-          />
+          {numberLabel}
+          <span className="weq-exact-lookup-field">
+            <Hash size={16} aria-hidden />
+            <input
+              autoFocus
+              inputMode="numeric"
+              className="weq-set-input weq-number weq-number-inherit"
+              placeholder={kind === 'group' ? '输入群号' : '输入 QQ 号'}
+              autoComplete="off"
+              maxLength={10}
+              required
+              value={number}
+              onChange={(event) => {
+                setNumber(event.target.value.replace(/\D/g, ''));
+                setSubmitted(null);
+              }}
+            />
+          </span>
         </label>
         {!session.available && (
           <p className="weq-directory-feedback" role="status">
@@ -86,29 +98,34 @@ function QQExactLookupBody({
             <span>{result.error.message}</span>
           </p>
         )}
-        {result.data && submitted && !result.isFetching && !result.error && (
+        {profile && (
           <section className="weq-exact-lookup-result" aria-labelledby={resultId}>
-            <h4 id={resultId}>
-              {result.data.name || (result.data.kind === 'group' ? '群资料' : '用户资料')}
-            </h4>
-            <dl>
-              <dt>{result.data.kind === 'group' ? '群号' : 'QQ 号'}</dt>
-              <dd className="weq-number weq-number-inherit">{result.data.id}</dd>
-              {result.data.level !== null && (
-                <>
-                  <dt>QQ 等级</dt>
-                  <dd>
-                    <QQLevel level={result.data.level} />
-                  </dd>
-                </>
-              )}
-              {result.data.category && (
-                <>
-                  <dt>群分类</dt>
-                  <dd>{result.data.category}</dd>
-                </>
-              )}
-            </dl>
+            <AvatarPicture
+              className="weq-exact-lookup-avatar"
+              group={isGroup}
+              src={isGroup ? avatarFromGroupCode(profile.id, 100) : avatarFromUin(profile.id, 100)}
+            />
+            <div>
+              <h4 id={resultId}>{profile.name || (isGroup ? '群资料' : '用户资料')}</h4>
+              <dl>
+                <dt>{isGroup ? '群号' : 'QQ 号'}</dt>
+                <dd className="weq-number weq-number-inherit">{profile.id}</dd>
+                {profile.level !== null && (
+                  <>
+                    <dt>QQ 等级</dt>
+                    <dd>
+                      <QQLevel level={profile.level} />
+                    </dd>
+                  </>
+                )}
+                {profile.category && (
+                  <>
+                    <dt>群分类</dt>
+                    <dd>{profile.category}</dd>
+                  </>
+                )}
+              </dl>
+            </div>
           </section>
         )}
         <footer>

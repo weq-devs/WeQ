@@ -119,6 +119,7 @@ export const SETTING_FEATURES = SETTINGS_CATALOG.map(
               'list_databases',
               'list_db_tables',
               'get_db_columns',
+              'sample_db_table',
               'execute_sql',
               'query_sqlite_file',
               'decode_blob',

@@ -12,6 +12,10 @@ import type {
   ReportQzoneCapability,
   ReportQzonePost,
 } from './types';
+import { CHAT_FUNCTION_CHARS, CHAT_POS_WHITELIST, CHAT_STOPWORDS } from '@weq/agentlab';
+import { getJiebaDictDirs } from '../text_segment';
+import type { VoiceAggregateSummary } from './pages/voice/aggregate';
+import type { AnnualReportWorkerClient } from './worker_client';
 
 /** 私聊 / 群聊两份 7×24 矩阵原位相加，缺行缺列按全零补齐。 */
 function mergeWeekdayHourlyGrids(parts: SentWeekdayHourlyGrid[]): SentWeekdayHourlyGrid {
@@ -44,6 +48,8 @@ export function createReportQueries(
     resolveDressNames?: DressNameResolver;
     resolveEmojiNames?: (faceIds: number[]) => Promise<Record<number, string>>;
     qzone?: ReportQzoneCapability;
+    worker?: AnnualReportWorkerClient;
+    signal?: AbortSignal;
   } = {},
 ): ReportQueries {
   // 自己的 uid 在会话打开时就解析好了（见 AccountSession.selfUid）—— uid 目录
@@ -222,6 +228,53 @@ export function createReportQueries(
           ...(selfUid ? { senderUid: selfUid } : selfUin > 0n ? { selfUin } : {}),
         });
       },
+      summarizeVoice: async (startTime: number, endTime: number, signal?: AbortSignal) => {
+        const effectiveSignal = signal ?? options.signal;
+        effectiveSignal?.throwIfAborted();
+        const nativeJson = await session.c2cMsgs.summarizeVoiceNative(
+          JSON.stringify({
+            startTime,
+            endTime,
+            senderUid: selfUid || null,
+            selfUin: selfUin > 0n ? String(selfUin) : null,
+            jiebaDirs: getJiebaDictDirs().filter((dir): dir is string => Boolean(dir)),
+            posWhitelist: [...CHAT_POS_WHITELIST],
+            stopwords: [...CHAT_STOPWORDS],
+            functionChars: CHAT_FUNCTION_CHARS,
+          }),
+        );
+        if (nativeJson !== null) {
+          effectiveSignal?.throwIfAborted();
+          return JSON.parse(nativeJson) as VoiceAggregateSummary;
+        }
+        if (options.worker) {
+          const worker = options.worker;
+          async function* rawBatches() {
+            yield* session.c2cMsgs.rawSentSpeechBatches({ startTime, endTime });
+            yield* session.groupMsgs.rawSentSpeechBatches({
+              startTime,
+              endTime,
+              ...(selfUid ? { senderUid: selfUid } : selfUin > 0n ? { selfUin } : {}),
+            });
+          }
+          return worker.runVoice(rawBatches(), effectiveSignal);
+        }
+        const { createVoiceAggregator } = await import('./pages/voice/aggregate');
+        const agg = createVoiceAggregator();
+        for await (const rows of session.c2cMsgs.sentSpeechBatches({ startTime, endTime })) {
+          effectiveSignal?.throwIfAborted();
+          for (const row of rows) agg.addDecodedRow(row.sendTime, row.elements);
+        }
+        for await (const rows of session.groupMsgs.sentSpeechBatches({
+          startTime,
+          endTime,
+          ...(selfUid ? { senderUid: selfUid } : selfUin > 0n ? { selfUin } : {}),
+        })) {
+          effectiveSignal?.throwIfAborted();
+          for (const row of rows) agg.addDecodedRow(row.sendTime, row.elements);
+        }
+        return agg.finish();
+      },
     },
     group: {
       /**
@@ -334,12 +387,26 @@ export function createReportQueries(
         const key = `${startTime}:${endTime}`;
         let running = interactionCache.get(key);
         if (!running) {
-          running = session.groupMsgs.tallyInteractions({
-            startTime,
-            endTime,
+          const identity = {
             senderUid: selfUid || undefined,
             selfUin: selfUin > 0n ? selfUin : undefined,
-          });
+          };
+          running = (async () => {
+            const native = await session.groupMsgs.tallyInteractionsNative({
+              startTime,
+              endTime,
+              ...identity,
+            });
+            if (native !== null) return native;
+            if (options.worker) {
+              return options.worker.runInteractions(
+                session.groupMsgs.rawInteractionGroupBatches({ startTime, endTime }),
+                identity,
+                options.signal,
+              );
+            }
+            return session.groupMsgs.tallyInteractions({ startTime, endTime, ...identity });
+          })();
           interactionCache.set(key, running);
           // 失败时清掉缓存，页面重试可以重新扫；成功结果保留供重进页面复用。
           void running.catch(() => {

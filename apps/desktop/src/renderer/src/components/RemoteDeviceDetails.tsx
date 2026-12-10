@@ -1,3 +1,4 @@
+import { AnimatedDetails } from './AnimatedDetails';
 import { ChevronRight } from 'lucide-react';
 import { eventTimeFormatter, formatRelativeTime } from '@weq/time';
 import type { RemoteAccountAccessRequest } from '../../../shared/remote_account_switch';
@@ -19,7 +20,7 @@ export function RemoteDeviceTime({ value, now }: { value: number | null; now?: n
 export function RemoteDeviceDetails({ device }: { device: RemoteAccountAccessRequest['device'] }) {
   const { deviceInfo, lastConnection } = device;
   return (
-    <details className="weq-remote-device-details">
+    <AnimatedDetails className="weq-remote-device-details">
       <summary>
         <ChevronRight size={14} aria-hidden />
         设备详情
@@ -72,6 +73,6 @@ export function RemoteDeviceDetails({ device }: { device: RemoteAccountAccessReq
           <dd>{device.id}</dd>
         </div>
       </dl>
-    </details>
+    </AnimatedDetails>
   );
 }

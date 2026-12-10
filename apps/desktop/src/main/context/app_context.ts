@@ -19,6 +19,7 @@
  */
 
 import { archiveScheduledExportBatch } from '../task_archive';
+import { resolveChildWorkerPath } from '../worker_path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { AccountQqSync } from '../qq_sync/account';
 import type { LiveMessage } from '../qq_sync/live_messages';
@@ -216,6 +217,7 @@ import {
   MessageSendService,
   FlashTransferFilesService,
   PeerStatsService,
+  PeerDressService,
   ProfileExtrasService,
   ChatQqShowService,
   ShowEmojiCatalog,
@@ -1422,6 +1424,8 @@ export interface AccountServices {
   roamingBackfill: RoamingBackfillManager;
   /** 他人的个性主页统计（QQ 等级 + 资料卡累计获赞），需在线 QQ 发包。 */
   peerStats: PeerStatsService;
+  /** 他人的个性装扮（毫秒级 SSO 查询），需在线 QQ 发包；失败由路由回退 SSR。 */
+  peerDress: PeerDressService;
   profileExtras: ProfileExtrasService;
   /** 聊天 QQ 秀形象 URL 的本地映射（个性主页共用，按设置天数过期）。 */
   qqShow: ChatQqShowService;
@@ -2302,7 +2306,15 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       );
       groupInfo.setAnalysisCache(gapHistory);
       const guildDirect = new GuildDirectService(session);
-      const msgs = new MsgService(session, deletedMsgs, antiRecall);
+      const msgs = new MsgService(
+        session,
+        deletedMsgs,
+        antiRecall,
+        undefined,
+        undefined,
+        undefined,
+        (conv) => gapHistory.cachedTimeline('c2c', conv, 0, 0, 200, true),
+      );
       const roamingBackfill = await createRoamingBackfill(
         userConfig,
         session,
@@ -2531,6 +2543,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         annualReport: new AnnualReportService(session, {
           pageCacheDirectory: join(userConfig.cacheDir('annual-report'), exportConfigId),
           preferences: userConfig.getSharedPreference('annualReport'),
+          workerPath: resolveAnnualReportWorkerPath(),
           resolveDressNames: createDressNameResolver(dressInstall),
           qzone: createReportQzoneCapability(webQuery, session.context.uin, () => {
             const record = accountConfig.getRecord();
@@ -2907,6 +2920,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           ),
         ),
         peerStats: new PeerStatsService(platform.native.ntHelper, session, resolveOnlinePid),
+        peerDress: new PeerDressService(platform.native.ntHelper, resolveOnlinePid),
         profileExtras: new ProfileExtrasService(
           platform.native.ntHelper,
           session.context.uin,
@@ -2992,6 +3006,9 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           () => emojiService.listSystemFaces(),
           (identity) => overviewStatistics()?.send(exportConfigId, identity),
           () => (userConfig.getSetting('composerFont').size === 'mixed' ? 'mixed' : 'none'),
+          (token, name, size, path) =>
+            favoriteImportFiles.rememberSentFile(token, name, size, path),
+          (entry) => gapHistory.retainSentFile(entry),
         ),
         interaction: new InteractionService(platform.native.ntHelper, session, resolveOnlinePid),
         groupModeration: new GroupModerationService(
@@ -3498,7 +3515,15 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       );
       groupInfo.setAnalysisCache(gapHistory);
       const guildDirect = new GuildDirectService(session);
-      const msgs = new MsgService(session, deletedMsgs, antiRecall);
+      const msgs = new MsgService(
+        session,
+        deletedMsgs,
+        antiRecall,
+        undefined,
+        undefined,
+        undefined,
+        (conv) => gapHistory.cachedTimeline('c2c', conv, 0, 0, 200, true),
+      );
       const roamingBackfill = await createRoamingBackfill(
         userConfig,
         session,
@@ -3576,6 +3601,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         annualReport: new AnnualReportService(session, {
           pageCacheDirectory: join(userConfig.cacheDir('annual-report'), exportConfigId),
           preferences: userConfig.getSharedPreference('annualReport'),
+          workerPath: resolveAnnualReportWorkerPath(),
           resolveDressNames: createDressNameResolver(dressInstall),
           qzone: createReportQzoneCapability(webQuery, session.context.uin, () => {
             const record = accountConfig.getRecord();
@@ -3925,6 +3951,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           ),
         ),
         peerStats: new PeerStatsService(platform.native.ntHelper, session, livePid),
+        peerDress: new PeerDressService(platform.native.ntHelper, livePid),
         profileExtras: new ProfileExtrasService(
           platform.native.ntHelper,
           session.context.uin,
@@ -4003,6 +4030,9 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           () => emojiService.listSystemFaces(),
           undefined,
           () => (userConfig.getSetting('composerFont').size === 'mixed' ? 'mixed' : 'none'),
+          (token, name, size, path) =>
+            favoriteImportFiles.rememberSentFile(token, name, size, path),
+          (entry) => gapHistory.retainSentFile(entry),
         ),
         interaction: new InteractionService(platform.native.ntHelper, session, livePid),
         groupModeration: new GroupModerationService(
@@ -4658,6 +4688,14 @@ export async function rescanSigner(): Promise<SignerWarmupResult | null> {
   return state.signerWarmup;
 }
 import { createAccountImagePort, withImageTaskConfiguration } from '../ai_images';
+
+function resolveAnnualReportWorkerPath(): string | undefined {
+  try {
+    return resolveChildWorkerPath('annualReportWorker.mjs', import.meta.dirname);
+  } catch {
+    return undefined;
+  }
+}
 
 /** 释放已关闭窗口的账号和该运行作用域的共享设置监听。 */
 export async function disposeAppContext(): Promise<void> {

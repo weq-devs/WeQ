@@ -200,3 +200,57 @@ it('从持久化缓存读取每个会话最后一条已确认发送消息，重�
     ['group', '12345', '11'],
   ]);
 });
+
+it('设备文件零序号发送缓存更新「我的平板」摘要并可补出首条会话，且按时间让位于更新的 QQ 消息', async () => {
+  const padUid = 'u_l7jpPIZxQo0mzJwoEt-SKw';
+  const phoneUid = 'u_Wcc5rknRRqRO8y5gxMD6sA';
+  const padRow: RecentContact = {
+    ...contact(padUid, 100, 0),
+    chatType: 'KCHATTYPEDATALINE',
+    targetDisplayName: '',
+  };
+  const padSent: GapFetchedMessage = {
+    kind: 'c2c',
+    conv: padUid,
+    msgId: '9001',
+    msgSeq: '0',
+    sendTime: '300',
+    senderUid: 'u_rK7NMsbv2ZjEGPdCuOiCfw',
+    senderUin: '10000',
+    sourceFormat: 'protocol',
+    localSent: true,
+    ntSeqVerified: true,
+    elements: [
+      { type: 'file', data: { fileName: 'demo.mp4', fileSize: 1024, fileToken: '/uuid' } },
+    ],
+  };
+  const phoneSent: GapFetchedMessage = {
+    ...padSent,
+    conv: phoneUid,
+    msgId: '9002',
+    sendTime: '250',
+  };
+  const { service } = setup([contact('u_other', 200, 20), padRow], [padSent, phoneSent]);
+  const rows = await service.getRecentContact(3);
+  expect(rows.map((row) => [row.targetUid, row.sendTime])).toEqual([
+    [padUid, 300n],
+    [phoneUid, 250n],
+    ['u_other', 200n],
+  ]);
+  expect(rows[0]?.preview).toMatchObject({ textContent: '[文件: demo.mp4]' });
+  expect(rows[1]?.targetDisplayName).toBe('我的手机');
+
+  const newerPadRow = { ...padRow, sendTime: 400n };
+  const { service: newerService } = setup([newerPadRow], [padSent]);
+  expect((await newerService.getRecentContact())[0]).toEqual(newerPadRow);
+
+  const root = mkdtempSync(join(tmpdir(), 'weq-dataline-latest-'));
+  roots.push(root);
+  const nt = createSqliteStub();
+  const dbPath = join(root, 'cache.db');
+  const cache = new RoamMsgCacheDb(nt, dbPath);
+  await cache.store([{ ...padSent, msgId: '9000', sendTime: '280' }, padSent]);
+  const latest = await new RoamMsgCacheDb(nt, dbPath).latestSent();
+  expect(latest).toHaveLength(1);
+  expect(latest[0]?.msgId).toBe('9001');
+});

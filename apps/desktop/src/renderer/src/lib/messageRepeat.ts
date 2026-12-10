@@ -389,6 +389,7 @@ export function repeatSendPlan(
   stickers: Map<string, SuperStickerEntry>,
   group: boolean,
   images = new Map<RepeatElement, Uint8Array>(),
+  dataline = false,
 ): ComposerSendPlan {
   const content = withoutEmptyTextElements(elements);
   const reason = forwardUnsupportedReason(content);
@@ -409,5 +410,23 @@ export function repeatSendPlan(
   }
   if (outgoing.some((element) => element.kind === 'file'))
     throw new Error('文件不能与其他元素混合重发。');
+  if (dataline && outgoing.length === 1) {
+    const only = outgoing[0];
+    if (only?.kind === 'video' || only?.kind === 'bubbleVideo' || only?.kind === 'image') {
+      const fallbackName = only.kind === 'image' ? 'image.png' : 'video.mp4';
+      const fileName = only.fileName?.trim() || fallbackName;
+      if (typeof only.source === 'string' && only.source.trim()) {
+        return { kind: 'file', path: only.source.trim(), fileName };
+      }
+      if (only.source instanceof Uint8Array && only.source.byteLength > 0) {
+        return { kind: 'file', bytes: only.source, fileName };
+      }
+      throw new Error(
+        only.kind === 'image'
+          ? '图片原文件不可用，未发送。'
+          : '视频原文件尚未下载到本地，请先播放或保存后再转发给设备。',
+      );
+    }
+  }
   return { kind: 'elements', elements: outgoing };
 }

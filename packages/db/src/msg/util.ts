@@ -168,6 +168,10 @@ export function buildWeekdayHourlyGrid(rows: SqlRow[]): SentWeekdayHourlyGrid {
 
 /** 每套装扮最多留几条真实消息样本 —— 报告滚动带子够用，又不至于把 JSON 撑大。 */
 const SAMPLES_PER_OUTFIT = 24;
+/** 仅给前 N 套高频装扮采样正文（与展示层 MAX_OUTFITS=40 对齐），避免冷门套拖慢查询。 */
+const SAMPLE_OUTFIT_LIMIT = 40;
+/** 单次 SQL 采样上限：过滤掉图片/纯表情后仍能凑足 24 条文本，同时保证早停。 */
+const SAMPLE_QUERY_LIMIT = 64;
 /** 单条样本的字数上限。气泡里画不下长篇，超长的截断加省略号。 */
 const SAMPLE_MAX_CHARS = 42;
 
@@ -267,6 +271,100 @@ export async function tallyDressBlobs(
       if (!(body instanceof Uint8Array) || body.byteLength === 0) continue;
       const text = sampleTextOf(decodeBody(body));
       if (text && !outfit.samples.includes(text)) outfit.samples.push(text);
+    }
+  }
+  return into;
+}
+
+/**
+ * 两阶段 SQL 装扮统计：
+ *  1. `GROUP BY "40801"` 在 SQLite 内聚合，完全不读超大 `"40800"` 正文列与溢出页；
+ *  2. 仅对高频前 {@link SAMPLE_OUTFIT_LIMIT} 套按 `LIMIT` 定点抽样 `"40800"` 文本。
+ */
+export async function tallyDressFromTable(
+  db: QqDb,
+  table: string,
+  conditions: string[],
+  params: SqlValue[],
+  into: DressTally,
+): Promise<DressTally> {
+  const filter = conditions.join(' AND ');
+  const grouped = await db.query(
+    `SELECT "40801", COUNT(*), MIN("40050"), MAX("40050")
+     FROM ${table}
+     WHERE ${filter}
+     GROUP BY "40801"`,
+    params,
+  );
+  const blobsByOutfit = new Map<string, Array<{ blob: Uint8Array; count: number }>>();
+  for (const row of grouped) {
+    const blob = row[0];
+    if (!(blob instanceof Uint8Array) || blob.byteLength === 0) continue;
+    const count = Number(row[1] ?? 0);
+    if (count <= 0) continue;
+    const dress = decodeMsgDressColumn(blob);
+    if (!dress) continue;
+    if (dress.bubbleId > 0)
+      into.bubble[dress.bubbleId] = (into.bubble[dress.bubbleId] ?? 0) + count;
+    if (dress.fontId > 0) into.font[dress.fontId] = (into.font[dress.fontId] ?? 0) + count;
+    if (dress.widgetId > 0)
+      into.widget[dress.widgetId] = (into.widget[dress.widgetId] ?? 0) + count;
+    into.decorated += count;
+
+    const outfitKey = `${dress.bubbleId}:${dress.fontId}:${dress.widgetId}`;
+    let outfit = into.outfits[outfitKey];
+    if (!outfit) {
+      outfit = {
+        bubbleId: dress.bubbleId,
+        fontId: dress.fontId,
+        widgetId: dress.widgetId,
+        count: 0,
+        samples: [],
+        firstTime: 0,
+        lastTime: 0,
+      };
+      into.outfits[outfitKey] = outfit;
+    }
+    outfit.count += count;
+    const minTime = Number(row[2] ?? 0);
+    const maxTime = Number(row[3] ?? 0);
+    if (minTime > 0 && (outfit.firstTime === 0 || minTime < outfit.firstTime)) {
+      outfit.firstTime = minTime;
+    }
+    if (maxTime > outfit.lastTime) outfit.lastTime = maxTime;
+
+    const list = blobsByOutfit.get(outfitKey);
+    if (list) list.push({ blob, count });
+    else blobsByOutfit.set(outfitKey, [{ blob, count }]);
+  }
+
+  const topOutfits = Object.entries(into.outfits)
+    .filter(
+      ([, outfit]) =>
+        outfit.count > 0 && (outfit.bubbleId > 0 || outfit.fontId > 0 || outfit.widgetId > 0),
+    )
+    .sort(([ka, a], [kb, b]) => b.count - a.count || ka.localeCompare(kb))
+    .slice(0, SAMPLE_OUTFIT_LIMIT);
+
+  for (const [outfitKey, outfit] of topOutfits) {
+    if (outfit.samples.length >= SAMPLES_PER_OUTFIT) continue;
+    const candidates = (blobsByOutfit.get(outfitKey) ?? []).sort((a, b) => b.count - a.count);
+    for (const { blob } of candidates) {
+      if (outfit.samples.length >= SAMPLES_PER_OUTFIT) break;
+      const sampleRows = await db.query(
+        `SELECT "40800"
+         FROM ${table}
+         WHERE ${filter} AND "40801" = ? AND length("40800") > 0
+         LIMIT ?`,
+        [...params, blob, SAMPLE_QUERY_LIMIT],
+      );
+      for (const sampleRow of sampleRows) {
+        if (outfit.samples.length >= SAMPLES_PER_OUTFIT) break;
+        const body = sampleRow[0];
+        if (!(body instanceof Uint8Array) || body.byteLength === 0) continue;
+        const text = sampleTextOf(decodeBody(body));
+        if (text && !outfit.samples.includes(text)) outfit.samples.push(text);
+      }
     }
   }
   return into;

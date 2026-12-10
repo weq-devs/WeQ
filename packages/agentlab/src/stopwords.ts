@@ -63,25 +63,24 @@ const ENGLISH_STOPWORDS = `
   don't don’t lol haha ok okay yes
 `;
 
-const STOPWORDS = new Set(
+export const CHAT_STOPWORDS: ReadonlySet<string> = new Set(
   `${CHINESE_STOPWORDS} ${GENERIC_CHAT_WORDS} ${ENGLISH_STOPWORDS}`
     .trim()
     .split(/\s+/)
     .filter(Boolean),
 );
+const STOPWORDS = CHAT_STOPWORDS;
 
 /**
  * 单字虚词：代词、语气词、助词、系动词、介词、连词和光杆副词。
  * 一个短词如果**全部**由这些字组成（我的 / 你是 / 就是…），在词云里通常只是
  * 语法连接，直接丢掉；含至少一个实词字的词（中国 / 喜欢 / 好人）会保留。
  */
-const FUNCTION_CHARS = new Set<string>(
-  (
-    '我你他她它您咱们的了着过得地是在和与跟把被让给将对向从这那哪啊呀吧呢吗哦嗯哈嘛' +
-    '啦咯呐之其此也都就还又才只很太更挺不没别么麽要会能可好有个把且并而或如若因故则' +
-    '啥谁'
-  ).split(''),
-);
+export const CHAT_FUNCTION_CHARS =
+  '我你他她它您咱们的了着过得地是在和与跟把被让给将对向从这那哪啊呀吧呢吗哦嗯哈嘛' +
+  '啦咯呐之其此也都就还又才只很太更挺不没别么麽要会能可好有个把且并而或如若因故则' +
+  '啥谁';
+const FUNCTION_CHARS = new Set<string>(CHAT_FUNCTION_CHARS.split(''));
 
 function isAllFunctionChars(word: string): boolean {
   for (const ch of word) {

@@ -11,6 +11,9 @@ const report = vi.hoisted(() => ({
     { id: 'first', title: '第一张' },
     { id: 'second', title: '第二张' },
   ],
+  query: vi.fn<(_input: { year: number; pageId: string }) => Promise<unknown>>(async () => ({
+    status: 'error',
+  })),
 }));
 vi.mock('../src/renderer/src/trpc/client', () => ({
   trpc: {
@@ -26,12 +29,20 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
   },
   client: {
     account: {
-      annualReport: { getPageData: { query: async () => ({ status: 'error' }) } },
+      annualReport: { getPageData: { query: report.query } },
     },
   },
 }));
+vi.mock('../src/renderer/src/views/annual-report/pageRegistry.shared', () => ({
+  renderReportPage: (page: { id: string }) =>
+    createElement('div', { 'data-report-page': page.id }, page.id),
+}));
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  report.query.mockReset();
+  report.query.mockImplementation(async () => ({ status: 'error' }));
+  vi.unstubAllGlobals();
+});
 
 it('切离年度报告后恢复年份及当前报告页，按页身份适应新目录顺序', async () => {
   vi.stubGlobal('localStorage', new Storage());
@@ -63,6 +74,49 @@ it('切离年度报告后恢复年份及当前报告页，按页身份适应新�
     expect(host.querySelector('[aria-label="第 1 页：第二张"]')?.getAttribute('aria-current')).toBe(
       'true',
     );
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    report.pages = pages;
+  }
+});
+
+it('切离年度报告后返回复用已加载页面缓存，同目录刷新也不重置进度', async () => {
+  vi.stubGlobal('localStorage', new Storage());
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  report.query.mockImplementation(async ({ pageId }) =>
+    pageId === 'first' ? { status: 'ok', data: { ok: true } } : { status: 'unavailable' },
+  );
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const render = (visible: boolean) =>
+    act(async () =>
+      root.render(
+        createElement(
+          PageSnapshots,
+          { scope: 'report-cache-restore' },
+          visible ? createElement(AnnualReportView) : null,
+        ),
+      ),
+    );
+  const pages = report.pages;
+  try {
+    await render(true);
+    await act(async () => host.querySelector<HTMLButtonElement>('.weq-entry-cta')!.click());
+    expect(host.querySelector('[data-report-page="first"]')).not.toBeNull();
+    // 后台刷新返回新数组引用但目录内容一致，不能把已加载页面清回 0/N。
+    report.pages = pages.map((page) => ({ ...page }));
+    await render(true);
+    expect(host.querySelector('[data-report-page="first"]')).not.toBeNull();
+    expect(host.querySelector('.weq-report-page-status')).toBeNull();
+    report.query.mockClear();
+    // 切走再切回：直接命中页数据缓存，不再显示 0/N 排队态，也不重查已完成的页。
+    await render(false);
+    await render(true);
+    expect(host.querySelector('[data-report-page="first"]')).not.toBeNull();
+    expect(host.querySelector('.weq-report-page-status')).toBeNull();
+    expect(report.query).not.toHaveBeenCalledWith(expect.objectContaining({ pageId: 'first' }));
   } finally {
     act(() => root.unmount());
     host.remove();

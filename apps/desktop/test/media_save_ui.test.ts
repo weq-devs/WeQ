@@ -1214,3 +1214,43 @@ it.each([false, true])('保存控件合成布局，Web=%s', async (web) => {
     act(() => document.querySelector<HTMLButtonElement>('.weq-lightbox-close')?.click());
   }
 });
+
+it.each([false, true])(
+  '发送中的文件条与发送成功后保持相同卡片宽度与操作槽位，Web=%s',
+  async (web) => {
+    state.web = web;
+    const optimistic = await mount(
+      h(QqFile, {
+        data: {
+          fileName: '雨与你_Zhelan_v202_Master_320.mp3',
+          fileSize: 7_235_174,
+          localPath: web ? undefined : '/tmp/demo.mp3',
+          localPreviewUrl: web ? 'blob:demo' : undefined,
+        },
+        sendTimeMs: 1,
+        msgId: 'optimistic-file-1',
+        conv: '123',
+      }),
+    );
+    const confirmed = await mount(
+      h(QqFile, {
+        data: {
+          fileName: '雨与你_Zhelan_v202_Master_320.mp3',
+          fileSize: 7_235_174,
+          fileToken: '/file-token-1',
+        },
+        sendTimeMs: 1,
+        msgId: '13353',
+        conv: '123',
+      }),
+    );
+    expect(optimistic.host.querySelector('.qq-media-file')?.className).toBe(
+      confirmed.host.querySelector('.qq-media-file')?.className,
+    );
+    expect(
+      optimistic.host.querySelector('.qq-media-file.qq-media-file-downloadable'),
+    ).not.toBeNull();
+    expect(optimistic.host.querySelector('.qq-file-action')).not.toBeNull();
+    expect(confirmed.host.querySelector('.qq-file-action')).not.toBeNull();
+  },
+);

@@ -11,18 +11,24 @@ const SPARK_TOP_N = 3;
 const MESSAGE_TOP_N = 8;
 
 /**
- * 榜上只放好友名单里的人：公众号 / 服务号住在 c2c_msg_table 里，偶尔自动回复
- * 就能过「双向来往」门槛。buddy_list 是「是不是好友」的权威来源；拉取失败时
- * 返回 null 退回不过滤，不能因为名单挂了就把整张榜清空。
+ * 排除已知机器人与账号自身，不再按 `buddy_list` 一刀切——已删好友、临时会话等
+ * 真实双向私聊同样进榜；公众号/服务号/数据线/AI助手已在 `peerDayTallies` 按 40010 排除。
  */
-async function buddyUidSet(q: import('../../types').ReportQueries): Promise<Set<string> | null> {
+async function excludedPeerUids(q: import('../../types').ReportQueries): Promise<Set<string>> {
+  const excluded = new Set<string>();
   try {
-    const buddies = await q.buddies.list();
-    const uids = new Set(buddies.map((buddy) => buddy.uid));
-    return uids.size > 0 ? uids : null;
+    const bots = await q.meta?.botUids?.();
+    if (bots) for (const uid of bots) if (uid) excluded.add(uid);
   } catch {
-    return null;
+    // 机器人名录缺失时退回不过滤
   }
+  try {
+    const self = await q.meta?.selfIdentity?.();
+    if (self?.uid) excluded.add(self.uid);
+  } catch {
+    // 身份读取失败时退回不过滤
+  }
+  return excluded;
 }
 
 /**
@@ -68,9 +74,10 @@ export const friendsPage: ReportPageDefinition<FriendsPageData> = {
   },
   compute: async ({ year, q }) => {
     const { startSec, endSec } = reportYearUnixRange(year);
-    const tallies = await q.c2c.peerDayTallies(startSec, endSec);
-    // 公众号 / 服务号不进榜 —— 见 buddyUidSet。
-    const buddies = await buddyUidSet(q);
+    const [tallies, excluded] = await Promise.all([
+      q.c2c.peerDayTallies(startSec, endSec),
+      excludedPeerUids(q),
+    ]);
 
     /** 一个会话在整个口径内的汇总。`mutualDays` 是「双方当天都说了话」的日索引。 */
     type Bucket = { total: number; mine: number; mutualDays: number[] };
@@ -87,10 +94,9 @@ export const friendsPage: ReportPageDefinition<FriendsPageData> = {
       if (row.mine > 0 && row.total > row.mine) bucket.mutualDays.push(dayIndex(row.date));
     }
 
-    // 「好友」= 我发过 且 对方也发过，且在好友名单里。两张榜共用这一个门槛。
+    // 双向来往（我发过 且 对方也发过），并排除机器人与自身；含已删好友与临时会话。
     const friends = [...buckets.entries()].filter(
-      ([uid, bucket]) =>
-        bucket.mine > 0 && bucket.total > bucket.mine && (buddies === null || buddies.has(uid)),
+      ([uid, bucket]) => bucket.mine > 0 && bucket.total > bucket.mine && !excluded.has(uid),
     );
 
     const messageRanked = friends

@@ -47,7 +47,7 @@ export function SenderPicker({
   );
   const localFiltered = useMemo(() => searchPeople(localPeople, needle), [localPeople, needle]);
 
-  // 全局模式：防抖后走统一搜索（好友在前、群友在后）。
+  // 全局模式：防抖后走统一搜索（联系人含好友/非好友私聊/历史会话在前，群友在后）。
   const [debounced, setDebounced] = useState('');
   useEffect(() => {
     if (mode !== 'global') return;
@@ -59,33 +59,39 @@ export function SenderPicker({
     {
       keyword: debounced,
       limit: 20,
-      categories: ['friend', 'groupMember'],
+      categories: ['contact', 'groupMember'],
       includeNamePinyin: true,
     },
     { enabled: mode === 'global' && debounced.length > 0, staleTime: 30_000 },
   );
 
-  const friends: MfPerson[] = useMemo(() => {
+  const contacts: MfPerson[] = useMemo(() => {
     if (mode !== 'global') return [];
+    const directTypes = new Set([1, 10, 99, 100, 101]);
     return dedupePersons(
-      (quick.data?.friends ?? []).map((f) => ({
-        uid: f.uid,
-        uin: f.uin,
-        name: f.remark || f.nick || f.uin,
-      })),
+      (quick.data?.contacts ?? [])
+        .filter((c) => !c.target && (!c.chatType || directTypes.has(c.chatType)))
+        .map((c) => ({
+          uid: c.uid,
+          uin: c.uin,
+          name: c.remark || c.nick || c.uin || c.uid,
+        })),
     );
   }, [mode, quick.data]);
 
   const groupMembers: MfPerson[] = useMemo(() => {
     if (mode !== 'global') return [];
+    const seen = new Set(contacts.flatMap((c) => [c.uid, c.uin].filter(Boolean)));
     return dedupePersons(
-      (quick.data?.groupMembers ?? []).map((m) => ({
-        uid: m.memberUid,
-        uin: m.memberUin,
-        name: m.memberDisplay || m.memberUin,
-      })),
+      (quick.data?.groupMembers ?? [])
+        .filter((m) => !seen.has(m.memberUid) && !seen.has(m.memberUin))
+        .map((m) => ({
+          uid: m.memberUid,
+          uin: m.memberUin,
+          name: m.memberDisplay || m.memberUin,
+        })),
     );
-  }, [mode, quick.data]);
+  }, [mode, quick.data, contacts]);
 
   return (
     <div className="weq-mf-picker">
@@ -101,7 +107,7 @@ export function SenderPicker({
         <Search size={14} />
         <input
           className="weq-mf-search-input"
-          placeholder={mode === 'global' ? '搜索好友 / 群友（昵称或 QQ 号）' : '搜索会话成员'}
+          placeholder={mode === 'global' ? '搜索联系人 / 群友（昵称或 QQ 号）' : '搜索会话成员'}
           value={keyword}
           onChange={(e) => setKeyword(e.target.value)}
           autoFocus
@@ -127,22 +133,22 @@ export function SenderPicker({
               <div className="weq-mf-section">自己</div>
               <PersonRow person={self} onPick={onPick} />
               {!needle ? (
-                <div className="weq-mf-empty">输入昵称或 QQ 号开始搜索（好友优先，其次群友）</div>
+                <div className="weq-mf-empty">输入昵称或 QQ 号开始搜索（联系人优先，其次群友）</div>
               ) : quick.isLoading ? (
                 <div className="weq-mf-empty">搜索中…</div>
-              ) : friends.length === 0 && groupMembers.length === 0 ? (
+              ) : contacts.length === 0 && groupMembers.length === 0 ? (
                 <EmptyState
                   compact
                   icon={<SearchX />}
-                  title="没有匹配的好友或群友"
+                  title="没有匹配的联系人或群友"
                   body="可在下方直接填写"
                 />
               ) : (
                 <>
-                  {friends.length > 0 ? (
+                  {contacts.length > 0 ? (
                     <>
-                      <div className="weq-mf-section">好友</div>
-                      {friends.map((p) => (
+                      <div className="weq-mf-section">联系人</div>
+                      {contacts.map((p) => (
                         <PersonRow key={`f:${p.uid || p.uin}`} person={p} onPick={onPick} />
                       ))}
                     </>

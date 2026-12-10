@@ -9,7 +9,14 @@
  * resolve their Promise with the user's choice so call sites can `await`.
  */
 
-import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { RenderDocumentContext, useRenderDocument } from '../lib/renderDocument';
 import { useTabActive } from './RetainedTabs.shared';
@@ -26,6 +33,7 @@ import '../styles/dialog-layout.css';
 import { ContactFieldHistoryBoundary } from '../lib/contactFieldHistoryContext';
 import { type DialogTone, useDialog, type DialogRequest } from './Dialog.shared';
 import { useClosingContent } from '../hooks/useClosingContent';
+import { fadeRemovedSurface } from '../lib/surfaceExit';
 import { surfaceMotionTiming } from '../lib/surfaceMotion';
 
 const TONE_ICON: Record<DialogTone, ReactElement> = {
@@ -54,6 +62,7 @@ export function Modal({
   focusContainerOnOpen = false,
   portalTarget,
   mobileChrome = false,
+  exitFade = true,
 }: {
   onClose?: () => void;
   children: ReactNode;
@@ -80,6 +89,8 @@ export function Modal({
   focusContainerOnOpen?: boolean;
   portalTarget?: Element | null;
   mobileChrome?: boolean;
+  /** 条件卸载关闭时淡出画面；默认开启，加载占位或密码确认可关闭。 */
+  exitFade?: boolean;
 }): ReactElement | null {
   const document = useRenderDocument();
   const tabActive = useTabActive();
@@ -87,6 +98,24 @@ export function Modal({
   const windowed = presentation === 'floating' || presentation === 'anchored';
   const { layer, scope } = useOverlayLayerScope(active && !windowed);
   const ref = useRef<HTMLDivElement>(null);
+  const sensitiveLayer =
+    Boolean(className?.includes('weq-password-modal')) ||
+    Boolean(layerClassName?.includes('weq-lock-layer'));
+  useLayoutEffect(() => {
+    if (
+      !exitFade ||
+      sensitiveLayer ||
+      !active ||
+      windowed ||
+      presentation === 'page' ||
+      presentation === 'sidecar'
+    )
+      return;
+    const element = ref.current;
+    return () => {
+      if (element && !element.querySelector('input[type="password"]')) fadeRemovedSurface(element);
+    };
+  }, [exitFade, sensitiveLayer, active, windowed, presentation]);
   useMobileWebViewport(
     ref,
     IS_WEB && active && !windowed && presentation !== 'page' && presentation !== 'sidecar',
@@ -134,6 +163,7 @@ export function Modal({
         className={className}
         onClose={onClose}
         dismissOnOutside={dismissOnOutside}
+        exitFade={exitFade}
       >
         <ContactFieldHistoryBoundary>{children}</ContactFieldHistoryBoundary>
       </WindowSurface>

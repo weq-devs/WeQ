@@ -502,43 +502,48 @@ export class BuddyAnalyticsService {
     const endTime = window ? window.endTime : days > 0 ? now : undefined;
     const selfUid = this.session.selfUid;
 
-    // 全好友 uid（分页拉到底，避免漏人）。
-    const uids: string[] = [];
-    for (let offset = 0; ; offset += 500) {
-      const page = await this.session.buddies.listBuddies(500, offset);
-      if (page.length === 0) break;
-      uids.push(...page.map((b) => b.uid));
-      if (page.length < 500) break;
-    }
-    if (uids.length === 0) {
+    // 直接扫全部个人私聊会话（含好友、已删好友、临时会话；按 40010 排除公众号/服务号/数据线/AI助手）。
+    const [tallies, botUids] = await Promise.all([
+      this.session.c2cMsgs.countByPeerDirection({
+        startTime,
+        endTime,
+        ...(selfUid ? { senderUid: selfUid } : {}),
+      }),
+      this.session.profileInfo.botUids().catch(() => new Set<string>()),
+    ]);
+    const active = tallies.filter(
+      (row) => row.total > 0 && row.peerUid !== selfUid && !botUids.has(row.peerUid),
+    );
+    if (active.length === 0) {
       return { windowStart: startTime ?? null, windowEnd: endTime ?? null, items: [] };
     }
 
-    const db = this.session.c2cMsgs;
-    const [totals, mineCounts] = await Promise.all([
-      db.countByUids(uids, { startTime, endTime }),
-      selfUid
-        ? db.countByUids(uids, { startTime, endTime, senderUid: selfUid })
-        : Promise.resolve({} as Record<string, number>),
-    ]);
-
-    // 只保留窗口内有过消息的好友，按 total 降序。
-    const active = uids.filter((uid) => (totals[uid] ?? 0) > 0);
-    const profiles = await this.session.profileInfo.profilesByUids(active);
-    const profByUid = new Map(profiles.map((p) => [p.uid, p]));
+    const profByUid = new Map<
+      string,
+      Awaited<ReturnType<typeof this.session.profileInfo.profilesByUids>>[number]
+    >();
+    for (let i = 0; i < active.length; i += 500) {
+      const profiles = await this.session.profileInfo.profilesByUids(
+        active.slice(i, i + 500).map((row) => row.peerUid),
+      );
+      for (const p of profiles) profByUid.set(p.uid, p);
+    }
     const items = active
-      .map((uid) => {
-        const total = totals[uid] ?? 0;
-        const mine = Math.min(mineCounts[uid] ?? 0, total);
+      .map(({ peerUid: uid, total, mine }) => {
+        const clampedMine = Math.min(mine, total);
         const prof = profByUid.get(uid);
+        const uin =
+          prof && prof.uin > 0n
+            ? String(prof.uin)
+            : String(this.session.uidMap.uinByUid(uid) ?? '');
         return {
           uid,
-          uin: String(this.session.uidMap.uinByUid(uid) ?? ''),
+          uin,
           nick: prof?.nick ?? '',
           remark: prof?.remark ?? '',
           total,
-          mine,
-          peer: total - mine,
+          mine: clampedMine,
+          peer: total - clampedMine,
         };
       })
       .sort((a, b) => b.total - a.total);

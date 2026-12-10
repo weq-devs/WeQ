@@ -1331,7 +1331,7 @@ html[data-theme='dark'] .link-card-preview-card {
     grid-row: 1;
   }
 
-  > :is(.composer-editor, .mobile-composer-expand-button) {
+  > :is(.composer-editor, .composer-send-controls, .mobile-composer-expand-button) {
     grid-row: 2;
   }
 

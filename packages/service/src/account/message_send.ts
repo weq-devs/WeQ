@@ -1,5 +1,8 @@
 import { OperationError } from '../common/operation_error';
 import { assertDatabaseWritable } from '@weq/db';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
 /**
  * MessageSendService —— 往群聊 / 私聊**发消息**（MessageSvc.PbSendMsg + 媒体上传）。
  *
@@ -27,7 +30,12 @@ import { assertDatabaseWritable } from '@weq/db';
  */
 import type { AccountSession } from '@weq/account';
 import type { NtHelperBinding } from '@weq/native';
-import { datalineDevice, encodeSelectedDressFont, isDatalineUid } from '@weq/codec';
+import {
+  DATALINE_SELF_UID,
+  datalineDevice,
+  encodeSelectedDressFont,
+  isDatalineUid,
+} from '@weq/codec';
 import type { ComposerFontSize } from '../bootstrap/user_config';
 import {
   READ_REPORT_BATCH_SIZE,
@@ -72,6 +80,7 @@ import {
 import { getLogger } from '../common/logger';
 import { bundledSystemFaceText, suppliedSystemFaceText } from '../common/system_face_text';
 import { toGapMessage, type GapFetchedMessage } from './gap_history';
+import type { SentFileRecord } from './roam_msg_cache';
 import type { MediaDownloadService } from './media_download';
 import type { SentMediaKind, StagedSentMedia } from './sent_media_cache';
 
@@ -473,6 +482,8 @@ export interface SendFileParams {
   fileName?: string;
   /** 群文件目录；缺省 `/`（私聊忽略）。 */
   folderId?: string;
+  /** 是否将桌面源文件路径记入已发文件映射；临时暂存路径应传 false。 */
+  rememberLocalPath?: boolean;
   beforeSend?: () => void;
   onProgress?: (confirmed: number, total: number) => void;
   onUploaded?: () => void;
@@ -606,6 +617,13 @@ export class MessageSendService {
     private readonly listSystemFaces?: () => Promise<readonly { id: number; desc: string }[]>,
     private readonly recordSent?: (identity?: string) => void,
     private readonly composerFontSize: () => ComposerFontSize = () => 'none',
+    private readonly rememberSentFile?: (
+      token: string,
+      name: string,
+      size: number,
+      path: string,
+    ) => void,
+    private readonly retainSentFile?: (entry: SentFileRecord) => Promise<void>,
   ) {}
 
   private recordConfirmed(
@@ -1197,8 +1215,68 @@ export class MessageSendService {
     };
   }
 
-  /** 图片 / 语音 / 视频（自动上传 NTV2）。 */
+  /** 图片 / 语音 / 视频（普通会话上传 NTV2；设备会话的视频 / 图片改走设备文件 FTN）。 */
   async sendMedia(params: SendMediaParams): Promise<SendMessageOutcome> {
+    const deviceUid = String(params.targetId).trim();
+    const device = params.peerType === 'c2c' ? datalineDevice(deviceUid) : null;
+    if (device) {
+      if (params.tempGroupCode !== undefined) throw new Error('设备会话不能使用群临时会话路由');
+      if (params.kind === 'record')
+        throw new OperationError('设备会话不支持发送语音消息，请改发音频文件', 'expected');
+      const fallbackName = params.kind === 'video' ? 'video.mp4' : 'image.png';
+      const sendViaFile = async () => {
+        if (typeof params.source === 'string') {
+          return this.sendFile({
+            peerType: 'c2c',
+            targetId: deviceUid,
+            path: params.source,
+            ...(params.fileName?.trim() ? { fileName: params.fileName.trim() } : {}),
+          });
+        }
+        if (params.source.byteLength <= 0) throw new Error('设备媒体内容为空，无法发送');
+        const safeName = basename(params.fileName?.trim() || '') || fallbackName;
+        const tempDir = await mkdtemp(join(tmpdir(), 'weq-dataline-media-'));
+        try {
+          const tempPath = join(tempDir, safeName);
+          await writeFile(tempPath, params.source);
+          return await this.sendFile({
+            peerType: 'c2c',
+            targetId: deviceUid,
+            path: tempPath,
+            fileName: safeName,
+            rememberLocalPath: false,
+          });
+        } finally {
+          await rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
+        }
+      };
+      const outcome = await sendViaFile();
+      return {
+        ok: outcome.ok,
+        peerType: 'c2c',
+        targetId: deviceUid,
+        uid: deviceUid,
+        scene: 'c2c',
+        result: outcome.result ?? 0,
+        errMsg: outcome.errMsg ?? '',
+        random: outcome.random ?? 0,
+        groupSequence: 0,
+        privateSequence: outcome.privateSequence ?? 0,
+        timestamp: outcome.timestamp ?? Math.floor(Date.now() / 1000),
+        uploads: [
+          {
+            kind: params.kind,
+            fileName: outcome.fileName,
+            fileSize: outcome.fileSize,
+            md5Hex: outcome.md5Hex,
+            fastUpload: outcome.fastUpload,
+          },
+        ],
+        hint: outcome.ok
+          ? '设备会话已按设备文件发送。'
+          : outcome.errMsg || outcome.hint || '设备文件发送失败。',
+      };
+    }
     const element = buildMediaElement(params);
     return this.sendElements({
       peerType: params.peerType,
@@ -1242,7 +1320,75 @@ export class MessageSendService {
         onUploaded: params.onUploaded,
         log: (message) => logger.info(message, { event: 'device-file-upload' }),
       });
+      logger.info(
+        result.fastUpload
+          ? `设备文件秒传命中（未上传字节）: ${result.fileName}`
+          : `设备文件已上传: ${result.fileName}`,
+        {
+          event: 'file-upload-summary',
+          scene: 'dataline',
+          device,
+          md5: result.md5Hex,
+          fileSize: result.fileSize,
+          fastUpload: result.fastUpload,
+          sent: result.sent,
+          result: result.receipt.result,
+        },
+      );
+      let hint = result.sent ? '文件已上传，设备消息已提交。' : undefined;
       if (result.sent) this.recordConfirmed('c2c', deviceUid, result.receipt);
+      if (result.sent && params.rememberLocalPath !== false) {
+        try {
+          this.rememberSentFile?.(result.fileId, result.fileName, result.fileSize, filePath);
+        } catch (error) {
+          logger.warn('sent dataline file path remember failed', {
+            event: 'sent-file-remember',
+            error: String(error),
+          });
+        }
+      }
+      if (result.sent && this.retainSent) {
+        const timestamp = result.receipt.timestamp || Math.floor(Date.now() / 1000);
+        const msgId = String(result.receipt.random > 0 ? result.receipt.random : Date.now());
+        try {
+          await this.retainSent({
+            kind: 'c2c',
+            conv: deviceUid,
+            msgId,
+            msgSeq: '0',
+            msgRandom: String(result.receipt.random),
+            senderUid: DATALINE_SELF_UID,
+            senderUin: String(this.selfUin()),
+            sendTime: String(timestamp),
+            elements: [
+              {
+                type: 'file',
+                data: {
+                  elementId: 0n,
+                  isSender: true,
+                  subType: 0,
+                  fileName: result.fileName,
+                  filePath: '',
+                  fileSize: result.fileSize,
+                  fileToken: result.fileId,
+                  md5Bytes2: result.md5Hex,
+                  uploadTime: timestamp,
+                },
+              },
+            ],
+            sourceFormat: 'protocol',
+            localSent: true,
+            ntSeqVerified: true,
+          });
+        } catch (error) {
+          // 已发出的设备文件不能因本地留存失败变成可重发的失败状态。
+          logger.warn('sent dataline file persistence failed', {
+            event: 'sent-message-persistence',
+            error: String(error),
+          });
+          hint = `${hint ? `${hint}；` : ''}消息已发送，但本地保存失败。`;
+        }
+      }
       return {
         ok: result.sent,
         peerType: 'c2c',
@@ -1261,7 +1407,7 @@ export class MessageSendService {
         random: result.receipt.random,
         privateSequence: result.receipt.privateSequence,
         timestamp: result.receipt.timestamp,
-        ...(result.sent ? { hint: '文件已上传，设备消息已提交。' } : {}),
+        ...(hint ? { hint } : {}),
       };
     }
     const groupTemp =
@@ -1295,7 +1441,24 @@ export class MessageSendService {
         onProgress: params.onProgress,
         onUploaded: params.onUploaded,
       });
-      if (result.published) this.recordConfirmed('group', String(target.uin));
+      if (result.published) {
+        this.recordConfirmed('group', String(target.uin));
+        if (this.retainSentFile && result.fileId) {
+          try {
+            await this.retainSentFile({
+              kind: 'group',
+              conv: String(target.uin),
+              fileToken: result.fileId,
+              senderUid: this.session.selfUid ?? '',
+            });
+          } catch (error) {
+            logger.warn('sent group file origin persistence failed', {
+              event: 'sent-message-persistence',
+              error: String(error),
+            });
+          }
+        }
+      }
       logger.info(
         result.fastUpload
           ? `群文件秒传命中（服务端已有同 md5 资源，未上传字节）: ${result.fileName}`
@@ -1371,7 +1534,70 @@ export class MessageSendService {
     );
 
     const receipt = result.receipt;
-    if (result.sent) this.recordConfirmed(target.scene, target.uid, receipt);
+    let hint = result.finalized
+      ? undefined
+      : 'finalize（0xE37_800）失败，已按不带 field6 的版本发出；文件本身仍可下载。';
+    if (result.sent) {
+      this.recordConfirmed(target.scene, target.uid, receipt);
+      if (this.retainSentFile && result.fileId) {
+        try {
+          await this.retainSentFile({
+            kind: 'c2c',
+            conv: target.uid,
+            fileToken: result.fileId,
+            senderUid: selfUid,
+          });
+        } catch (error) {
+          logger.warn('sent private file origin persistence failed', {
+            event: 'sent-message-persistence',
+            error: String(error),
+          });
+        }
+      }
+      if (this.retainSent && receipt && receipt.privateSequence > 0) {
+        const timestamp = receipt.timestamp || Math.floor(Date.now() / 1000);
+        const msgId = String(receipt.random > 0 ? receipt.random : Date.now());
+        try {
+          await this.retainSent({
+            kind: 'c2c',
+            conv: target.uid,
+            msgId,
+            msgSeq: String(receipt.privateSequence),
+            msgRandom: String(receipt.random),
+            senderUid: selfUid,
+            senderUin: String(selfUin),
+            sendTime: String(timestamp),
+            elements: [
+              {
+                type: 'file',
+                data: {
+                  elementId: 0n,
+                  isSender: true,
+                  subType: 0,
+                  fileName: result.fileName,
+                  filePath: '',
+                  fileSize: result.fileSize,
+                  fileToken: result.fileId,
+                  ...(result.fileHash ? { fileHash: result.fileHash } : {}),
+                  ...(result.md5Hex ? { md5Bytes2: result.md5Hex } : {}),
+                  uploadTime: timestamp,
+                },
+              },
+            ],
+            sourceFormat: 'protocol',
+            localSent: true,
+            ntSeqVerified: true,
+          });
+        } catch (error) {
+          // 已发出的私聊文件不能因本地留存失败变成可重发的失败状态。
+          logger.warn('sent private file persistence failed', {
+            event: 'sent-message-persistence',
+            error: String(error),
+          });
+          hint = `${hint ? `${hint}；` : ''}消息已发送，但本地保存失败。`;
+        }
+      }
+    }
     return {
       ok: result.sent,
       peerType: target.peerType,
@@ -1396,9 +1622,7 @@ export class MessageSendService {
             timestamp: receipt.timestamp,
           }
         : {}),
-      ...(result.finalized
-        ? {}
-        : { hint: 'finalize（0xE37_800）失败，已按不带 field6 的版本发出；文件本身仍可下载。' }),
+      ...(hint ? { hint } : {}),
     };
   }
 
@@ -1474,13 +1698,94 @@ export class MessageSendService {
       params.file,
     );
     if (result.ok) {
-      if (target.scene === 'group') this.recordConfirmed('group', String(target.uin));
-      else if ('random' in result) {
-        this.recordConfirmed(target.scene, target.uid, {
-          random: result.random ?? 0,
-          privateSequence: result.privateSequence ?? 0,
-          groupSequence: 0,
-        });
+      if (target.scene === 'group') {
+        this.recordConfirmed('group', String(target.uin));
+        if (this.retainSentFile && result.fileId) {
+          try {
+            await this.retainSentFile({
+              kind: 'group',
+              conv: String(target.uin),
+              fileToken: result.fileId,
+              senderUid: this.session.selfUid ?? '',
+            });
+          } catch (error) {
+            logger.warn('sent forwarded group file origin persistence failed', {
+              event: 'sent-message-persistence',
+              error: String(error),
+            });
+          }
+        }
+      } else {
+        if ('random' in result) {
+          this.recordConfirmed(target.scene, target.uid, {
+            random: result.random ?? 0,
+            privateSequence: result.privateSequence ?? 0,
+            groupSequence: 0,
+          });
+        }
+        if (this.retainSentFile && result.fileId) {
+          try {
+            await this.retainSentFile({
+              kind: 'c2c',
+              conv: target.uid,
+              fileToken: result.fileId,
+              senderUid: this.session.selfUid ?? '',
+            });
+          } catch (error) {
+            logger.warn('sent forwarded private file origin persistence failed', {
+              event: 'sent-message-persistence',
+              error: String(error),
+            });
+          }
+        }
+        if (
+          this.retainSent &&
+          this.session.selfUid &&
+          'privateSequence' in result &&
+          result.privateSequence &&
+          result.privateSequence > 0
+        ) {
+          const timestamp = Math.floor(Date.now() / 1000);
+          const random = result.random ?? 0;
+          const msgId = String(random > 0 ? random : Date.now());
+          try {
+            await this.retainSent({
+              kind: 'c2c',
+              conv: target.uid,
+              msgId,
+              msgSeq: String(result.privateSequence),
+              msgRandom: String(random),
+              senderUid: this.session.selfUid,
+              senderUin: String(this.selfUin()),
+              sendTime: String(timestamp),
+              elements: [
+                {
+                  type: 'file',
+                  data: {
+                    elementId: 0n,
+                    isSender: true,
+                    subType: 0,
+                    fileName: params.file.fileName,
+                    filePath: '',
+                    fileSize: params.file.fileSize,
+                    fileToken: result.fileId,
+                    ...(params.file.fileHash ? { fileHash: params.file.fileHash } : {}),
+                    ...(params.file.md5Hex ? { md5Bytes2: params.file.md5Hex } : {}),
+                    uploadTime: timestamp,
+                  },
+                },
+              ],
+              sourceFormat: 'protocol',
+              localSent: true,
+              ntSeqVerified: true,
+            });
+          } catch (error) {
+            logger.warn('sent forwarded private file persistence failed', {
+              event: 'sent-message-persistence',
+              error: String(error),
+            });
+          }
+        }
       }
     }
     return result;

@@ -1,3 +1,4 @@
+import { AnimatedDetails } from './AnimatedDetails';
 import { NumericText } from './NumericText';
 import { EmptyState } from './EmptyState';
 import { TimeLabel } from './TimeLabel';
@@ -7,6 +8,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, RefreshCw, History } from 'luci
 import { trpc } from '../trpc/client';
 import { useViewState } from '../state/view';
 import { useTabActive } from './RetainedTabs.shared';
+import { useSurfaceRemovalFade } from '../hooks/useSurfaceRemovalFade';
 import '../styles/contact-history.css';
 import { contactHistorySection, type ContactWorkspaceSection } from '../lib/contactWorkspace';
 import { CONTACT_HISTORY_DISPLAY_ENABLED } from '../lib/contactHistoryVisibility';
@@ -188,6 +190,8 @@ function HistoryCategoryFilter({
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  useSurfaceRemovalFade(menuRef, { enabled: open });
   const current = options.find((option) => option.value === value)?.label ?? '全部';
   useEffect(() => {
     if (!open) return;
@@ -226,7 +230,13 @@ function HistoryCategoryFilter({
         <ChevronDown size={14} aria-hidden />
       </button>
       {open ? (
-        <div className="contact-history-filter-menu" role="listbox" aria-label="资料类别">
+        <div
+          ref={menuRef}
+          data-weq-surface-motion="enter"
+          className="contact-history-filter-menu"
+          role="listbox"
+          aria-label="资料类别"
+        >
           {[...(allowAll ? [{ value: '', label: '全部' }] : []), ...options].map((option) => (
             <button
               key={option.value || 'all'}
@@ -383,15 +393,15 @@ function HistoryQuery({
                           difference.data.previous?.completeness === 'complete'
                         }
                       />
-                      <details>
+                      <AnimatedDetails>
                         <summary>完整版本</summary>
                         <HistoryValue value={difference.data.current.value} />
-                      </details>
+                      </AnimatedDetails>
                       {difference.data.current.observedValue !== undefined ? (
-                        <details>
+                        <AnimatedDetails>
                           <summary>本次返回的字段</summary>
                           <HistoryValue value={difference.data.current.observedValue} />
-                        </details>
+                        </AnimatedDetails>
                       ) : null}
                     </>
                   ) : null}
@@ -514,12 +524,12 @@ export function HistoryValue({ value }: { value: unknown }) {
             <dt>{fields[key] ?? key}</dt>
             <dd>
               {item && typeof item === 'object' ? (
-                <details>
+                <AnimatedDetails>
                   <summary>
                     <NumericText>{Array.isArray(item) ? `${item.length} 项` : '展开'}</NumericText>
                   </summary>
                   <HistoryValue value={item} />
-                </details>
+                </AnimatedDetails>
               ) : (
                 <HistoryValue value={item} />
               )}
@@ -595,25 +605,25 @@ function HistoryChanges({
       }));
     return (
       <>
-        <details>
+        <AnimatedDetails>
           <summary>
             新增 {<span className="weq-number weq-number-inherit">{added.length}</span>}
           </summary>
           <HistoryValue value={added} />
-        </details>
-        <details>
+        </AnimatedDetails>
+        <AnimatedDetails>
           <summary>
             {complete ? '退出／移除' : '本次未返回'}{' '}
             {<span className="weq-number weq-number-inherit">{removed.length}</span>}
           </summary>
           <HistoryValue value={removed} />
-        </details>
-        <details>
+        </AnimatedDetails>
+        <AnimatedDetails>
           <summary>
             变更 {<span className="weq-number weq-number-inherit">{changed.length}</span>}
           </summary>
           <HistoryValue value={changed} />
-        </details>
+        </AnimatedDetails>
       </>
     );
   }

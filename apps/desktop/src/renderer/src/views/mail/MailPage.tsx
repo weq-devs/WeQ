@@ -1,3 +1,4 @@
+import { AnimatedDetails } from '../../components/AnimatedDetails';
 import { ToolbarLabel } from '../../components/CompactToolbar';
 import { observeCompactToolbar } from '../../components/CompactToolbar.shared';
 import { NumericText } from '../../components/NumericText';
@@ -1341,12 +1342,12 @@ export function MailPage({
                       <strong>{detail.sender.name || detail.sender.email}</strong>
                       <span>{detail.sender.name ? detail.sender.email : ''}</span>
                     </div>
-                    <details data-privacy-sensitive>
+                    <AnimatedDetails data-privacy-sensitive>
                       <summary>收件人：{addressText(detail.to) || selfEmail}</summary>
                       <p>收件人：{addressText(detail.to) || selfEmail}</p>
                       {detail.cc.length ? <p>抄送：{addressText(detail.cc)}</p> : null}
                       {detail.bcc.length ? <p>密送：{addressText(detail.bcc)}</p> : null}
-                    </details>
+                    </AnimatedDetails>
                     <TimeLabel value={detail.time * 1000} />
                   </header>
                   {detail.thread ? (

@@ -6,6 +6,7 @@
  * JSON 预览可展开)。final/error 不在这里展示（final 是主答复气泡，error 走对话框）。
  */
 
+import { AnimatedDetails } from '../../components/AnimatedDetails';
 import { NumericText } from '../../components/NumericText';
 import { memo, useMemo, useState, type ReactElement } from 'react';
 import { Brain, Check, ChevronDown, ChevronRight, Loader2, Wrench, X, Copy } from 'lucide-react';
@@ -134,7 +135,7 @@ export const AssistantSteps = memo(function AssistantSteps({
                   <Wrench size={12} className="weq-asst-step-lead" />
                   <span className="weq-asst-step-text">
                     <code className="weq-asst-step-tool">{s.name}</code>
-                    <details>
+                    <AnimatedDetails>
                       <summary className="weq-asst-step-args">{args || '参数'}</summary>
                       <pre className="weq-asst-step-json">{JSON.stringify(s.args, null, 2)}</pre>
                       <button
@@ -146,7 +147,7 @@ export const AssistantSteps = memo(function AssistantSteps({
                       >
                         <Copy size={13} />
                       </button>
-                    </details>
+                    </AnimatedDetails>
                     {result?.kind === 'tool_result' ? (
                       <ToolResult preview={result.preview} ok={result.ok} />
                     ) : null}

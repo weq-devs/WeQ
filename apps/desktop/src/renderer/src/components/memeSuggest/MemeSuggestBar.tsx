@@ -21,15 +21,18 @@ import {
   useEffect,
   useEffectEvent,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactElement,
   type RefObject,
 } from 'react';
 import { ChevronLeft, ChevronRight, Sparkles } from 'lucide-react';
+import { ShimmerImage } from '../ShimmerImage';
+import { useClosingContent } from '../../hooks/useClosingContent';
 import { trpc } from '../../trpc/client';
 import { resourceUrl } from '../../lib/resourceUrl';
-import { prefersReducedMotion } from '../../lib/surfaceMotion';
+import { fadeInSurface, prefersReducedMotion, surfaceMotionTiming } from '../../lib/surfaceMotion';
 import type { MemeSendItem } from './types';
 import '../../styles/meme-suggest.css';
 
@@ -95,11 +98,14 @@ type MemeItem = MemeSendItem & {
   thumbHeight: number;
 };
 
+const EMPTY_ITEMS: MemeItem[] = [];
+
 export function MemeSuggestBar({
   subscribeText,
   onSendMeme,
   onBusyChange,
   trackRef,
+  scope,
 }: {
   /**
    * 订阅输入框正文。宿主只在 ref 上回调、不 setState —— 逐键打字不会让 chatPane
@@ -112,6 +118,8 @@ export function MemeSuggestBar({
   onBusyChange?: (busy: boolean) => void;
   /** 挂载点需要把轨道 ref 交给外层做布局诊断。 */
   trackRef?: RefObject<HTMLDivElement | null>;
+  /** 会话切换时立即清空退场残留。 */
+  scope?: string;
 }): ReactElement | null {
   const [wordsReady, setWordsReady] = useState(() => wordSet !== null);
   const [keyword, setKeyword] = useState('');
@@ -167,9 +175,17 @@ export function MemeSuggestBar({
     },
   );
   const items: MemeItem[] =
-    keyword !== '' && query.data && !query.data.unavailable ? (query.data.items as MemeItem[]) : [];
+    keyword !== '' && query.data && !query.data.unavailable
+      ? (query.data.items as MemeItem[])
+      : EMPTY_ITEMS;
+  const activePayload = useMemo(() => (items.length ? { keyword, items } : null), [keyword, items]);
+  const displayed = useClosingContent(activePayload, scope, surfaceMotionTiming.exit);
+  const closing = activePayload === null && displayed !== null;
+  const displayedItems = displayed?.items ?? EMPTY_ITEMS;
+  const displayedKeyword = displayed?.keyword ?? '';
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  const previousKeyword = useRef('');
   const [overflow, setOverflow] = useState({ back: false, forward: false });
   const updateOverflow = useEffectEvent(() => {
     const track = scrollRef.current;
@@ -181,8 +197,15 @@ export function MemeSuggestBar({
     );
   });
   useLayoutEffect(() => {
-    scrollRef.current?.scrollTo({ left: 0 });
-  }, [keyword]);
+    const track = scrollRef.current;
+    track?.scrollTo({ left: 0 });
+    const prev = previousKeyword.current;
+    previousKeyword.current = displayedKeyword;
+    if (prev && displayedKeyword && prev !== displayedKeyword) {
+      const motion = fadeInSurface(track, { from: 0.35, duration: surfaceMotionTiming.enter });
+      return () => motion?.cancel();
+    }
+  }, [displayedKeyword]);
   useLayoutEffect(() => {
     const track = scrollRef.current;
     if (!track) return;
@@ -194,7 +217,7 @@ export function MemeSuggestBar({
       track.removeEventListener('scroll', updateOverflow);
       observer.disconnect();
     };
-  }, [items]);
+  }, [displayedItems]);
 
   const scrollByPage = useCallback((direction: 1 | -1) => {
     const track = scrollRef.current;
@@ -217,10 +240,15 @@ export function MemeSuggestBar({
     }
   };
 
-  if (!items.length) return null;
+  if (!displayedItems.length) return null;
 
   return (
-    <div className="weq-meme-suggest" aria-label="输入联想表情">
+    <div
+      className={`weq-meme-suggest${closing ? ' is-closing' : ''}`}
+      aria-label="输入联想表情"
+      aria-hidden={closing || undefined}
+      inert={closing || undefined}
+    >
       <span className="weq-meme-suggest-lead" aria-hidden>
         <Sparkles size={12} />
       </span>
@@ -228,7 +256,7 @@ export function MemeSuggestBar({
         type="button"
         className="weq-meme-suggest-nav"
         aria-label="向前翻页"
-        disabled={!overflow.back}
+        disabled={closing || !overflow.back}
         onClick={() => scrollByPage(-1)}
       >
         <ChevronLeft size={14} />
@@ -241,7 +269,7 @@ export function MemeSuggestBar({
             if (trackRef) trackRef.current = node;
           }}
         >
-          {items.map((item) => {
+          {displayedItems.map((item) => {
             const busy = sendingId === item.id;
             return (
               <button
@@ -249,10 +277,10 @@ export function MemeSuggestBar({
                 type="button"
                 className={`weq-meme-suggest-item${busy ? ' is-sending' : ''}`}
                 title={`发送表情：${item.id.slice(0, 8)}`}
-                disabled={sendingId !== null}
+                disabled={closing || sendingId !== null}
                 onClick={() => void send(item)}
               >
-                <img
+                <ShimmerImage
                   src={item.thumbUrl}
                   alt=""
                   width={64}
@@ -270,7 +298,7 @@ export function MemeSuggestBar({
         type="button"
         className="weq-meme-suggest-nav"
         aria-label="向后翻页"
-        disabled={!overflow.forward}
+        disabled={closing || !overflow.forward}
         onClick={() => scrollByPage(1)}
       >
         <ChevronRight size={14} />

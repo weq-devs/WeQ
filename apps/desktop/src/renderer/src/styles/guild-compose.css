@@ -253,6 +253,25 @@
   border-radius: 10px;
   background: var(--weq-surface-raised, var(--weq-bg-elevated, #fff));
   box-shadow: 0 12px 32px rgb(0 0 0 / 18%);
+  animation: weq-guild-popover-in var(--weq-motion-enter, 160ms)
+    var(--weq-motion-ease, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+@keyframes weq-guild-popover-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .weq-guild-compose-popover {
+    animation: none;
+  }
 }
 
 .weq-guild-compose-face-panel {

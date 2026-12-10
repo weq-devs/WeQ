@@ -6,6 +6,7 @@ export interface ToolExecutionOptions {
   visibleToolNames?: readonly string[];
   featureLinks?: boolean;
   mcpCapabilityWrites?: boolean;
+  externalMcp?: boolean;
 }
 type ToolRunner = (
   name: string,

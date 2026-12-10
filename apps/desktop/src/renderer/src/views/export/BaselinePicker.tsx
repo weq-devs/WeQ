@@ -1,3 +1,4 @@
+import { AnimatedDetails } from '../../components/AnimatedDetails';
 import { NumericText } from '../../components/NumericText';
 import { eventTimeFormatter } from '@weq/time';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -239,7 +240,7 @@ export function BaselinePicker({
             })
           : null}
         {items.some((item) => !allowed.has(keyFor(item))) ? (
-          <details open>
+          <AnimatedDetails open>
             <summary>其他会话的导出文件夹</summary>
             {items
               .filter((item) => !allowed.has(keyFor(item)))
@@ -248,7 +249,7 @@ export function BaselinePicker({
                   <span>{info(item)}</span>
                 </div>
               ))}
-          </details>
+          </AnimatedDetails>
         ) : null}
         <footer>
           <button type="button" className="weq-exp-btn" onClick={() => onSelect(null)}>

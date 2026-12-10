@@ -1,3 +1,4 @@
+import { AnimatedDetails } from './AnimatedDetails';
 import { acknowledgeVisibleTaskResult } from '../hooks/useObservedTaskResult';
 import { filterByName } from '../lib/nameSearch';
 import { NumericText } from './NumericText';
@@ -575,7 +576,7 @@ export function RoamingBackfillPanel({
                     </span>
                   </div>
                 ) : (
-                  <details className="weq-roaming-fixed-targets">
+                  <AnimatedDetails className="weq-roaming-fixed-targets">
                     <summary>
                       <Users size={14} />
                       已选{' '}
@@ -604,7 +605,7 @@ export function RoamingBackfillPanel({
                         </div>
                       )}
                     />
-                  </details>
+                  </AnimatedDetails>
                 )
               ) : null}
 
@@ -949,7 +950,7 @@ export function RoamingBackfillPanel({
                         </span>
                       ) : null}
                     </div>
-                    <details
+                    <AnimatedDetails
                       className="weq-roaming-receipts"
                       onToggle={(event) => {
                         if (
@@ -1012,7 +1013,7 @@ export function RoamingBackfillPanel({
                           </div>
                         ))}
                       </div>
-                    </details>
+                    </AnimatedDetails>
                   </article>
                 );
               })

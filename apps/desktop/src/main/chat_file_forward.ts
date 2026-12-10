@@ -3,6 +3,7 @@ import { createReadStream } from 'node:fs';
 import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { isDatalineUid } from '@weq/codec';
 import { downloadUrlToFile, getHost, type SendForwardNodeInput } from '@weq/service';
 import type { ForwardedFile } from '@weqbot/protocol';
 import { chatFileForwardInput, type ChatFileForwardSource } from '../shared/chat_file_forward';
@@ -87,7 +88,9 @@ export class ChatFileForward {
       hexWithSize(element.md5, 32) ||
       hexWithSize(element.contentHash, 32);
     const key = savedChatFileKey(source);
-    if (source.token && hasSource && !this.confirmed.has(key)) {
+    const isDatalineTarget =
+      this.target.peerType === 'c2c' && isDatalineUid(this.target.targetId.trim());
+    if (!isDatalineTarget && source.token && hasSource && !this.confirmed.has(key)) {
       try {
         const file = await this.services.messageSend.prepareFileForward({
           ...this.target,

@@ -117,7 +117,7 @@ export function createRemoteServer(
   server.requestTimeout = 10_000;
   // 业务响应与订阅可能长时间没有字节；收包时限不应变成业务执行时限。
   server.timeout = 0;
-  server.maxConnections = 16;
+  server.maxConnections = 64;
   web?.attach(server);
   server.once('close', () => web?.close());
   return server;

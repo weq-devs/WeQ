@@ -17,6 +17,7 @@ import type { BackgroundTaskScope } from '../../../../shared/background_task';
 import { backgroundTaskDisplay } from '../../../../shared/background_task';
 import { backgroundResult } from '../../../../shared/task_archive';
 import { IS_WEB } from '../../lib/target.shared';
+import { isWebTransportError } from '../../lib/webTransportError';
 import { useDialog } from '../Dialog.shared';
 import type { TaskLogLine } from '../TaskLogConsole';
 import { CalendarTaskDetails } from '../CalendarTaskDetails';
@@ -316,11 +317,14 @@ function TaskDetails({
           onShowFailures={(lane, label) => void showContactFailures(lane, label)}
         />
       ) : null}
-      {(hostDetails.error && entry.source === 'host') || archiveError ? (
-        <p role="alert">详情读取失败：{(archiveError ?? hostDetails.error)?.message}</p>
-      ) : null}
+      {(() => {
+        const detailError = archiveError ?? (entry.source === 'host' ? hostDetails.error : null);
+        return detailError && !isWebTransportError(detailError) ? (
+          <p role="alert">详情读取失败：{detailError.message}</p>
+        ) : null;
+      })()}
       {task.kind === 'contacts' ? (
-        taskLogs.error ? (
+        taskLogs.error && !isWebTransportError(taskLogs.error) ? (
           <p role="alert">日志读取失败：{taskLogs.error.message}</p>
         ) : null
       ) : task.kind !== 'calendar' && details?.length ? (

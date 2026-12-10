@@ -1,9 +1,7 @@
 /**
  * 输入框「闪传」文件框（flashComposer.tsx）。
  *
- * 桌面端它**内联进输入框**：整块正文那一格就是拖动区，空的时候中间只有一句
- * 「点击打开文件选择」，点了开系统文件管理器，文件也可以直接拖进来（含文件夹）。
- * 没有图标、没有说明文字、没有一排小按钮 —— 页面里不再教怎么用。
+ * 桌面端内联在输入框，整块正文区域支持拖入文件和文件夹。
  *
  * 兜底：小屏（≤760px）与「只能单独发」的卡片占着正文那一行时，退回从输入框上沿
  * 弹出来的浮层（`@media (min-width: 761px)` 段只在 `.composer.flash-open` 下内联）。
@@ -32,8 +30,7 @@
   -webkit-app-region: no-drag;
 }
 
-/* 整块落点：第一行给文件清单（有文件时），最后一行给「点击打开文件选择」那一句
-   （报错也排在它下面）。一个子元素都没有别的，所以空态第一行就吃掉整格。 */
+/* 有文件时清单占用剩余高度，选择按钮和提示排在它下方。 */
 .flash-composer-body {
   display: grid;
   min-height: 0;
@@ -41,55 +38,29 @@
   overflow: hidden;
 }
 
-/* ── 落点本身 ───────────────────────────────────────────────────────────────
- *
- * 铺满整格、居中一句话，点击开文件选择器。没有边框 / 底色 / 图标 —— 它就是输入框
- * 空着时的占位提示。拖文件进来时整块落点亮一层强调色（`.is-dragging`）。
- */
-
 .flash-picker {
   display: grid;
-  /* 浮层形态下这一句得有自己的高度，不然整块会塌成一行字挤在顶上。 */
   min-height: 96px;
   place-content: center;
   justify-items: center;
-  gap: 8px;
-  color: var(--weq-fg-muted, #858585);
-  font-size: 13px;
-  cursor: pointer;
-  user-select: none;
-  transition:
-    background 130ms ease,
-    color 130ms ease;
+  gap: 4px;
 }
 
-/* 闪电就是工具栏那枚「闪传」的同款图标：不额外上色，跟着那行字一起变灰 / 变强调色。 */
-.flash-picker svg {
-  display: block;
+.flash-picker-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
 }
 
-/* 落点里面的报错（只有拿不到路径的文件才会出现）：贴着那句话往下排一行。 */
 .flash-picker .flash-error {
   max-width: 420px;
   margin: 0;
   text-align: center;
 }
 
-.flash-picker:hover {
-  color: var(--weq-fg-secondary, #666666);
-}
-
-.flash-picker:focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--weq-accent-effective, #0099ff) 62%, transparent);
-  outline-offset: -2px;
-}
-
 .flash-composer.is-dragging .flash-composer-body {
   background: color-mix(in srgb, var(--weq-accent-effective, #0099ff) 9%, transparent);
-}
-
-.flash-composer.is-dragging .flash-picker {
-  color: var(--weq-accent-effective, #0099ff);
 }
 
 /* 桌面端内联形态：去掉外框 / 底色 / 阴影，占掉正文编辑区那一行。
@@ -120,35 +91,9 @@
   gap: 2px;
   padding-bottom: 2px;
 }
-/* 已经有文件时「点击打开文件选择」只占贴底那一小行，清单把剩下的高度全吃掉。 */
 :where(html:not([data-weq-layout='single'])) .composer.flash-open > .flash-composer .flash-picker {
   min-height: 0;
   padding: 2px 4px;
-  border-radius: 8px;
-  font-size: 11.5px;
-}
-:where(html:not([data-weq-layout='single']))
-  .composer.flash-open
-  > .flash-composer
-  .flash-picker:hover {
-  background: color-mix(in srgb, var(--weq-fg-muted, #858585) 10%, transparent);
-}
-/* 已经有清单一行的贴底提示：图标也跟着收小，别把高度从清单那里抢走。 */
-:where(html:not([data-weq-layout='single']))
-  .composer.flash-open
-  > .flash-composer
-  .flash-file-list
-  ~ .flash-picker {
-  gap: 4px;
-}
-:where(html:not([data-weq-layout='single']))
-  .composer.flash-open
-  > .flash-composer
-  .flash-file-list
-  ~ .flash-picker
-  svg {
-  width: 14px;
-  height: 14px;
 }
 :where(html:not([data-weq-layout='single']))
   .composer.flash-open

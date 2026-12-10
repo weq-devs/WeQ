@@ -7,10 +7,40 @@
  */
 
 import type { AccountSession } from '@weq/account';
-import { ChatType, classifyChatType, type PreviewElement } from '@weq/codec';
+import {
+  ChatType,
+  classifyChatType,
+  compareMessageOrder,
+  datalineName,
+  isDatalineUid,
+  type PreviewElement,
+} from '@weq/codec';
 import type { RecentContact, RecentContactTop } from '@weq/db';
 import type { GapFetchedMessage } from './gap_history';
 import { elementToText } from './export/element_text';
+
+function syntheticDatalineContact(message: GapFetchedMessage): RecentContact {
+  return {
+    chatType: 'KCHATTYPEDATALINE',
+    targetUid: message.conv,
+    targetUin: BigInt(message.senderUin || 0),
+    msgSeq: 0n,
+    sendTime: 0n,
+    senderUid: message.senderUid,
+    preview: null,
+    senderDisplayName: '',
+    senderNick: '',
+    senderRemark: '',
+    targetDisplayName: datalineName(message.conv) ?? '',
+    targetRemark: '',
+    targetAvatar: '',
+    targetGroupNick: '',
+    topTime: 0n,
+    pinned: false,
+    notifyLevel: 0,
+    tempSourceGroupCode: 0n,
+  };
+}
 
 function applySentPreview(
   row: RecentContact,
@@ -18,9 +48,14 @@ function applySentPreview(
   summaryOnly = false,
 ): RecentContact {
   const kind = classifyChatType(row.chatType);
-  const message = latest.get(`${kind === 'direct' ? 'c2c' : kind}:${row.targetUid}`);
-  if (!message || BigInt(message.msgSeq) <= row.msgSeq || BigInt(message.sendTime) < row.sendTime)
+  const cacheKind = kind === 'direct' || kind === 'dataline' ? 'c2c' : kind;
+  const message = latest.get(`${cacheKind}:${row.targetUid}`);
+  if (!message) return row;
+  if (kind === 'dataline') {
+    if (BigInt(message.sendTime) <= row.sendTime) return row;
+  } else if (BigInt(message.msgSeq) <= row.msgSeq || BigInt(message.sendTime) < row.sendTime) {
     return row;
+  }
   const elements: PreviewElement[] = summaryOnly
     ? []
     : message.elements.map((element) =>
@@ -57,7 +92,7 @@ export class RecentContactService {
       if (!message.localSent || (message.kind === 'c2c' && !message.ntSeqVerified)) continue;
       const key = `${message.kind}:${message.conv}`;
       const previous = latest.get(key);
-      if (!previous || BigInt(message.msgSeq) > BigInt(previous.msgSeq)) latest.set(key, message);
+      if (!previous || compareMessageOrder(message, previous) > 0) latest.set(key, message);
     }
     return { latest, targets: [...new Set(sent.map((row) => row.conv))] };
   }
@@ -85,11 +120,20 @@ export class RecentContactService {
           : ChatType[row.chatType as keyof typeof ChatType];
       const kind = classifyChatType(row.chatType);
       if (
-        (kind !== 'direct' && kind !== 'group') ||
+        (kind !== 'direct' && kind !== 'group' && kind !== 'dataline') ||
         (type !== undefined && opts.excludeChatTypes?.includes(type))
       )
         continue;
       byId.set(`${row.chatType}:${row.targetUid}`, row);
+    }
+    if (!opts.excludeChatTypes?.includes(ChatType.KCHATTYPEDATALINE)) {
+      const presentUids = new Set(Array.from(byId.values(), (row) => row.targetUid));
+      for (const message of sent.latest.values()) {
+        if (message.kind !== 'c2c' || !isDatalineUid(message.conv) || presentUids.has(message.conv))
+          continue;
+        byId.set(`KCHATTYPEDATALINE:${message.conv}`, syntheticDatalineContact(message));
+        presentUids.add(message.conv);
+      }
     }
     const merged = Array.from(byId.values(), (row) =>
       applySentPreview(row, sent.latest, opts.summaryOnly),
@@ -114,7 +158,13 @@ export class RecentContactService {
 
   async readPreviewTargets(ids: readonly string[]): Promise<RecentContact[]> {
     const [rows, sent] = await Promise.all([this.getByTargetUids(ids), this.sentPreviews()]);
-    return rows.map((row) => applySentPreview(row, sent.latest));
+    const present = new Set(rows.map((row) => row.targetUid));
+    const extra = ids.flatMap((id) => {
+      if (present.has(id) || !isDatalineUid(id)) return [];
+      const message = sent.latest.get(`c2c:${id}`);
+      return message ? [syntheticDatalineContact(message)] : [];
+    });
+    return [...rows, ...extra].map((row) => applySentPreview(row, sent.latest));
   }
 
   /**

@@ -14,6 +14,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useTabPanelMotion } from '../../hooks/useTabPanelMotion';
 import {
   ArrowLeft,
   Check,
@@ -166,6 +167,8 @@ export function GiftMallPanel({
   const subtabs = SUBTABS[tab];
   const gridKey = keyword ? `search:${keyword}` : `${tab}:${subTab}`;
 
+  const { panel: giftBodyRef } = useTabPanelMotion(`${tab}:${subTab}:${keyword}`);
+
   return (
     <OverlayLayer presentation="modal" className="weq-gift-layer" onClose={onClose}>
       <div className="weq-gift-dialog" role="dialog" aria-label="礼物">
@@ -287,7 +290,7 @@ export function GiftMallPanel({
               </div>
             )}
 
-            <div className="weq-gift-body">
+            <div ref={giftBodyRef} className="weq-gift-body">
               {loading && items.length === 0 ? (
                 <div className="weq-gift-skeleton" aria-hidden>
                   {SKELETON_KEYS.map((key) => (

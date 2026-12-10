@@ -186,13 +186,12 @@ it.each([
   render();
   await until(() => mock.levelInfo.mock.calls.length === 1);
   await until(() => host.querySelector('.member-badge')?.textContent === expected);
-  expect([...host.querySelectorAll('.member-badge')].map((badge) => badge.textContent)).toEqual([
-    expected,
-    expected,
-    '专属头衔',
-    '管理员',
-    'Lv8',
-  ]);
+  // 群主/管理员身份徽标独立显示，零等级成员仍保留最低档等级头衔。
+  expect(
+    [...host.querySelectorAll('.group-info-member-row')].map((row) =>
+      [...row.querySelectorAll('.member-badge')].map((badge) => badge.textContent),
+    ),
+  ).toEqual([[expected], [expected], ['专属头衔'], ['管理员', expected], ['Lv8']]);
   expect(host.querySelector('.member-display-name')?.textContent).toBe('');
 });
 

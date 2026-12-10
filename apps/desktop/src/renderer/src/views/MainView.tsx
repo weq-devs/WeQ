@@ -1514,11 +1514,15 @@ function MainWorkspace(): ReactElement {
           (selection.kind === 'group' ? 'group' : 'c2c') !== change.kind
         )
           return;
+        const allowZeroSeq = change.kind === 'c2c' && isDatalineUid(change.conv);
         setLoaded((current) => {
           if (selectionRef.current !== selection) return current;
-          if (change.live && latestMessageWindowRef.current)
-            return mergeRoamingTimeline(change.kind, current, incoming);
-          return mergeRoamingWindow(change.kind, current, incoming);
+          if (
+            (change.live || incoming.some((row) => row.localSent)) &&
+            latestMessageWindowRef.current
+          )
+            return mergeRoamingTimeline(change.kind, current, incoming, { allowZeroSeq });
+          return mergeRoamingWindow(change.kind, current, incoming, { allowZeroSeq });
         });
       },
       onError(error) {
@@ -6899,15 +6903,19 @@ function MainWorkspace(): ReactElement {
           const hidden = loadHiddenMessageIds(conv);
           const visible = (rowId: string) => !hidden.has(rowId) && hasMessage?.(rowId) !== false;
           if (visible(id)) return confirmMessagePosition(id);
+          const exact = findTimelineMessageById(rows, id, targetSeq);
           const nearby = targetSeq
             ? nearestBySeq(
                 rows.filter((row) => visible(timelineRowKey(row))),
                 targetSeq,
               )
             : null;
+          const sameSeqPlaceholder =
+            exact && !isRenderableMessage(exact) && nearby?.msgSeq === targetSeq;
           if (nearby) {
-            const result = await confirmMessagePosition(timelineRowKey(nearby), false);
+            const result = await confirmMessagePosition(timelineRowKey(nearby), sameSeqPlaceholder);
             if (!current() || result === 'cancelled') return 'cancelled';
+            if (sameSeqPlaceholder && result === 'positioned') return result;
           }
           pushLocateToast({
             tone: 'info',
@@ -8293,7 +8301,13 @@ function MainWorkspace(): ReactElement {
       collectSuperStickers(await client.account.emojiPanel.overview.query(), stickers);
     const images = await repeatImageSources(elements, Date.parse(createdAt), signal);
     if (!isCurrent()) throw new Error('账号或会话已切换，未发送');
-    return repeatSendPlan(elements, stickers, conversation.type === 'group', images);
+    return repeatSendPlan(
+      elements,
+      stickers,
+      conversation.type === 'group',
+      images,
+      isDatalineUid(conversation.id),
+    );
   }
 
   async function resolveMentions(
@@ -8495,7 +8509,12 @@ function MainWorkspace(): ReactElement {
           throw new Error('已取消转发此文件');
         }
         if (!('file' in sent)) throw new Error('未收到文件转发结果');
-        const keys = expectedKeysOf({ peerType: peer.peerType, ...sent.file, ok: true });
+        const keys = expectedKeysOf({
+          peerType: peer.peerType,
+          targetId: peer.targetId,
+          ...sent.file,
+          ok: true,
+        });
         if (keys.seqRejected) throw new Error('QQ 未分配消息序号，文件转发结果未确认');
         patch({ state: 'sent', fileSync: { fileId: sent.file.fileId, existingMsgIds }, ...keys });
         return sent.file;
@@ -9365,27 +9384,60 @@ function MainWorkspace(): ReactElement {
   );
 
   /**
-   * Ark 面板「推荐好友 / 推荐群」的可选项：把已经查好的好友（`buddies` + `profiles`
-   * 补昵称/备注）与全部群（`allGroups`）拍平成面板能直接过滤的列表。
+   * Ark 面板「推荐好友 / 推荐群」的可选项：把好友、私聊会话对象及已缓存的个人资料
+   * 与全部群（`allGroups`）拍平成面板能直接过滤的列表（好友优先，按 QQ 号去重）。
    *
    * 面板自己不碰 trpc（与 `arkLocation` 同一约定），所以这里只交数据、不做增量拉取：
-   * 好友上限 2000、群上限 2000，已经是主界面会话列表用的同一批数据。
+   * 复用主界面已加载的好友、会话与资料缓存，放宽到非好友私聊与已知联系人。
    */
   const arkContacts = useMemo<ArkContactSource>(() => {
     const profileByUid = new Map(
       (profiles.data ?? []).map((profile) => [profile.uid, profile] as const),
     );
-    const friends = (buddies.data ?? []).map((buddy) => {
+    const seenPersonIds = new Set<string>();
+    const friends: ArkContactSource['friends'] = [];
+    const pushPerson = (
+      id: string,
+      name: string,
+      originalName: string | undefined,
+      sub: string,
+    ) => {
+      const normalizedId = id.trim();
+      if (!normalizedId || seenPersonIds.has(normalizedId)) return;
+      seenPersonIds.add(normalizedId);
+      friends.push({
+        id: normalizedId,
+        name: name.trim() || normalizedId,
+        originalName,
+        sub,
+        avatarUrl: cachedAvatarUrl(avatarFromUin(normalizedId, 100) ?? undefined) ?? undefined,
+      });
+    };
+    for (const buddy of buddies.data ?? []) {
       const profile = profileByUid.get(buddy.uid);
-      return {
-        // 发给服务端的是 QQ 号（纯数字）；uid 只有当好友列表里没号时才退化使用。
-        id: buddy.uin,
-        name: (profile?.remark || profile?.nick || '').trim() || buddy.uin,
-        originalName: profile?.nick,
-        sub: `QQ ${buddy.uin}`,
-        avatarUrl: cachedAvatarUrl(avatarFromUin(buddy.uin, 100) ?? undefined) ?? undefined,
-      };
-    });
+      // 发给服务端的是 QQ 号（纯数字）；uid 只有当好友列表里没号时才退化使用。
+      const id = buddy.uin || profile?.uin || '';
+      pushPerson(id, profile?.remark || profile?.nick || '', profile?.nick, `QQ ${id}`);
+    }
+    for (const conv of conversations) {
+      if (conv.type !== 'direct') continue;
+      const uin = conv.otherUser.identityValue?.trim() ?? '';
+      if (!/^[1-9]\d*$/.test(uin)) continue;
+      const profile = profileByUid.get(conv.otherUser.id);
+      if (profile?.isBot) continue;
+      pushPerson(
+        uin,
+        profile?.remark || profile?.nick || conv.otherUser.displayName || '',
+        profile?.nick || conv.otherUser.username,
+        `QQ ${uin}`,
+      );
+    }
+    for (const profile of profiles.data ?? []) {
+      if (profile.isBot) continue;
+      const uin = profile.uin?.trim() ?? '';
+      if (!/^[1-9]\d*$/.test(uin)) continue;
+      pushPerson(uin, profile.remark || profile.nick || '', profile.nick, `QQ ${uin}`);
+    }
     const groups = (allGroups.data ?? []).map((group) => ({
       id: group.groupCode,
       name: (group.remark || group.groupName || '').trim() || group.groupCode,
@@ -9395,7 +9447,7 @@ function MainWorkspace(): ReactElement {
         cachedAvatarUrl(avatarFromGroupCode(group.groupCode, 100) ?? undefined) ?? undefined,
     }));
     return { friends, groups };
-  }, [buddies.data, profiles.data, allGroups.data]);
+  }, [buddies.data, conversations, profiles.data, allGroups.data]);
 
   /**
    * 闪传文件框「发送」—— 面板给一组本地文件 + 封面，这里补上目标会话走 IPC。
@@ -9452,6 +9504,15 @@ function MainWorkspace(): ReactElement {
         detail: '闪照的老式图片上传还没有对应的临时会话实现。',
       });
       throw new Error('temp session flash photo unsupported');
+    }
+    if (isDatalineUid(target.targetId)) {
+      pushToast({
+        tone: 'warning',
+        message: '设备会话暂不支持发闪照',
+        durationKind: 'success',
+        detail: '请通过「发送图片」或「发送文件」向设备传输图片。',
+      });
+      throw new Error('dataline flash photo unsupported');
     }
     // 乐观气泡：先拿本地字节画一张预览图（与真实闪照气泡同形），上传完成后再换真图。
     const previewUrl = URL.createObjectURL(
@@ -9588,6 +9649,15 @@ function MainWorkspace(): ReactElement {
       });
       throw new Error('unsupported conversation');
     }
+    if (isDatalineUid(target.targetId)) {
+      pushToast({
+        tone: 'warning',
+        message: '设备会话暂不支持发送泡泡消息',
+        durationKind: 'success',
+        detail: '请通过「发送视频」或「发送文件」向设备传输视频。',
+      });
+      throw new Error('dataline bubble video unsupported');
+    }
 
     const bytes = new Uint8Array(payload.bytes ?? new Uint8Array(0));
     const previewUrl = URL.createObjectURL(
@@ -9712,6 +9782,15 @@ function MainWorkspace(): ReactElement {
         detail: '服务号 / 公众号这类聚合会话不能作为发送目标。',
       });
       throw new Error('unsupported conversation');
+    }
+    if (isDatalineUid(target.targetId)) {
+      pushToast({
+        tone: 'warning',
+        message: '设备会话暂不支持发送闪传',
+        durationKind: 'success',
+        detail: '请通过「发送文件」向设备传输文件。',
+      });
+      throw new Error('dataline flash transfer unsupported');
     }
 
     const first = payload.files[0];
@@ -12384,7 +12463,7 @@ function MainWorkspace(): ReactElement {
                     onNewSession={() => void createAssistantConversation()}
                   />
                 ) : null}
-                <RetainedTabs snapshotKey="main" activeKey={shell.view}>
+                <RetainedTabs snapshotKey="main" activeKey={shell.view} animateSwitch>
                   <TabActivity
                     active={
                       shell.view === 'contacts' ||

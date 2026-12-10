@@ -225,7 +225,7 @@ const CORPUS_RULES: readonly CorpusRule[] = [
       return true;
     },
     gloss:
-      '网络语境下的夸张赞叹（「吓哭了/看傻了/头皮发麻/太变态了/怪物吧」）：面对牛逼成果或厉害表现时的反语式惊叹，绝非字面的恐惧/焦虑/悲伤，而是强烈的夸赞(praise)与赞叹(admiration)！',
+      '网络语境下的夸张赞叹线索（「吓哭了/看傻了/头皮发麻/太变态了/怪物吧」）：若上文为正面成果或厉害表现，通常表惊叹与佩服（praise/admiration）；若上文为突发事故或真实恐慌，仍按字面负面情绪判定。',
     intent: 'praise',
     emotion: 'admiration',
     intensity: 86,

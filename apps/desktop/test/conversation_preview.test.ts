@@ -165,6 +165,23 @@ test('群名修改摘要使用协议事件与新群名，不误报成员退出',
   }
 });
 
+test('成员入群摘要显示审核人，缺少操作人时只显示入群者', () => {
+  const join = {
+    kind: 'grayTipGroup',
+    groupTipType: TipGroupElementType.KMEMBERADD,
+    user1Uid: 'u_member',
+    user1Nick: '新成员',
+    user2Uid: 'u_admin',
+    user2Nick: '管理员',
+  };
+  assert.equal(previewNodesToText(previewNodes(join)), '新成员 加入了群聊（管理员 审核通过）');
+  assert.equal(previewNodesToText(previewNodes({ ...join, user2Uid: '' })), '新成员 加入了群聊');
+  assert.equal(
+    previewNodesToText(previewNodes({ ...join, user2Uid: 'u_member' })),
+    '新成员 加入了群聊',
+  );
+});
+
 test('个人禁言预览缺少昵称时仍按目标身份识别本人，不误报全员禁言', () => {
   for (const duration of [600, 0]) {
     for (const target of [

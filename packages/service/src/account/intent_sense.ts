@@ -56,8 +56,11 @@ import { analyzePragmatics, calibrateIntentSense, type IntentContextTurn } from 
 import { getLogger, logErrorContext } from '../common/logger';
 import {
   buildSuggestionPrompt,
+  resolveSuggestionTarget,
+  suggestionElementsToText,
   suggestionMediaReplyFilter,
   suggestionMentions,
+  suggestionReplySenders,
   suggestionSenderIsSelf,
   type SuggestionUnsentMessage,
   type SuggestionElement,
@@ -865,6 +868,7 @@ export class IntentSenseService {
         this.suggestionRevision++;
         this.suggestionCache.clear();
         this.suggestionInFlight.clear();
+        this.suggestionApiCooldownUntil = 0;
         this.suggestionApiCooldownUntil = 0;
         this.lastSuggestionApiError = null;
       }
@@ -1781,7 +1785,7 @@ export class IntentSenseService {
         .join(', ')}。\n` +
       '重要语用准则：\n' +
       '0. 基线原则（最重要）：日常普通对话、客观陈述、简单应答（如「好的」「收到」「在干嘛」「原来如此」）优先判为 intent="chat" 或 "info" 或 "question"，emotion="neutral"（平静），intensity 20~45，sentiment -10~+30。切勿将普通对话过度解读为 boast（炫耀）、flattery（吹捧）或 admiration（赞叹）！只有措辞或语境确实强烈时才使用高强度标签。\n' +
-      '1. 夸张式赞叹：若上文提到厉害的成果、作品、战绩或牛逼操作（且上下文新鲜有效），下文回复「吓哭了」「看傻了」「给跪了」「头皮发麻」「恐怖如斯」「太变态了」「怪物吧」「这是人能做出来的？」「卧槽」「逆天」「？？？」等，绝非恐惧/焦虑/悲伤，而是极度惊叹与佩服，必须判为 intent="praise", emotion="admiration", sentiment 为高正值（+75~+95）！\n' +
+      '1. 夸张式赞叹与字面负面区分：若上文确为展示正面成果、作品、战绩或厉害操作（且上下文新鲜有效），下文回复「吓哭了」「看傻了」「给跪了」「头皮发麻」「恐怖如斯」「太变态了」「怪物吧」「这是人能做出来的？」「卧槽」「逆天」「？？？」等通常表惊叹佩服，判为 intent="praise", emotion="admiration", sentiment +75~+95；若上文是突发事故、恐怖经历或真实困扰，则仍按字面负面情绪判定。\n' +
       '2. 程度副词化的「死/哭」：「笑死/笑哭/蚌埠住了」是玩梗+开心(joy)；「羡慕哭了/馋哭了」是夸赞+赞叹(admiration)；「感动哭了/泪目/awsl」是亲昵(affection)。\n' +
       '3. 反语、敷衍与阴阳怪气：「好好好/行行行/啊对对对/你开心就好/我真的会谢/栓Q」判为 intent="perfunctory" 或 "vent", emotion="irony" 或 "anger", sentiment<0。\n' +
       '4. 炫耀、吹捧、吃瓜、撒娇：明确秀战绩/晒抽卡/凡尔赛才判为 boast；狂吹大佬/捧哏才判为 flattery；尊嘟假嘟/求细说/蹲后续判为 gossip；求带/呜呜呜/贴贴判为 coquetry。\n' +
@@ -2321,18 +2325,16 @@ export class IntentSenseService {
         this.suggestionInFlightTargets.set(inFlightKey, last.msgId);
       }
       const self = { uid: this.session.selfUid, uin: this.session.context.uin?.toString() };
-      const target = inputRows.findLast((row) => !row.status);
+      const target = resolveSuggestionTarget(inputRows);
       if (!target) return [];
       if (suggestionSenderIsSelf(target, self) && !this.config.suggestAfterSelf && !manualRefresh) {
         this.suggestionCache.delete(key);
         return [];
       }
       const cachedHit = this.suggestionCache.get(key);
-      const unsentMessages = contextMessages
-        ? options.unsentMessages
-            ?.filter(([sendTime]) => sendTime >= inputRows[0]!.sendTime)
-            .slice(-contextMessages)
-        : undefined;
+      const unsentMessages = options.unsentMessages
+        ?.filter(([sendTime]) => sendTime >= inputRows[0]!.sendTime)
+        .slice(-Math.max(1, contextMessages));
       const messageStates = JSON.stringify([
         inputRows.flatMap((row) => (row.status ? [[row.msgId, row.status]] : [])),
         unsentMessages,
@@ -2477,18 +2479,26 @@ export class IntentSenseService {
         durationMs: 0,
         inputMessages: rows.length,
       };
-      if (!endpoint || Date.now() < this.suggestionApiCooldownUntil) {
+      if (!endpoint || (!manualRefresh && Date.now() < this.suggestionApiCooldownUntil)) {
         if (endpoint) trace.error = '模型服务处于失败冷却期，本轮使用本地候选。';
         return fallbackLocal();
       }
       const baseUrl = endpoint.baseUrl.replace(/\/+$/, '');
 
       log('准备上下文', '正在补全发送者与提及对象资料。');
-      const people = await this.suggestionPeople(kind, conv, rows);
+      const [people, groupName] = await Promise.all([
+        this.suggestionPeople(kind, conv, rows),
+        this.suggestionGroupName(kind, conv),
+      ]);
+      const conversationName =
+        kind === 'group'
+          ? groupName
+          : people.findLast((person) => person.uid === conv && person.name)?.name;
       if (!current()) return [];
       const buildPrompt = () =>
         buildSuggestionPrompt({
           kind,
+          conversationName,
           rows,
           unsentMessages,
           people,
@@ -2505,7 +2515,7 @@ export class IntentSenseService {
       ]);
       const request = () => {
         const prompt = buildPrompt();
-        trace.prompt = prompt;
+        trace.prompt = { system: prompt.system, user: prompt.user };
         log('System Prompt', `System Prompt\n${prompt.system}`);
         log('User Prompt', `User Prompt\n${prompt.user}`);
         log('等待模型返回', `已发送推荐请求，等待模型 ${model} 返回。`);
@@ -2552,7 +2562,12 @@ export class IntentSenseService {
                   role: 'user',
                   content: imageRequestContent(
                     prompt.user,
-                    rows.flatMap((row) => row.directImages ?? []),
+                    rows.flatMap((row) =>
+                      (row.directImages ?? []).map((img) => ({
+                        ...img,
+                        id: prompt.directImageIds.get(img.id) ?? img.id,
+                      })),
+                    ),
                   ),
                 },
               ],
@@ -2591,6 +2606,7 @@ export class IntentSenseService {
         log('响应汇总', trace.response);
         if (typeof body.model === 'string' && body.model.trim()) model = body.model;
         usage = parseApiUsage(body);
+        this.suggestionApiCooldownUntil = 0;
         this.lastSuggestionApiError = null;
         const parsed = extractJsonBlock(pickMessageText(body.choices?.[0]?.message)) as {
           summary?: unknown;
@@ -2626,7 +2642,8 @@ export class IntentSenseService {
         if (details.entry?.generation)
           details.entry.generation.requestDurationMs = requestDurationMs;
         trace.error = error instanceof Error ? error.message : String(error);
-        this.suggestionApiCooldownUntil = Date.now() + this.config.apiCooldownSeconds * 1000;
+        this.suggestionApiCooldownUntil =
+          Date.now() + this.config.suggestionApiCooldownSeconds * 1000;
         this.lastSuggestionApiError = error instanceof Error ? error.message : String(error);
         logger.debug('intent-sense suggestions failed', {
           event: 'intent-sense-suggestions-failed',
@@ -2697,18 +2714,36 @@ export class IntentSenseService {
   // ── 消息读取（内部）─────────────────────────────────────────────────────
 
   /** 只查这批消息及 @ 涉及的本地资料，缺失时仍以消息自带身份生成上下文。 */
+  private async suggestionGroupName(
+    kind: IntentConversationKind,
+    conv: string,
+  ): Promise<string | undefined> {
+    if (kind !== 'group') return undefined;
+    try {
+      const detail = await this.session.groupDetail?.getDetail(BigInt(conv));
+      const name = detail?.remark?.trim() || detail?.groupName?.trim();
+      return name || undefined;
+    } catch (error) {
+      logger.debug('intent-sense suggestion group name lookup failed', logErrorContext(error));
+      return undefined;
+    }
+  }
+
   private async suggestionPeople(
     kind: IntentConversationKind,
     conv: string,
     rows: readonly SenseRow[],
   ): Promise<SuggestionPerson[]> {
     const mentions = rows.flatMap((row) => suggestionMentions(row.elementsRaw));
+    const replySenders = rows.flatMap((row) => suggestionReplySenders(row.elementsRaw));
     const uids = [
       ...new Set(
         [
           this.session.selfUid,
+          ...(kind === 'c2c' ? [conv] : []),
           ...rows.map((row) => row.senderUid),
           ...mentions.map((mention) => mention.uid),
+          ...replySenders.map((sender) => sender.uid),
         ].filter((uid): uid is string => Boolean(uid)),
       ),
     ];
@@ -2718,43 +2753,50 @@ export class IntentSenseService {
           this.session.context.uin?.toString(),
           ...rows.map((row) => row.senderUin),
           ...mentions.map((mention) => mention.uin),
+          ...replySenders.map((sender) => sender.uin),
         ].filter((uin): uin is string => Boolean(uin && /^[1-9]\d*$/.test(uin))),
       ),
     ];
-    const people: SuggestionPerson[] = [];
-    try {
-      const profiles = (await this.session.profileInfo?.profilesByUids(uids)) ?? [];
-      people.push(
-        ...profiles.map((p) => ({ uid: p.uid, uin: String(p.uin), name: p.remark || p.nick })),
-      );
-    } catch (error) {
-      logger.debug('intent-sense suggestion profile lookup failed', logErrorContext(error));
-    }
-    if (kind === 'group') {
-      const lookups = [
-        () => this.session.groupMembers?.getMembersByUids(BigInt(conv), uids),
-        () => this.session.groupMembers?.getMembersByUins(BigInt(conv), uins.map(BigInt)),
-      ];
-      const groups = await Promise.all(
-        lookups.map(async (lookup) => {
-          try {
-            return (await lookup()) ?? [];
-          } catch (error) {
-            logger.debug('intent-sense suggestion member lookup failed', logErrorContext(error));
-            return [];
-          }
-        }),
-      );
-      for (const members of groups)
-        people.push(
-          ...members.map((p) => ({
-            uid: p.uid,
-            uin: String(p.uin),
-            name: p.card || p.nick,
-          })),
-        );
-    }
-    return people;
+    const [profiles, groupLists] = await Promise.all([
+      (async () => {
+        try {
+          return (await this.session.profileInfo?.profilesByUids(uids)) ?? [];
+        } catch (error) {
+          logger.debug('intent-sense suggestion profile lookup failed', logErrorContext(error));
+          return [];
+        }
+      })(),
+      kind === 'group'
+        ? Promise.all(
+            [
+              () => this.session.groupMembers?.getMembersByUids(BigInt(conv), uids),
+              () => this.session.groupMembers?.getMembersByUins(BigInt(conv), uins.map(BigInt)),
+            ].map(async (lookup) => {
+              try {
+                return (await lookup()) ?? [];
+              } catch (error) {
+                logger.debug(
+                  'intent-sense suggestion member lookup failed',
+                  logErrorContext(error),
+                );
+                return [];
+              }
+            }),
+          )
+        : Promise.resolve([]),
+    ]);
+    const members = groupLists.flat();
+    // 名称优先级：好友备注 > 群名片 > 昵称（后写入覆盖先写入）。
+    return [
+      ...members.map((p) => ({ uid: p.uid, uin: String(p.uin), name: p.nick || undefined })),
+      ...profiles.map((p) => ({ uid: p.uid, uin: String(p.uin), name: p.nick || undefined })),
+      ...members
+        .filter((p) => p.card)
+        .map((p) => ({ uid: p.uid, uin: String(p.uin), name: p.card })),
+      ...profiles
+        .filter((p) => p.remark)
+        .map((p) => ({ uid: p.uid, uin: String(p.uin), name: p.remark })),
+    ];
   }
 
   private async prepareImageRows(
@@ -2913,28 +2955,18 @@ export class IntentSenseService {
         senderUid: m.senderUid,
         senderUin: m.senderUin.toString(),
         sendTime: Number(m.sendTime),
-        text: elementsToSenseText(m.elements, feature !== 'suggestions'),
+        text:
+          feature === 'suggestions'
+            ? suggestionElementsToText(m.elements)
+            : elementsToSenseText(m.elements, true),
         elementsRaw: m.elements,
       };
     };
     const toRoamingRow = (message: GapFetchedMessage): SenseTimelineRow => {
       const elements = message.elements.map(
         (element): SenseElement => ({
+          ...(element.data as Record<string, unknown>),
           kind: element.type,
-          ...(element.type === 'pic' || element.type === 'mface' || element.type === 'reply'
-            ? { ...element.data }
-            : {}),
-          ...(element.type === 'text' || element.type === 'at'
-            ? {
-                textContent: element.data.textContent,
-                ...(element.type === 'at' ? { atTargetUid: element.data.atTargetUid } : {}),
-              }
-            : {}),
-          ...(element.type === 'face' ? { faceText: element.data.faceText } : {}),
-          ...(element.type === 'ark' ? { arkData: element.data.arkData } : {}),
-          ...(element.type === 'markdown'
-            ? { markdownTextSummary: element.data.markdownTextSummary }
-            : {}),
         }),
       );
       return {
@@ -2951,7 +2983,10 @@ export class IntentSenseService {
           senderUid: message.senderUid,
           senderUin: message.senderUin,
           sendTime: Number(message.sendTime),
-          text: elementsToSenseText(elements, feature !== 'suggestions'),
+          text:
+            feature === 'suggestions'
+              ? suggestionElementsToText(elements)
+              : elementsToSenseText(elements, true),
           elementsRaw: elements,
           status:
             feature === 'suggestions'

@@ -1,3 +1,4 @@
+import { AnimatedDetails } from '../components/AnimatedDetails';
 import { ConversationActionsMenu } from '../components/ConversationActionsMenu';
 import { downloadTaskFile } from '../lib/taskDownload';
 import { filterByName } from '../lib/nameSearch';
@@ -2453,7 +2454,7 @@ function ExportToolBody({
                   ) : null}
                   {contactScope === 'friends' ? (
                     <>
-                      <details className="weq-export-contact-categories">
+                      <AnimatedDetails className="weq-export-contact-categories">
                         <summary>
                           好友分组 ·{' '}
                           <NumericText>
@@ -2467,7 +2468,7 @@ function ExportToolBody({
                           selected={catSelection}
                           onChange={setCatSelection}
                         />
-                      </details>
+                      </AnimatedDetails>
                       <ContactScopePicker
                         key={`${accountUin}:friends`}
                         scopeKey={`${accountUin}:friends`}
@@ -2782,6 +2783,7 @@ function ExportToolBody({
                 }}
                 exports={uiTasks}
                 exportError={tasks.error?.message}
+                exportErrorCause={tasks.error}
                 loadingExports={tasks.isLoading}
                 onOpenClone={onOpenClone}
                 autoSelectId={autoSelectTaskId}

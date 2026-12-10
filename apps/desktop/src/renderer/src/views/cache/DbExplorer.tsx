@@ -28,6 +28,7 @@ import type { DbObject } from '@weq/service';
 import { trpc } from '../../trpc/client';
 import { DbDataGrid } from './DbDataGrid';
 import { SqlConsole } from './SqlConsole';
+import { useSurfaceRemovalFade } from '../../hooks/useSurfaceRemovalFade';
 import { InlineSkeleton, TreeSkeleton } from './CacheSkeleton';
 import { EmptyState } from '../../components/EmptyState';
 import { useTabActive } from '../../components/RetainedTabs.shared';
@@ -73,6 +74,7 @@ export function DbExplorer({
   const [dbPath, setDbPath] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const picker = useRef<HTMLDivElement>(null);
+  useSurfaceRemovalFade(picker, { enabled: pickerOpen });
   useSurfaceEscapeDismissal(picker, () => setPickerOpen(false), active && pickerOpen);
   const [selectedTable, setSelectedTable] = useState<string | null>(null);
   const [subTab, setSubTab] = useState<SubTab>('data');
@@ -171,6 +173,7 @@ export function DbExplorer({
             {pickerOpen ? (
               <div
                 ref={picker}
+                data-weq-surface-motion="enter"
                 data-weq-escape-surface
                 className="weq-cache-dbpick-menu"
                 role="listbox"

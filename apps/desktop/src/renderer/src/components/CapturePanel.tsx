@@ -2,6 +2,7 @@ import { accountGatewayPath } from '../lib/accountGateway';
 import { ToolbarLabel } from './CompactToolbar';
 import { observeCompactToolbar } from './CompactToolbar.shared';
 import { FormSelect } from './FormSelect';
+import { useTabPanelMotion } from '../hooks/useTabPanelMotion';
 import { NumericText } from './NumericText';
 import * as timeFormat from '@weq/time';
 /**
@@ -206,6 +207,7 @@ function FrameDetail({
   const payload = useMemo(() => framePayload(frame), [frame]);
   const decoded = useMemo(() => (payload.length > 0 ? decodeAnyBytes(payload) : null), [payload]);
   const state = frameState(frame);
+  const { panel: paneRef } = useTabPanelMotion(tab);
 
   const stateText =
     state === 'decrypted' ? '已解密' : state === 'plain' ? '明文帧（未加密）' : '未解密';
@@ -241,7 +243,7 @@ function FrameDetail({
         </span>
       </div>
 
-      <div className="weq-cap-pane">
+      <div ref={paneRef} className="weq-cap-pane">
         {tab === 'overview' ? (
           <KvGrid
             rows={[

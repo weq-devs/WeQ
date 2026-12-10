@@ -27,8 +27,27 @@ const TABLE = 'gap_msg';
 const NATIVE_TABLE = 'native_gap_msg';
 const PROTOCOL_TABLE = 'protocol_gap_msg';
 const OBSERVATION_TABLE = 'protocol_gap_observation';
+const SENT_FILE_TABLE = 'protocol_sent_file';
 const CONFIRMED_SENT =
   "json_extract(payload,'$.localSent')=1 AND (kind='group' OR nt_seq_verified=1)";
+
+export interface SentFileRecord {
+  kind: 'c2c' | 'group';
+  conv: string;
+  fileToken: string;
+  senderUid: string;
+  sentAt?: number;
+}
+
+function fileTokensOf(message: GapFetchedMessage): string[] {
+  const tokens: string[] = [];
+  for (const element of message.elements) {
+    if (element.type !== 'file') continue;
+    const token = typeof element.data.fileToken === 'string' ? element.data.fileToken.trim() : '';
+    if (token) tokens.push(token);
+  }
+  return tokens;
+}
 
 /** SQLite 存不了 bigint 字段值，渲染元素里又有 elementId/origMsgId 等 bigint，JSON 序列化时包一层。 */
 function serializeJson(value: unknown): string {
@@ -203,7 +222,14 @@ export class RoamMsgCacheDb {
        )`,
       null,
     );
-    return rows.map((row) => parseProtocolMessage(row[0]!));
+    const latest = new Map<string, GapFetchedMessage>();
+    for (const row of rows) {
+      const message = parseProtocolMessage(row[0]!);
+      const key = `${message.kind}:${message.conv}`;
+      const previous = latest.get(key);
+      if (!previous || compareMessageOrder(message, previous) > 0) latest.set(key, message);
+    }
+    return [...latest.values()];
   }
 
   /** 只按发送索引读取未读区间内已确认的自发序号。 */
@@ -435,7 +461,8 @@ export class RoamMsgCacheDb {
         return descending ? -order : order;
       })
       .slice(0, Math.max(1, Math.min(2000, limit)));
-    return descending ? messages.reverse() : messages;
+    const ordered = descending ? messages.reverse() : messages;
+    return metadataOnly ? ordered : this.markSentFiles(kind, conv, ordered);
   }
 
   /** 只查日历当前范围内的会话，按现有索引判断有无缓存。 */
@@ -559,7 +586,7 @@ export class RoamMsgCacheDb {
       seq = BigInt(page.at(-1)!.msgSeq);
       id = page.at(-1)!.msgId;
     }
-    return combineCache(legacy, native, protocol);
+    return this.markSentFiles(kind, conv, combineCache(legacy, native, protocol));
   }
 
   /** 按 msgId 找一条已缓存的缺失消息（媒体补全 / 文件下载回查用）。 */
@@ -583,8 +610,12 @@ export class RoamMsgCacheDb {
        ${recalledOnly ? "WHERE json_type(payload,'$.recall')='object'" : ''}`,
       [msgId, msgId],
     );
-    if (cached)
-      return Number(cached[0]) ? parseProtocolMessage(cached[1]!) : nativeRow([cached[1]!]);
+    if (cached) {
+      const message = Number(cached[0])
+        ? parseProtocolMessage(cached[1]!)
+        : nativeRow([cached[1]!]);
+      return (await this.markSentFiles(message.kind, message.conv, [message]))[0] ?? message;
+    }
     if (recalledOnly) return null; // 旧格式 gap_msg 无撤回元数据。
     const rows = await this.nt.executeSql(
       this.dbPath,
@@ -593,7 +624,9 @@ export class RoamMsgCacheDb {
         WHERE msg_id = ? LIMIT 1`,
       [msgId],
     );
-    return rows.length > 0 ? rowToMessage(rows[0]!) : null;
+    if (rows.length === 0) return null;
+    const message = rowToMessage(rows[0]!);
+    return (await this.markSentFiles(message.kind, message.conv, [message]))[0] ?? message;
   }
 
   async resolveReplySeq(
@@ -814,6 +847,70 @@ export class RoamMsgCacheDb {
     await next;
   }
 
+  async recordSentFile(entry: SentFileRecord): Promise<void> {
+    const fileToken = entry.fileToken.trim();
+    if (!entry.conv || !fileToken) return;
+    await this.ensureSchema();
+    const run = async () => {
+      try {
+        await this.nt.executeSqlWrite(
+          this.dbPath,
+          `INSERT OR REPLACE INTO ${SENT_FILE_TABLE}(kind,conv,file_token,sender_uid,sent_at)
+           VALUES (?,?,?,?,?)`,
+          [
+            entry.kind,
+            entry.conv,
+            fileToken,
+            entry.senderUid,
+            entry.sentAt ?? Math.floor(Date.now() / 1000),
+          ],
+        );
+      } finally {
+        this.nt.closeDb(this.dbPath);
+      }
+    };
+    const next = this.storeQueue.then(run, run);
+    this.storeQueue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    await next;
+  }
+
+  private async markSentFiles(
+    kind: 'c2c' | 'group',
+    conv: string,
+    messages: GapFetchedMessage[],
+  ): Promise<GapFetchedMessage[]> {
+    const tokens = new Set<string>();
+    for (const message of messages) {
+      if (message.localSent || message.sentFromWeq) continue;
+      for (const token of fileTokensOf(message)) tokens.add(token);
+    }
+    if (tokens.size === 0) return messages;
+    const rows = await scheduleDatabase(
+      this.dbPath,
+      () =>
+        this.nt.executeSql(
+          this.dbPath,
+          `SELECT file_token, sender_uid FROM ${SENT_FILE_TABLE}
+           WHERE kind=? AND conv=? AND file_token IN (SELECT value FROM json_each(?))`,
+          [kind, conv, JSON.stringify([...tokens])],
+        ),
+      this.nt,
+    );
+    if (rows.length === 0) return messages;
+    const sentByToken = new Map(rows.map((row) => [String(row[0] ?? ''), String(row[1] ?? '')]));
+    return messages.map((message) => {
+      if (message.localSent || message.sentFromWeq) return message;
+      const matched = fileTokensOf(message).some((token) => {
+        const senderUid = sentByToken.get(token);
+        return senderUid !== undefined && (!senderUid || senderUid === message.senderUid);
+      });
+      return matched ? { ...message, sentFromWeq: true } : message;
+    });
+  }
+
   /** 关闭缓存的 native 连接（账号切换 / 退出时调用）。 */
   close(): void {
     try {
@@ -880,6 +977,13 @@ export class RoamMsgCacheDb {
       `CREATE TABLE IF NOT EXISTS ${OBSERVATION_TABLE}(kind TEXT NOT NULL,conv TEXT NOT NULL,
        msg_seq INTEGER NOT NULL,raw_hash TEXT NOT NULL,reason TEXT NOT NULL,protocol_raw TEXT NOT NULL,
        PRIMARY KEY(kind,conv,msg_seq,raw_hash))`,
+      null,
+    );
+    await this.nt.executeSqlWrite(
+      this.dbPath,
+      `CREATE TABLE IF NOT EXISTS ${SENT_FILE_TABLE}(kind TEXT NOT NULL,conv TEXT NOT NULL,
+       file_token TEXT NOT NULL,sender_uid TEXT NOT NULL,sent_at INTEGER NOT NULL,
+       PRIMARY KEY(kind,conv,file_token))`,
       null,
     );
     await this.nt.executeSqlWrite(

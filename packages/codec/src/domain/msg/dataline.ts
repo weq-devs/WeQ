@@ -31,6 +31,9 @@ export const DATALINE_DEVICE_NAME: Readonly<Record<DatalineDevice, string>> = {
 /** 约定为「本机（自己）」的设备——发自它的消息算作我发的。 */
 export const DATALINE_SELF_DEVICE: DatalineDevice = 'pc';
 
+/** 本机（电脑）设备伪 uid，用作 WeQ 发往手机/平板消息的发送者身份。 */
+export const DATALINE_SELF_UID = 'u_rK7NMsbv2ZjEGPdCuOiCfw';
+
 /** 该 uid 是否是数据线设备伪 uid。 */
 export function isDatalineUid(uid: string): boolean {
   return Object.hasOwn(DATALINE_UID_TO_DEVICE, uid);

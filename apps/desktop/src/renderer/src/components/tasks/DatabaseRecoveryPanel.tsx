@@ -1,3 +1,4 @@
+import { AnimatedDetails } from '../AnimatedDetails';
 import { useRef, useState } from 'react';
 import { AlertTriangle, ChevronDown, SkipForward, Square, Wrench } from 'lucide-react';
 import type { ExportTask } from '@weq/service';
@@ -65,7 +66,7 @@ export function DatabaseRecoveryPanel({
           本次任务遇到其他损坏区间时，也跳过并继续
         </label>
       )}
-      <details>
+      <AnimatedDetails>
         <summary>
           <ChevronDown size={13} aria-hidden />
           读取详情
@@ -84,7 +85,7 @@ export function DatabaseRecoveryPanel({
           </p>
         ))}
         {request.error && <p>{request.error}</p>}
-      </details>
+      </AnimatedDetails>
       {error && <p role="alert">{error}</p>}
       {request.decisionPending && <p role="status">已确认，正在等待当前导出让出执行位置。</p>}
       <div className="weq-database-recovery-actions">

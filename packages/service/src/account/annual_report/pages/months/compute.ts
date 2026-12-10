@@ -16,18 +16,24 @@ import type { MonthCompanionCell, MonthsPageData, CarryoverMonth } from './types
  */
 
 /**
- * 榜上只放好友名单里的人：公众号 / 服务号偶尔自动回复也能过「双向来往」
- * 门槛。buddy_list 是「是不是好友」的权威来源；拉取失败时返回 null 退回
- * 不过滤 —— 不能因为名单挂了就把月历清空。
+ * 排除已知机器人与账号自身，不再按 `buddy_list` 一刀切——已删好友、临时会话等
+ * 真实双向私聊同样进月历；公众号/服务号/数据线/AI助手已在 `peerDayTallies` 按 40010 排除。
  */
-async function buddyUidSet(q: import('../../types').ReportQueries): Promise<Set<string> | null> {
+async function excludedPeerUids(q: import('../../types').ReportQueries): Promise<Set<string>> {
+  const excluded = new Set<string>();
   try {
-    const buddies = await q.buddies.list();
-    const uids = new Set(buddies.map((buddy) => buddy.uid));
-    return uids.size > 0 ? uids : null;
+    const bots = await q.meta?.botUids?.();
+    if (bots) for (const uid of bots) if (uid) excluded.add(uid);
   } catch {
-    return null;
+    // 机器人名录缺失时退回不过滤
   }
+  try {
+    const self = await q.meta?.selfIdentity?.();
+    if (self?.uid) excluded.add(self.uid);
+  } catch {
+    // 身份读取失败时退回不过滤
+  }
+  return excluded;
 }
 
 export const monthsPage: ReportPageDefinition<MonthsPageData> = {
@@ -35,7 +41,7 @@ export const monthsPage: ReportPageDefinition<MonthsPageData> = {
     id: 'months',
     title: '陪你走过12个月',
     description: '十二个月的榜首轮流坐，有人却始终没下过榜。',
-    order: 12,
+    order: 5,
     version: '0.1.0',
     apiVersion: 1,
     category: '私聊',
@@ -55,9 +61,10 @@ export const monthsPage: ReportPageDefinition<MonthsPageData> = {
   },
   compute: async ({ year, q }): Promise<MonthsPageData> => {
     const { startSec, endSec } = reportYearUnixRange(year);
-    const tallies = await q.c2c.peerDayTallies(startSec, endSec);
-    // 公众号 / 服务号不配霸占月历 —— 见 buddyUidSet。
-    const buddies = await buddyUidSet(q);
+    const [tallies, excluded] = await Promise.all([
+      q.c2c.peerDayTallies(startSec, endSec),
+      excludedPeerUids(q),
+    ]);
 
     /**
      * 「走过的月份」：当年只画到当前月为止 —— 未来的月份还没有资格。
@@ -74,7 +81,7 @@ export const monthsPage: ReportPageDefinition<MonthsPageData> = {
 
     for (const row of tallies) {
       if (!row.date || !row.peerUid) continue;
-      if (buddies !== null && !buddies.has(row.peerUid)) continue;
+      if (excluded.has(row.peerUid)) continue;
       const month = Number(row.date.slice(5, 7));
       if (!Number.isInteger(month) || month < 1 || month > currentYearMonths) continue;
       const bucket = monthBuckets[month - 1]!;
@@ -134,7 +141,7 @@ export const monthsPage: ReportPageDefinition<MonthsPageData> = {
       );
       for (const row of lyTallies) {
         if (!row.date || !row.peerUid) continue;
-        if (buddies !== null && !buddies.has(row.peerUid)) continue;
+        if (excluded.has(row.peerUid)) continue;
         const month = Number(row.date.slice(5, 7));
         if (!Number.isInteger(month) || month <= currentYearMonths || month > 12) continue;
         const bucket = lyBuckets[month - 1]!;

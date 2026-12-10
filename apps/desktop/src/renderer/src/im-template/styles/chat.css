@@ -2088,6 +2088,10 @@ button.group-info-heading {
   max-inline-size: calc(100% - 1.5rem);
 }
 
+.group-info-member-row .member-name-with-badge > .group-member-role-badge + .member-badge {
+  flex-shrink: 1;
+}
+
 .group-info-member-row.has-sort-detail {
   min-height: 44px;
 }
@@ -4281,6 +4285,14 @@ html[data-theme='dark'] .chat-empty-logo {
   align-items: center;
   gap: 14px;
   min-width: 0;
+  animation: weq-fade-in var(--weq-motion-enter, 160ms)
+    var(--weq-motion-ease, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .selection-bar {
+    animation: none;
+  }
 }
 
 .selection-bar-info {

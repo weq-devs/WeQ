@@ -46,6 +46,7 @@ import { useQQReadActivity } from '../hooks/useQQAutoRefresh';
 import type { QQWriteBinding } from '../hooks/useQQWriteSession';
 import { openExternalLink } from '../lib/openExternalLink';
 import { client, trpc } from '../trpc/client';
+import { fadeInSurface } from '../lib/surfaceMotion';
 import '../styles/channel.css';
 
 type GuildOutput = inferRouterOutputs<AppRouter>['account']['guild'];
@@ -414,6 +415,14 @@ export function ChannelView({
     }
   }, [active]);
   const contentRef = useRef<HTMLDivElement>(null);
+  const channelViewKey = `${guild ?? ''}:${channelId ?? ''}:${tab}:${searchKeyword}`;
+  const previousChannelViewKey = useRef(channelViewKey);
+  useLayoutEffect(() => {
+    if (previousChannelViewKey.current === channelViewKey) return;
+    previousChannelViewKey.current = channelViewKey;
+    const motion = fadeInSurface(contentRef.current);
+    return () => motion?.cancel();
+  }, [channelViewKey]);
   const moreRef = useRef<HTMLButtonElement>(null);
   const olderRef = useRef<HTMLDivElement>(null);
   // 往前翻页前记录滚动高度，插到顶部后按增量补回视口，阅读位置不跳。

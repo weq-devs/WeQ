@@ -27,7 +27,7 @@ import {
   renderProtocolMessageDecoration,
   type RenderElement,
 } from './msg_view';
-import { RoamMsgCacheDb } from './roam_msg_cache';
+import { RoamMsgCacheDb, type SentFileRecord } from './roam_msg_cache';
 import type { UnreadSequenceRange } from './unread_info';
 import type { DeletedMsgStore } from './deleted_msgs';
 import { mediaElementFromRenderElement, type MediaElement } from './media_url';
@@ -38,7 +38,7 @@ import { dirname } from 'node:path';
 import { decodeSsoHistoryWindow } from './sso_history_window';
 import type { RecallInfo } from './msg';
 import type { RecallArchive } from './recall_archive';
-import { compareMessageOrder } from '@weq/codec';
+import { compareMessageOrder, isDatalineUid } from '@weq/codec';
 import { mergeRoamingTimeline } from '../common/roaming_timeline';
 import type { RecallMessageParams } from './group_moderation';
 
@@ -247,9 +247,11 @@ export class GapHistoryService {
       []
     ).filter((row) => !this.deleted?.isHiddenCached(row));
     if (!archived.length) return rows;
-    return mergeRoamingTimeline(kind, [], [...archived, ...rows], { descending, limit }).sort(
-      compareMessageOrder,
-    );
+    return mergeRoamingTimeline(kind, [], [...archived, ...rows], {
+      descending,
+      limit,
+      allowZeroSeq: startSeq === 0 && kind === 'c2c' && isDatalineUid(conv),
+    }).sort(compareMessageOrder);
   }
 
   async latestSent(): Promise<GapFetchedMessage[]> {
@@ -313,6 +315,11 @@ export class GapHistoryService {
     for (let i = 0; i < messages.length; i += 80) await this.cache.store(messages.slice(i, i + 80));
   }
 
+  /** 记录通过 WeQ 发出的文件标识，供后续漫游记录识别来源而不标成「漫游」。 */
+  async retainSentFile(entry: SentFileRecord): Promise<void> {
+    await this.cache.recordSentFile(entry);
+  }
+
   async cachedForExport(
     kind: 'c2c' | 'group',
     conv: string,
@@ -320,18 +327,23 @@ export class GapHistoryService {
   ): Promise<GapFetchedMessage[]> {
     const cached = await this.cache.allForExport(kind, conv);
     const archived = (await this.recallArchive?.list(kind, conv)) ?? [];
-    const rows = mergeRoamingTimeline(kind, [], [...archived, ...cached]);
+    const rows = mergeRoamingTimeline(kind, [], [...archived, ...cached], {
+      allowZeroSeq: kind === 'c2c' && isDatalineUid(conv),
+    });
     return includeHidden ? rows : rows.filter((row) => !this.deleted?.isHiddenCached(row));
   }
 
   async cachedDeleted(kind: 'c2c' | 'group', conv: string, ids: readonly string[]) {
+    const allowZeroSeq = kind === 'c2c' && isDatalineUid(conv);
     const keys = ids.flatMap((id) => {
-      const match = /^roaming:(?:(?:native|protocol):)?([1-9]\d*):(-?\d+)$/.exec(id);
+      const match = /^roaming:(?:(?:native|protocol):)?(\d+):(-?\d+)$/.exec(id);
+      if (!match) return [];
+      if (match[1] === '0' && !allowZeroSeq) return [];
       return match ? [[match[1]!, match[2]!] as const] : [];
     });
     const rows = await this.cache.allForExport(kind, conv, keys);
     const archived = (await this.recallArchive?.byKeys(kind, conv, keys)) ?? [];
-    return mergeRoamingTimeline(kind, [], [...archived, ...rows]);
+    return mergeRoamingTimeline(kind, [], [...archived, ...rows], { allowZeroSeq });
   }
 
   /** 仅枚举可见缓存会话，不联网；供即时分析目录发现缓存独有对象。 */
@@ -354,7 +366,7 @@ export class GapHistoryService {
     return this.cache.query(
       kind,
       conv,
-      1,
+      kind === 'c2c' && isDatalineUid(conv) ? 0 : 1,
       Number.MAX_SAFE_INTEGER,
       kind === 'c2c',
       limit,

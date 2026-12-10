@@ -7,7 +7,7 @@ import '../../styles/gift-mall.css';
 
 function GiftLoading({ title, onClose }: { title: string; onClose: () => void }) {
   return (
-    <OverlayLayer presentation="modal" className="weq-gift-layer" onClose={onClose}>
+    <OverlayLayer presentation="modal" fade={false} className="weq-gift-layer" onClose={onClose}>
       <div className="weq-gift-dialog" role="dialog" aria-label={title} aria-modal="true">
         <header className="weq-gift-head">
           <strong className="weq-gift-title">{title}</strong>

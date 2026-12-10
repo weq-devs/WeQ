@@ -12,6 +12,7 @@ import { MsgService } from '../src/account/msg';
 import { UserConfigService } from '../src/bootstrap/user_config';
 import { MessageSendService } from '../src/account/message_send';
 import { encode, MSG_CONTENT, PUSH_MSG_BODY, SEND_MESSAGE_RESPONSE } from '@weqbot/protocol';
+import { mergeRoamingTimeline, mergeRoamingWindow } from '../src/common/roaming_timeline';
 import { databasePerformance } from '@weq/db';
 
 const roots: string[] = [];
@@ -614,6 +615,77 @@ describe('offline roaming timeline cache pages', () => {
       });
     },
   );
+  it('已发文件记录的 fileToken 在漫游查询、导出与按 ID 回查中都补标 sentFromWeq', async () => {
+    const { cache, path, nt } = setup();
+    await cache.recordSentFile({
+      kind: 'group',
+      conv: 'synthetic-conversation',
+      fileToken: '/sent-group-file-token',
+      senderUid: 'u_sender',
+    });
+    const ownFile: GapFetchedMessage = {
+      ...message(13353, 'group'),
+      msgId: '99001',
+      msgRandom: '99001',
+      senderUid: 'u_sender',
+      sourceFormat: 'protocol',
+      elements: [
+        {
+          type: 'file',
+          data: {
+            elementId: 0n,
+            fileName: 'master.mp3',
+            filePath: '',
+            fileSize: 6_900_000,
+            fileToken: '/sent-group-file-token',
+          },
+        },
+      ],
+    };
+    const otherSenderFile: GapFetchedMessage = {
+      ...ownFile,
+      msgSeq: '13354',
+      msgId: '99002',
+      msgRandom: '99002',
+      senderUid: 'u_other',
+    };
+    const unrelatedFile: GapFetchedMessage = {
+      ...ownFile,
+      msgSeq: '13355',
+      msgId: '99003',
+      msgRandom: '99003',
+      elements: [
+        {
+          type: 'file',
+          data: {
+            elementId: 0n,
+            fileName: 'other.mp3',
+            filePath: '',
+            fileSize: 1024,
+            fileToken: '/other-file-token',
+          },
+        },
+      ],
+    };
+    await cache.store([ownFile, otherSenderFile, unrelatedFile]);
+
+    const reopened = new RoamMsgCacheDb(nt, path);
+    const queried = await reopened.query('group', 'synthetic-conversation', 13353, 13355);
+    expect(queried.map((row) => [row.msgSeq, row.sentFromWeq])).toEqual([
+      ['13353', true],
+      ['13354', undefined],
+      ['13355', undefined],
+    ]);
+    const exported = await reopened.allForExport('group', 'synthetic-conversation');
+    expect(exported.map((row) => [row.msgSeq, row.sentFromWeq])).toEqual([
+      ['13353', true],
+      ['13354', undefined],
+      ['13355', undefined],
+    ]);
+    expect((await reopened.findByMsgId('99001'))?.sentFromWeq).toBe(true);
+    expect((await reopened.findByMsgId('99002'))?.sentFromWeq).toBeUndefined();
+    expect((await reopened.findByMsgId('99003'))?.sentFromWeq).toBeUndefined();
+  });
   it('reads group cache pages in either direction, including cache-only history', async () => {
     const { cache, history } = setup();
     await cache.store(Array.from({ length: 120 }, (_, i) => message(i + 1)));
@@ -685,5 +757,146 @@ describe('offline roaming timeline cache pages', () => {
     expect(reloaded.showMessageDate).toBe(false);
     expect(reloaded.showMessageTime).toBe(true);
     expect(reopened.getSettings().preferCdn).toBe(true);
+  });
+
+  it('设备会话零序号自发文件按时间混排并与本地同 fileToken 去重，普通私聊仍拒绝零序号', async () => {
+    const { cache, history } = setup();
+    const padUid = 'u_l7jpPIZxQo0mzJwoEt-SKw';
+    const sentVideo: GapFetchedMessage = {
+      kind: 'c2c',
+      conv: padUid,
+      msgId: '91001',
+      msgSeq: '0',
+      msgRandom: '91001',
+      senderUid: 'u_rK7NMsbv2ZjEGPdCuOiCfw',
+      senderUin: '10000',
+      sendTime: '1796784874',
+      sourceFormat: 'protocol',
+      localSent: true,
+      ntSeqVerified: true,
+      elements: [
+        {
+          type: 'file',
+          data: {
+            fileName: 'video.mp4',
+            fileSize: 83403709,
+            fileToken: '/11111111-2222-3333-4444-555555555555',
+          },
+        },
+      ],
+    };
+    await cache.store([sentVideo]);
+    const cached = await history.cachedTimeline('c2c', padUid, 0, 0xffffffff, 50, true);
+    expect(cached.map((r) => r.msgId)).toEqual(['91001']);
+
+    const localOlder = {
+      msgId: '7710648031068635687',
+      msgSeq: '0',
+      sendTime: '1795275143',
+      senderUid: padUid,
+      elements: [{ type: 'text', data: { textContent: 'Ces' } }],
+    };
+    const merged = mergeRoamingTimeline('c2c', [localOlder], cached, {
+      min: 0n,
+      max: 0xffffffffn,
+      allowZeroSeq: true,
+    });
+    expect(merged.map((r) => r.msgId)).toEqual(['7710648031068635687', '91001']);
+    // 普通私聊不传 allowZeroSeq 时绝不纳入零序号缓存。
+    expect(mergeRoamingTimeline('c2c', [localOlder], cached).map((r) => r.msgId)).toEqual([
+      '7710648031068635687',
+    ]);
+    // 若未来 QQ 本地库同步回同一 fileToken，自动去重。
+    const syncedSameFile = {
+      msgId: '7717000000000000001',
+      msgSeq: '0',
+      sendTime: '1796784875',
+      senderUid: 'u_rK7NMsbv2ZjEGPdCuOiCfw',
+      elements: [
+        {
+          type: 'file',
+          data: {
+            fileName: 'video.mp4',
+            fileSize: 83403709,
+            fileToken: '/11111111-2222-3333-4444-555555555555',
+          },
+        },
+      ],
+    };
+    const deduped = mergeRoamingTimeline('c2c', [localOlder, syncedSameFile], cached, {
+      min: 0n,
+      max: 0xffffffffn,
+      allowZeroSeq: true,
+    });
+    expect(deduped.map((r) => r.msgId)).toEqual(['7710648031068635687', '7717000000000000001']);
+
+    // 窗口合并在设备会话区间内也能补入零序号自发文件。
+    const localNewer = { ...localOlder, msgId: '7719000000000000001', sendTime: '1796790000' };
+    const windowed = mergeRoamingWindow('c2c', [localOlder, localNewer], cached, {
+      allowZeroSeq: true,
+    });
+    expect(windowed.map((r) => r.msgId)).toEqual([
+      '7710648031068635687',
+      '91001',
+      '7719000000000000001',
+    ]);
+  });
+
+  it('MsgService 数据线会话列表与本地分页合并 WeQ 自发设备文件', async () => {
+    const padUid = 'u_l7jpPIZxQo0mzJwoEt-SKw';
+    const sentVideo: GapFetchedMessage = {
+      kind: 'c2c',
+      conv: padUid,
+      msgId: '91002',
+      msgSeq: '0',
+      msgRandom: '91002',
+      senderUid: 'u_rK7NMsbv2ZjEGPdCuOiCfw',
+      senderUin: '10000',
+      sendTime: '1796784874',
+      sourceFormat: 'protocol',
+      localSent: true,
+      ntSeqVerified: true,
+      elements: [
+        {
+          type: 'file',
+          data: {
+            fileName: 'video.mp4',
+            fileSize: 83403709,
+            fileToken: '/22222222-2222-3333-4444-555555555555',
+          },
+        },
+      ],
+    };
+    const localMsg = {
+      msgId: 7710648031068635687n,
+      msgSeq: 0n,
+      targetUid: padUid,
+      targetUin: 10000n,
+      senderUid: padUid,
+      senderUin: 10000n,
+      sendTime: 1795275143n,
+      elements: [],
+    };
+    const fakeSession = {
+      uidMap: { sortNoByUid: () => undefined },
+      datalineMsgs: {
+        hasTable: async () => true,
+        listNewestHistory: async (part: { uid?: string }) =>
+          part.uid === padUid ? [localMsg] : [],
+      },
+    } as unknown as AccountSession;
+    const msgs = new MsgService(
+      fakeSession,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      async (conv) => (conv === padUid ? [sentVideo] : []),
+    );
+    const convs = await msgs.listDatalineConversations();
+    expect(convs).toEqual([{ conv: padUid, lastTime: 1796784874n, lastSeq: 0n }]);
+    const page = await msgs.getLocalMessagePage('c2c', padUid, 10);
+    expect(page.map((m) => String(m.msgId))).toEqual(['91002', '7710648031068635687']);
   });
 });

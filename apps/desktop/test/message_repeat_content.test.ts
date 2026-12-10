@@ -125,3 +125,36 @@ it('媒体和未知元素不能降级成正文占位重发', () => {
     }),
   ).toBe(false);
 });
+
+it('转发单条本地视频或图片到设备会话时改为文件发送，未落盘视频给出明确提示', () => {
+  const localVideo = {
+    type: 'video',
+    data: { fileName: 'clip.mp4', localPath: '/tmp/clip.mp4' },
+  };
+  expect(repeatSendPlan([localVideo], new Map(), false, new Map(), true)).toEqual({
+    kind: 'file',
+    path: '/tmp/clip.mp4',
+    fileName: 'clip.mp4',
+  });
+
+  const picture = { type: 'pic', data: { fileName: 'photo.png' } };
+  const bytes = new Uint8Array([1, 2, 3]);
+  expect(repeatSendPlan([picture], new Map(), false, new Map([[picture, bytes]]), true)).toEqual({
+    kind: 'file',
+    bytes,
+    fileName: 'photo.png',
+  });
+
+  const remoteOnlyVideo = {
+    type: 'video',
+    data: {
+      fileName: 'remote.mp4',
+      md5: 'a'.repeat(32),
+      contentHash: 'b'.repeat(40),
+      fileSize: 123,
+    },
+  };
+  expect(() => repeatSendPlan([remoteOnlyVideo], new Map(), false, new Map(), true)).toThrow(
+    /尚未下载到本地/,
+  );
+});

@@ -24,6 +24,7 @@ import { buildEditTree, encodeEditTree, PbEncodeError, type PbNode } from '@weq/
 import { useAppDialog } from '../../lib/dialogUtils';
 import { BlobProtoTree } from './BlobProtoTree';
 import { OverlayLayer } from '../../components/OverlayLayer';
+import '../../styles/cache.css';
 
 /** Bytes beyond this render as read-only spans (too many inputs to be usable). */
 const MAX_EDIT_BYTES = 2048;

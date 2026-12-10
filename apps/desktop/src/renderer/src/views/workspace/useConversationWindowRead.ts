@@ -10,6 +10,7 @@ import {
   recordMessageCounter,
   recordMessagePhase,
 } from '../../lib/messagePerformance';
+import { isDatalineUid } from '@weq/codec';
 import { mergeRoamingTimeline, timelineRowKey } from '../../../../shared/roaming_timeline';
 import { useWebConnection } from '../../state/webConnection';
 import { client } from '../../trpc/client';
@@ -644,7 +645,9 @@ export function useConversationWindowEntry(
           },
           show: (next, first, complete = true) => {
             if (!valid()) return;
-            const page = mergeRoamingTimeline(kind, next.rows, []);
+            const page = mergeRoamingTimeline(kind, next.rows, [], {
+              allowZeroSeq: kind === 'c2c' && isDatalineUid(conv),
+            });
             const rows =
               complete && localShown ? mergeRefreshedWindow(loadedRef.current, page, limit) : page;
             if (!complete && !localShown)

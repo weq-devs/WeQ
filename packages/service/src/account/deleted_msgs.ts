@@ -78,7 +78,7 @@ export class DeletedMsgStore {
   add(msgId: string, rec: DeletedMsgRecord): void {
     const next = { ...this.store.data };
     if (rec.source === 'sent-cache') {
-      const match = /^roaming:(?:(?:native|protocol):)?([1-9]\d*):(-?\d+)$/.exec(rec.messageId);
+      const match = /^roaming:(?:(?:native|protocol):)?(\d+):(-?\d+)$/.exec(rec.messageId);
       if (match)
         for (const format of ['', 'native:', 'protocol:']) {
           delete next[

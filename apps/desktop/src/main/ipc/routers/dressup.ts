@@ -41,6 +41,7 @@ import {
   normalizeMallItems,
   scanQqShowGallery,
   toPeerDress,
+  toPeerDressFromUsing,
   type DressMallItem,
   type QqShowGalleryEvent,
 } from '@weq/service';
@@ -904,16 +905,38 @@ export const dressupRouter = router({
     }),
 
   /**
-   * 他人的个性主页素材(挂件 / 名片 / 浮屏)。
+   * 他人的个性主页素材(挂件 / 名片 / 浮屏)，**毫秒级 SSO 优先、SSR 回退**。
    *
-   * **不预先按 qqOnline 短路** —— 那个标记只说明「本次会话注入过」,票据可能还在有效期内,
-   * 也可能标记为真而实际已过期。一律先打一次,让服务端告诉我们行不行;失败再统一转成
-   * 「需要在线实例」的提示。慢(SSR 页面几秒)但语义准确。
+   * 主路径是 `GetUserDressUsing`（trpc 原始包，不需要 vip.qq.com 的 p_skey）：
+   *  - 回名片 / 浮屏 / 来电 / 戳一戳等真实装扮，比 SSR 页快几个数量级；
+   *  - 不含气泡 / 字体 / 头像（协议层已剔除，服务端对他人恒回默认款）。
+   *
+   * 只有 SSO 抛错（QQ 离线 / 风控 / 进程切换）时才回退到原来的好友装扮 SSR 页——
+   * SSR 慢（几秒）但能补上名片沉浸视频与头像。**不能两条都无条件打一遍**，
+   * 否则每次都是 5 秒。
+   *
+   * 「SSO 成功但一条都没有」不回退：那表示对方确实没设可解析的装扮（或全是默认款），
+   * 而不是查询失败；若此时还去等几秒 SSR，没装扮的联系人会每次都慢。
+   *
+   * **不预先按 qqOnline 短路**：那个标记只说明「本次会话注入过」，票据可能还在
+   * 有效期内，也可能标记为真而实际已过期。先打一次，让服务端告诉我们行不行。
    */
   peerHome: procedure
     .input(z.object({ uin: z.string().regex(/^\d{5,}$/) }).merge(exportAccountBindingInput))
     .query(async ({ input }) => {
       const services = requireServices(input);
+      let using: Awaited<ReturnType<typeof services.peerDress.getUsingDress>> | undefined;
+      try {
+        using = await services.peerDress.getUsingDress(input.uin);
+      } catch {
+        // SSO 不可用（QQ 离线 / 风控 / 进程切换）—— 继续走 SSR 回退。
+      }
+      if (using) {
+        if (requireServices(input) !== services) throw new Error('账号已切换，请重新读取资料');
+        // 空数组也直接返回：那是「对方没设可解析的装扮」，不是查询失败。
+        return toPeerDressFromUsing(using);
+      }
+
       if (!webQqOnline(services)) throw new Error(PEER_HOME_HINT);
       let dress: Awaited<ReturnType<typeof services.webQuery.getFriendDress>>;
       try {

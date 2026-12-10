@@ -1,3 +1,4 @@
+import { AnimatedDetails } from '../AnimatedDetails';
 import { dateFormatter, clockFormatter } from '@weq/time';
 import { type PointerEvent, useId, useMemo, useRef, useState } from 'react';
 import { area, curveMonotoneX, line, pointer, scaleLinear, scaleTime } from 'd3';
@@ -91,10 +92,10 @@ export function DetailTree({ value }: { value: unknown }) {
             <div key={key} className="weq-perf-value-group">
               <dt>{label}</dt>
               <dd>
-                <details>
+                <AnimatedDetails>
                   <summary>查看明细</summary>
                   <DetailTree value={item} />
-                </details>
+                </AnimatedDetails>
               </dd>
             </div>
           );

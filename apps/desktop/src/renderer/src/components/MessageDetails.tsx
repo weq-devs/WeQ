@@ -7,10 +7,13 @@ import type { MessageDetailsSelection } from '../im-template/template/messageCon
 import { messageCardElements } from '../im-template/template/messageContextMenu.shared';
 import { copyTextToClipboard } from '../im-template/template/clipboard';
 import { renderDefaultMessageContent } from '../im-template/template/messageRenderers';
+import { resolveMessageSender } from '../im-template/template/conversationDisplay';
+import { Avatar } from '../im-template/template/primitives';
 import { messageContentText } from '../lib/messageClipboard';
 import { messageCardJson } from '../lib/messageCardJson';
 import { useRenderDocument } from '../lib/renderDocument';
 import type { ForwardRecordWire } from '../state/forwardWindow';
+import { BlobHexModal } from '../views/cache/BlobHexModal';
 import { MessageDecorationCard } from './MessageDecorationCard';
 import { MsgElementEditor } from './MsgElementEditor';
 import { NumericText } from './NumericText';
@@ -24,7 +27,6 @@ import {
   messageRecordField,
   messageSnapshotField,
   snapshotRecordFields,
-  type MessageFieldValue,
   type MessageRecordFields,
 } from './MessageDetails.shared';
 import '../styles/message-details.css';
@@ -82,71 +84,71 @@ function RecordValue({ value, numberFont }: { value: string | number; numberFont
   return numberFont ? <span className="weq-number weq-number-inherit">{value}</span> : value;
 }
 
-function RawField({ value, numberFont }: { value: MessageFieldValue; numberFont: boolean }) {
-  const [open, setOpen] = useState(false);
-  if (value === null) return 'NULL';
-  if (typeof value !== 'object')
-    return <RecordValue value={value === '' ? '""' : value} numberFont={numberFont} />;
-  return (
-    <details onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary>
-        <NumericText>{value.bytes.toLocaleString('zh-CN')}</NumericText> 字节 · 十六进制
-      </summary>
-      {open ? <code className="weq-message-detail-blob">{value.data}</code> : null}
-    </details>
-  );
-}
-
 function Metadata({ record, snapshot }: { record: MessageRecordFields; snapshot?: boolean }) {
   const describe = snapshot ? messageSnapshotField : messageRecordField;
+  const [blob, setBlob] = useState<{ hex: string; columnName: string }>();
   return (
-    <table className="weq-message-detail-table">
-      <thead>
-        <tr>
-          <th>字段</th>
-          <th>可读值</th>
-          <th>原始值</th>
-        </tr>
-      </thead>
-      <tbody>
-        {Object.entries(record.columns).map(([field, value]) => {
-          const { name, display } = describe(field, value, record);
-          const isScalar = typeof value === 'string' || typeof value === 'number';
-          const isNickname = snapshot === true && field === 'sendNick';
-          const numberFont =
-            isScalar &&
-            value !== '' &&
-            !isNickname &&
-            (isMessageRecordIdentifier(field) || isNumericValue(value));
-          const directDisplay = isScalar && display === String(value);
-          return (
-            <tr key={field}>
-              <th scope="row">
-                {name ? (
-                  <>
-                    {name}
-                    <br />
-                  </>
-                ) : null}
-                <RecordValue value={field} numberFont={isNumericValue(field)} />
-              </th>
-              <td>
-                {display === undefined ? (
-                  '—'
-                ) : directDisplay ? (
-                  <RecordValue value={display} numberFont={numberFont} />
-                ) : (
-                  <NumericText>{display}</NumericText>
-                )}
-              </td>
-              <td>
-                <RawField value={value} numberFont={numberFont} />
-              </td>
-            </tr>
-          );
-        })}
-      </tbody>
-    </table>
+    <>
+      <table className="weq-message-detail-table">
+        <thead>
+          <tr>
+            <th>字段</th>
+            <th>可读值</th>
+            <th>原始值</th>
+          </tr>
+        </thead>
+        <tbody>
+          {Object.entries(record.columns).map(([field, value]) => {
+            const { name, display } = describe(field, value, record);
+            const isScalar = typeof value === 'string' || typeof value === 'number';
+            const isNickname = snapshot === true && field === 'sendNick';
+            const numberFont =
+              isScalar &&
+              value !== '' &&
+              !isNickname &&
+              (isMessageRecordIdentifier(field) || isNumericValue(value));
+            const directDisplay = isScalar && display === String(value);
+            return (
+              <tr key={field}>
+                <th scope="row">
+                  {name ? <span>{name}</span> : null}
+                  <span className={name ? 'weq-message-detail-field-id' : undefined}>
+                    <RecordValue value={field} numberFont={isNumericValue(field)} />
+                  </span>
+                </th>
+                <td>
+                  {display === undefined ? (
+                    '—'
+                  ) : directDisplay ? (
+                    <RecordValue value={display} numberFont={numberFont} />
+                  ) : (
+                    <NumericText>{display}</NumericText>
+                  )}
+                </td>
+                <td>
+                  {value === null ? (
+                    'NULL'
+                  ) : typeof value === 'object' ? (
+                    <button
+                      type="button"
+                      className="weq-message-detail-blob"
+                      aria-haspopup="dialog"
+                      onClick={() => setBlob({ hex: value.data, columnName: name ?? field })}
+                    >
+                      <NumericText>{value.bytes.toLocaleString('zh-CN')}</NumericText> 字节 · 查看
+                      Hex
+                    </button>
+                  ) : (
+                    <RecordValue value={value === '' ? '""' : value} numberFont={numberFont} />
+                  )}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      {blob ? <BlobHexModal {...blob} editable={false} onClose={() => setBlob(undefined)} /> : null}
+    </>
   );
 }
 
@@ -172,7 +174,10 @@ export function MessageDetails({
   onClose: () => void;
 }) {
   const { message, cardElements } = selection;
-  const senderName = message.sender?.displayName || snapshot?.sendNick;
+  const sender =
+    message.sender ??
+    (conversation && user ? resolveMessageSender(message, conversation, user) : undefined);
+  const senderName = message.sender?.displayName || snapshot?.sendNick || sender?.displayName;
   const [tab, setTab] = useState<Tab>('body');
   const [selectedSection, setSection] = useState<Section>('elements');
   const [editing, setEditing] = useState(false);
@@ -361,15 +366,23 @@ export function MessageDetails({
           {tab === 'body' ? (
             <div className="weq-message-detail-body">
               <div className="weq-message-detail-body-header">
-                <div>
-                  <strong>
-                    {senderName || <RecordValue value={message.senderId} numberFont />}
-                  </strong>
-                  {message.createdAt ? (
-                    <time dateTime={message.createdAt}>
-                      <NumericText>{formatDateTime(message.createdAt, 'second')}</NumericText>
-                    </time>
-                  ) : null}
+                <div className="weq-message-detail-sender">
+                  <Avatar
+                    name={senderName || message.senderId}
+                    avatarUrl={sender?.avatarUrl}
+                    seed={message.senderId}
+                    resolution="small"
+                  />
+                  <div className="weq-message-detail-sender-meta">
+                    <div className="weq-message-detail-sender-name">
+                      {senderName || <RecordValue value={message.senderId} numberFont />}
+                    </div>
+                    {message.createdAt ? (
+                      <time dateTime={message.createdAt}>
+                        <NumericText>{formatDateTime(message.createdAt, 'second')}</NumericText>
+                      </time>
+                    ) : null}
+                  </div>
                 </div>
                 <div className="weq-message-detail-toolbar">
                   {canOpenEditor && !visualRecord ? (

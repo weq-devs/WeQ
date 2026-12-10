@@ -1,5 +1,6 @@
 import { Bookmark, ChevronsUp, Sparkles } from 'lucide-react';
-import { type PointerEvent, useRef } from 'react';
+import { type PointerEvent, useLayoutEffect, useRef } from 'react';
+import { fadeRemovedSurface } from '../../lib/surfaceExit';
 import type { UnreadDockStop } from './types';
 import { dockStopLabel, highlightLabel } from './unreadDock';
 
@@ -31,7 +32,13 @@ export function UnreadDockJumpButton({
     at: number;
     direction?: 'right' | 'other';
   }>(undefined);
+  const buttonRef = useRef<HTMLButtonElement>(null);
   const suppressClick = useRef(false);
+  useLayoutEffect(() => {
+    const capsule = buttonRef.current?.parentElement;
+    if (!capsule) return;
+    return () => fadeRemovedSurface(capsule);
+  }, []);
   const important = stop.kind !== 'unread' && stop.kind !== 'reading';
   const label = stop.kind === 'reading' ? '跳到上次阅读位置' : dockStopLabel(stop);
 
@@ -58,6 +65,7 @@ export function UnreadDockJumpButton({
 
   return (
     <button
+      ref={buttonRef}
       type="button"
       className={onSwipeDismiss ? 'weq-dock-touch' : undefined}
       title={important ? `下一条：${label}` : label}

@@ -524,9 +524,8 @@ describe('个人资料编辑入口', () => {
     await act(async () => {
       chooseFormOption(extended, '1018');
     });
-    const preview = f.host.querySelector('[aria-label="扩展状态预览"]')!;
-    expect(preview.textContent).toBe('学习中');
-    expect(preview.querySelector('img')?.getAttribute('src')).toContain('study_3x.png');
+    expect(extended.textContent).toBe('学习中');
+    expect(extended.querySelector('img')?.getAttribute('src')).toContain('study_3x.png');
     await act(async () =>
       f.host.querySelector<HTMLButtonElement>('[aria-label="保存在线状态"]')!.click(),
     );

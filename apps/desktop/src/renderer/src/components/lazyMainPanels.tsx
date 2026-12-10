@@ -150,7 +150,7 @@ function ProfileLoading({
   anchor?: HTMLElement | OverlayAnchor | null;
 }) {
   return (
-    <OverlayLayer presentation="popover" anchor={anchor} onClose={onClose}>
+    <OverlayLayer presentation="popover" fade={false} anchor={anchor} onClose={onClose}>
       <div className="weq-profile-loading" role="status">
         <LoadingIndicator>正在加载名片…</LoadingIndicator>
       </div>
@@ -304,7 +304,13 @@ function GroupFeatureLoading({
     </section>
   );
   return feature === 'leftMembers' ? (
-    <OverlayLayer presentation="popover" title={title} className={layerClass} onClose={onClose}>
+    <OverlayLayer
+      presentation="popover"
+      fade={false}
+      title={title}
+      className={layerClass}
+      onClose={onClose}
+    >
       {content}
     </OverlayLayer>
   ) : (

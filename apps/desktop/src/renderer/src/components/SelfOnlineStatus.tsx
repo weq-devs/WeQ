@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { X } from 'lucide-react';
+import { Activity, X } from 'lucide-react';
 import { OverlayLayer } from './OverlayLayer';
 import { useQQWriteSession } from '../hooks/useQQWriteSession';
 import { NotificationSourceProvider } from '../lib/notificationNavigation';
@@ -82,7 +82,10 @@ export function SelfOnlineStatus({
             data-weq-surface
           >
             <header>
-              <h2>在线状态</h2>
+              <h2>
+                <Activity size={15} aria-hidden="true" />
+                在线状态
+              </h2>
               <button
                 type="button"
                 className="weq-set-iconbtn"
@@ -90,7 +93,7 @@ export function SelfOnlineStatus({
                 title="关闭"
                 onClick={close}
               >
-                <X size={16} />
+                <X size={14} aria-hidden="true" />
               </button>
             </header>
             <Suspense fallback={<p role="status">正在读取在线状态…</p>}>

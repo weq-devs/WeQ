@@ -15,6 +15,7 @@ import { LoadingIndicator } from './LoadingIndicator';
 import { RestrictedQqAction } from './RestrictedQqAction';
 import { QqProxyRecovery, QqProxySettingsLink } from './QqProxyConnection';
 import { useQqProxyStatus } from '../hooks/useQqProxyStatus';
+import { useSurfaceRemovalFade } from '../hooks/useSurfaceRemovalFade';
 import {
   QQ_PROXY_CONNECTING,
   QQ_PROXY_WAITING,
@@ -28,6 +29,7 @@ import {
   type Restriction,
 } from '../lib/restrictedMode';
 import { IS_MAC } from '../lib/target.shared';
+import { isWebTransportError } from '../lib/webTransportError';
 import { QqDataAccessNotice } from '../views/bootstrap/QqDataAccessNotice';
 import { useRestrictedMode, type AuthorizationRequest } from '../state/restrictedMode';
 import { useViewState } from '../state/view';
@@ -449,7 +451,10 @@ export function RestrictedModeHost() {
     refetchIntervalInBackground: open,
   });
   const dataStatus = dataAccess.data?.status;
-  const diskBlocked = dataAccess.isError || dataStatus === 'denied' || dataStatus === 'error';
+  const accessFailed = access.isError && !isWebTransportError(access.error);
+  const onlineFailed = online.isError && !isWebTransportError(online.error);
+  const dataAccessFailed = dataAccess.isError && !isWebTransportError(dataAccess.error);
+  const diskBlocked = dataAccessFailed || dataStatus === 'denied' || dataStatus === 'error';
   const previousDiskBlocked = useRef(diskBlocked);
   useEffect(() => {
     const restored =
@@ -469,13 +474,13 @@ export function RestrictedModeHost() {
       ? restrictionReasons({
           access: accessMatches ? access.data : undefined,
           sipEnabled: sip.data,
-          failed: access.isError || !accessMatches,
+          failed: accessFailed || !accessMatches,
         })
       : startupRestrictionReasons({
           probe: online.data,
           sipEnabled: sip.data,
           dataStatus: dataAccess.data?.status,
-          failed: online.isError,
+          failed: onlineFailed,
         });
     if (active) {
       const disk = dataAccessRestriction(dataAccess.data?.status);
@@ -485,20 +490,20 @@ export function RestrictedModeHost() {
         next.unshift(...disk);
       }
     }
-    if (dataAccess.isError && !next.some((reason) => reason.code === 'data-access'))
+    if (dataAccessFailed && !next.some((reason) => reason.code === 'data-access'))
       next.unshift(...dataAccessRestriction('error'));
     useRestrictedMode.getState().setReasons(next, sourceKey);
   }, [
     active,
     uin,
     access.data,
-    access.isError,
+    accessFailed,
     accessMatches,
     sip.data,
     online.data,
-    online.isError,
+    onlineFailed,
     dataAccess.data,
-    dataAccess.isError,
+    dataAccessFailed,
     sourceKey,
   ]);
   const fullModeConfirmed = active
@@ -920,11 +925,14 @@ export function RestrictedModeHost() {
                   ? 'QQ 代理未连接'
                   : 'QQ 代理未运行';
 
+  useSurfaceRemovalFade(panel, { enabled: showDetails });
+
   return (
     showDetails && (
       <section
         id={QQ_STATUS_DETAILS_ID}
         ref={panel}
+        data-weq-surface-motion="enter"
         role="dialog"
         aria-modal="false"
         aria-labelledby={titleId}

@@ -253,9 +253,12 @@ describe('IntentSenseService', () => {
     expect(svc.listMessageAnalyses('c2c', 'u_peer')).toHaveLength(INTENT_TUNING.cacheEntries.min);
   });
 
-  it('最近推荐期限默认一分钟，支持自定和永不过期，重启保留且不清除生成缓存', async () => {
+  it('最近推荐期限默认十分钟，支持自定和永不过期，重启保留且不清除生成缓存', async () => {
     const session = makeSession([textMsg(1n, 'u_peer', '你好', 100)]);
     const svc = new IntentSenseService(session, dir);
+    expect(svc.getStatus().suggestionExpiryMinutes).toBe(10);
+    expect(svc.getStatus().suggestionApiTimeoutSeconds).toBe(30);
+    expect(svc.getStatus().suggestionApiCooldownSeconds).toBe(15);
     expect(svc.getStatus().suggestionExpiryMinutes).toBe(
       INTENT_TUNING.suggestionExpiryMinutes.default,
     );
@@ -805,7 +808,8 @@ describe('IntentSenseService', () => {
   it.each([true, false])('API 失败、冷却和无效候选均遵守回退开关 %s', async (enabled) => {
     const fetchMock = vi.fn(async () => new Response('fixture-down', { status: 500 }));
     vi.stubGlobal('fetch', fetchMock);
-    const svc = new IntentSenseService(makeSession([textMsg(1n, 'u_peer', '你好', 1000)]), dir, {
+    const msgs = [textMsg(1n, 'u_peer', '你好', 1000)];
+    const svc = new IntentSenseService(makeSession(msgs), dir, {
       resolveEndpoint: () => ({ baseUrl: 'http://fixture', apiKey: 'fixture', model: 'fixture' }),
     });
     await svc.setConfig({
@@ -815,9 +819,8 @@ describe('IntentSenseService', () => {
       suggestionFallbackTexts: ['回退一', '回退二'],
     });
     expect(await svc.getSuggestions('c2c', 'u_peer')).toHaveLength(enabled ? 2 : 0);
-    expect(await svc.getSuggestions('c2c', 'u_peer', { refresh: true })).toHaveLength(
-      enabled ? 2 : 0,
-    );
+    msgs.push(textMsg(2n, 'u_peer', '在吗', 1005));
+    expect(await svc.getSuggestions('c2c', 'u_peer')).toHaveLength(enabled ? 2 : 0);
     expect(fetchMock).toHaveBeenCalledOnce();
     await svc.setConfig({ suggestionFallbackTexts: ['新回退'] });
     fetchMock.mockImplementation(
@@ -1143,7 +1146,7 @@ describe('IntentSenseService', () => {
       expect(db.messageSendStatuses).toHaveBeenCalledWith([5n, 4n]);
       const prompt = svc.getSuggestionDetails(kind, conv, first?.id)?.trace?.prompt;
       const context = JSON.parse(prompt!.user);
-      expect(context.targetMessageId).toBe('3');
+      expect(context.targetMessageId).toBe(3);
       expect(context.messages.map((row: { status?: string }) => row.status)).toEqual([
         'recalled',
         'deleted',
@@ -2295,23 +2298,27 @@ describe('IntentSenseService', () => {
       const [self, peer, other] = context.messages;
       expect(self.sender).toBe(0);
       expect(other.sender).not.toBe(peer.sender);
-      expect(other.sentAt).toBe('2026-10-24 12:00:20');
+      expect(self.sentAt).toBe('2026-10-24 12:00:00');
+      expect(other.sentAt).toBe('12:00:20');
       expect(other.text).toContain('@同名');
       expect(other.mentions.slice(0, 3)).toEqual([
-        [peer.sender, '@同名'],
-        [0, '@我'],
-        ['all', '@全体成员'],
+        { target: peer.sender, text: '@同名' },
+        { target: 0, text: '@我' },
+        { target: 'all', text: '@全体成员' },
       ]);
-      const [silent, label] = other.mentions[3];
-      expect(label).toBe('@未发言成员');
-      expect([self.sender, peer.sender, other.sender, null]).not.toContain(silent);
-      if (source === 'missing-names') expect(context.names).toBeUndefined();
-      else
-        expect(context.names).toMatchObject({
-          [peer.sender]: '同名',
-          [other.sender]: '同名',
-          [silent]: '未发言成员',
-        });
+      const silentMention = other.mentions[3];
+      expect(silentMention.text).toBe('@未发言成员');
+      expect([self.sender, peer.sender, other.sender, null]).not.toContain(silentMention.target);
+      expect(context.names).toBeUndefined();
+      if (source === 'missing-names') {
+        expect(peer.senderName).toBeUndefined();
+        expect(other.senderName).toBeUndefined();
+        expect(silentMention.name).toBeUndefined();
+      } else {
+        expect(peer.senderName).toBe('同名');
+        expect(other.senderName).toBe('同名');
+        expect(silentMention.name).toBe('未发言成员');
+      }
       expect(session.groupMembers.getMembersByUids).toHaveBeenCalledWith(
         123n,
         expect.arrayContaining(['u_self', 'u_peer', 'u_other', 'u_silent']),
@@ -3545,13 +3552,78 @@ describe('IntentSenseService', () => {
     expect(sentBodies.map((body) => body.reasoning_effort)).toEqual(['low', 'low', 'low']);
     const userMessages = sentBodies.map((body) => {
       const messages = body.messages as Array<{ role: string; content: string }>;
-      return JSON.parse(messages[1]!.content).messages.map((item: { id: string }) => item.id);
+      return JSON.parse(messages[1]!.content).messages.map((item: { text: string }) => item.text);
     });
     expect(userMessages).toEqual([
-      ['1', '2', '3', '4'],
-      ['1', '2', '3', '4', '5', '6'],
-      ['6', '7', '8', '9'],
+      ['消息1', '消息2', '消息3', '消息4'],
+      ['消息1', '消息2', '消息3', '消息4', '消息5', '消息6'],
+      ['消息6', '消息7', '消息8', '消息9'],
     ]);
+    const firstUser = (sentBodies[0]!.messages as Array<{ content: string }>)[1]!.content;
+    const secondUser = (sentBodies[1]!.messages as Array<{ content: string }>)[1]!.content;
+    const firstPrefix = firstUser.slice(0, firstUser.indexOf('\n  ],'));
+    expect(secondUser.startsWith(firstPrefix)).toBe(true);
+  });
+
+  it('群聊补全群名与窗口外引用发言人，好友备注优先于群普通昵称，上文为 0 时仍保留未送达记录', async () => {
+    const msgs = [
+      {
+        msgId: 10n,
+        msgSeq: 10n,
+        senderUid: 'u_friend',
+        senderUin: 20001n,
+        sendTime: 1_760_000_000n,
+        elements: [
+          {
+            kind: 'reply',
+            origMsgSeq: 1,
+            origSenderUid: 'u_quoted',
+            origSenderUin: 30001n,
+            replyTextSummary: '上次提到的方案',
+          },
+          { kind: 'text', textContent: '按这个来就行' },
+        ],
+      },
+    ];
+    const session = makeSession(msgs);
+    (session as unknown as Record<string, unknown>).groupDetail = {
+      getDetail: vi.fn(async () => ({ groupName: '项目研发群', remark: '核心研发群' })),
+    };
+    (session as unknown as Record<string, unknown>).profileInfo = {
+      profilesByUids: vi.fn(async () => [
+        { uid: 'u_friend', uin: 20001n, nick: '小李', remark: '李导师' },
+        { uid: 'u_quoted', uin: 30001n, nick: '王助教', remark: '' },
+      ]),
+    };
+    (session as unknown as Record<string, unknown>).groupMembers = {
+      getMembersByUids: vi.fn(async () => [
+        { uid: 'u_friend', uin: 20001n, nick: '小李', card: '群名片小李' },
+        { uid: 'u_quoted', uin: 30001n, nick: '王助教', card: '' },
+      ]),
+      getMembersByUins: vi.fn(async () => []),
+    };
+    let capturedUser = '';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: unknown, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body)) as { messages: Array<{ content: string }> };
+        capturedUser = body.messages[1]?.content ?? '';
+        return Response.json({ choices: [{ message: { content: '{"replies":["好的"]}' } }] });
+      }),
+    );
+    const svc = new IntentSenseService(session, dir, {
+      resolveEndpoint: () => ({ baseUrl: 'http://fixture', apiKey: 'k', model: 'm' }),
+    });
+    await svc.setConfig({
+      suggestionsEnabled: true,
+      suggestionContextMessages: 0,
+    });
+    await svc.getSuggestions('group', '123', { unsentMessages: [[1_760_000_005, true]] });
+    const context = JSON.parse(capturedUser);
+    expect(context.conversationName).toBe('核心研发群');
+    expect(context.messages[0].senderName).toBe('李导师');
+    expect(context.messages[0].references[0].senderName).toBe('王助教');
+    expect(context.unsentMessages).toEqual([{ sentAt: expect.any(String), status: 'send_failed' }]);
   });
 
   it('新消息到来时不中途停止在途推荐请求，等旧请求自然完成后再串行续跑最新消息', async () => {
@@ -3703,5 +3775,66 @@ describe('IntentSenseService', () => {
       undefined,
       undefined,
     ]);
+  });
+
+  it('推荐回复使用独立失败冷却，手动刷新绕过冷却并在成功后解除冷却', async () => {
+    const msgs = [textMsg(1n, 'u_peer', '今晚吃啥', 1000)];
+    let calls = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        calls++;
+        if (calls === 1) return new Response('boom', { status: 500 });
+        return new Response(
+          `data: ${JSON.stringify({
+            choices: [
+              {
+                delta: {
+                  content: JSON.stringify({
+                    summary: '约饭',
+                    replies: [{ text: '吃火锅吧', tone: '随意' }],
+                  }),
+                },
+              },
+            ],
+          })}\n\ndata: [DONE]\n\n`,
+          { status: 200, headers: { 'content-type': 'text/event-stream' } },
+        );
+      }),
+    );
+
+    const svc = new IntentSenseService(makeSession(msgs), dir, {
+      resolveEndpoint: (ref) => ({ baseUrl: 'http://api', apiKey: 'k', model: ref.model }),
+    });
+    await svc.setConfig({
+      suggestionsEnabled: true,
+      suggestionProviderRef: { providerId: 'p', model: 'm' },
+      apiCooldownSeconds: 0,
+      suggestionApiCooldownSeconds: 60,
+    });
+
+    // 首次自动请求失败，按 suggestionApiCooldownSeconds 进入冷却（不受 apiCooldownSeconds=0 影响）
+    await svc.getSuggestionRound('c2c', 'u_peer', { targetId: '1' });
+    expect(calls).toBe(1);
+
+    // 冷却期内自动请求被拦截
+    msgs.push(textMsg(2n, 'u_peer', '快点想', 1005));
+    const skipped = await svc.getSuggestionRound('c2c', 'u_peer', { targetId: '2' });
+    expect(skipped).toBeNull();
+    expect(calls).toBe(1);
+
+    // 手动刷新绕过冷却并成功
+    const refreshed = await svc.getSuggestionRound('c2c', 'u_peer', {
+      targetId: '2',
+      refresh: true,
+    });
+    expect(calls).toBe(2);
+    expect(refreshed?.suggestions[0]?.text).toBe('吃火锅吧');
+
+    // 手动刷新成功后冷却解除，后续自动请求恢复正常
+    msgs.push(textMsg(3n, 'u_peer', '行那就七点', 1010));
+    const resumed = await svc.getSuggestionRound('c2c', 'u_peer', { targetId: '3' });
+    expect(calls).toBe(3);
+    expect(resumed?.suggestions[0]?.text).toBe('吃火锅吧');
   });
 });

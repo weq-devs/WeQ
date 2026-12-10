@@ -1,4 +1,5 @@
 import { CompositionButton } from './CompositionButton';
+import { useSurfaceRemovalFade } from '../../hooks/useSurfaceRemovalFade';
 import type { MessageFontSizeEffect } from '@weq/codec';
 /**
  * MergeForwardComposer —— 合并转发的**核心编辑组件**（SnowLuma 式分段编辑器）。
@@ -2114,7 +2115,7 @@ function AtPicker({
   const [manualName, setManualName] = useState('');
   const needle = keyword.trim();
 
-  // 全局模式：防抖后走统一搜索（好友在前、群友在后），与会话发送人选择器同一份口径。
+  // 全局模式：防抖后走统一搜索（联系人含好友/非好友私聊/历史会话在前，群友在后），与会话发送人选择器同一份口径。
   const [debounced, setDebounced] = useState('');
   useEffect(() => {
     if (senderMode !== 'global') return;
@@ -2126,7 +2127,7 @@ function AtPicker({
     {
       keyword: debounced,
       limit: 20,
-      categories: ['friend', 'groupMember'],
+      categories: ['contact', 'groupMember'],
       includeNamePinyin: true,
     },
     { enabled: senderMode === 'global' && debounced.length > 0, staleTime: 30_000 },
@@ -2138,21 +2139,27 @@ function AtPicker({
   );
   const rows: MfPerson[] = useMemo(() => {
     if (senderMode === 'conversation') return searchPeople(localPeople, needle);
-    const friends = dedupePersons(
-      (quick.data?.friends ?? []).map((f) => ({
-        uid: f.uid,
-        uin: f.uin,
-        name: f.remark || f.nick || f.uin,
-      })),
+    const directTypes = new Set([1, 10, 99, 100, 101]);
+    const contacts = dedupePersons(
+      (quick.data?.contacts ?? [])
+        .filter((c) => !c.target && (!c.chatType || directTypes.has(c.chatType)))
+        .map((c) => ({
+          uid: c.uid,
+          uin: c.uin,
+          name: c.remark || c.nick || c.uin || c.uid,
+        })),
     );
+    const seen = new Set(contacts.flatMap((c) => [c.uid, c.uin].filter(Boolean)));
     const groupMembers = dedupePersons(
-      (quick.data?.groupMembers ?? []).map((m) => ({
-        uid: m.memberUid,
-        uin: m.memberUin,
-        name: m.memberDisplay || m.memberUin,
-      })),
+      (quick.data?.groupMembers ?? [])
+        .filter((m) => !seen.has(m.memberUid) && !seen.has(m.memberUin))
+        .map((m) => ({
+          uid: m.memberUid,
+          uin: m.memberUin,
+          name: m.memberDisplay || m.memberUin,
+        })),
     );
-    return [...friends, ...groupMembers];
+    return [...contacts, ...groupMembers];
   }, [senderMode, localPeople, needle, quick.data]);
   const localItems = useMemo(
     () => (senderMode === 'conversation' ? [null, ...rows] : []),
@@ -2188,7 +2195,9 @@ function AtPicker({
         <Search size={14} />
         <input
           className="weq-mf-search-input"
-          placeholder={senderMode === 'global' ? '搜索好友 / 群友（昵称或 QQ 号）' : '搜索会话成员'}
+          placeholder={
+            senderMode === 'global' ? '搜索联系人 / 群友（昵称或 QQ 号）' : '搜索会话成员'
+          }
           value={keyword}
           onChange={(e) => setKeyword(e.target.value)}
           autoFocus
@@ -2341,6 +2350,7 @@ function PortaledPopover({
   const ref = useRef<HTMLDivElement | null>(null);
   const layer = useOverlayLayer(true);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  useSurfaceRemovalFade(ref, { enabled: pos !== null });
   // 搜索结果加载完 / 手动表单展开会让浮层变高，重新量一次位置，免得底部越出视口。
   const [sizeTick, setSizeTick] = useState(0);
 
@@ -2394,6 +2404,7 @@ function PortaledPopover({
   return createPortal(
     <div
       ref={ref}
+      data-weq-surface-motion={pos ? 'enter' : undefined}
       className={className}
       style={{
         position: 'fixed',

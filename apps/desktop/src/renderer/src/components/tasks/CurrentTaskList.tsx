@@ -99,6 +99,7 @@ import { exportTaskResult } from '../../../../shared/export_task_result';
 import { cloneTaskResult } from '../../lib/workspaceIndicators';
 import { taskNotificationForeground } from '../../lib/taskNotificationPresentation';
 import { TaskResultNavigationContext } from '../../lib/taskResultNavigation';
+import { isWebTransportError, webConnectionInterruptedNotice } from '../../lib/webTransportError';
 
 export type TaskLayout = 'inline' | 'compact' | 'split' | 'page';
 
@@ -119,6 +120,7 @@ export interface ExportTaskActions {
 export function CurrentTaskList({
   exports,
   exportError,
+  exportErrorCause,
   loadingExports,
   renderExport,
   onOpenClone,
@@ -134,6 +136,7 @@ export function CurrentTaskList({
 }: {
   exports: UiTask[];
   exportError?: string;
+  exportErrorCause?: unknown;
   loadingExports?: boolean;
   renderExport: (task: UiTask, actions: TaskQuickAction[], archived: boolean) => ReactNode;
   onOpenClone?: (id: string) => void;
@@ -1373,6 +1376,19 @@ export function CurrentTaskList({
     selectedResult?.ref.result,
   ]);
   const hasError = exportError || roaming.error || flash.error || background.error || archive.error;
+  const exportConnectionError = Boolean(
+    exportError && isWebTransportError(exportErrorCause ?? exportError),
+  );
+  const roamingConnectionError = isWebTransportError(roaming.error);
+  const flashConnectionError = isWebTransportError(flash.error);
+  const backgroundConnectionError = isWebTransportError(background.error);
+  const archiveConnectionError = isWebTransportError(archive.error);
+  const hasConnectionError =
+    exportConnectionError ||
+    roamingConnectionError ||
+    flashConnectionError ||
+    backgroundConnectionError ||
+    archiveConnectionError;
   const showArchiveAction =
     onOpenArchivedTasks &&
     !archived &&
@@ -1490,7 +1506,7 @@ export function CurrentTaskList({
           ) : null}
         </header>
       ) : null}
-      {exportError ? (
+      {exportError && !exportConnectionError ? (
         <p role="alert" className="weq-current-tasks-notice">
           导出任务读取失败：{exportError}
         </p>
@@ -1500,24 +1516,29 @@ export function CurrentTaskList({
           正在查找通知对应的任务；若记录已清理，可在下方查看其余任务。
         </p>
       ) : null}
-      {roaming.error ? (
+      {roaming.error && !roamingConnectionError ? (
         <p role="alert" className="weq-current-tasks-notice">
           漫游任务读取失败：{roaming.error.message}
         </p>
       ) : null}
-      {flash.error ? (
+      {flash.error && !flashConnectionError ? (
         <p role="alert" className="weq-current-tasks-notice">
           闪传任务读取失败：{flash.error.message}
         </p>
       ) : null}
-      {background.error ? (
+      {background.error && !backgroundConnectionError ? (
         <p role="alert" className="weq-current-tasks-notice">
           后台任务读取失败：{background.error.message}
         </p>
       ) : null}
-      {archive.error ? (
+      {archive.error && !archiveConnectionError ? (
         <p role="alert" className="weq-current-tasks-notice">
           任务归档读取失败：{archive.error.message}
+        </p>
+      ) : null}
+      {!visibleItems.length && hasConnectionError ? (
+        <p role="status" className="weq-current-tasks-notice">
+          {webConnectionInterruptedNotice()}
         </p>
       ) : null}
       {!visibleItems.length && !hasError ? (

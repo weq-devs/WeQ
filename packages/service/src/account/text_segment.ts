@@ -29,6 +29,11 @@ import {
  */
 let jiebaSegmenter: Segmenter | null = null;
 let jiebaLoad: Promise<void> | null = null;
+let jiebaDirs: readonly (string | null)[] = [];
+
+export function getJiebaDictDirs(): readonly (string | null)[] {
+  return jiebaDirs;
+}
 
 /**
  * 异步加载结巴词典并安装到进程级分词器上。幂等：只认首次调用。
@@ -38,6 +43,7 @@ let jiebaLoad: Promise<void> | null = null;
  */
 export function warmJiebaDict(dirs: readonly (string | null)[]): Promise<void> {
   if (jiebaLoad) return jiebaLoad;
+  jiebaDirs = [...dirs];
   jiebaLoad = (async () => {
     for (const dir of dirs) {
       if (!dir) continue;
@@ -66,6 +72,7 @@ export function warmJiebaDict(dirs: readonly (string | null)[]): Promise<void> {
 export function __resetJiebaForTest(): void {
   jiebaSegmenter = null;
   jiebaLoad = null;
+  jiebaDirs = [];
   setDefaultSegmenter(null);
 }
 

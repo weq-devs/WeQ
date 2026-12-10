@@ -215,7 +215,11 @@ export function useMessageNotifications(options: {
       const elements = message.elements.filter((element): element is PlainElement =>
         Boolean(element && typeof element === 'object'),
       );
-      if (elements.length > 0 && elements.every((element) => /^grayTip/i.test(element.type ?? '')))
+      // QQ 的 NULL 空壳没有可展示正文，纯灰条也不作为普通聊天消息提醒。
+      if (
+        elements.length === 0 ||
+        elements.every((element) => /^grayTip/i.test(element.type ?? ''))
+      )
         continue;
       const reasons: NotificationEvent[] = [];
       if (!policy.muted) reasons.push(message.kind === 'group' ? 'groupMessage' : 'directMessage');

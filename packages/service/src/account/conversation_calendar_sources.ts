@@ -312,7 +312,9 @@ export function createCalendarSources(
               : '';
           const localIds = new Set(local.map((message) => message.msgId));
           const localIdentities = new Set(local.map(identity).filter(Boolean));
-          const merged = mergeRoamingTimeline<TimelineRow>(cacheKind, local, matching).filter(
+          const merged = mergeRoamingTimeline<TimelineRow>(cacheKind, local, matching, {
+            allowZeroSeq: kind === 'dataline',
+          }).filter(
             (message) =>
               message.source === 'roaming' &&
               !localIds.has(message.msgId) &&

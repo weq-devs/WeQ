@@ -1,3 +1,4 @@
+import { AnimatedDetails } from '../../components/AnimatedDetails';
 import { NumericText } from '../../components/NumericText';
 import { useEffect, useState } from 'react';
 import { ChevronDown, Search } from 'lucide-react';
@@ -164,7 +165,7 @@ export function MessageScopePicker({
             </button>
           ) : null}
           {selected.filter((id) => !rows.some((row) => row.msgId === id)).length > 0 ? (
-            <details>
+            <AnimatedDetails>
               <summary>当前列表之外的已选消息</summary>
               {selected
                 .filter((id) => !rows.some((row) => row.msgId === id))
@@ -174,7 +175,7 @@ export function MessageScopePicker({
                     <span>消息 {id}</span>
                   </label>
                 ))}
-            </details>
+            </AnimatedDetails>
           ) : null}
         </>
       ) : null}

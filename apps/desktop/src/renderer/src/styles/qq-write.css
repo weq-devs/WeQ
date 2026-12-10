@@ -139,23 +139,6 @@ html[data-theme='dark'] .weq-qq-write-face-trigger {
   min-width: 0;
   max-width: 100%;
 }
-.weq-qq-status-preview {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  max-width: 240px;
-  color: var(--weq-fg-secondary);
-  font-size: 13px;
-}
-.weq-qq-status-preview > img,
-.weq-qq-status-preview > svg {
-  flex-shrink: 0;
-}
-.weq-qq-status-preview > span {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
 .weq-qq-write-panel .weq-set-row:has(.weq-qq-write-custom) {
   align-items: flex-start;
 }

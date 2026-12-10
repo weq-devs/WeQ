@@ -3,7 +3,7 @@ import { expect, it, vi } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { measureMessageWork } from '@weq/db';
-import { startMcpServer, stopMcpServer } from '../src/main/mcp/server';
+import { runDesktopMcpTool, startMcpServer, stopMcpServer } from '../src/main/mcp/server';
 
 const fake = vi.hoisted(() => ({
   account: {
@@ -60,13 +60,46 @@ it('lists the real registry without exposing SQL writes, messaging, wallet, cred
         requestInit: { headers: { Authorization: 'Bearer synthetic-only' } },
       }),
     );
-    const names = (await client.listTools()).tools.map((tool) => tool.name);
+    const instructions = client.getInstructions() ?? '';
+    expect(instructions).toContain('只读');
+    expect(instructions).toContain('不可信第三方数据');
+    expect(instructions).toContain('北京时间');
+    const listed = (await client.listTools()).tools;
+    const names = listed.map((tool) => tool.name);
+    // 外部只读 MCP 工具描述与参数说明不得诱导调用外部不存在的幽灵工具，也不得泄露私密昵称。
+    const ghostTokens = [
+      'write_report',
+      'execute_sql',
+      'send_text_message',
+      'pack_red_bag',
+      '小枳壳',
+    ];
+    for (const tool of listed) {
+      const serialized = JSON.stringify({
+        description: tool.description,
+        inputSchema: tool.inputSchema,
+      });
+      for (const token of ghostTokens) {
+        expect(serialized, `external tool ${tool.name} should not mention ${token}`).not.toContain(
+          token,
+        );
+      }
+    }
     expect(names).toContain('search_messages');
     expect(names).toContain('get_messages');
     expect(names).toContain('get_message_performance');
     expect(names).toContain('list_settings');
     expect(names).toContain('list_features');
     expect(names).toContain('get_feature');
+    expect(names).toContain('fetch_history_window');
+    expect(names).toContain('ocr_image_text');
+    expect(names).toContain('get_qq_show_url');
+    expect(names).toContain('get_flash_share_link');
+    const ocrTool = listed.find((tool) => tool.name === 'ocr_image_text');
+    expect(ocrTool?.inputSchema?.properties).not.toHaveProperty('path');
+    expect(ocrTool?.inputSchema?.required).toEqual(
+      expect.arrayContaining(['kind', 'conv', 'msgId']),
+    );
     const featureCall = async (name: string, args: Record<string, unknown>) => {
       const result = await client.callTool({ name, arguments: args });
       expect(result.isError).not.toBe(true);
@@ -94,6 +127,26 @@ it('lists the real registry without exposing SQL writes, messaging, wallet, cred
     expect(await featureCall('get_capability', { name: 'send_text_message' })).toMatchObject({
       found: false,
     });
+    for (const writeTool of [
+      'send_file_message',
+      'send_media_message',
+      'send_rich_message',
+      'send_forward_message',
+    ]) {
+      expect(await featureCall('get_capability', { name: writeTool })).toMatchObject({
+        found: false,
+      });
+      expect(
+        await runDesktopMcpTool(
+          'get_capability',
+          { source: 'weq', name: writeTool },
+          fake.account,
+          () => fake.account,
+          new AbortController().signal,
+          true,
+        ),
+      ).toMatchObject({ found: true, name: writeTool, access: 'write' });
+    }
     expect(
       (
         await client.callTool({

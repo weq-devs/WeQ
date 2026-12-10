@@ -21,6 +21,7 @@ import { plainContentText } from '@weq/service/message-plain-text';
 import { setReactionWithRecent } from '../../recent_reactions';
 import { ChatFileForward } from '../../chat_file_forward';
 import { chatFileForwardInput } from '../../../shared/chat_file_forward';
+import { FLASH_TRANSFER_MAX_FILES } from '../../../shared/flash_transfer';
 import { forwardCacheKindInput } from '../../../shared/forward_cache';
 import {
   albumAccessState,
@@ -159,7 +160,7 @@ import type {
   MessagePageStage,
   MessageReadWindow,
 } from '../../../shared/message_read';
-import { classifyChatType, ProtoMsg } from '@weq/codec';
+import { classifyChatType, isDatalineUid, ProtoMsg } from '@weq/codec';
 import { WalletFlag48417Wire } from '@weq/codec/proto/msg/element';
 import { buildShareLocationElements, detectThumbType, type OcrBlock } from '@weqbot/protocol';
 
@@ -886,6 +887,8 @@ async function withRoamingHistory(
   max = 0xffffffffn,
   descending = true,
 ): Promise<ChatMsgWire[]> {
+  const allowZeroSeq = kind === 'c2c' && isDatalineUid(conv) && min === 0n;
+  const minSeq = allowZeroSeq ? 0n : min < 1n ? 1n : min;
   try {
     const [local, cached] = await Promise.all([
       rows,
@@ -893,7 +896,7 @@ async function withRoamingHistory(
         .cachedTimeline(
           kind,
           conv,
-          Number(min < 1n ? 1n : min),
+          Number(minSeq),
           Number(max > 0xffffffffn ? 0xffffffffn : max),
           limit,
           descending,
@@ -906,10 +909,11 @@ async function withRoamingHistory(
         local,
         [...cached, ...(services.qqClientSync?.liveRows(kind, conv) ?? [])].map(roamingMsgToWire),
         {
-          min,
+          min: minSeq,
           max,
           limit,
           descending,
+          allowZeroSeq,
         },
       ),
       services.dressInstall,
@@ -932,7 +936,14 @@ async function fetchLatest(
     kind === 'group'
       ? msgs.getGroupLatest(conv, limit, options).then((rows) => rows.map(groupMsgToWire))
       : msgs.getC2cLatest(conv, limit, options).then((rows) => rows.map(c2cMsgToWire));
-  return withRoamingHistory(services, kind, conv, rows, limit);
+  return withRoamingHistory(
+    services,
+    kind,
+    conv,
+    rows,
+    limit,
+    kind === 'c2c' && isDatalineUid(conv) ? 0n : 1n,
+  );
 }
 
 async function fetchBefore(
@@ -4231,7 +4242,7 @@ export const accountRouter = router({
             ? services.gapHistory.cachedTimeline(
                 input.kind,
                 input.conv,
-                1,
+                input.kind === 'c2c' && isDatalineUid(input.conv) ? 0 : 1,
                 Number.MAX_SAFE_INTEGER,
                 300,
                 descending,
@@ -4324,8 +4335,16 @@ export const accountRouter = router({
                       skipUnindexed: input.prefetch,
                     })
                     .then((rows) => rows.map(c2cMsgToWire));
+            const allowZeroSeq = input.kind === 'c2c' && isDatalineUid(input.conv);
             const cached = services.gapHistory
-              .cachedTimeline(input.kind, input.conv, 1, 0xffffffff, input.limit, true)
+              .cachedTimeline(
+                input.kind,
+                input.conv,
+                allowZeroSeq ? 0 : 1,
+                0xffffffff,
+                input.limit,
+                true,
+              )
               .catch(() => []);
             const rows = withMessageBubbles(await local, services.dressInstall);
             localRows = rows;
@@ -4337,10 +4356,11 @@ export const accountRouter = router({
             if (!closed && rows.length) emit.next({ rows, complete: false });
             return withMessageBubbles(
               mergeRoamingTimeline(input.kind, rows, (await cached).map(roamingMsgToWire), {
-                min: 1n,
+                min: allowZeroSeq ? 0n : 1n,
                 max: 0xffffffffn,
                 limit: input.limit,
                 descending: true,
+                allowZeroSeq,
               }),
               services.dressInstall,
             );
@@ -7627,6 +7647,7 @@ export const accountRouter = router({
             targetId: input.targetId,
             ...(input.tempGroupCode !== undefined ? { tempGroupCode: input.tempGroupCode } : {}),
             path: staged?.path ?? path,
+            rememberLocalPath: Boolean(keepSource),
             ...(input.fileName ? { fileName: input.fileName } : {}),
             ...(input.folderId ? { folderId: input.folderId } : {}),
             ...(input.transferId
@@ -7811,7 +7832,7 @@ export const accountRouter = router({
         files: z
           .array(z.object({ path: z.string().min(1), name: z.string().optional() }))
           .min(1)
-          .max(200),
+          .max(FLASH_TRANSFER_MAX_FILES),
         /** fileset 标题（卡片名）；缺省由服务层按文件名 / 数量拼。 */
         name: z.string().max(120).optional(),
         /** 封面 PNG（可带 `data:image/png;base64,` 前缀），≤ 1 MB。 */

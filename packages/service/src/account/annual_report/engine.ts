@@ -2,6 +2,7 @@ import type { AccountSession } from '@weq/account';
 import { withDatabasePriority } from '@weq/db';
 import { AnnualReportCache, ReportPageFiles, reportDatabaseRevision, scopeKey } from './cache';
 import { createReportQueries } from './queries';
+import { AnnualReportWorkerClient } from './worker_client';
 import { ALL_TIME_YEAR, currentReportYear, normalizeReportYear } from './time';
 import { findReportPage, reportPages } from './pages';
 import {
@@ -40,11 +41,14 @@ export type AnnualReportServiceOptions = {
    * 通过，deck 里自然没有这一页。
    */
   qzone?: ReportQzoneCapability;
+  /** 可选独立 Worker 脚本路径，用于把重正文解码与分词从主线程移出。 */
+  workerPath?: string | URL;
 };
 
 export class AnnualReportService {
   private readonly lifetime = new AbortController();
   private readonly cache = new AnnualReportCache();
+  private readonly worker?: AnnualReportWorkerClient;
   /** One shared query surface: availability / compute / MIN share memoized scans. */
   private readonly queries: ReturnType<typeof createReportQueries>;
   private readonly scope: ReportScope;
@@ -65,10 +69,15 @@ export class AnnualReportService {
       this.diskRevision = reportDatabaseRevision(session.msgDbPath);
       if (this.diskRevision) this.disk = new ReportPageFiles(options.pageCacheDirectory);
     }
+    if (options.workerPath) {
+      this.worker = new AnnualReportWorkerClient(options.workerPath);
+    }
     this.queries = createReportQueries(this.session, {
       resolveDressNames: options.resolveDressNames,
       resolveEmojiNames: options.resolveEmojiNames,
       qzone: options.qzone,
+      worker: this.worker,
+      signal: this.lifetime.signal,
     });
     this.preferences = { ...DEFAULT_PREFERENCES, ...options.preferences };
   }
@@ -159,6 +168,7 @@ export class AnnualReportService {
 
   dispose(): void {
     this.lifetime.abort();
+    this.worker?.dispose();
     this.cache.clear();
   }
 

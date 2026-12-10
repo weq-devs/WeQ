@@ -1,3 +1,4 @@
+import { AnimatedDetails } from './AnimatedDetails';
 import {
   useCallback,
   useEffect,
@@ -58,6 +59,7 @@ import {
 import { NumericText } from './NumericText';
 import { TimeLabel } from './TimeLabel';
 import { client, trpc } from '../trpc/client';
+import { fadeInSurface } from '../lib/surfaceMotion';
 import { useRenderDocument } from '../lib/renderDocument';
 import { useDbRepairReturn } from '../state/dbRepairReturn';
 import { Modal } from './Dialog';
@@ -274,6 +276,7 @@ export function DbRepairPanel({
   } | null>(null);
   const touched = useRef(new Set<string>());
   const bodyRef = useRef<HTMLDivElement>(null);
+  const previousTabRef = useRef<MaintenanceTab | null>(null);
   const lastOperation = useRef<string | undefined>(undefined);
   const displayedOperation = useRef<string | undefined>(undefined);
   const sessionId = useRef<string | undefined>(undefined);
@@ -878,6 +881,13 @@ export function DbRepairPanel({
           ? 'report'
           : 'scan';
   const showRepairSetup = tab === 'repair' && hasRepairPlan;
+  useLayoutEffect(() => {
+    const prev = previousTabRef.current;
+    previousTabRef.current = tab;
+    if (!prev || prev === tab) return;
+    const motion = fadeInSurface(bodyRef.current);
+    return () => motion?.cancel();
+  }, [tab]);
   const showScanSetup = tab === 'scan' && !repairing && !ending;
   const needsSourceRecheck =
     !locked &&
@@ -1675,7 +1685,7 @@ export function DbRepairPanel({
         ) : null}
 
         {(showLiveOperation || showingReport || (showProgress && paused)) && activeProgress ? (
-          <details
+          <AnimatedDetails
             className="weq-dbm-process"
             open={processRunning || (showProgress && paused) || undefined}
           >
@@ -1706,7 +1716,7 @@ export function DbRepairPanel({
                 showMaintained={false}
               />
             </div>
-          </details>
+          </AnimatedDetails>
         ) : showLiveOperation ? (
           <p className="weq-dbm-operation" role="status">
             {operationLabel(operation)} · {operationStates[operation.status]} ·{' '}
@@ -2767,7 +2777,7 @@ function ReportView({
         </ul>
       ) : null}
       {progress ? (
-        <details className="weq-dbm-process" open>
+        <AnimatedDetails className="weq-dbm-process" open>
           <summary>
             <span className="weq-dbm-process-title">
               <History size={14} />
@@ -2787,7 +2797,7 @@ function ReportView({
               showMaintained={false}
             />
           </div>
-        </details>
+        </AnimatedDetails>
       ) : null}
       {activeRow ? (
         <DatabaseDetail row={activeRow} bytes={bytesByName.get(activeRow.dbName)} />

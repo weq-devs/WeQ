@@ -207,12 +207,38 @@ it('群发送者资料缺失时回退 QQ 号，不显示内部 UID 或占位符'
     await act(async () => root.render(createElement(Probe)));
     await act(async () => f.receive?.(batch('23', { kind: 'group', conv: '10003' })));
     expect(f.notify).toHaveBeenLastCalledWith(expect.objectContaining({ body: '10002：消息正文' }));
-    await act(async () =>
-      f.receive?.(batch('24', { kind: 'group', conv: '10003', senderUin: '0', elements: [] })),
-    );
-    expect(f.notify).toHaveBeenLastCalledWith(
-      expect.objectContaining({ body: '群成员发来一条消息' }),
-    );
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it('空壳和纯灰条不产生普通消息通知', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  setMessageNotifications(true);
+  const root = createRoot(document.createElement('div'));
+  try {
+    await act(async () => root.render(createElement(Probe)));
+    for (const [id, patch] of [
+      ['empty-c2c', { elements: [] }],
+      ['empty-group', { kind: 'group', conv: '10003', elements: [] }],
+      ['poke-c2c', { elements: [{ type: 'grayTipPoke', data: { grayTipXmlContent: '<gtip/>' } }] }],
+      [
+        'poke-group',
+        {
+          kind: 'group',
+          conv: '10003',
+          elements: [{ type: 'grayTipPoke', data: { grayTipXmlContent: '<gtip/>' } }],
+        },
+      ],
+    ] as const) {
+      await act(async () => f.receive?.(batch(id, patch)));
+    }
+    expect(f.notify).not.toHaveBeenCalled();
+    expect(f.browserNotify).not.toHaveBeenCalled();
+
+    await act(async () => f.receive?.(batch('90')));
+    expect(f.notify).toHaveBeenCalledOnce();
+    expect(f.notify).toHaveBeenLastCalledWith(expect.objectContaining({ body: '消息正文' }));
   } finally {
     await act(async () => root.unmount());
   }

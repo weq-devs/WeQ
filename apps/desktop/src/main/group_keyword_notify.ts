@@ -15,12 +15,7 @@
  */
 
 import { currentAccountRuntime } from './context/account_runtime';
-import { networkFetch } from '@weq/network';
 import { Notification } from 'electron';
-import { mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { randomBytes } from 'node:crypto';
 import { getLogger, logErrorContext, type GroupKeywordHit } from '@weq/service';
 import { getAppContext, type AccountServices } from './context/app_context';
 import { claimMessageSystemNotification } from './message_notification_dedupe';
@@ -28,14 +23,15 @@ import { pushGroupKeywordJump } from './group_keyword_bus';
 import { getMainWindow } from './main_window';
 import { globalClientState } from './ipc/routers/client_state';
 import { PRIVATE_MESSAGE_NOTICE } from '../shared/notification_copy';
+import {
+  conversationNotificationIcon,
+  conversationNotificationOptions,
+} from './conversation_notification_icon';
 
 const logger = getLogger().child({ scope: 'group-keyword' });
 
 /** 群提醒词在 unread 48902 高亮里的类别码。 */
 const GROUP_KEYWORD_KIND = 2006;
-
-/** 群头像缓存的临时文件目录（Notification 图标要一个真实路径）。 */
-let iconDir: string | null = null;
 
 /**
  * 处理一次命中：写 2006 高亮 + 弹系统通知。永不抛错。
@@ -94,10 +90,12 @@ async function showNotification(
   hit: GroupKeywordHit,
   copy: { title: string; body: string },
 ): Promise<void> {
-  if (!Notification.isSupported()) return;
+  if (getAppContext().services !== services || !Notification.isSupported()) return;
 
   const isPrivate = () => globalClientState().snapshot().values.privacyMode === true;
-  const iconPath = isPrivate() ? null : await groupIconPath(services, hit.groupCode);
+  const icon = isPrivate()
+    ? undefined
+    : await conversationNotificationIcon({ kind: 'group', conv: hit.groupCode });
   if (getAppContext().services !== services) return;
 
   if (
@@ -110,11 +108,9 @@ async function showNotification(
   )
     return;
   const hidden = isPrivate();
-  const notification = new Notification({
-    ...(hidden ? PRIVATE_MESSAGE_NOTICE : copy),
-    icon: hidden ? undefined : (iconPath ?? undefined),
-    silent: false,
-  });
+  const notification = new Notification(
+    hidden ? PRIVATE_MESSAGE_NOTICE : conversationNotificationOptions(copy, icon),
+  );
   notification.on(
     'click',
     currentAccountRuntime().bind(() => {
@@ -141,46 +137,4 @@ function openConversationAt(hit: GroupKeywordHit): void {
     msgSeq: hit.msgSeq.toString(),
     msgId: hit.msgId.toString(),
   });
-}
-
-/**
- * 群头像写成一个临时文件，供系统通知的 `icon` 使用。优先本地缓存（nt_data），
- * 拿不到就回退到品牌 logo。
- */
-async function groupIconPath(services: AccountServices, groupCode: string): Promise<string | null> {
-  try {
-    const local = await services.avatarResource.resolveByUin('group', groupCode, 'small');
-    if (local) return local;
-  } catch {
-    /* fall through to the CDN write */
-  }
-  try {
-    const icon = await fetchGroupAvatar(groupCode);
-    if (!icon) return null;
-    if (!iconDir) iconDir = mkdtempSync(join(tmpdir(), 'weq-gk-'));
-    const dir = iconDir;
-    const path = join(dir, `${groupCode}-${randomBytes(4).toString('hex')}.img`);
-    writeFileSync(path, icon);
-    return path;
-  } catch (error) {
-    logger.debug('group avatar fetch failed', {
-      event: 'group-keyword-avatar-failed',
-      groupCode,
-      ...logErrorContext(error),
-    });
-    return null;
-  }
-}
-
-/** QQ 群头像 CDN（p.qlogo.cn），失败 / 非图片返回 null。 */
-async function fetchGroupAvatar(groupCode: string): Promise<Uint8Array | null> {
-  if (!/^\d+$/.test(groupCode)) return null;
-  const res = await networkFetch(`https://p.qlogo.cn/gh/${groupCode}/${groupCode}/0`, {
-    signal: AbortSignal.timeout(5_000),
-  });
-  if (!res.ok) return null;
-  const type = res.headers.get('content-type') ?? '';
-  if (!type.startsWith('image/')) return null;
-  const buf = new Uint8Array(await res.arrayBuffer());
-  return buf.length > 0 ? buf : null;
 }

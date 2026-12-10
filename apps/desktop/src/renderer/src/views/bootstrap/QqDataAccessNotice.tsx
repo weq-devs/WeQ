@@ -1,3 +1,4 @@
+import { AnimatedDetails } from '../../components/AnimatedDetails';
 import { useState } from 'react';
 import { FolderOpen, RefreshCw } from 'lucide-react';
 import { client, trpc } from '../../trpc/client';
@@ -106,7 +107,7 @@ export function QqDataAccessPrompt({
           可能不够；请同时检查下方启动来源的完全磁盘访问权限，并从该来源重新启动 WeQ。
         </p>
       )}
-      <details>
+      <AnimatedDetails>
         <summary>查看应用与读取路径</summary>
         {access?.applicationPath && (
           <p className="weq-qq-data-access-path">当前应用：{access.applicationPath}</p>
@@ -119,7 +120,7 @@ export function QqDataAccessPrompt({
             读取失败：{access.issues[0].path}（{access.issues[0].code}）
           </p>
         )}
-      </details>
+      </AnimatedDetails>
       {retried && denied && (
         <p>当前进程仍无法读取。若已完成授权，请彻底退出 WeQ 后重新启动，而不是仅关闭窗口。</p>
       )}

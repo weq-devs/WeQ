@@ -14,6 +14,7 @@ import { applyReplyMedia, needsReplyMedia } from '../src/renderer/src/lib/replyM
 import { toRenderElements } from '@weq/service';
 
 const copied = vi.hoisted(() => vi.fn(async (_value: { text: string; html: string }) => true));
+const useRecord = vi.hoisted(() => vi.fn());
 const readRecord = vi.hoisted(() => vi.fn());
 const writeRecord = vi.hoisted(() => vi.fn());
 vi.mock('../src/renderer/src/lib/mentionClipboard', async (original) => ({
@@ -24,7 +25,8 @@ vi.mock('../src/renderer/src/trpc/client', () => {
   const proxy = (): unknown =>
     new Proxy(() => proxy(), {
       get: (_target, key) => {
-        if (key === 'messageRecordDetails') return { useQuery: () => ({ refetch: readRecord }) };
+        if (key === 'messageRecordDetails')
+          return { useQuery: () => ({ data: useRecord(), refetch: readRecord }) };
         if (key === 'editMessageRecord') return { mutate: writeRecord };
         if (key === 'useQuery') return () => ({ data: undefined });
         if (key === 'useMutation') return () => ({ mutate: vi.fn(), isLoading: false });
@@ -38,9 +40,71 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   copied.mockClear();
+  useRecord.mockReset();
   readRecord.mockReset();
   writeRecord.mockReset();
   useToast.setState({ toasts: [], leaving: [], seq: 0 });
+});
+
+it('消息详情显示发送者头像，二进制字段打开只读 Hex 和 Protobuf', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const { user } = createTemplateDemoData();
+  useRecord.mockReturnValue({
+    kind: 'local',
+    table: 'c2c_msg_table',
+    columns: { '40800': { encoding: 'hex', data: '0801', bytes: 2 } },
+    elements: [],
+    cache: [],
+  });
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const button = (label: string, scope: ParentNode = document) =>
+    [...scope.querySelectorAll<HTMLButtonElement>('button')].find(
+      (item) => item.textContent?.trim() === label,
+    )!;
+  try {
+    act(() =>
+      root.render(
+        h(MessageDetails, {
+          onClose: vi.fn(),
+          selection: {
+            cardElements: [],
+            message: {
+              id: '23',
+              conversationId: 'u_peer',
+              senderId: user.id,
+              sender: { ...user, avatarUrl: 'https://example.test/avatar.png' },
+              body: '原文',
+              createdAt: '2026-10-21T01:00:00Z',
+            },
+          },
+        }),
+      ),
+    );
+    expect(
+      document.querySelector('.weq-message-detail-sender .avatar img')?.getAttribute('src'),
+    ).toBe('weq-avatar://fetch?src=https%3A%2F%2Fexample.test%2Favatar.png');
+    expect(document.querySelector('.weq-message-detail-sender time')).toBeTruthy();
+    act(() => button('元数据').click());
+    expect(document.querySelector('.weq-blob-dialog')).toBeNull();
+    act(() => button('2 字节 · 查看 Hex').click());
+    const viewer = document.querySelector('.weq-blob-dialog')!;
+    expect(viewer.textContent).toContain('二进制数据 · 消息正文');
+    expect(viewer.textContent).toContain('只读');
+    expect(
+      [...viewer.querySelectorAll('.weq-blob-byte:not(.is-pad)')].map((byte) => byte.textContent),
+    ).toEqual(['08', '01']);
+    expect(viewer.querySelector('input, textarea')).toBeNull();
+    act(() => button('Protobuf', viewer).click());
+    expect(viewer.classList.contains('is-proto')).toBe(true);
+    act(() => viewer.querySelector<HTMLButtonElement>('button[aria-label="关闭"]')!.click());
+    expect(document.querySelector('.weq-blob-dialog')).toBeNull();
+    expect(button('2 字节 · 查看 Hex')).toBeTruthy();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
 });
 
 it('从正文编辑本地记录，保留原始元素，保存失败后保留草稿', async () => {

@@ -676,6 +676,13 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
     from: ['call-recording', 'diagnostics'],
   },
   {
+    id: 'account-env-export',
+    section: 'diagnostics',
+    label: '导出账号 .env',
+    aliases: ['测试配置', '数据库密钥导出'],
+    from: ['diagnostics'],
+  },
+  {
     id: 'signer-status',
     section: 'diagnostics',
     label: '签名器（wrapper.node）',

@@ -70,6 +70,7 @@ const priorityReads = new Set([
 
 const foregroundTaskReads = new Set([
   'account.getAccountConfig',
+  'account.getGroupAlbumAccessState',
   'account.listExportTasks',
   'account.roamingBackfill.list',
   'account.flashListDownloadTasks',
@@ -80,6 +81,7 @@ const foregroundTaskReads = new Set([
   'backgroundTasks.details',
   'backgroundTasks.logs',
   'backgroundTasks.contactFailures',
+  'taskArchive.summaries',
 ]);
 
 function procedureName(query: Query): string {

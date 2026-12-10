@@ -7,6 +7,7 @@
  *
  * 下载按批次在本页展示，可交给后台继续。
  */
+import { AnimatedDetails } from './AnimatedDetails';
 import { ToolbarLabel } from './CompactToolbar';
 import { observeCompactToolbar } from './CompactToolbar.shared';
 import { NumericText } from './NumericText';
@@ -747,7 +748,7 @@ export function FlashTransferViewer({
                       key={batch.id}
                       aria-label={`下载 ${batch.files[0]?.relativePath ?? ''}`}
                     >
-                      <details>
+                      <AnimatedDetails>
                         <summary>
                           <span>
                             {batch.files[0]?.relativePath}
@@ -782,7 +783,7 @@ export function FlashTransferViewer({
                           ))}
                         </ul>
                         {batch.error && <p className="weq-ft-batch-error">{batch.error}</p>}
-                      </details>
+                      </AnimatedDetails>
                       {running && <TaskProgressBar value={value} label="本批次下载进度" />}
                       <div ref={observeCompactToolbar} className="weq-ft-batch-actions">
                         {running && (

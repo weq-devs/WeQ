@@ -28,6 +28,7 @@ import { networkFetch } from '@weq/network';
  */
 
 import type { AccountSession } from '@weq/account';
+import { dressKind, type UserDressUsingResult } from '@weqbot/protocol';
 import { WebCredentialProvider } from './web/credential';
 import type { WebNative } from './web/credential';
 import type { FriendDress } from './web/friend_dress';
@@ -314,24 +315,44 @@ async function resolveCred(
   return creds.forDomain(VIP_DOMAIN);
 }
 
+/** 一条非主三类的真实装扮（来电 / 戳一戳 / 输入状态 …），仅 SSO 路径有。 */
+export interface PeerDressExtra {
+  appId: number;
+  /** 人类可读类别（`@weqbot/protocol` 的 `dressKind` 映射）。 */
+  kind: string;
+  itemId: number;
+  name: string;
+  previewUrl: string;
+}
+
 /**
- * 他人的个性主页素材（挂件 / 名片 / 浮屏），由 {@link ./web/friend_dress} 的 SSR
- * 结果翻成与 {@link HomeDressSnapshot} 同构的形状，供渲染侧与自己的首页共用一套组件。
+ * 他人的个性主页素材（挂件 / 名片 / 浮屏）。
  *
- * 与自己的快照有两点不同：
- *  - 没有 tags/气泡/字体/聊天背景 —— 个性标签走 profile_info_v6（调用方自己有），
- *    另外三类 SSR 页面对他人只回默认款（见 friend_dress 的 UNRESOLVABLE_APPS）。
- *  - 名片视频**优先用 SSR 给的权威 videoUrl**（immersiveMaterial 里那条 720×1280），
- *    只有它缺失时才回退到按 itemId 拼 immersive 路径的猜测值。
+ * 两条数据源同构：
+ *  - **SSO**（`GetUserDressUsing`）：毫秒级，返回非气泡/字体类的真实装扮，
+ *    但**没有名片视频、头像与 SVIP 标记** —— 视频按 itemId 猜测。
+ *  - **SSR**（{@link ./web/friend_dress}）：数秒级，名片视频是权威值，
+ *    另带头像与 SVIP 标记。
+ *
+ * 与自己的 {@link HomeDressSnapshot} 都不同：没有 tags / 气泡 / 字体 / 聊天背景。
  */
 export interface PeerDressSnapshot {
   widgetUrl: string;
   cardUrl: string;
   cardVideoUrl: string;
   screenUrl: string;
-  /** 装扮页附带的对方头像（与本地缓存的头像可能不同尺寸，作为兜底）。 */
+  /** 装扮页附带的对方头像（SSR 才有，SSO 为空串）。 */
   avatarUrl: string;
+  /** SSR 才有；SSO 恒 false（前端未消费该字段）。 */
   isSvip: boolean;
+  /** 主三类装扮名，供前端网格展示（SSR 回退时为空）。 */
+  widgetName?: string;
+  cardName?: string;
+  screenName?: string;
+  /** 额外类别装扮（来电 / 戳一戳 / 输入状态 …），仅 SSO 路径有。 */
+  extras?: PeerDressExtra[];
+  /** 本次结果的来源，供调试与前端选择加载策略。 */
+  source?: 'sso' | 'ssr';
 }
 
 export async function toPeerDress(dress: FriendDress): Promise<PeerDressSnapshot> {
@@ -358,5 +379,54 @@ export async function toPeerDress(dress: FriendDress): Promise<PeerDressSnapshot
     screenUrl,
     avatarUrl: dress.avatarUrl,
     isSvip: dress.isSvip,
+    source: 'ssr',
+  };
+}
+
+/**
+ * SSO 结果（{@link UserDressUsingResult}）翻成 {@link PeerDressSnapshot}。
+ *
+ * 协议层已剔除气泡(2)/字体(5)/头像(23)，这里只负责按 appId 归类：
+ * 主三类（挂件 4 / 名片 15 / 浮屏 22）进各自字段，其余真实项进 {@link PeerDressExtra}。
+ * 名片视频 SSO 不回，照旧按 itemId 拼 immersive 路径并 HEAD 探测。
+ */
+export async function toPeerDressFromUsing(
+  result: UserDressUsingResult,
+): Promise<PeerDressSnapshot> {
+  const pick = (appId: number) => result.items.find((i) => i.appId === appId && i.itemId !== 0);
+  const widgetItem = pick(WIDGET);
+  const cardItem = pick(CARD);
+  const screenItem = pick(SCREEN);
+
+  const [widgetUrl, cardUrl, screenUrl, guessedVideo] = await Promise.all([
+    upgradePreview(widgetItem?.previewUrl ?? ''),
+    upgradePreview(cardItem?.previewUrl ?? ''),
+    upgradePreview(screenItem?.previewUrl ?? ''),
+    resolveCardVideoUrl(cardItem?.itemId ?? 0),
+  ]);
+
+  const mainApps = new Set([WIDGET, CARD, SCREEN]);
+  const extras = result.items
+    .filter((item) => !mainApps.has(item.appId))
+    .map((item) => ({
+      appId: item.appId,
+      kind: dressKind(item.appId),
+      itemId: item.itemId,
+      name: item.name,
+      previewUrl: item.previewUrl,
+    }));
+
+  return {
+    widgetUrl,
+    cardUrl,
+    cardVideoUrl: guessedVideo,
+    screenUrl,
+    avatarUrl: '',
+    isSvip: false,
+    ...(widgetItem?.name ? { widgetName: widgetItem.name } : {}),
+    ...(cardItem?.name ? { cardName: cardItem.name } : {}),
+    ...(screenItem?.name ? { screenName: screenItem.name } : {}),
+    ...(extras.length ? { extras } : {}),
+    source: 'sso',
   };
 }
