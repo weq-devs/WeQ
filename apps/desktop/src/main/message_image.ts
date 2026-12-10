@@ -52,6 +52,8 @@ export function allowMessageImageWindow(owner: BrowserWindow) {
         nodeIntegration: false,
         contextIsolation: true,
         backgroundThrottling: false,
+        // Windows 上隐藏的普通窗口可能停帧，导致截图命令一直等到窗口被回收。
+        offscreen: true,
         webviewTag: false,
       },
     },
@@ -196,6 +198,7 @@ export function registerMessageImageIpc(write: (image: NativeImage) => Promise<v
         return { ok: true };
       } catch (error) {
         entry.finished = true;
+        if (entry.window.isDestroyed()) return { ok: false, error: '聊天长图窗口已关闭' };
         return { ok: false, error: error instanceof Error ? error.message : String(error) };
       } finally {
         entry.busy = false;

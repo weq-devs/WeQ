@@ -97,8 +97,11 @@ export function createMessageNotificationsRouter(
           target: { kind: input.kind, conv: input.conv, seq: input.seq, msgId: input.anchorId },
         };
         const supported =
-          getHost().showMessageNotification?.(notice, () => pushMessageNoticeClick(notice)) ??
-          false;
+          getHost().showMessageNotification?.(
+            notice,
+            () => pushMessageNoticeClick(notice),
+            hide ? undefined : notice.target,
+          ) ?? false;
         if (supported) {
           shown.add(key);
           while (shown.size > 5000) shown.delete(shown.values().next().value!);

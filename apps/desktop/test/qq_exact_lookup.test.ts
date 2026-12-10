@@ -112,6 +112,17 @@ it.each(['user', 'group'] as const)('号码搜索 %s 使用统一控件、命名
   f.submit();
   expect(state.reads).toHaveBeenCalledWith(expect.objectContaining({ kind, target: '10002' }));
   expect(f.host.querySelector('h4')?.textContent).toBe('合成资料');
+  const avatar = f.host.querySelector('.weq-exact-lookup-avatar')!;
+  const avatarImage = avatar.querySelector('img')!;
+  const avatarUrl = new URL(avatarImage.getAttribute('src')!, 'https://weq.invalid');
+  expect(avatarUrl.searchParams.get('fb') ?? avatarUrl.href).toBe(
+    kind === 'user'
+      ? 'https://thirdqq.qlogo.cn/g?b=sdk&s=100&nk=10002'
+      : 'https://p.qlogo.cn/gh/10002/10002/100',
+  );
+  act(() => avatarImage.dispatchEvent(new Event('error')));
+  expect(avatar.hasAttribute('data-avatar-fallback')).toBe(true);
+  expect(avatar.querySelector('svg')).toBeTruthy();
   expect([...f.host.querySelectorAll('dt')].map((node) => node.textContent)).toEqual(
     kind === 'user' ? ['QQ 号', 'QQ 等级'] : ['群号', '群分类'],
   );

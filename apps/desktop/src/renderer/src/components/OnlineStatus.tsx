@@ -54,13 +54,22 @@ const TYPE_ICONS: Record<number, () => React.ReactNode> = {
   40: () => <MinusCircle size={12} stroke="#8c8c8c" />,
 };
 
-export function OnlineStatusIcon({ type, subType = 0 }: { type: number; subType?: number }) {
+export function OnlineStatusIcon({
+  type,
+  subType = 0,
+  fallback,
+}: {
+  type: number;
+  subType?: number;
+  fallback?: React.ReactNode;
+}) {
   const filename = type === 10 && SUB_ICONS[subType];
-  return filename ? (
-    <img src={resourceUrl('onlinestatus', filename)} alt="" style={{ width: 16, height: 16 }} />
-  ) : (
-    TYPE_ICONS[type]?.()
-  );
+  if (filename)
+    return (
+      <img src={resourceUrl('onlinestatus', filename)} alt="" style={{ width: 16, height: 16 }} />
+    );
+  if (type === 10 && subType !== 0 && fallback !== undefined) return fallback;
+  return TYPE_ICONS[type]?.() ?? fallback;
 }
 
 export function OnlineStatus({

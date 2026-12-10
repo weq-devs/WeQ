@@ -1,4 +1,4 @@
-import { type BrowserWindow, View, WebContentsView } from 'electron';
+import { type BrowserWindow, type WebContents, View, WebContentsView } from 'electron';
 import { is } from '@electron-toolkit/utils';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -6,6 +6,26 @@ import { windowDecorationOptions } from './window_controls_events';
 export { windowDecorationOptions } from './window_controls_events';
 
 const HEADER_HEIGHT = 32;
+
+/** 保留窗口快捷键，F12 切换时无需写入开发启动器的标准输出。 */
+export function watchWindowShortcuts(contents: WebContents, dev: boolean): void {
+  contents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown') return;
+    const { code, control, meta, alt, shift } = input;
+    const modifier = control || meta;
+    if (dev && code === 'F12') {
+      if (contents.isDevToolsOpened()) contents.closeDevTools();
+      else contents.openDevTools({ mode: 'undocked' });
+    }
+    if (
+      (modifier && (code === 'Minus' || (code === 'Equal' && shift))) ||
+      (!dev && code === 'KeyR' && modifier) ||
+      (!dev && code === 'KeyI' && ((alt && meta) || (control && shift)))
+    ) {
+      event.preventDefault();
+    }
+  });
+}
 
 /** 独立网页和工具窗的可信标题栏，不把应用 preload 注入远程页面或报告。 */
 export function installWindowControls(

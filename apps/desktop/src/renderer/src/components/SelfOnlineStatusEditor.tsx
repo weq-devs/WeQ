@@ -1,6 +1,16 @@
 import { FormSelect } from './FormSelect';
 import { useEffect, useId, useRef, useState } from 'react';
-import { Check, ChevronDown, ChevronRight, RefreshCw, Save, Smile, SmilePlus } from 'lucide-react';
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  CircleHelp,
+  CircleMinus,
+  RefreshCw,
+  Smile,
+  SmilePlus,
+  Sparkles,
+} from 'lucide-react';
 import type { inferRouterOutputs } from '@trpc/server';
 import type { AppRouter } from '../../../shared/router';
 import { client, trpc } from '../trpc/client';
@@ -13,6 +23,21 @@ import { OnlineStatusIcon } from './OnlineStatus';
 import '../styles/qq-write.css';
 
 type SelfState = inferRouterOutputs<AppRouter>['account']['qqWrite']['selfState'];
+
+function baseStatusIcon(value: string) {
+  return (
+    <OnlineStatusIcon
+      type={value === '' ? NaN : Number(value)}
+      fallback={<CircleHelp size={14} />}
+    />
+  );
+}
+
+function extendedStatusIcon(value: string) {
+  if (value === '0') return <CircleMinus size={14} />;
+  if (value === '2000') return <SmilePlus size={14} />;
+  return <OnlineStatusIcon type={10} subType={Number(value)} fallback={<Sparkles size={14} />} />;
+}
 
 export default function SelfOnlineStatusEditor({
   binding,
@@ -190,6 +215,7 @@ function StatusForm({
             aria-label="在线状态"
             className="weq-qq-write-input"
             value={base ?? ''}
+            renderOptionIcon={baseStatusIcon}
             onChange={(event) => updateDraft({ base: Number(event.target.value) })}
           >
             <option value="" data-placeholder disabled>
@@ -216,12 +242,12 @@ function StatusForm({
             setChoosingFace(false);
           }}
         >
-          <SmilePlus size={20} className="weq-self-status-custom-icon" aria-hidden="true" />
+          <SmilePlus size={15} className="weq-self-status-custom-icon" aria-hidden="true" />
           <span>自定义状态</span>
           {isCustom ? (
-            <Check size={16} aria-hidden="true" />
+            <Check size={14} aria-hidden="true" />
           ) : (
-            <ChevronRight size={16} aria-hidden="true" />
+            <ChevronRight size={14} aria-hidden="true" />
           )}
         </button>
         {isCustom ? (
@@ -241,12 +267,12 @@ function StatusForm({
                 {selectedFace ? (
                   <FaceEmoji
                     element={{ faceId: selectedFace.id, faceText: selectedFace.desc }}
-                    size={24}
+                    size={18}
                   />
                 ) : (
-                  <Smile size={24} />
+                  <Smile size={18} aria-hidden="true" />
                 )}
-                <ChevronDown size={12} />
+                <ChevronDown size={12} aria-hidden="true" />
               </button>
               <input
                 id={wordingId}
@@ -286,6 +312,7 @@ function StatusForm({
               aria-label="扩展在线状态"
               className="weq-qq-write-input"
               value={extended}
+              renderOptionIcon={extendedStatusIcon}
               onChange={(event) => {
                 updateDraft({ extended: Number(event.target.value) });
                 setChoosingFace(false);
@@ -308,27 +335,18 @@ function StatusForm({
             </FormSelect>
           </label>
         ) : null}
-        {base === 10 && extended !== 0 && !isCustom ? (
-          <output className="weq-qq-status-preview" aria-label="扩展状态预览">
-            <OnlineStatusIcon type={10} subType={extended} />
-            <span>
-              {presets.data?.find((option) => option.value === extended)?.label ||
-                `状态 ${extended}`}
-            </span>
-          </output>
-        ) : null}
       </fieldset>
       {presets.error ? <p role="alert">扩展状态读取失败：{presets.error.message}</p> : null}
       {error ? <p role="alert">{error}</p> : null}
       <footer>
         <button
           type="submit"
-          className="weq-self-status-save"
+          className="weq-set-btn weq-set-btn-primary weq-set-btn-sm"
           aria-label="保存在线状态"
           title="保存在线状态"
           disabled={disabled || !valid}
         >
-          <Save size={15} aria-hidden="true" />
+          <Check size={14} aria-hidden="true" />
           <span>保存</span>
         </button>
       </footer>
