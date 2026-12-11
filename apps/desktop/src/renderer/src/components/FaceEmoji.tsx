@@ -10,8 +10,8 @@
  *     when present, falling back to the static APNG when the dir has none.
  *   - Any face carrying a non-empty, non-zero `innerId` (the per-faceId index
  *     behind the old "骰子点数") plays an intro Lottie then the result clip at
- *     `<id>/lottie/<id>_<innerId>.json`. A missing/"0"/non-numeric value falls
- *     back to the static APNG.
+ *     `<id>/lottie/<id>_<innerId>.json`. Variant clips loop, while dice, RPS and
+ *     basketball hold on their final result. Missing/invalid values use the base clip.
  *   - subType=5 poke faces (戳一戳) render a static PNG from the bundled
  *     `resources/pokeemoji/<faceId>.png` set (ids 0-6; out-of-range → 0).
  *
@@ -45,6 +45,9 @@ const INTRO_PLAYS: Record<number, number> = {
   359: 2, // 石头剪刀布
 };
 
+/** 这三类交互表情播完后保留结果，其余变体持续循环。 */
+const HOLD_RESULT_FACES = new Set([114, 358, 359]);
+
 export type FaceEmojiProps = {
   element: Pick<FaceElement, 'faceId' | 'innerId'> & {
     faceText?: string;
@@ -56,6 +59,8 @@ export type FaceEmojiProps = {
   };
   /** Box size — number (px) or any CSS length string (e.g. "1.3em"). */
   size?: number | string;
+  /** 大号动画以 size 为基础高度，按资源比例展开，宽度受此值和容器限制。 */
+  maxWidth?: number;
   /**
    * Big/sticker rendering: prefer the looping Lottie animation when the emoji
    * dir has one, falling back to the static APNG. Inline faces leave this unset.
@@ -75,6 +80,7 @@ function toLength(size: number | string | undefined): string | undefined {
 export function FaceEmoji({
   element,
   size,
+  maxWidth,
   animated,
   className,
   fallbackText,
@@ -136,15 +142,11 @@ export function FaceEmoji({
     );
   }
 
-  // Any face with a non-empty, non-zero innerId is an interactive result: play
-  // the neutral intro (e.g. shuffle/tumble) a few times, then the result clip,
-  // which holds on its final frame.
+  // innerId 选择结果或外观变体，先播放前奏，再按表情类型循环或停在结果帧。
   const innerNum = innerId ? Number(innerId) : 0;
   const useInner = innerId !== undefined && Number.isInteger(innerNum) && innerNum > 0;
 
   if (useInner) {
-    // Repeat the neutral intro (e.g. shuffle) introPlays times, then the result
-    // clip, which holds on its final frame.
     const intro = emojiUrl(idStr, 'lottie', `${faceId}.json`);
     const sources = [
       ...Array.from({ length: INTRO_PLAYS[faceId] ?? 1 }, () => intro),
@@ -154,10 +156,12 @@ export function FaceEmoji({
       <FaceLottie
         key={sources.join('|')}
         sources={sources}
+        loop={!HOLD_RESULT_FACES.has(faceId)}
         fallbackSrc={apngSrc}
         label={label}
         style={boxStyle}
         className={className}
+        maxWidth={maxWidth}
       />
     );
   }
@@ -174,6 +178,7 @@ export function FaceEmoji({
         label={label}
         style={boxStyle}
         className={className}
+        maxWidth={maxWidth}
       />
     );
   }
@@ -244,19 +249,22 @@ function FaceLottie({
   label,
   style,
   className,
+  maxWidth,
 }: {
-  /** Animations played in order; the last one holds on its final frame. */
+  /** 按顺序播放，最后一段由 loop 决定是否循环。 */
   sources: string[];
-  /** Loop the (single) animation continuously instead of stopping at the end. */
+  /** 最后一段是否持续循环。 */
   loop?: boolean;
   fallbackSrc: string;
   label: string;
   style?: { width: string; height: string };
   className?: string;
+  maxWidth?: number;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [failed, setFailed] = useState(false);
+  const [aspectRatio, setAspectRatio] = useState(1);
   const active = useLottieActive(containerRef, !failed);
   const [index, setIndex] = useState(0);
   const position = useRef({ frame: 0, finished: false });
@@ -271,14 +279,29 @@ function FaceLottie({
     if (!canvas.width || !canvas.height) {
       const size = containerRef.current?.getBoundingClientRect();
       const ratio = Math.min(3, canvas.ownerDocument.defaultView?.devicePixelRatio ?? 1);
-      canvas.width = Math.max(1, Math.min(512, Math.ceil((size?.width || 135) * ratio)));
-      canvas.height = Math.max(1, Math.min(512, Math.ceil((size?.height || 135) * ratio)));
+      canvas.width = Math.max(
+        1,
+        Math.min(512, Math.ceil((maxWidth || size?.width || 135) * ratio)),
+      );
+      canvas.height = maxWidth
+        ? canvas.width
+        : Math.max(1, Math.min(512, Math.ceil((size?.height || 135) * ratio)));
     }
     let cancelled = false;
     const release = subscribeFaceLottie(sourcesRef.current[index]!, {
       canvas,
       frame: position.current.frame,
       loop: loop && index === sourcesRef.current.length - 1,
+      onLoad(width, height) {
+        if (maxWidth === undefined) return;
+        const aspect = width / height;
+        const scale = Math.max(canvas.width, canvas.height) / Math.max(width, height);
+        const canvasWidth = Math.max(1, Math.round(width * scale));
+        const canvasHeight = Math.max(1, Math.round(height * scale));
+        if (canvas.width !== canvasWidth) canvas.width = canvasWidth;
+        if (canvas.height !== canvasHeight) canvas.height = canvasHeight;
+        setAspectRatio(aspect);
+      },
       onFrame(frame) {
         position.current.frame = frame;
       },
@@ -299,7 +322,17 @@ function FaceLottie({
       cancelled = true;
       release();
     };
-  }, [active, sourcesKey, index, loop]);
+  }, [active, sourcesKey, index, loop, maxWidth]);
+
+  const fittedStyle =
+    maxWidth === undefined
+      ? style
+      : {
+          width: `min(${maxWidth}px, calc(${style?.height ?? '135px'} * ${aspectRatio}))`,
+          maxWidth: '100%',
+          height: 'auto',
+          aspectRatio,
+        };
 
   if (failed) {
     return <FaceImage src={fallbackSrc} label={label} style={style} className={className} />;
@@ -309,7 +342,7 @@ function FaceLottie({
     <div
       ref={containerRef}
       className={cn('face-emoji face-emoji-lottie', className)}
-      style={style}
+      style={fittedStyle}
       role="img"
       aria-label={label}
       title={label}

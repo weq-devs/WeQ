@@ -109,7 +109,7 @@ const MEDIA_KINDS = new Set([
   'emojiBounce',
 ]);
 
-/** Box size for a lone sticker face (FaceSubType !== 1); 1.5× the old 90px. */
+/** 大表情基础高度，横向超级表情按资源比例展开，最大宽度 256px。 */
 const STICKER_SIZE = 135;
 /** Inline face size, tracking the surrounding text. */
 const INLINE_SIZE = '1.8em';
@@ -177,15 +177,23 @@ function FaceNode({
   data,
   size,
   animated,
+  maxWidth,
   isSender = true,
 }: {
   data: Record<string, unknown>;
   size: number | string;
   animated?: boolean;
+  maxWidth?: number;
   isSender?: boolean;
 }) {
   return (
-    <FaceEmoji element={faceProps(data)} size={size} animated={animated} isSender={isSender} />
+    <FaceEmoji
+      element={faceProps(data)}
+      size={size}
+      maxWidth={maxWidth}
+      animated={animated}
+      isSender={isSender}
+    />
   );
 }
 
@@ -1256,7 +1264,7 @@ function QqMessageContentBody({
       }
       return (
         <div className={cn('message-content', 'sticker-only')}>
-          <FaceNode data={data} size={STICKER_SIZE} animated isSender={isSender} />
+          <FaceNode data={data} size={STICKER_SIZE} maxWidth={256} animated isSender={isSender} />
         </div>
       );
     }

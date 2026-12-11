@@ -11,6 +11,7 @@ type Viewer = {
   canvas: HTMLCanvasElement;
   frame: number;
   loop: boolean;
+  onLoad(width: number, height: number): void;
   onFrame(frame: number): void;
   onComplete(): void;
   onError(): void;
@@ -29,6 +30,8 @@ type Clip = {
   started: boolean;
   ready: boolean;
   readyAt?: number;
+  width?: number;
+  height?: number;
   canvas?: HTMLCanvasElement;
   animation?: AnimationItem;
   cancelLoad?: () => void;
@@ -117,7 +120,19 @@ function createPool(document: Document) {
               if (viewer.drawnFrame === frame) continue;
               const { canvas, context } = viewer;
               context.clearRect(0, 0, canvas.width, canvas.height);
-              context.drawImage(clip.canvas, 0, 0, canvas.width, canvas.height);
+              const scale = Math.min(
+                canvas.width / clip.canvas.width,
+                canvas.height / clip.canvas.height,
+              );
+              const width = clip.canvas.width * scale;
+              const height = clip.canvas.height * scale;
+              context.drawImage(
+                clip.canvas,
+                (canvas.width - width) / 2,
+                (canvas.height - height) / 2,
+                width,
+                height,
+              );
               viewer.drawnFrame = frame;
             }
           }
@@ -170,8 +185,16 @@ function createPool(document: Document) {
         clip.cancelLoad = undefined;
         if (signal.aborted) return;
         try {
+          const data = JSON.parse(text);
+          const width = Number(data.w);
+          const height = Number(data.h);
+          if (!(width > 0 && height > 0 && Number.isFinite(width + height)))
+            throw new Error('Invalid Lottie dimensions');
+          clip.width = width;
+          clip.height = height;
+          for (const viewer of clip.viewers) viewer.onLoad(width, height);
           const canvas = document.createElement('canvas');
-          canvas.width = canvas.height = Math.min(
+          const size = Math.min(
             FRAME_SIZE,
             Math.max(
               ...[...clip.viewers].map((viewer) =>
@@ -179,6 +202,8 @@ function createPool(document: Document) {
               ),
             ),
           );
+          canvas.width = Math.max(1, Math.round((size * width) / Math.max(width, height)));
+          canvas.height = Math.max(1, Math.round((size * height) / Math.max(width, height)));
           const context = canvas.getContext('2d');
           if (!context) throw new Error('Canvas 2D unavailable');
           clip.canvas = canvas;
@@ -187,7 +212,7 @@ function createPool(document: Document) {
             renderer: 'canvas',
             autoplay: false,
             loop: false,
-            animationData: JSON.parse(text) as unknown,
+            animationData: data as unknown,
             // QQ 的结果片段使用轨道遮罩，需要先建立被引用的图层。
             rendererSettings: { context, dpr: 1 },
           } as AnimationConfigWithData<'canvas'>);
@@ -241,9 +266,14 @@ function createPool(document: Document) {
       }
       const subscription: Subscription = { ...viewer, context };
       clip.viewers.add(subscription);
+      if (clip.width && clip.height) subscription.onLoad(clip.width, clip.height);
       const size = Math.min(FRAME_SIZE, Math.max(viewer.canvas.width, viewer.canvas.height));
-      if (clip.canvas && clip.animation && size > clip.canvas.width) {
-        clip.animation.resize(size, size);
+      if (clip.canvas && clip.animation && size > Math.max(clip.canvas.width, clip.canvas.height)) {
+        const scale = size / Math.max(clip.canvas.width, clip.canvas.height);
+        clip.animation.resize(
+          Math.max(1, Math.round(clip.canvas.width * scale)),
+          Math.max(1, Math.round(clip.canvas.height * scale)),
+        );
         for (const current of clip.viewers) current.drawnFrame = undefined;
       }
       pump();

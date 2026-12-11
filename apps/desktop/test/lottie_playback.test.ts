@@ -120,7 +120,11 @@ beforeEach(() => {
     });
   vi.stubGlobal(
     'fetch',
-    vi.fn().mockResolvedValue({ ok: true, json: async () => ({}), text: async () => '{}' }),
+    vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({}),
+      text: async () => '{"w":512,"h":512}',
+    }),
   );
   vi.stubGlobal(
     'IntersectionObserver',
@@ -197,6 +201,62 @@ async function finishClip() {
   await tick();
   await tick(2001);
 }
+
+it.each([undefined, '2'])('普通与变体超级表情持续循环，innerId=%s', async (innerId) => {
+  await act(async () => root.render(face(true, 534, innerId)));
+  if (innerId) await finishClip();
+  await tick();
+  const animation = animations.at(-1)!;
+  const canvas = node.querySelector('canvas')!;
+  await tick(2100);
+  expect(canvas.dataset.frame).toBe('6');
+  await tick(2100);
+  expect(canvas.dataset.frame).toBe('12');
+  expect(animation.destroy).not.toHaveBeenCalled();
+  await act(async () => observers[0]!.notify(false));
+  await act(async () => observers[0]!.notify(true));
+  await tick();
+  expect(canvas.dataset.frame).toBe('12');
+  await tick(200);
+  expect(canvas.dataset.frame).toBe('24');
+});
+
+it('横向超级表情按原始比例展开，同资源后到消息也获得尺寸', async () => {
+  vi.mocked(fetch).mockResolvedValue({
+    ok: true,
+    text: async () => '{"w":512,"h":245}',
+  } as Response);
+  const renderFaces = (count: number) =>
+    h(
+      'div',
+      null,
+      Array.from({ length: count }, (_, key) =>
+        h(FaceEmoji, {
+          key,
+          element: { faceId: 534 },
+          animated: true,
+          size: 135,
+          maxWidth: 256,
+        }),
+      ),
+    );
+  await act(async () => root.render(renderFaces(1)));
+  await tick();
+  expect((animations[0]!.frame as HTMLCanvasElement).width).toBe(256);
+  expect((animations[0]!.frame as HTMLCanvasElement).height).toBe(123);
+  await act(async () => root.render(renderFaces(2)));
+  await tick();
+  const canvases = [...node.querySelectorAll('canvas')];
+  expect(canvases).toHaveLength(2);
+  for (const canvas of canvases) {
+    expect(canvas.width).toBe(256);
+    expect(canvas.height).toBe(123);
+    expect(Number.parseFloat(canvas.parentElement!.style.aspectRatio)).toBeCloseTo(512 / 245);
+    expect(canvas.parentElement!.style.maxWidth).toBe('100%');
+    expect(canvas.dataset.frame).toBe('0');
+  }
+  expect(animations).toHaveLength(1);
+});
 
 it('首次离屏不取 JSON，可见才展开，离屏释放并保留像素与进度', async () => {
   initiallyNear = false;
@@ -310,24 +370,24 @@ it('共享资源解析失败时所有消息回退，资源槽位可供新表情�
   expect(node.querySelector('canvas')?.dataset.frame).toBe('0');
 });
 
-it('交互表情依次播放前奏与结果，末帧保留像素并释放播放器', async () => {
-  await act(async () => root.render(face(true, 359, '2')));
+it.each([114, 358, 359])('交互表情 %i 播放前奏与结果，末帧保留并释放播放器', async (faceId) => {
+  await act(async () => root.render(face(true, faceId, '2')));
   expect(animations).toHaveLength(1);
   await finishClip();
   expect(animations).toHaveLength(2);
   expect(animations[0]!.destroy).toHaveBeenCalledTimes(1);
+  const total = faceId === 359 ? 3 : 2;
+  if (faceId === 359) await finishClip();
+  expect(animations).toHaveLength(total);
   await finishClip();
-  expect(animations).toHaveLength(3);
-  expect(animations[1]!.destroy).toHaveBeenCalledTimes(1);
-  await finishClip();
-  expect(animations[2]!.destroy).toHaveBeenCalledTimes(1);
+  expect(animations[total - 1]!.destroy).toHaveBeenCalledTimes(1);
   const canvas = node.querySelector('canvas')!;
   expect(canvas.dataset.frame).toBe('119');
   await act(async () => observers[0]!.notify(false));
   await act(async () => observers[0]!.notify(true));
   await visibility(true);
   await visibility(false);
-  expect(animations).toHaveLength(3);
+  expect(animations).toHaveLength(total);
   expect(canvas.dataset.frame).toBe('119');
   expect(frames.size).toBe(0);
 });
