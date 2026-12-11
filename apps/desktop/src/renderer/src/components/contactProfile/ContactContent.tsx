@@ -54,6 +54,7 @@ import { QQGroupMemberControls } from '../QQGroupMemberControls';
 import { openMediaPreview } from '../mediaPreviewStore.shared';
 import { QqShowGallery } from '../QqShowGallery';
 import { ProfileExtraDialog, ProfileLabelAlbum, type ProfileExtraView } from '../ProfileExtras';
+import { SportsProfileRow } from '../QQSportsDialog';
 import {
   ContactEmptyState,
   ContactInlineError,
@@ -1209,6 +1210,8 @@ export function ContactContent({
         <ExtraField person={person} field="email" />
       </SelfProfileSlot>
     ) : null,
+    sports:
+      personal && !localOnly && !preview ? <SportsProfileRow uin={person.identityValue} /> : null,
     botDescription: person.kind === 'bot' ? <BotDescription person={person} /> : null,
     botFeatures: person.kind === 'bot' ? <BotFeaturesRow person={person} /> : null,
   };

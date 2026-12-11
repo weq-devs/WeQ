@@ -49,6 +49,7 @@ const FIELD_GROUPS: Record<ContactCardField, ContactCardGroup> = {
   qqShow: 'display',
   labels: 'display',
   photos: 'display',
+  sports: 'display',
   level: 'account',
   likes: 'account',
   privileges: 'account',

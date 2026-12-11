@@ -6,6 +6,8 @@ import {
   getPersonalityPhotos,
   getAnonymousQuestions,
   getEducationHistory,
+  type TrpcNative,
+  type ReportStepsParams,
 } from '@weqbot/protocol';
 import { ProfileExtrasService } from '../src/account/profile_extras';
 import { ContactMetricsService } from '../src/account/contact_metrics';
@@ -78,6 +80,33 @@ const readers = {
   getAnonymousQuestions,
   getEducationHistory,
 };
+
+it('步数上报使用 Unix 秒和应用标识，只发一次且运行时切换后拒绝旧回执', async () => {
+  let pid = 5;
+  let complete!: () => void;
+  const reportSteps = vi.fn(async (_nt: TrpcNative, _pid: number, _params: ReportStepsParams) => {
+    await new Promise<void>((resolve) => {
+      complete = resolve;
+    });
+    return { code: 0, msg: '' };
+  });
+  const service = new ProfileExtrasService(nt, '10001', () => pid, { ...readers, reportSteps });
+  await expect(service.reportSteps(-1)).rejects.toThrow('步数');
+  const pending = service.reportSteps(0);
+  await expect(service.reportSteps(123)).rejects.toThrow('正在上报');
+  expect(reportSteps).toHaveBeenCalledTimes(1);
+  const args = reportSteps.mock.calls;
+  expect(args[0]?.[1]).toBe(5);
+  expect(args[0]?.[2]).toMatchObject({ model: 'WeQ', data: [{ steps: 0 }] });
+  expect(args[0]?.[2].data[0]?.time).toBeLessThan(0xffffffff);
+  expect(args[0]?.[2].imei).toMatch(/^[a-f0-9]{64}$/);
+  pid = 6;
+  complete();
+  await expect(pending).rejects.toThrow('运行时已切换');
+  const retry = service.reportSteps(123);
+  complete();
+  await expect(retry).resolves.toMatchObject({ state: 'accepted', targetUin: '10001' });
+});
 const nt = { sendPacket: vi.fn() };
 it('所在地来源单独去重，沿用进程切换校验，不需要重复读取其他详细资料', async () => {
   let release!: () => void;
