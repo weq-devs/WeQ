@@ -31,6 +31,9 @@ export const CHAT_JUMP_MODE_KEYS = [
   'readingPositionJumpMode',
   'combinedChatJumpMode',
 ] as const;
+export const STICKER_CLICK_MODES = ['insert', 'smart', 'send'] as const;
+export type StickerClickMode = (typeof STICKER_CLICK_MODES)[number];
+export const STICKER_CLICK_MODE_KEYS = ['stickerClickModeWide', 'stickerClickModeNarrow'] as const;
 
 export const preferenceDefaults = {
   ...dataSaverBehaviorDefaults,
@@ -94,6 +97,8 @@ export const preferenceDefaults = {
   slashEmojiEnabled: true,
   slashEmojiAutoReplace: true,
   memeSuggestEnabled: true,
+  stickerClickModeWide: 'insert' as StickerClickMode,
+  stickerClickModeNarrow: 'send' as StickerClickMode,
   keepConversationPositionOnHover: false,
   closeConversationOutsideView: true,
   autoFetchMissingMessages: false,
@@ -248,6 +253,8 @@ export function validatePreferencePatch(value: unknown): asserts value is Prefer
         typeof entry.numberLookupEnabled === 'boolean';
     else if (CHAT_JUMP_MODE_KEYS.some((mode) => mode === key))
       valid = CHAT_JUMP_MODES.some((mode) => mode === entry);
+    else if (STICKER_CLICK_MODE_KEYS.some((mode) => mode === key))
+      valid = STICKER_CLICK_MODES.some((mode) => mode === entry);
     else if (Object.hasOwn(preferenceDefaults, key) || retiredUnreadPreferences.has(key))
       valid = typeof entry === 'boolean';
     if (!valid) throw new Error(`无效的共享偏好：${key}`);

@@ -4055,6 +4055,17 @@ function ChatPaneContent({
 
   function selectPanelEmoji(item: EmojiItem) {
     if (item.kind === 'fav' || item.kind === 'market') {
+      const mode = preferenceValue(
+        isMobileComposerViewport() ? 'stickerClickModeNarrow' : 'stickerClickModeWide',
+      );
+      if (mode === 'insert') {
+        insertEmoji(item);
+        return;
+      }
+      if (mode === 'send') {
+        sendDirectEmoji(item);
+        return;
+      }
       const editor = currentComposerEditor();
       const currentBody = editor ? serializeComposer(editor) : bodyRef.current;
       const hasDraft =
