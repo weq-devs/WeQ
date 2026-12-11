@@ -92,6 +92,11 @@ git checkout -b feat/your-feature
 
 常用类型为 `feat`、`fix`、`refactor`、`docs`、`style`、`test`、`chore`、`perf`。范围可选，描述可用中文，如 `fix(chat): 修复撤回提示`。
 
+### Issue 关联与关闭
+
+- 修复需要随正式版关闭 Issue 时，在提交正文写 `close #<编号>`。提交在 `dev` 时保持开放，随发布合入默认分支 `main` 后由 GitHub 自动关闭。仅作背景关联时使用 `关联 #<编号>`。
+- 发布 PR 正文核对本轮关闭项，漏写的补 `close #<编号>`。规则见 [GitHub 关闭关键字](https://docs.github.com/articles/closing-issues-using-keywords)。
+
 ## 更新日志
 
 [`CHANGELOG.md`](./CHANGELOG.md) 记录正式版本和待发布的 `Unreleased`。正式版发布工作流要求对应版本章节，GitHub Release 将开头的小标题放在下载表上方。QQ 群发版通知和应用内版本公告仅用于正式版，正文沿用章节原顺序。
