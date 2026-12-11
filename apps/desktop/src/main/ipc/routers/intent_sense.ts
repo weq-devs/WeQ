@@ -91,6 +91,7 @@ const suggestionRequestSchema = z.object({
   replyAllowed: z.boolean().optional(),
   targetId: z.string().nullable().optional(),
   refresh: z.boolean().optional(),
+  skipImages: z.boolean().optional(),
   unsentMessages: z
     .array(z.tuple([z.number().int().positive(), z.boolean()]))
     .max(MAX_INTENT_CONTEXT_MESSAGES)
@@ -404,6 +405,12 @@ export const intentSenseFeatureProcedures = {
     .input(z.object({ kind: kindSchema, conv: z.string().min(1) }))
     .mutation(({ input }) => requireServices().intentSense.stopSuggestions(input.kind, input.conv)),
 
+  skipSuggestionPreprocess: procedure
+    .input(z.object({ kind: kindSchema, conv: z.string().min(1) }))
+    .mutation(({ input }) =>
+      requireServices().intentSense.skipSuggestionPreprocess(input.kind, input.conv),
+    ),
+
   getSuggestionDetails: procedure
     .input(
       z.object({
@@ -421,6 +428,7 @@ export const intentSenseFeatureProcedures = {
       ? null
       : requireServices().intentSense.getSuggestionRound(input.kind, input.conv, {
           refresh: input.refresh,
+          ...(input.skipImages ? { skipImages: true } : {}),
           ...(input.targetId !== undefined ? { targetId: input.targetId } : {}),
           ...(input.unsentMessages ? { unsentMessages: input.unsentMessages } : {}),
         }),
@@ -435,6 +443,7 @@ export const intentSenseFeatureProcedures = {
         ? []
         : requireServices().intentSense.getSuggestions(input.kind, input.conv, {
             refresh: input.refresh,
+            ...(input.skipImages ? { skipImages: true } : {}),
             ...(input.targetId !== undefined ? { targetId: input.targetId } : {}),
             ...(input.unsentMessages ? { unsentMessages: input.unsentMessages } : {}),
           }),

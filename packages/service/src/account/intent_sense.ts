@@ -67,6 +67,7 @@ import {
   type SuggestionMessage,
   type SuggestionPerson,
 } from './intent_suggestion_prompt';
+import { hydrateMessagesForAi, type AiHydrationSummary } from './ai_message_hydration';
 import {
   DEFAULT_ANALYSIS_CONTEXT_MESSAGES,
   DEFAULT_SUGGESTION_CONTEXT_MESSAGES,
@@ -345,6 +346,27 @@ export interface IntentAnalysisProgress {
   pendingIds: string[];
 }
 
+export interface ReplySuggestionTimings {
+  hydrationMs?: number;
+  imagesMs?: number;
+  modelMs?: number;
+  ttftMs?: number;
+}
+
+export interface ReplySuggestionContextSummary {
+  forwardsExpanded: number;
+  forwardsUnavailable: number;
+  quotesResolved: number;
+  imagesTotal: number;
+  imagesCached: number;
+  imagesOcr: number;
+  imagesVision: number;
+  imagesDirect: number;
+  imagesSkipped: number;
+  imagesFailed: number;
+  preprocessSkipped?: boolean;
+}
+
 export interface ReplySuggestionHistoryEntry {
   id: string;
   createdAt: number;
@@ -361,6 +383,8 @@ export interface ReplySuggestionHistoryEntry {
     requestDurationMs?: number;
     inputMessages: number;
     usage?: ReturnType<typeof parseApiUsage>;
+    timings?: ReplySuggestionTimings;
+    contextSummary?: ReplySuggestionContextSummary;
   };
 }
 
@@ -384,6 +408,11 @@ export interface ReplySuggestionDetails {
     id: string;
     status: 'running' | 'completed' | 'stopped' | 'failed';
     stage: string;
+    phase?: 'reading' | 'hydrating' | 'images' | 'model' | 'queued';
+    detail?: string;
+    preprocessCanSkip?: boolean;
+    preprocessSkipped?: boolean;
+    queuedForLatest?: boolean;
     startedAt: number;
     updatedAt: number;
   };
@@ -407,6 +436,39 @@ function normalizeSuggestionGeneration(raw: unknown): ReplySuggestionHistoryEntr
     value.usage && typeof value.usage === 'object'
       ? (value.usage as Record<string, unknown>)
       : undefined;
+  const timingsRaw =
+    value.timings && typeof value.timings === 'object'
+      ? (value.timings as Record<string, unknown>)
+      : undefined;
+  const timings: ReplySuggestionTimings | undefined = timingsRaw
+    ? {
+        ...(nonnegative(timingsRaw.hydrationMs) ? { hydrationMs: timingsRaw.hydrationMs } : {}),
+        ...(nonnegative(timingsRaw.imagesMs) ? { imagesMs: timingsRaw.imagesMs } : {}),
+        ...(nonnegative(timingsRaw.modelMs) ? { modelMs: timingsRaw.modelMs } : {}),
+        ...(nonnegative(timingsRaw.ttftMs) ? { ttftMs: timingsRaw.ttftMs } : {}),
+      }
+    : undefined;
+  const ctxRaw =
+    value.contextSummary && typeof value.contextSummary === 'object'
+      ? (value.contextSummary as Record<string, unknown>)
+      : undefined;
+  const intCount = (n: unknown): number =>
+    typeof n === 'number' && Number.isInteger(n) && n >= 0 ? n : 0;
+  const contextSummary: ReplySuggestionContextSummary | undefined = ctxRaw
+    ? {
+        forwardsExpanded: intCount(ctxRaw.forwardsExpanded),
+        forwardsUnavailable: intCount(ctxRaw.forwardsUnavailable),
+        quotesResolved: intCount(ctxRaw.quotesResolved),
+        imagesTotal: intCount(ctxRaw.imagesTotal),
+        imagesCached: intCount(ctxRaw.imagesCached),
+        imagesOcr: intCount(ctxRaw.imagesOcr),
+        imagesVision: intCount(ctxRaw.imagesVision),
+        imagesDirect: intCount(ctxRaw.imagesDirect),
+        imagesSkipped: intCount(ctxRaw.imagesSkipped),
+        imagesFailed: intCount(ctxRaw.imagesFailed),
+        ...(ctxRaw.preprocessSkipped === true ? { preprocessSkipped: true } : {}),
+      }
+    : undefined;
   return {
     source: value.source,
     startedAt: value.startedAt,
@@ -425,6 +487,8 @@ function normalizeSuggestionGeneration(raw: unknown): ReplySuggestionHistoryEntr
           },
         })
       : undefined,
+    ...(timings && Object.keys(timings).length ? { timings } : {}),
+    ...(contextSummary ? { contextSummary } : {}),
   };
 }
 
@@ -748,7 +812,12 @@ export class IntentSenseService {
   private readonly suggestionQueued = new Map<string, Promise<ReplySuggestion[]>>();
   private readonly suggestionQueuedOptions = new Map<
     string,
-    { refresh?: boolean; targetId?: string | null; unsentMessages?: SuggestionUnsentMessage[] }
+    {
+      refresh?: boolean;
+      targetId?: string | null;
+      unsentMessages?: SuggestionUnsentMessage[];
+      skipImages?: boolean;
+    }
   >();
   /** 活跃会话的窗口起点锚定：攒到缓冲上限再整体滚窗，提升 prompt cache 命中率。 */
   private readonly suggestionWindowAnchors = new Map<
@@ -761,6 +830,14 @@ export class IntentSenseService {
     { round?: ReplySuggestionHistoryEntry }
   >();
   private readonly suggestionControllers = new Map<string, AbortController>();
+  /** 预处理阶段独立中止信号：允许用户跳过剩余读图/水合，保留已就绪内容立即进入主模型生成。 */
+  private readonly suggestionPreprocessControllers = new Map<string, AbortController>();
+  /** 在途轮次当前阶段：preprocess 阶段到来新消息直接并入当前轮，避免白跑一轮过时主模型请求。 */
+  private readonly suggestionPhases = new Map<string, 'preprocess' | 'model'>();
+  private readonly suggestionPreprocessPendingTargets = new Map<
+    string,
+    { targetId: string; unsentMessages?: SuggestionUnsentMessage[] }
+  >();
   /** 每会话仅保留最新运行快照；未完成的轮次不写入候选历史。 */
   private readonly suggestionDetails = new Map<
     string,
@@ -2110,6 +2187,7 @@ export class IntentSenseService {
       refresh?: boolean;
       targetId?: string | null;
       unsentMessages?: SuggestionUnsentMessage[];
+      skipImages?: boolean;
     } = {},
   ): Promise<ReplySuggestionHistoryEntry | null> {
     const task = this.getSuggestions(kind, conv, options);
@@ -2217,6 +2295,7 @@ export class IntentSenseService {
       refresh?: boolean;
       targetId?: string | null;
       unsentMessages?: SuggestionUnsentMessage[];
+      skipImages?: boolean;
     } = {},
   ): Promise<ReplySuggestion[]> {
     this.syncDefaultModels();
@@ -2229,22 +2308,47 @@ export class IntentSenseService {
       return Promise.resolve([]);
     const revision = this.suggestionRevision;
     const manualRefresh = options.refresh === true;
+    const skipImages = options.skipImages === true;
     const requestedTarget = options.targetId ?? null;
     const key = conversationKey(kind, conv);
     const inFlightKey = `${key}:${revision}`;
     const running = this.suggestionInFlight.get(inFlightKey);
     if (running && !this.suggestionControllers.get(inFlightKey)?.signal.aborted) {
       const runningTarget = this.suggestionInFlightTargets.get(inFlightKey) ?? null;
-      // 同目标或未指定新目标时直接复用在途任务；明确有更新的 targetId 时不中途打断旧请求，
-      // 改为串行排队合并，等旧请求自然完成后再针对最新消息续跑一轮。
+      // 同目标或未指定新目标时直接复用在途任务。
       if (!requestedTarget || runningTarget === requestedTarget) {
         return running;
       }
+      // 若尚在预处理阶段（未向主模型发出请求），直接记录最新目标并入本轮，避免白跑过时请求。
+      if (this.suggestionPhases.get(inFlightKey) === 'preprocess') {
+        this.suggestionPreprocessPendingTargets.set(inFlightKey, {
+          targetId: requestedTarget,
+          unsentMessages: options.unsentMessages,
+        });
+        const snap = this.suggestionDetails.get(key);
+        if (snap?.revision === revision && snap.details.progress?.status === 'running') {
+          snap.details.progress = {
+            ...snap.details.progress,
+            detail: '收到新消息，预处理后合并生成',
+            updatedAt: Date.now(),
+          };
+        }
+        return running;
+      }
+      // 主模型请求已发出：不中途打断旧请求，改为串行排队合并，等旧请求自然完成后再针对最新消息续跑一轮。
       const prevQueuedOptions = this.suggestionQueuedOptions.get(inFlightKey);
       this.suggestionQueuedOptions.set(inFlightKey, {
         ...options,
         refresh: manualRefresh || prevQueuedOptions?.refresh === true,
       });
+      const snap = this.suggestionDetails.get(key);
+      if (snap?.revision === revision && snap.details.progress?.status === 'running') {
+        snap.details.progress = {
+          ...snap.details.progress,
+          queuedForLatest: true,
+          updatedAt: Date.now(),
+        };
+      }
       const existingQueued = this.suggestionQueued.get(inFlightKey);
       if (existingQueued) return existingQueued;
       const queuedResult: { round?: ReplySuggestionHistoryEntry } = {};
@@ -2287,13 +2391,22 @@ export class IntentSenseService {
           if (automaticAiRestricted()) controller.abort();
         });
     this.suggestionControllers.set(inFlightKey, controller);
+    this.suggestionPhases.set(inFlightKey, 'preprocess');
     const result: { round?: ReplySuggestionHistoryEntry } = {};
     const id = randomUUID();
     const startedAt = Date.now();
     const details: ReplySuggestionDetails = {
       entry: null,
       trace: { logs: [] },
-      progress: { id, status: 'running', stage: '读取输入', startedAt, updatedAt: startedAt },
+      progress: {
+        id,
+        status: 'running',
+        stage: '读取输入',
+        phase: 'reading',
+        detail: '正在读取对话…',
+        startedAt,
+        updatedAt: startedAt,
+      },
     };
     this.suggestionDetails.set(key, { revision, details });
     const currentRevision = () =>
@@ -2317,30 +2430,32 @@ export class IntentSenseService {
           this.config.conversationOverrides[key] !== false
         );
       };
-      const inputRows = await this.loadAnchoredSuggestionRows(kind, conv, key, contextMessages);
+      let inputRows = await this.loadAnchoredSuggestionRows(kind, conv, key, contextMessages);
       if (!current()) return [];
-      const last = inputRows.at(-1);
+      let last = inputRows.at(-1);
       if (!last) return [];
       if (this.suggestionControllers.get(inFlightKey) === controller) {
         this.suggestionInFlightTargets.set(inFlightKey, last.msgId);
       }
       const self = { uid: this.session.selfUid, uin: this.session.context.uin?.toString() };
-      const target = resolveSuggestionTarget(inputRows);
+      let target = resolveSuggestionTarget(inputRows);
       if (!target) return [];
       if (suggestionSenderIsSelf(target, self) && !this.config.suggestAfterSelf && !manualRefresh) {
         this.suggestionCache.delete(key);
         return [];
       }
       const cachedHit = this.suggestionCache.get(key);
-      const unsentMessages = options.unsentMessages
+      let unsentMessages = options.unsentMessages
         ?.filter(([sendTime]) => sendTime >= inputRows[0]!.sendTime)
         .slice(-Math.max(1, contextMessages));
-      const messageStates = JSON.stringify([
+      let messageStates = JSON.stringify([
         inputRows.flatMap((row) => (row.status ? [[row.msgId, row.status]] : [])),
         unsentMessages,
+        skipImages ? 'skipImages' : '',
       ]);
       if (
         !manualRefresh &&
+        !skipImages &&
         cachedHit &&
         cachedHit.lastMsgId === last.msgId &&
         cachedHit.messageStates === messageStates &&
@@ -2354,22 +2469,200 @@ export class IntentSenseService {
           ...details.progress!,
           status: 'completed',
           stage: '已复用缓存',
+          phase: undefined,
+          detail: undefined,
+          preprocessCanSkip: false,
           updatedAt: Date.now(),
         };
         return cachedHit.round?.suggestions ?? [];
       }
 
+      const setProgressMeta = (
+        patch: Partial<
+          Pick<
+            NonNullable<ReplySuggestionDetails['progress']>,
+            'phase' | 'detail' | 'preprocessCanSkip' | 'preprocessSkipped' | 'queuedForLatest'
+          >
+        >,
+      ) => {
+        if (details.progress?.status !== 'running') return;
+        details.progress = { ...details.progress, ...patch, updatedAt: Date.now() };
+      };
+
+      // 1) 本地 40900 转发与窗口外引用水合（毫秒级，零网络开销）。
+      setProgressMeta({ phase: 'hydrating', detail: '展开聊天记录与引用…' });
+      let hydrationSummary: AiHydrationSummary = {
+        forwardsExpanded: 0,
+        forwardsUnavailable: 0,
+        quotesResolved: 0,
+        durationMs: 0,
+      };
+      const applyHydration = async (targetRows: SenseRow[]): Promise<SenseRow[]> => {
+        const hydrated = await hydrateMessagesForAi(kind, targetRows, this.session.forwardMsgs);
+        hydrationSummary = hydrated.summary;
+        if (hydrated.summary.forwardsExpanded || hydrated.summary.quotesResolved) {
+          log(
+            '上下文水合',
+            `已展开 ${hydrated.summary.forwardsExpanded} 条合并转发` +
+              (hydrated.summary.forwardsUnavailable
+                ? `（${hydrated.summary.forwardsUnavailable} 条缺本地缓存）`
+                : '') +
+              (hydrated.summary.quotesResolved
+                ? `，补全 ${hydrated.summary.quotesResolved} 条窗口外引用`
+                : '') +
+              `（耗时 ${hydrated.summary.durationMs}ms）。`,
+          );
+        }
+        return targetRows.map((row) => {
+          const h = hydrated.hydrations.get(row.msgId);
+          return h ? { ...row, hydration: h } : row;
+        });
+      };
+      inputRows = await applyHydration(inputRows);
+      if (!current()) return [];
+
+      // 2) 图片预处理（可由用户随时一键跳过剩余读图，保留已就绪结果立即生成）。
       const endpoint = this.endpoint(this.config.suggestionProviderRef);
       const onImageLog = (text: string, level?: 'info' | 'warn') => {
         if (current()) log('图片处理', text, level);
       };
-      let rows = await this.prepareImageRows(inputRows, kind, conv, 'suggestions', {
-        signal: controller.signal,
-        onImageLog,
-        directEndpoint: endpoint ?? undefined,
-        automatic: !manualRefresh,
-      });
+      const imagesStarted = performance.now();
+      let preprocessSkipped = skipImages;
+      let rows: SenseRow[];
+      if (skipImages) {
+        log('图片处理', '本轮按用户要求跳过图片预处理，直接使用文本与结构化上下文。');
+        rows = inputRows;
+      } else {
+        const preprocessController = new AbortController();
+        this.suggestionPreprocessControllers.set(inFlightKey, preprocessController);
+        const totalImages = inputRows.reduce(
+          (sum, row) =>
+            sum +
+            messageImageRefs(row.elementsRaw, kind, conv, row.msgId, row.sendTime * 1000).length,
+          0,
+        );
+        if (totalImages > 0) {
+          setProgressMeta({
+            phase: 'images',
+            detail: `准备图片 0/${totalImages}`,
+            preprocessCanSkip: true,
+          });
+        }
+        try {
+          rows = await this.prepareImageRows(inputRows, kind, conv, 'suggestions', {
+            signal: controller.signal,
+            preprocessSignal: preprocessController.signal,
+            onImageLog,
+            onStageDetail: (detail) => setProgressMeta({ phase: 'images', detail }),
+            directEndpoint: endpoint ?? undefined,
+            automatic: !manualRefresh,
+          });
+        } finally {
+          if (this.suggestionPreprocessControllers.get(inFlightKey) === preprocessController) {
+            this.suggestionPreprocessControllers.delete(inFlightKey);
+          }
+          setProgressMeta({ preprocessCanSkip: false });
+        }
+        if (preprocessController.signal.aborted && !controller.signal.aborted) {
+          preprocessSkipped = true;
+          setProgressMeta({ preprocessSkipped: true });
+          log('图片处理', '已跳过剩余图片预处理，使用已就绪上下文立即生成。', 'warn');
+        }
+      }
+      const imagesDurationMs = Math.round(performance.now() - imagesStarted);
       if (!current()) return [];
+
+      // 3) 预处理期间若对方连发了新消息，直接并入最新窗口（复用已完成图片缓存），避免白跑过时请求。
+      const pendingDuringPreprocess = this.suggestionPreprocessPendingTargets.get(inFlightKey);
+      if (pendingDuringPreprocess) {
+        this.suggestionPreprocessPendingTargets.delete(inFlightKey);
+        const refreshedRows = await this.loadAnchoredSuggestionRows(
+          kind,
+          conv,
+          key,
+          contextMessages,
+        );
+        if (!current()) return [];
+        const refreshedLast = refreshedRows.at(-1);
+        const refreshedTarget = resolveSuggestionTarget(refreshedRows);
+        if (refreshedLast && refreshedTarget) {
+          const prevById = new Map(rows.map((r) => [r.msgId, r]));
+          const hydratedFresh = await applyHydration(refreshedRows);
+          if (!current()) return [];
+          inputRows = hydratedFresh;
+          rows = hydratedFresh.map((row) => {
+            const prev = prevById.get(row.msgId);
+            return prev
+              ? { ...row, imageOutcomes: prev.imageOutcomes, directImages: prev.directImages }
+              : row;
+          });
+          last = refreshedLast;
+          target = refreshedTarget;
+          if (pendingDuringPreprocess.unsentMessages) {
+            unsentMessages = pendingDuringPreprocess.unsentMessages
+              .filter(([sendTime]) => sendTime >= inputRows[0]!.sendTime)
+              .slice(-Math.max(1, contextMessages));
+          }
+          messageStates = JSON.stringify([
+            inputRows.flatMap((row) => (row.status ? [[row.msgId, row.status]] : [])),
+            unsentMessages,
+            skipImages ? 'skipImages' : '',
+          ]);
+          if (this.suggestionControllers.get(inFlightKey) === controller) {
+            this.suggestionInFlightTargets.set(inFlightKey, last.msgId);
+          }
+          log('合并连发', `预处理期间收到新消息，已直接并入最新上下文（共 ${rows.length} 条）。`);
+        }
+      }
+
+      const computeContextSummary = (
+        currentRows: readonly SenseRow[],
+      ): ReplySuggestionContextSummary => {
+        let imagesTotal = 0;
+        let imagesCached = 0;
+        let imagesOcr = 0;
+        let imagesVision = 0;
+        let imagesDirect = 0;
+        let imagesFailed = 0;
+        let imagesProcessed = 0;
+        for (const row of currentRows) {
+          const count = messageImageRefs(
+            row.elementsRaw,
+            kind,
+            conv,
+            row.msgId,
+            row.sendTime * 1000,
+          ).length;
+          imagesTotal += count;
+          for (const outcome of row.imageOutcomes ?? []) {
+            imagesProcessed++;
+            if (outcome.status === 'direct') imagesDirect++;
+            else if (outcome.status === 'read') {
+              if (outcome.notes?.some((n) => n.includes('缓存'))) imagesCached++;
+              if (outcome.mode === 'ocr') imagesOcr++;
+              else if (outcome.mode === 'vision') imagesVision++;
+            } else if (outcome.status === 'failed') {
+              imagesFailed++;
+            }
+          }
+        }
+        return {
+          forwardsExpanded: hydrationSummary.forwardsExpanded,
+          forwardsUnavailable: hydrationSummary.forwardsUnavailable,
+          quotesResolved: hydrationSummary.quotesResolved,
+          imagesTotal,
+          imagesCached,
+          imagesOcr,
+          imagesVision,
+          imagesDirect,
+          imagesSkipped: Math.max(0, imagesTotal - imagesProcessed),
+          imagesFailed,
+          ...(preprocessSkipped ? { preprocessSkipped: true } : {}),
+        };
+      };
+      let contextSummary = computeContextSummary(rows);
+      let ttftMs: number | undefined;
+
       const trace = details.trace!;
       details.entry = {
         id,
@@ -2394,6 +2687,22 @@ export class IntentSenseService {
         summary?: string,
       ): ReplySuggestion[] => {
         if (!current()) return [];
+        const timings: ReplySuggestionTimings = {
+          ...(hydrationSummary.durationMs > 0 ? { hydrationMs: hydrationSummary.durationMs } : {}),
+          ...(imagesDurationMs > 0 && contextSummary.imagesTotal > 0
+            ? { imagesMs: imagesDurationMs }
+            : {}),
+          ...(requestDurationMs !== undefined ? { modelMs: requestDurationMs } : {}),
+          ...(ttftMs !== undefined ? { ttftMs } : {}),
+        };
+        if (details.progress) {
+          details.progress = {
+            ...details.progress,
+            phase: undefined,
+            detail: undefined,
+            preprocessCanSkip: false,
+          };
+        }
         this.updateSuggestionProgress(
           details,
           'completed',
@@ -2419,6 +2728,8 @@ export class IntentSenseService {
               requestDurationMs,
               inputMessages: rows.length,
               usage,
+              ...(Object.keys(timings).length ? { timings } : {}),
+              contextSummary,
             },
           },
           trace,
@@ -2508,6 +2819,8 @@ export class IntentSenseService {
           targetChars: this.config.suggestionTargetChars,
         });
       const requestStarted = performance.now();
+      this.suggestionPhases.set(inFlightKey, 'model');
+      setProgressMeta({ phase: 'model', detail: '等待模型返回…', preprocessCanSkip: false });
       const outputLogs = new Map<string, NonNullable<ReplySuggestionTrace['logs']>[number]>();
       const signal = AbortSignal.any([
         controller.signal,
@@ -2527,6 +2840,7 @@ export class IntentSenseService {
             reasoningEffort: this.config.suggestionReasoningEffort,
             onOutput: (output) => {
               if (!currentRevision() || !output.channel || !output.text) return;
+              if (ttftMs === undefined) ttftMs = Math.round(performance.now() - requestStarted);
               const stage = output.channel === 'content' ? '模型正文' : '推理输出';
               let line = outputLogs.get(stage);
               if (!line) {
@@ -2541,6 +2855,8 @@ export class IntentSenseService {
               details.progress = {
                 ...details.progress!,
                 stage: '接收模型输出',
+                phase: 'model',
+                detail: output.channel === 'content' ? '正在生成候选…' : '模型思考中…',
                 updatedAt: Date.now(),
               };
             },
@@ -2595,6 +2911,7 @@ export class IntentSenseService {
             onImageLog,
             automatic: !manualRefresh,
           });
+          contextSummary = computeContextSummary(rows);
           if (!current()) return [];
           body = await request();
         }
@@ -2679,6 +2996,8 @@ export class IntentSenseService {
         if (this.suggestionInFlight.get(inFlightKey) === task) {
           this.suggestionInFlight.delete(inFlightKey);
           this.suggestionInFlightTargets.delete(inFlightKey);
+          this.suggestionPhases.delete(inFlightKey);
+          this.suggestionPreprocessPendingTargets.delete(inFlightKey);
         }
         if (this.suggestionControllers.get(inFlightKey) === controller)
           this.suggestionControllers.delete(inFlightKey);
@@ -2688,6 +3007,19 @@ export class IntentSenseService {
     this.suggestionInFlightTargets.set(inFlightKey, requestedTarget);
     this.suggestionRounds.set(task, result);
     return task;
+  }
+
+  /** 跳过当前在途推荐的剩余图片/附件预处理，保留已就绪内容立即进入主模型生成。 */
+  skipSuggestionPreprocess(kind: IntentConversationKind, conv: string): boolean {
+    const prefix = `${conversationKey(kind, conv)}:`;
+    let skipped = false;
+    for (const [key, controller] of this.suggestionPreprocessControllers) {
+      if (!key.startsWith(prefix)) continue;
+      controller.abort();
+      this.suggestionPreprocessControllers.delete(key);
+      skipped = true;
+    }
+    return skipped;
   }
 
   /** 仅停止当前会话的在途推荐，不改变自动推荐开关或已有候选。 */
@@ -2700,12 +3032,19 @@ export class IntentSenseService {
       this.suggestionQueuedOptions.delete(key);
       stopped = true;
     }
+    for (const [key, controller] of this.suggestionPreprocessControllers) {
+      if (!key.startsWith(prefix)) continue;
+      controller.abort();
+      this.suggestionPreprocessControllers.delete(key);
+    }
     for (const [key, controller] of this.suggestionControllers) {
       if (!key.startsWith(prefix)) continue;
       controller.abort();
       this.suggestionControllers.delete(key);
       this.suggestionInFlight.delete(key);
       this.suggestionInFlightTargets.delete(key);
+      this.suggestionPhases.delete(key);
+      this.suggestionPreprocessPendingTargets.delete(key);
       stopped = true;
     }
     return stopped;
@@ -2806,12 +3145,16 @@ export class IntentSenseService {
     feature: AiImageFeature,
     {
       signal,
+      preprocessSignal,
       onImageLog,
+      onStageDetail,
       directEndpoint,
       automatic = false,
     }: {
       signal?: AbortSignal;
+      preprocessSignal?: AbortSignal;
       onImageLog?: (text: string, level?: 'info' | 'warn') => void;
+      onStageDetail?: (detail: string) => void;
       directEndpoint?: AgentLabEndpoint;
       automatic?: boolean;
     } = {},
@@ -2851,50 +3194,85 @@ export class IntentSenseService {
         level,
       );
     };
-    if (total) report(`发现 ${total} 张图片，正在准备图片上下文。`);
+    if (total) {
+      report(`发现 ${total} 张图片，正在准备图片上下文。`);
+      onStageDetail?.(`准备图片 0/${total}`);
+    }
     const prepared: SenseRow[] = [];
     const newestFirst = directEndpoint && this.opts.images.canSendDirect?.(feature, directEndpoint);
     const budget = newestFirst ? directImageBudget() : undefined;
-    for (const { row, images } of newestFirst ? selected.toReversed() : selected) {
+    const combinedSignal =
+      signal && preprocessSignal
+        ? AbortSignal.any([signal, preprocessSignal])
+        : (signal ?? preprocessSignal);
+    const ordered = newestFirst ? selected.toReversed() : selected;
+    for (let rowIdx = 0; rowIdx < ordered.length; rowIdx++) {
+      const { row, images } = ordered[rowIdx]!;
       signal?.throwIfAborted();
+      if (preprocessSignal?.aborted) {
+        prepared.push(row);
+        continue;
+      }
       if (!images.length) {
         prepared.push(row);
         continue;
       }
       const finished = new Set<string>();
       const started = new Map<string, number>();
-      const input = await this.opts.images.prepare({
-        feature,
-        text: elementsToSenseText(row.elementsRaw, false),
-        images,
-        signal,
-        offlineOnly: automatic && automaticAiRestricted(),
-        ...(directEndpoint && budget
-          ? { endpoint: directEndpoint, direct: true, directBudget: budget, preferCached: true }
-          : {}),
-        onProgress: onImageLog
-          ? (progress) => {
-              if (signal?.aborted) return;
-              const index = images.findIndex((image) => image.id === progress.imageId);
-              const label = index < 0 ? '' : `第 ${offset + index + 1}/${total} 张：`;
-              let elapsed = '';
-              if (progress.imageId) {
-                if (!started.has(progress.imageId)) started.set(progress.imageId, Date.now());
-                if (progress.stage === 'complete' && !finished.has(progress.imageId)) {
-                  finished.add(progress.imageId);
-                  completed++;
-                  elapsed = `（耗时 ${((Date.now() - started.get(progress.imageId)!) / 1000).toFixed(1)} 秒）`;
+      let input: Awaited<ReturnType<NonNullable<IntentSenseOptions['images']>['prepare']>>;
+      try {
+        input = await this.opts.images.prepare({
+          feature,
+          text: elementsToSenseText(row.elementsRaw, false),
+          images,
+          signal: combinedSignal,
+          offlineOnly: automatic && automaticAiRestricted(),
+          ...(directEndpoint && budget
+            ? { endpoint: directEndpoint, direct: true, directBudget: budget, preferCached: true }
+            : {}),
+          onProgress:
+            onImageLog || onStageDetail
+              ? (progress) => {
+                  if (combinedSignal?.aborted) return;
+                  const index = images.findIndex((image) => image.id === progress.imageId);
+                  const label = index < 0 ? '' : `第 ${offset + index + 1}/${total} 张：`;
+                  let elapsed = '';
+                  if (progress.imageId) {
+                    if (!started.has(progress.imageId)) started.set(progress.imageId, Date.now());
+                    if (progress.stage === 'complete' && !finished.has(progress.imageId)) {
+                      finished.add(progress.imageId);
+                      completed++;
+                      elapsed = `（耗时 ${((Date.now() - started.get(progress.imageId)!) / 1000).toFixed(1)} 秒）`;
+                    }
+                  }
+                  const failed = progress.outcome?.status === 'failed';
+                  const reason = failed ? progress.outcome?.notes.at(-1) : undefined;
+                  if (onStageDetail && total > 0) {
+                    const verb = progress.text.includes('下载')
+                      ? '下载图片'
+                      : progress.text.includes('缓存')
+                        ? '复用图片缓存'
+                        : progress.text.includes('视觉')
+                          ? '视觉解读'
+                          : '识别图片';
+                    onStageDetail(
+                      `${verb} ${Math.min(completed + (progress.stage === 'complete' ? 0 : 1), total)}/${total}`,
+                    );
+                  }
+                  report(
+                    `${label}${progress.text}${elapsed}${reason ? `：${reason}` : ''}`,
+                    progress.stage === 'fallback' || failed ? 'warn' : 'info',
+                  );
                 }
-              }
-              const failed = progress.outcome?.status === 'failed';
-              const reason = failed ? progress.outcome?.notes.at(-1) : undefined;
-              report(
-                `${label}${progress.text}${elapsed}${reason ? `：${reason}` : ''}`,
-                progress.stage === 'fallback' || failed ? 'warn' : 'info',
-              );
-            }
-          : undefined,
-      });
+              : undefined,
+        });
+      } catch (error) {
+        if (preprocessSignal?.aborted && !signal?.aborted) {
+          prepared.push(row);
+          continue;
+        }
+        throw error;
+      }
       prepared.push(
         feature === 'suggestions'
           ? { ...row, imageOutcomes: input.outcomes, directImages: input.directImages }
@@ -2904,6 +3282,7 @@ export class IntentSenseService {
       for (const image of images) {
         if (!finished.has(image.id)) {
           completed++;
+          onStageDetail?.(`识别图片 ${completed}/${total}`);
           report(`第 ${offset + images.indexOf(image) + 1}/${total} 张：图片处理完成。`);
         }
       }

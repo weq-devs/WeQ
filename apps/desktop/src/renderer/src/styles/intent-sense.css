@@ -745,6 +745,28 @@ html[data-theme='dark'] .weq-affinity-pill.tier-unrated {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.weq-int-suggest-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.weq-int-suggest-skip {
+  padding: 0 6px;
+  border: 1px solid var(--weq-border-strong);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--weq-accent-effective);
+  font-size: 10px;
+  line-height: 1.6;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.weq-int-suggest-skip:hover:not(:disabled) {
+  border-color: var(--weq-accent-effective);
+}
+.weq-int-suggest-refresh.is-progress {
+  color: var(--weq-accent-effective);
+}
 .weq-int-suggest-expired {
   display: flex;
   min-width: 0;

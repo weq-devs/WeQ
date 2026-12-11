@@ -525,6 +525,8 @@ export type {
   IntentAnalyzedEvent,
   IntentAnalysisProgress,
   ReplySuggestionHistoryEntry,
+  ReplySuggestionTimings,
+  ReplySuggestionContextSummary,
   SuggestionUnsentMessage,
   ReplySuggestionDetails,
   ReplySuggestionTrace,
