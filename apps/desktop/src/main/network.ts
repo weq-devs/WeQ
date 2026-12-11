@@ -169,11 +169,12 @@ async function chromiumFetch(
 export const electronNetworkFetch: NetworkFetch = (input, init) => chromiumFetch(input, init);
 
 export const electronAnnouncementFetch: NetworkFetch = (input, init) =>
-  chromiumFetch(
-    input,
-    init,
-    process.env.WEQ_DEV_CONSOLE === '1' ? session.fromPartition(ANNOUNCEMENT_PARTITION) : undefined,
-  );
+  chromiumFetch(input, init, session.fromPartition(ANNOUNCEMENT_PARTITION));
+
+/** 公告低频轮询结束后关闭独立分区的空闲连接，避免代理下长时间闲置后复用半开连接导致超时。 */
+export async function closeAnnouncementConnections() {
+  await session.fromPartition(ANNOUNCEMENT_PARTITION).closeAllConnections?.();
+}
 
 type ReportTlsFailure = (level: 'debug' | 'error', host: string, error: string) => void;
 
