@@ -38,6 +38,10 @@ function digestPrefix(history: readonly HistoryLine[], count: number): string {
   return hash.digest('hex');
 }
 
+function escapeXmlText(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
 function clip(text: string, limit: number): string {
   if (text.length <= limit) return text;
   if (limit <= 1) return '…';
@@ -142,8 +146,8 @@ export class ConversationContextCompactor {
     )) {
       endpoint.signal?.throwIfAborted();
       const input = [
-        summary ? `<previous_summary>\n${summary}\n</previous_summary>` : '',
-        `<conversation_history>\n${transcript}\n</conversation_history>`,
+        summary ? `<previous_summary>\n${escapeXmlText(summary)}\n</previous_summary>` : '',
+        `<conversation_history>\n${escapeXmlText(transcript)}\n</conversation_history>`,
         `请将摘要压缩到约 ${chars} 字以内，只输出摘要。`,
       ]
         .filter(Boolean)

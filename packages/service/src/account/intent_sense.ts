@@ -618,6 +618,11 @@ function extractContextBefore(
           )
         : 1;
     picked.push({
+      msgId: prev.msgId,
+      msgSeq: prev.msgSeq,
+      senderUid: prev.senderUid,
+      senderUin: prev.senderUin,
+      elementsRaw: prev.elementsRaw,
       mine: prev.mine,
       text: prev.text,
       sendTime: prev.sendTime,
@@ -1904,15 +1909,41 @@ export class IntentSenseService {
     const baseUrl = endpoint.baseUrl.replace(/\/+$/, '');
     let hydratedBatch = batch;
     if (this.session?.forwardMsgs) {
+      const uniqueRows = new Map<string, SuggestionMessage>();
+      for (const row of batch) {
+        for (const ctx of row.context) {
+          if (ctx.msgId && ctx.elementsRaw && !uniqueRows.has(ctx.msgId)) {
+            uniqueRows.set(ctx.msgId, {
+              msgId: ctx.msgId,
+              msgSeq: ctx.msgSeq,
+              mine: ctx.mine,
+              senderUid: ctx.senderUid ?? '',
+              senderUin: ctx.senderUin ?? '',
+              sendTime: ctx.sendTime ?? 0,
+              text: ctx.text,
+              elementsRaw: ctx.elementsRaw,
+            });
+          }
+        }
+        uniqueRows.set(row.msgId, row);
+      }
       const hydrated = await hydrateMessagesForAi(
         kind,
-        batch,
+        [...uniqueRows.values()],
         this.session.forwardMsgs,
         hydrationBudgetsFromModel(endpoint.requestProperties?.contextWindowTokens),
       );
       hydratedBatch = batch.map((row) => ({
         ...row,
         text: formatHydratedRowForTextPrompt(row.text, hydrated.hydrations.get(row.msgId)),
+        context: row.context.map((ctx) =>
+          ctx.msgId
+            ? {
+                ...ctx,
+                text: formatHydratedRowForTextPrompt(ctx.text, hydrated.hydrations.get(ctx.msgId)),
+              }
+            : ctx,
+        ),
       }));
     }
     const turns: Array<[speaker: '我' | '对方', text: string]> = [];
@@ -3625,10 +3656,25 @@ interface IntentImageInput {
   text: string;
 }
 
-type IntentImageTurn = IntentContextTurn & { imageInput?: IntentImageInput };
+type IntentImageTurn = IntentContextTurn & {
+  msgId?: string;
+  msgSeq?: string;
+  senderUid?: string;
+  senderUin?: string;
+  elementsRaw?: SenseRow['elementsRaw'];
+  imageInput?: IntentImageInput;
+};
 type IntentAnalysisRow = Pick<
   SenseRow,
-  'msgId' | 'mine' | 'senderUid' | 'senderUin' | 'sendTime' | 'text' | 'elementsRaw' | 'imageInput'
+  | 'msgId'
+  | 'msgSeq'
+  | 'mine'
+  | 'senderUid'
+  | 'senderUin'
+  | 'sendTime'
+  | 'text'
+  | 'elementsRaw'
+  | 'imageInput'
 >;
 
 function hasIntentImages(row: IntentImageTurn, context: readonly IntentImageTurn[]): boolean {

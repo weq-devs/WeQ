@@ -95,6 +95,13 @@ export function resetResponseFormatSupportCache(): void {
   downgradedResponseFormatModels.clear();
 }
 
+export function recordResponseFormatDowngrade(
+  endpoint: AgentLabEndpoint,
+  nextLevel: 'json_object' | 'none',
+): void {
+  downgradedResponseFormatModels.set(endpointModelKey(endpoint), nextLevel);
+}
+
 /** 不估算缺失的分项；仅两个分项都已知时才可求和。 */
 export function parseApiUsage(
   raw: unknown,

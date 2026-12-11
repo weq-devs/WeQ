@@ -4100,4 +4100,83 @@ describe('IntentSenseService', () => {
     expect(got).toMatchObject({ intent: 'praise', emotion: 'joy', engine: 'api' });
     expect(got?.sentiment).toBe(85);
   });
+
+  it('意图批处理同步水合 context 上文中的本地 40900 合并转发', async () => {
+    const peerUid = 'u_peer';
+    const session = makeSession(
+      [
+        {
+          ...textMsg(10n, peerUid, '', 1000),
+          msgSeq: 10n,
+          elements: [{ kind: 'multiMsg', xmlContent: '<title>上文转发</title>' }] as never,
+        },
+        textMsg(11n, 'u_self', '上面那个转发里说的时间定了吗？', 1030),
+      ],
+      peerUid,
+    );
+    (session as unknown as { forwardMsgs: unknown }).forwardMsgs = {
+      listForMessages: vi.fn(
+        async () =>
+          new Map([
+            [
+              10n,
+              [
+                {
+                  senderUin: 30001n,
+                  sendNick: '项目经理',
+                  sendTime: 900n,
+                  elements: [{ elementType: 1, textContent: '周五下午两点准时开评审会' }],
+                },
+              ],
+            ],
+          ]),
+      ),
+    };
+    let capturedTurns: Array<[string, string]> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: unknown, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body)) as { messages: Array<{ content: string }> };
+        const userPayload = JSON.parse(body.messages[1]!.content) as {
+          turns: Array<[string, string]>;
+        };
+        capturedTurns = userPayload.turns;
+        return Response.json({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  results: [
+                    {
+                      i: 0,
+                      reason: '追问转发中会议时间',
+                      intent: 'question',
+                      emotion: 'curiosity',
+                      intensity: 40,
+                      sentiment: 0,
+                      confidence: 0.9,
+                    },
+                  ],
+                }),
+              },
+            },
+          ],
+        });
+      }),
+    );
+    const svc = new IntentSenseService(session, dir, {
+      resolveEndpoint: (ref) => ({ baseUrl: 'http://api', apiKey: 'k', model: ref.model }),
+    });
+    await svc.setConfig({
+      enabled: true,
+      engine: 'api',
+      providerRef: { providerId: 'p', model: 'm' },
+      analysisContextMessages: 4,
+    });
+
+    // 仅分析最新 1 条（msg 11），msg 10 仅作为其 context 上文传入
+    await svc.ensureAnalysis('c2c', peerUid, 1);
+    expect(capturedTurns.some(([, text]) => text.includes('周五下午两点准时开评审会'))).toBe(true);
+    expect(capturedTurns.some(([, text]) => text.includes('<forwarded_messages>'))).toBe(true);
+  });
 });

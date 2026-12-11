@@ -30,15 +30,37 @@ function mime(bytes: Buffer) {
   if (bytes.subarray(0, 4).equals(Buffer.from([137, 80, 78, 71]))) return 'image/png';
   throw new Error('图片格式不可用');
 }
+function isAnimatedPng(bytes: Buffer): boolean {
+  let offset = 8;
+  while (offset + 8 <= bytes.length) {
+    const length = bytes.readUInt32BE(offset);
+    const type = bytes.subarray(offset + 4, offset + 8).toString('ascii');
+    if (type === 'acTL') return true;
+    if (type === 'IDAT' || type === 'IEND') return false;
+    offset += 12 + length;
+  }
+  return false;
+}
 async function dataUrlWithinLongEdge(bytes: Buffer): Promise<string> {
   const format = mime(bytes);
   const original = `data:${format};base64,${bytes.toString('base64')}`;
   const dimensions = readDataUrlImageDimensions(original);
   if (!dimensions || Math.max(dimensions.width, dimensions.height) <= DIRECT_IMAGE_MAX_LONG_EDGE)
     return original;
+  // sharp 不支持保留 APNG 动画帧写回，避免静默压成静态首帧，交由直传长边护栏走降级路径。
+  if (format === 'image/png' && isAnimatedPng(bytes)) return original;
   try {
     const sharp = (await import('sharp')).default;
-    const resized = await sharp(bytes)
+    const outFormat =
+      format === 'image/jpeg'
+        ? 'jpeg'
+        : format === 'image/webp'
+          ? 'webp'
+          : format === 'image/gif'
+            ? 'gif'
+            : 'png';
+    const animated = outFormat === 'gif' || outFormat === 'webp';
+    const resized = await sharp(bytes, animated ? { animated: true } : undefined)
       .rotate()
       .resize({
         width: DIRECT_IMAGE_MAX_LONG_EDGE,
@@ -46,9 +68,9 @@ async function dataUrlWithinLongEdge(bytes: Buffer): Promise<string> {
         fit: 'inside',
         withoutEnlargement: true,
       })
-      .toFormat(format === 'image/jpeg' ? 'jpeg' : format === 'image/webp' ? 'webp' : 'png')
+      .toFormat(outFormat)
       .toBuffer();
-    return `data:${format === 'image/gif' ? 'image/png' : format};base64,${resized.toString('base64')}`;
+    return `data:${format};base64,${resized.toString('base64')}`;
   } catch {
     return original;
   }

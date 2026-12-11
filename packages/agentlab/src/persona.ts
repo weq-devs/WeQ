@@ -62,6 +62,22 @@ function isMeaningfulText(text: string): boolean {
   return !PLACEHOLDER_ONLY.test(trimmed);
 }
 
+/**
+ * 仅对原始发言正文执行 `msgCharCap` 裁剪；已按独立单包预算水合的 `<quoted_message>` 与
+ * `<forwarded_messages>` XML 块完整保留，避免二次截断切丢转发子消息或破坏闭合标签。
+ */
+const HYDRATED_BLOCK_START = /(?:^|\n)(<(?:quoted_message|forwarded_messages)\b)/;
+
+function clipMessagePreservingHydration(raw: string, msgCharCap: number): string {
+  const trimmed = raw.trim();
+  const match = HYDRATED_BLOCK_START.exec(trimmed);
+  if (!match || match.index === undefined) return trimmed.slice(0, msgCharCap);
+  const tagStart = match[0].startsWith('\n') ? match.index + 1 : match.index;
+  const plain = trimmed.slice(0, tagStart).trim();
+  const hydrated = trimmed.slice(tagStart);
+  return plain ? `${plain.slice(0, msgCharCap)}\n${hydrated}` : hydrated;
+}
+
 function topTerms(turns: AgentLabTurn[], role: 'assistant', limit: number): string[] {
   const counts = new Map<string, number>();
   for (const turn of turns) {
@@ -93,7 +109,7 @@ export function mergeTurns(
       prevTs = msg.ts;
       continue;
     }
-    const text = msg.text.trim().slice(0, msgCharCap);
+    const text = clipMessagePreservingHydration(msg.text, msgCharCap);
     const tsSec = Math.floor(msg.ts / 1000);
     const prevSec = Math.floor(prevTs / 1000);
     const last = turns[turns.length - 1];
@@ -227,7 +243,7 @@ export function renderGroupStyleCorpus(
   let used = 0;
   for (const msg of messages) {
     if (!isMeaningfulText(msg.text)) continue;
-    const line = `${friendName}: ${msg.text.trim().slice(0, msgCharCap)}`;
+    const line = `${friendName}: ${clipMessagePreservingHydration(msg.text, msgCharCap)}`;
     if (used + line.length > groupStyleCharBudget && lines.length > 0) break;
     lines.push(line);
     used += line.length;
