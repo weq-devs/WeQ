@@ -1,0 +1,75 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { isBiomeTarget, planFastChecks } from './ci-fast.mjs';
+
+test('isBiomeTarget 只匹配主仓受支持文件，跳过子模块', () => {
+  assert.equal(isBiomeTarget('apps/desktop/src/renderer/src/App.tsx'), true);
+  assert.equal(isBiomeTarget('scripts/ci-fast.mjs'), true);
+  assert.equal(isBiomeTarget('docs/guide/settings.md'), false);
+  assert.equal(isBiomeTarget('vendor/weqbot/packages/control/src/index.ts'), false);
+  assert.equal(isBiomeTarget('CHANGELOG.md'), false);
+});
+
+test('改动设置注册表与桌面渲染层时精准路由文档契约、desktop-web 类型与单测', () => {
+  const steps = planFastChecks(
+    [
+      'packages/service/src/common/settings_catalog/index.ts',
+      'apps/desktop/src/renderer/src/components/settings/SettingsView.tsx',
+    ],
+    { baseRef: 'origin/dev' },
+  );
+  const ids = steps.map((step) => step.id);
+  assert.ok(ids.includes('biome'));
+  assert.ok(ids.includes('settings-docs'));
+  assert.ok(ids.includes('typecheck-packages'));
+  assert.ok(ids.includes('typecheck-desktop-web'));
+  assert.ok(ids.includes('test-desktop-changed'));
+  assert.ok(ids.includes('test-pkg-service'));
+});
+
+test('仅改动桌面渲染层时不触发 packages、desktop-node 与 web 类型检查', () => {
+  const steps = planFastChecks(['apps/desktop/src/renderer/src/components/chat/ChatPane.tsx'], {
+    baseRef: 'origin/dev',
+  });
+  const ids = steps.map((step) => step.id);
+  assert.deepEqual(ids, ['biome', 'typecheck-desktop-web', 'test-desktop-changed']);
+});
+
+test('改动子模块指针与 native 版本锚时路由子模块校验与装扮清单校验', () => {
+  const steps = planFastChecks(['vendor/weqbot', 'native/pinned.json'], {
+    mode: 'push',
+    skipTests: true,
+  });
+  const ids = steps.map((step) => step.id);
+  assert.ok(ids.includes('submodules'));
+  assert.ok(ids.includes('feature-docs'));
+  assert.ok(ids.includes('dress-manifest'));
+  const subStep = steps.find((step) => step.id === 'submodules');
+  assert.deepEqual(subStep.args, [
+    'scripts/check-submodules.mjs',
+    'HEAD',
+    '--only',
+    'vendor/weqbot',
+  ]);
+});
+
+test('push 模式下工作区有未提交源码时跳过 vitest --changed 以免误扫在途任务', () => {
+  const steps = planFastChecks(['apps/desktop/src/renderer/src/App.tsx'], {
+    mode: 'push',
+    baseRef: 'origin/dev',
+    hasDirtyTrackedSource: true,
+  });
+  const ids = steps.map((step) => step.id);
+  assert.ok(ids.includes('biome'));
+  assert.ok(ids.includes('typecheck-desktop-web'));
+  assert.ok(!ids.includes('test-desktop-changed'));
+});
+
+test('改动开发脚本与工作流时触发对应脚本单测', () => {
+  const steps = planFastChecks(['scripts/dev.mjs', '.github/workflows/ci.yml'], {
+    baseRef: 'origin/dev',
+  });
+  const ids = steps.map((step) => step.id);
+  assert.ok(ids.includes('test-ci-scripts'));
+  assert.ok(ids.includes('test-dev-bootstrap'));
+});
