@@ -1,8 +1,8 @@
 /**
  * 画像提炼的 LLM 调用（OpenAI 兼容 /chat/completions，纯 fetch，无 SDK）。
  *
- * 不用结构化输出：deepseek / 智谱 / ollama 等常把 JSON 包进 ```json 围栏或带前后缀，
- * 严格解析会失败。改为「让模型只输出 JSON + 宽松抠出 JSON + 失败重试一次」。
+ * 按模型元数据分级启用结构化输出（`json_schema` → `json_object` → 不传），
+ * 同时保留「宽松抠出 JSON + 失败重试一次」兜底以兼容非标准实现。
  */
 import type {
   AgentLabPersonaCard,
@@ -11,9 +11,10 @@ import type {
   AgentLabEndpoint,
   AgentLabExpression,
   AgentLabFewShotPair,
+  JsonSchemaSpec,
 } from './types';
 import { pickMessageText } from './http';
-import { requestApiJson } from './api_usage';
+import { requestApiJson, resolveStructuredResponseFormat } from './api_usage';
 import { extractStream } from './extract_stream';
 import { deriveEndpointBudgets } from './model_metadata';
 
@@ -73,8 +74,21 @@ async function chatCompletion(
   prompt: string,
   temperature: number,
   feature: string,
+  jsonSchema?: JsonSchemaSpec,
 ): Promise<string> {
   system = withUntrustedDataGuard(system);
+  const responseFormat = jsonSchema
+    ? resolveStructuredResponseFormat(endpoint, jsonSchema)
+    : undefined;
+  const payload = {
+    model: endpoint.model,
+    temperature,
+    ...(responseFormat ? { response_format: responseFormat } : {}),
+    messages: [
+      { role: 'system', content: system },
+      { role: 'user', content: prompt },
+    ],
+  };
   if (endpoint.onOutput) {
     return extractStream(
       { ...endpoint, feature, reasoningEffort: endpoint.reasoningEffort ?? 'lowest' },
@@ -82,14 +96,9 @@ async function chatCompletion(
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: `Bearer ${endpoint.apiKey}` },
         body: JSON.stringify({
-          model: endpoint.model,
-          temperature,
+          ...payload,
           stream: true,
           stream_options: { include_usage: true },
-          messages: [
-            { role: 'system', content: system },
-            { role: 'user', content: prompt },
-          ],
         }),
       },
     );
@@ -105,14 +114,7 @@ async function chatCompletion(
         'content-type': 'application/json',
         authorization: `Bearer ${endpoint.apiKey}`,
       },
-      body: JSON.stringify({
-        model: endpoint.model,
-        temperature,
-        messages: [
-          { role: 'system', content: system },
-          { role: 'user', content: prompt },
-        ],
-      }),
+      body: JSON.stringify(payload),
     },
   );
   return pickMessageText(data.choices?.[0]?.message);
@@ -164,13 +166,14 @@ async function visionCompletion(
   return pickMessageText(data.choices?.[0]?.message);
 }
 
-/** generateText + 宽松解析 + 失败重试一次。 */
+/** 分级 response_format + 宽松解析 + 失败重试一次。 */
 async function generateJson(
   endpoint: AgentLabEndpoint,
   system: string,
   prompt: string,
   temperature: number,
   label: string,
+  jsonSchema?: JsonSchemaSpec,
 ): Promise<Record<string, unknown>> {
   let lastRaw = '';
   for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -180,7 +183,7 @@ async function generateJson(
         : `${prompt}\n\n注意：上一次输出无法解析为 JSON，请严格只输出一个合法 JSON 对象，不要任何解释、前后缀或代码围栏。`;
     endpoint.signal?.throwIfAborted();
     try {
-      lastRaw = await chatCompletion(endpoint, system, userPrompt, temperature, label);
+      lastRaw = await chatCompletion(endpoint, system, userPrompt, temperature, label, jsonSchema);
     } catch (error) {
       endpoint.signal?.throwIfAborted();
       throw new Error(`${label}：${error instanceof Error ? error.message : String(error)}`, {
@@ -196,6 +199,166 @@ async function generateJson(
   }
   throw new Error(`${label}解析失败，模型输出不是合法 JSON：${lastRaw.slice(0, 200)}`);
 }
+
+const PERSONA_NAME_SCHEMA: JsonSchemaSpec = {
+  name: 'persona_name',
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: { name: { type: 'string' } },
+    required: ['name'],
+  },
+};
+
+const PERSONA_CARD_SCHEMA: JsonSchemaSpec = {
+  name: 'persona_card',
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      tone: { type: 'string' },
+      personalityTraits: { type: 'array', items: { type: 'string' } },
+      catchphrases: { type: 'array', items: { type: 'string' } },
+      punctuationStyle: { type: 'string' },
+      addressing: { type: 'string' },
+      topics: { type: 'array', items: { type: 'string' } },
+    },
+    required: [
+      'tone',
+      'personalityTraits',
+      'catchphrases',
+      'punctuationStyle',
+      'addressing',
+      'topics',
+    ],
+  },
+};
+
+const DEEP_PROFILE_SCHEMA: JsonSchemaSpec = {
+  name: 'deep_profile',
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      facts: { type: 'array', items: { type: 'string' } },
+      relationship: { type: 'string' },
+      reactionPatterns: { type: 'array', items: { type: 'string' } },
+      boundaries: { type: 'array', items: { type: 'string' } },
+      sharedEvents: { type: 'array', items: { type: 'string' } },
+    },
+    required: ['facts', 'relationship', 'reactionPatterns', 'boundaries', 'sharedEvents'],
+  },
+};
+
+const FEW_SHOTS_SCHEMA: JsonSchemaSpec = {
+  name: 'few_shots',
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      examples: {
+        type: 'array',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            user: { type: 'string' },
+            replies: { type: 'array', items: { type: 'string' } },
+          },
+          required: ['user', 'replies'],
+        },
+      },
+    },
+    required: ['examples'],
+  },
+};
+
+const EXPRESSIONS_SCHEMA: JsonSchemaSpec = {
+  name: 'expressions',
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      expressions: {
+        type: 'array',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            situation: { type: 'string' },
+            style: { type: 'string' },
+          },
+          required: ['situation', 'style'],
+        },
+      },
+    },
+    required: ['expressions'],
+  },
+};
+
+const STYLE_VARIANTS_SCHEMA: JsonSchemaSpec = {
+  name: 'style_variants',
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      variants: { type: 'array', items: { type: 'string' } },
+    },
+    required: ['variants'],
+  },
+};
+
+const MEMORIES_SCHEMA: JsonSchemaSpec = {
+  name: 'distilled_memories',
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      memories: { type: 'array', items: { type: 'string' } },
+    },
+    required: ['memories'],
+  },
+};
+
+const SENTIMENT_SCHEMA: JsonSchemaSpec = {
+  name: 'interaction_sentiment',
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      reason: { type: 'string' },
+      affinityDelta: { type: 'integer' },
+      moodDelta: { type: 'integer' },
+    },
+    required: ['reason', 'affinityDelta', 'moodDelta'],
+  },
+};
+
+const GROUP_DECISION_SCHEMA: JsonSchemaSpec = {
+  name: 'group_reply_decision',
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      reason: { type: 'string' },
+      reply: { type: 'boolean' },
+    },
+    required: ['reason', 'reply'],
+  },
+};
+
+const REFLECT_SCHEMA: JsonSchemaSpec = {
+  name: 'conversation_reflection',
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      corrections: { type: 'array', items: { type: 'string' } },
+      summary: { type: 'string' },
+    },
+    required: ['corrections', 'summary'],
+  },
+};
 
 const CARD_JSON_SHAPE = `{
   "tone": "语气与说话风格，2-4 句中文描述",
@@ -275,6 +438,7 @@ export async function suggestPersonaName(
       `输出格式：\n${NAME_JSON_SHAPE}`,
     0.8,
     '克隆体起名',
+    PERSONA_NAME_SCHEMA,
   );
   const name = coerceString(raw.name).replace(/\s+/g, ' ').trim();
   // 模型偷懒复读原昵称时视为起名失败。
@@ -296,6 +460,7 @@ export async function extractPersonaCard(
       `输出格式：\n${CARD_JSON_SHAPE}`,
     0.3,
     '画像卡',
+    PERSONA_CARD_SCHEMA,
   );
   return {
     tone: coerceString(raw.tone),
@@ -325,6 +490,7 @@ export async function extractProfileChunk(
     chunkText,
     0.2,
     '深层画像分块',
+    DEEP_PROFILE_SCHEMA,
   );
   return parseProfile(raw);
 }
@@ -353,6 +519,7 @@ export async function mergeProfileParts(
     parts.map((p, i) => `【第 ${i + 1} 份】\n${JSON.stringify(p)}`).join('\n\n'),
     0.2,
     '深层画像合并',
+    DEEP_PROFILE_SCHEMA,
   );
   return parseProfile(raw);
 }
@@ -372,6 +539,7 @@ export async function extractFewShots(
       `输出格式：\n${FEWSHOT_JSON_SHAPE}`,
     0.2,
     '对话样本',
+    FEW_SHOTS_SCHEMA,
   );
   const examples = Array.isArray(raw.examples) ? raw.examples : [];
   const out: AgentLabFewShotPair[] = [];
@@ -413,6 +581,7 @@ export async function extractExpressions(
         `输出格式：\n${EXPRESSION_JSON_SHAPE}`,
       0.3,
       '表达风格库',
+      EXPRESSIONS_SCHEMA,
     );
   } catch {
     return [];
@@ -465,6 +634,7 @@ export async function extractStyleVariants(
         `输出格式：\n${STYLE_VARIANTS_JSON_SHAPE}`,
       0.4,
       '备用表达风格',
+      STYLE_VARIANTS_SCHEMA,
     );
   } catch {
     return [];
@@ -521,6 +691,7 @@ export async function distillMemories(
       `<chat_history>\n${lines}\n</chat_history>${knownBlock}\n\n请按要求输出 JSON，每条记忆不超过 ${budgets.memoryItemMaxChars} 字。`,
       0.3,
       '记忆蒸馏',
+      MEMORIES_SCHEMA,
     );
   } catch {
     return [];
@@ -574,6 +745,7 @@ export async function scoreInteractionSentiment(
       `<chat_exchange>\n${text}\n</chat_exchange>\n\n请先给出简短依据，再按要求输出 JSON。`,
       0.2,
       '关系情感打分',
+      SENTIMENT_SCHEMA,
     );
     return {
       affinityDelta: Math.round(clampNum(raw.affinityDelta, -5, 5)),
@@ -638,6 +810,7 @@ export async function decideGroupReply(
         .join('\n'),
       0.2,
       '发言决策',
+      GROUP_DECISION_SCHEMA,
     );
     return { reply: raw.reply === true, reason: coerceString(raw.reason) };
   } catch {
@@ -683,6 +856,7 @@ export async function reflectConversation(
       `<chat_history>\n${lines}\n</chat_history>\n\n请按要求输出 JSON，每条纠正不超过 ${budgets.reflectCorrectionMaxChars} 字，摘要不超过 ${budgets.reflectSummaryMaxChars} 字。`,
       0.2,
       '对话反思',
+      REFLECT_SCHEMA,
     );
   } catch {
     return { corrections: [], summary: '' };

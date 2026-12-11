@@ -5,6 +5,7 @@ import {
   DEFAULT_MODEL_CONTEXT_WINDOW_TOKENS,
   deriveEndpointBudgets,
   deriveModelBudgets,
+  parseModelMetadata,
   readModelRequestProperties,
 } from '../src/model_metadata';
 
@@ -132,6 +133,7 @@ it('模型属性区分实际加载窗口、声明上限与未知兼容参数', (
     maxOutputTokens: 2048,
     temperatureSupported: false,
     outputTokenParameter: 'max_tokens',
+    structuredOutputSupport: 'none',
   });
 });
 
@@ -383,4 +385,27 @@ it('oMLX 原生状态目录无权限时仍读取兼容目录，保留缺失原�
     capabilities: { chat: 'unknown' },
     reasoning: { controls: [] },
   });
+});
+
+it('readModelRequestProperties 按目录声明分级解析 structuredOutputSupport', () => {
+  const schemaModel = parseModelMetadata(
+    { id: 'm1', supported_parameters: ['structured_outputs', 'response_format'] },
+    'https://openrouter.ai/api/v1/models',
+  );
+  expect(readModelRequestProperties(schemaModel).structuredOutputSupport).toBe('json_schema');
+
+  const jsonObjModel = parseModelMetadata(
+    { id: 'm2', supported_parameters: ['response_format'] },
+    'https://openrouter.ai/api/v1/models',
+  );
+  expect(readModelRequestProperties(jsonObjModel).structuredOutputSupport).toBe('json_object');
+
+  const noneModel = parseModelMetadata(
+    { id: 'm3', supported_parameters: ['temperature'] },
+    'https://openrouter.ai/api/v1/models',
+  );
+  expect(readModelRequestProperties(noneModel).structuredOutputSupport).toBe('none');
+
+  const unknownModel = parseModelMetadata({ id: 'm4' }, 'https://example.invalid/v1/models');
+  expect(readModelRequestProperties(unknownModel).structuredOutputSupport).toBeUndefined();
 });

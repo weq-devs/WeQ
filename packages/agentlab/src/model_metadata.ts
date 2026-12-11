@@ -150,11 +150,24 @@ export function readModelRequestProperties(
     : supported?.includes('max_tokens')
       ? 'max_tokens'
       : undefined;
+  const structuredOutputSupport: ModelRequestProperties['structuredOutputSupport'] =
+    raw.supports_structured_outputs === true || supported?.includes('structured_outputs')
+      ? 'json_schema'
+      : raw.supports_response_format === true || supported?.includes('response_format')
+        ? 'json_object'
+        : raw.supports_response_format === false ||
+            (isOpenRouter &&
+              supported &&
+              !supported.includes('structured_outputs') &&
+              !supported.includes('response_format'))
+          ? 'none'
+          : undefined;
   return {
     ...(contextWindowTokens === undefined ? {} : { contextWindowTokens }),
     ...(maxOutputTokens === undefined ? {} : { maxOutputTokens }),
     ...(temperatureSupported === undefined ? {} : { temperatureSupported }),
     ...(outputTokenParameter === undefined ? {} : { outputTokenParameter }),
+    ...(structuredOutputSupport === undefined ? {} : { structuredOutputSupport }),
   };
 }
 

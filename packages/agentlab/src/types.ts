@@ -31,7 +31,25 @@ export interface ModelRequestProperties {
   maxOutputTokens?: number;
   temperatureSupported?: boolean;
   outputTokenParameter?: 'max_tokens' | 'max_completion_tokens';
+  structuredOutputSupport?: 'json_schema' | 'json_object' | 'none';
 }
+
+export interface JsonSchemaSpec {
+  name: string;
+  schema: Record<string, unknown>;
+  strict?: boolean;
+}
+
+export type StructuredResponseFormat =
+  | {
+      type: 'json_schema';
+      json_schema: {
+        name: string;
+        schema: Record<string, unknown>;
+        strict: boolean;
+      };
+    }
+  | { type: 'json_object' };
 
 export interface ModelHydrationBudgets {
   forwardMaxDepth: number;

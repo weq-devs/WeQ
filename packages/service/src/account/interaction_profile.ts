@@ -1,8 +1,10 @@
 import {
   pickMessageText,
   requestApiJson,
+  resolveStructuredResponseFormat,
   type AgentLabModelSelection,
   type AgentLabEndpoint,
+  type JsonSchemaSpec,
 } from '@weq/agentlab';
 import type {
   IntentSenseConfig,
@@ -28,6 +30,43 @@ const RADAR_AXES = ['主动性', '回应速度', '情绪外露', '话题广度',
 /** 仅允许 LLM 评估可从对方单边纯文本观测的维度；主动性与回应速度由本地真实会话统计决定。 */
 const LLM_RADAR_AXES = new Set<string>(['情绪外露', '话题广度', '正式度']);
 type ProfileConfig = Pick<IntentSenseConfig, Extract<keyof IntentSenseConfig, `profile${string}`>>;
+
+const INTERACTION_PROFILE_JSON_SCHEMA: JsonSchemaSpec = {
+  name: 'interaction_profile_hints',
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      evidence: { type: 'string' },
+      mbti: {
+        type: 'array',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            key: { type: 'string', enum: ['EI', 'SN', 'TF', 'JP'] },
+            leftPct: { type: 'integer' },
+          },
+          required: ['key', 'leftPct'],
+        },
+      },
+      radar: {
+        type: 'array',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            axis: { type: 'string', enum: ['情绪外露', '话题广度', '正式度'] },
+            value: { type: 'integer' },
+          },
+          required: ['axis', 'value'],
+        },
+      },
+      topics: { type: 'array', items: { type: 'string' } },
+    },
+    required: ['evidence', 'mbti', 'radar', 'topics'],
+  },
+};
 
 function escapeXmlText(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -139,6 +178,10 @@ export class InteractionProfileService {
       '"radar":[{"axis":"情绪外露","value":<0-100整数>},{"axis":"话题广度","value":<0-100整数>},{"axis":"正式度","value":<0-100整数>}],' +
       `"topics":["话题词"]}（topics 最多 ${this.config.profileModelTopics} 个）。\n` +
       '说明：leftPct 为左侧极（E/S/T/J）占比 0-100；radar value 为 0-100；某维度样本信息不足时给中性值 50，无明确话题时 topics 给 []。';
+    const responseFormat = resolveStructuredResponseFormat(
+      endpoint,
+      INTERACTION_PROFILE_JSON_SCHEMA,
+    );
     try {
       const body = await requestApiJson<{
         choices?: Array<{ message?: { content?: string; reasoning_content?: string } }>;
@@ -159,6 +202,7 @@ export class InteractionProfileService {
           body: JSON.stringify({
             model: endpoint.model,
             temperature: this.config.profileTemperature,
+            ...(responseFormat ? { response_format: responseFormat } : {}),
             messages: [
               { role: 'system', content: system },
               { role: 'user', content: sample },

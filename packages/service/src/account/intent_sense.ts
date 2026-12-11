@@ -40,9 +40,11 @@ import {
   isDefaultModelSelection,
   directImageBudget,
   deriveEndpointBudgets,
+  resolveStructuredResponseFormat,
   imageRequestContent,
   isImageInputRejected,
   type AiDirectImage,
+  type JsonSchemaSpec,
   type AiImageRef,
   type AgentLabEndpoint,
   type AgentLabModelSelection,
@@ -538,6 +540,34 @@ function elementsToSenseText(elements: SenseElement[], includeImageMarkers = tru
   }
   return parts.join(' ').trim();
 }
+
+const INTENT_BATCH_JSON_SCHEMA: JsonSchemaSpec = {
+  name: 'intent_batch_analysis',
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      results: {
+        type: 'array',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            i: { type: 'integer' },
+            reason: { type: 'string' },
+            intent: { type: 'string', enum: Object.keys(INTENT_LABELS) },
+            emotion: { type: 'string', enum: Object.keys(EMOTION_LABELS) },
+            intensity: { type: 'number' },
+            sentiment: { type: 'number' },
+            confidence: { type: 'number' },
+          },
+          required: ['i', 'reason', 'intent', 'emotion', 'intensity', 'sentiment', 'confidence'],
+        },
+      },
+    },
+    required: ['results'],
+  },
+};
 
 function clamp(n: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, n));
@@ -1968,6 +1998,7 @@ export class IntentSenseService {
         }),
         messages,
       });
+      const responseFormat = resolveStructuredResponseFormat(endpoint, INTENT_BATCH_JSON_SCHEMA);
       return requestApiJson<{
         choices?: Array<{ message?: { content?: string; reasoning_content?: string } }>;
       }>(
@@ -1987,6 +2018,7 @@ export class IntentSenseService {
           body: JSON.stringify({
             model: endpoint.model,
             temperature: this.config.analysisTemperature,
+            ...(responseFormat ? { response_format: responseFormat } : {}),
             messages: [
               { role: 'system', content: system },
               { role: 'user', content: imageRequestContent(userContent, images) },

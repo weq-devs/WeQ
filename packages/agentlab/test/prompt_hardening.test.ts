@@ -8,9 +8,12 @@ import {
   extractPersonaCard,
   extractStyleVariants,
   reflectConversation,
+  resetResponseFormatSupportCache,
   runPersonaChat,
+  scoreInteractionSentiment,
   testChatEndpoint,
   visionImageCompletion,
+  type AgentLabEndpoint,
   type AgentLabPersona,
   type AgentLabPersonaStats,
 } from '../src/index';
@@ -309,5 +312,84 @@ describe('AgentLab Prompt 安全边界、缓存前缀与防锚定', () => {
     expect(probe.ok).toBe(true);
     expect(seen[0]!.messages[0]!.content).toBe('Reply OK.');
     expect(seen[0]!.max_tokens).toBe(64);
+  });
+
+  it('无工具单轮 JSON 按模型元数据分级传递 response_format，拒绝时逐级降级并保留宽松解析兜底', async () => {
+    resetResponseFormatSupportCache();
+    try {
+      const seenBodies: Array<Record<string, unknown>> = [];
+      let attempt = 0;
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (_url: unknown, init?: RequestInit) => {
+          seenBodies.push(JSON.parse(String(init?.body)));
+          attempt += 1;
+          if (attempt === 1) {
+            return Response.json(
+              { error: { message: 'Unsupported response_format type: json_schema' } },
+              { status: 400 },
+            );
+          }
+          if (attempt === 2) {
+            return Response.json(
+              { error: { message: 'Parameter response_format is not supported by this model' } },
+              { status: 400 },
+            );
+          }
+          return Response.json({
+            choices: [
+              {
+                message: {
+                  content: '```json\n{"reason":"直接提到了我","reply":true}\n```',
+                },
+              },
+            ],
+          });
+        }),
+      );
+
+      const schemaEndpoint: AgentLabEndpoint = {
+        ...endpoint,
+        model: 'downgrade-test-model',
+        requestProperties: { structuredOutputSupport: 'json_schema' },
+      };
+      const decision = await decideGroupReply(schemaEndpoint, {
+        personaName: '林雾',
+        transcript: '甲：林雾来吗',
+        currentSpeaker: '甲',
+        currentText: '林雾来吗',
+      });
+      expect(decision).toEqual({ reply: true, reason: '直接提到了我' });
+      expect(seenBodies).toHaveLength(3);
+      expect((seenBodies[0]!.response_format as { type?: string })?.type).toBe('json_schema');
+      expect((seenBodies[1]!.response_format as { type?: string })?.type).toBe('json_object');
+      expect(seenBodies[2]!.response_format).toBeUndefined();
+
+      // 显式标注 none 的模型首次请求就不发 response_format。
+      const noneBodies: Array<Record<string, unknown>> = [];
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (_url: unknown, init?: RequestInit) => {
+          noneBodies.push(JSON.parse(String(init?.body)));
+          return Response.json({
+            choices: [
+              { message: { content: '{"reason":"平淡","affinityDelta":0,"moodDelta":0}' } },
+            ],
+          });
+        }),
+      );
+      await scoreInteractionSentiment(
+        {
+          ...endpoint,
+          model: 'plain-only-model',
+          requestProperties: { structuredOutputSupport: 'none' },
+        },
+        '林雾',
+        '对方：嗯\n你：好',
+      );
+      expect(noneBodies[0]!.response_format).toBeUndefined();
+    } finally {
+      resetResponseFormatSupportCache();
+    }
   });
 });

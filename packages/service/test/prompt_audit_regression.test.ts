@@ -354,5 +354,75 @@ describe('WeQ Prompt 审计根治回归验证', () => {
     const byAxis = new Map(profile!.radar.map((r) => [r.axis, r.value]));
     expect(byAxis.get('主动性')).toBeGreaterThan(80);
     expect(byAxis.get('回应速度')).toBeGreaterThan(80);
+    // 默认未知元数据时传 json_object 作为分级结构化输出
+    expect(
+      (seen[0] as unknown as { response_format?: { type?: string } }).response_format?.type,
+    ).toBe('json_object');
+  });
+
+  it('助手主 Prompt 消除重复边界与未挂载工具点名，报告指南压缩为紧凑速查表并保留 rp-* 能力', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'weq-prompt-audit-dedup-'));
+    try {
+      const seen: Array<{ messages: Array<{ role: string; content: string }> }> = [];
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (_url: unknown, init?: RequestInit) => {
+          seen.push(JSON.parse(String(init?.body)));
+          return new Response(
+            'data: {"choices":[{"delta":{"content":"好的"}}]}\n\ndata: [DONE]\n\n',
+          );
+        }),
+      );
+
+      const svc = new AssistantService(
+        dir,
+        () => ({ baseUrl: 'https://fixture.invalid/v1', apiKey: 'fixture', model: 'fixture' }),
+        new TokenUsageStore(join(dir, 'usage.json')),
+        new ConversationStore(join(dir, 'conversations.json')),
+        {
+          // 本轮仅挂载默认本地工具（无 list_features / find_contact / inspect_timeline）
+          specs: async () => [],
+          execute: async () => ({}),
+          sampleHitokoto: () => [{ text: '清风不识字', from: '测试' }],
+        } as unknown as AssistantTools,
+      );
+      const plainSession = svc.createSession();
+      svc.renameSession(plainSession.id, '普通问答会话');
+      await svc.chat(plainSession.id, '普通问答');
+
+      const reportSession = svc.createSession();
+      svc.renameSession(reportSession.id, '报告会话');
+      await svc.chat(reportSession.id, '帮我写一份可视化报告');
+
+      const plainSys = seen[0]!.messages[0]!.content;
+      // 安全与真实动作边界仅单源出现在【本轮能力与边界】，主 Prompt 不重复
+      expect(plainSys.match(/安全与数据边界/g)).toHaveLength(1);
+      expect(plainSys.match(/真实动作边界/g)).toHaveLength(1);
+      expect(plainSys).not.toContain('**数据与指令分层**');
+      expect(plainSys).not.toContain('**真实动作与查询分开**');
+      // 未挂载工具名不得在 system 中被硬编码点名
+      expect(plainSys).not.toContain('list_features');
+      expect(plainSys).not.toContain('find_contact');
+      expect(plainSys).not.toContain('inspect_timeline');
+      expect(plainSys).not.toContain('search_in_conversation');
+      // 非追问轮次不含证据追问重复段落
+      expect(plainSys).not.toContain('面对追问（真的假的');
+      expect(plainSys).not.toContain('这是对上一条结论的证据追问');
+
+      const reportSys = seen[1]!.messages[0]!.content;
+      const reportStart = reportSys.indexOf('【写报告 / 文档】');
+      const reportEnd = reportSys.indexOf('【本轮运行资料】');
+      expect(reportStart).toBeGreaterThan(-1);
+      expect(reportEnd).toBeGreaterThan(reportStart);
+      const reportGuide = reportSys.slice(reportStart, reportEnd);
+      // 报告指南压缩至紧凑速查表（< 1,500 字），同时保留核心 rp-* 皮肤、图表与主题句速查
+      expect(reportGuide.length).toBeLessThan(1500);
+      expect(reportGuide).toContain('rp-paper');
+      expect(reportGuide).toContain('rp-donut');
+      expect(reportGuide).toContain('rp-spark');
+      expect(reportGuide).toContain('rp-verse');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
