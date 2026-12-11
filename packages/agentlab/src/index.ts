@@ -3,6 +3,12 @@ export { detectModelCapabilities, type CapabilityProbeResult } from './capabilit
 export { detectModelReasoning, type ReasoningProbeResult } from './capability_probe';
 export { modelEndpointIdentity } from './model_identity';
 export {
+  deriveModelBudgets,
+  deriveEndpointBudgets,
+  DEFAULT_MODEL_CONTEXT_WINDOW_TOKENS,
+  DEFAULT_MODEL_MAX_OUTPUT_TOKENS,
+} from './model_metadata';
+export {
   isDefaultModelSelection,
   normalizeModelSelection,
   modelSelectionKey,

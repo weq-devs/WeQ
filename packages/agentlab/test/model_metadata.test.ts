@@ -1,7 +1,12 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { fetchProviderModels, parseModelList } from '../src/models';
 import { normalizeProviderConfig } from '../src/provider';
-import { readModelRequestProperties } from '../src/model_metadata';
+import {
+  DEFAULT_MODEL_CONTEXT_WINDOW_TOKENS,
+  deriveEndpointBudgets,
+  deriveModelBudgets,
+  readModelRequestProperties,
+} from '../src/model_metadata';
 
 const floway = {
   id: 'deepseek-v4.1-flash',
@@ -14,6 +19,43 @@ const floway = {
 };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 afterEach(() => vi.unstubAllGlobals());
+
+it('按上下文窗口派生 compact / large 双档预算，非法窗口使用默认值', () => {
+  const compact = deriveModelBudgets(32_768);
+  expect(compact).toMatchObject({
+    tier: 'compact',
+    contextWindowTokens: 32_768,
+    toolResultCap: 8_000,
+    corpusCharBudget: 14_000,
+    profileChunkChars: 12_000,
+    summaryMaxOutputTokens: 1_500,
+    memoryDistillMessages: 24,
+    reflectMessages: 40,
+    interactiveTimeoutMs: 45_000,
+    hydration: {
+      forwardMaxDepth: 1,
+      forwardMaxMessages: 8,
+      quoteMaxLookups: 2,
+    },
+  });
+  const large = deriveModelBudgets(128_000);
+  expect(large).toMatchObject({
+    tier: 'large',
+    toolResultCap: 16_000,
+    corpusCharBudget: 24_000,
+    profileChunkConcurrency: 3,
+    summaryMaxOutputTokens: 3_000,
+    memoryItemMaxChars: 100,
+    reflectSummaryMaxChars: 200,
+    interactiveTimeoutMs: 60_000,
+    hydration: { forwardMaxDepth: 2, forwardMaxMessages: 20, quoteMaxLookups: 5 },
+  });
+  expect(deriveEndpointBudgets().contextWindowTokens).toBe(DEFAULT_MODEL_CONTEXT_WINDOW_TOKENS);
+  expect(deriveModelBudgets(0).tier).toBe('large');
+  expect(deriveEndpointBudgets({ requestProperties: { contextWindowTokens: 16_384 } }).tier).toBe(
+    'compact',
+  );
+});
 
 it('Floway 按实际元数据读取能力、原始顺序和默认值，保存不丢扩展字段', () => {
   const [model] = parseModelList({ data: [floway] });

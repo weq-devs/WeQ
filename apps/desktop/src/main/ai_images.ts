@@ -4,7 +4,9 @@ import { mkdir, readFile, writeFile, stat } from 'node:fs/promises';
 import { basename, join, resolve, sep } from 'node:path';
 import {
   AiImageProcessor,
+  DIRECT_IMAGE_MAX_LONG_EDGE,
   imageDescriptionCache,
+  readDataUrlImageDimensions,
   type AiImagePort,
   type AiImageRef,
 } from '@weq/agentlab';
@@ -42,6 +44,28 @@ function imageFormat(bytes: Buffer): 'png' | 'jpeg' | 'gif' | 'webp' {
   if (bytes.subarray(0, 4).toString() === 'RIFF' && bytes.subarray(8, 12).toString() === 'WEBP')
     return 'webp';
   throw new Error('请使用 PNG、JPEG、WebP 或 GIF 图片');
+}
+async function dataUrlWithinLongEdge(bytes: Buffer, format: string): Promise<string> {
+  const original = `data:image/${format};base64,${bytes.toString('base64')}`;
+  const dimensions = readDataUrlImageDimensions(original);
+  if (!dimensions || Math.max(dimensions.width, dimensions.height) <= DIRECT_IMAGE_MAX_LONG_EDGE)
+    return original;
+  try {
+    const { default: sharp } = await import('sharp');
+    const resized = await sharp(bytes)
+      .rotate()
+      .resize({
+        width: DIRECT_IMAGE_MAX_LONG_EDGE,
+        height: DIRECT_IMAGE_MAX_LONG_EDGE,
+        fit: 'inside',
+        withoutEnlargement: true,
+      })
+      .toFormat(format === 'jpeg' ? 'jpeg' : format === 'webp' ? 'webp' : 'png')
+      .toBuffer();
+    return `data:image/${format === 'gif' ? 'png' : format};base64,${resized.toString('base64')}`;
+  } catch {
+    return original;
+  }
 }
 function context() {
   const ctx = getAppContext();
@@ -250,9 +274,10 @@ function processor(): AiImageProcessor {
       if (bytes.length > MAX_BYTES) throw new Error('图片超过 32 MiB');
       await imageMetadata(bytes, 64 * 1024 * 1024);
       check(signal);
+      const key = createHash('sha256').update(bytes).digest('hex');
       return {
-        dataUrl: `data:image/${imageFormat(bytes)};base64,${bytes.toString('base64')}`,
-        key: createHash('sha256').update(bytes).digest('hex'),
+        dataUrl: await dataUrlWithinLongEdge(bytes, imageFormat(bytes)),
+        key,
       };
     },
     ocr: async (image, signal, refresh, offlineOnly) => {

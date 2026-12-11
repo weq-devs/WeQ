@@ -33,6 +33,39 @@ export interface ModelRequestProperties {
   outputTokenParameter?: 'max_tokens' | 'max_completion_tokens';
 }
 
+export interface ModelHydrationBudgets {
+  forwardMaxDepth: number;
+  forwardMaxMessages: number;
+  forwardCharBudget: number;
+  forwardMessageCharCap: number;
+  quoteMaxLookups: number;
+  quoteCharBudget: number;
+}
+
+export interface ModelBudgets {
+  tier: 'compact' | 'large';
+  contextWindowTokens: number;
+  toolResultCap: number;
+  corpusCharBudget: number;
+  groupStyleCharBudget: number;
+  msgCharCap: number;
+  profileChunkChars: number;
+  profileMaxChunks: number;
+  profileChunkConcurrency: number;
+  summaryMaxOutputTokens: number;
+  memoryDistillMessages: number;
+  memoryItemMaxChars: number;
+  reflectMessages: number;
+  reflectCorrectionMaxChars: number;
+  reflectSummaryMaxChars: number;
+  intentContextMessages: number;
+  intentApiBatchMessages: number;
+  groupDecisionTranscriptMessages: number;
+  titleInputMaxChars: number;
+  interactiveTimeoutMs: number;
+  hydration: ModelHydrationBudgets;
+}
+
 export interface AgentLabProviderModel {
   reasoningEfforts?: string[];
   metadata?: ModelMetadata;

@@ -1,5 +1,7 @@
 import type {
+  AgentLabEndpoint,
   AgentLabProviderModel,
+  ModelBudgets,
   ModelMetadata,
   ModelReasoningControl,
   ModelRequestProperties,
@@ -7,6 +9,78 @@ import type {
 
 export const DEFAULT_MODEL_CONTEXT_WINDOW_TOKENS = 128_000;
 export const DEFAULT_MODEL_MAX_OUTPUT_TOKENS = 32_000;
+
+export function deriveModelBudgets(contextWindowTokens?: number): ModelBudgets {
+  const window = positiveInt(contextWindowTokens) ?? DEFAULT_MODEL_CONTEXT_WINDOW_TOKENS;
+  if (window >= 128_000) {
+    return {
+      tier: 'large',
+      contextWindowTokens: window,
+      toolResultCap: 16_000,
+      corpusCharBudget: 24_000,
+      groupStyleCharBudget: 8_000,
+      msgCharCap: 400,
+      profileChunkChars: 25_000,
+      profileMaxChunks: 5,
+      profileChunkConcurrency: 3,
+      summaryMaxOutputTokens: 3_000,
+      memoryDistillMessages: 48,
+      memoryItemMaxChars: 100,
+      reflectMessages: 64,
+      reflectCorrectionMaxChars: 100,
+      reflectSummaryMaxChars: 200,
+      intentContextMessages: 8,
+      intentApiBatchMessages: 20,
+      groupDecisionTranscriptMessages: 20,
+      titleInputMaxChars: 1_600,
+      interactiveTimeoutMs: 60_000,
+      hydration: {
+        forwardMaxDepth: 2,
+        forwardMaxMessages: 20,
+        forwardCharBudget: 4_000,
+        forwardMessageCharCap: 500,
+        quoteMaxLookups: 5,
+        quoteCharBudget: 800,
+      },
+    };
+  }
+  return {
+    tier: 'compact',
+    contextWindowTokens: window,
+    toolResultCap: 8_000,
+    corpusCharBudget: 14_000,
+    groupStyleCharBudget: 4_000,
+    msgCharCap: 240,
+    profileChunkChars: 12_000,
+    profileMaxChunks: 10,
+    profileChunkConcurrency: 1,
+    summaryMaxOutputTokens: 1_500,
+    memoryDistillMessages: 24,
+    memoryItemMaxChars: 60,
+    reflectMessages: 40,
+    reflectCorrectionMaxChars: 80,
+    reflectSummaryMaxChars: 120,
+    intentContextMessages: 4,
+    intentApiBatchMessages: 12,
+    groupDecisionTranscriptMessages: 12,
+    titleInputMaxChars: 800,
+    interactiveTimeoutMs: 45_000,
+    hydration: {
+      forwardMaxDepth: 1,
+      forwardMaxMessages: 8,
+      forwardCharBudget: 1_200,
+      forwardMessageCharCap: 300,
+      quoteMaxLookups: 2,
+      quoteCharBudget: 400,
+    },
+  };
+}
+
+export function deriveEndpointBudgets(
+  endpoint?: Pick<AgentLabEndpoint, 'requestProperties'> | null,
+): ModelBudgets {
+  return deriveModelBudgets(endpoint?.requestProperties?.contextWindowTokens);
+}
 
 export function record(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value)

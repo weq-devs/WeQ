@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   AiImageProcessor,
+  DIRECT_IMAGE_MAX_LONG_EDGE,
+  directImageBudget,
   normalizeImagePreferences,
+  readDataUrlImageDimensions,
   type AiImageProcessorDeps,
   type AiImageProgress,
 } from '../src/images';
@@ -28,6 +31,43 @@ function fixture(mode: 'placeholder' | 'ocr' | 'vision' = 'vision') {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('共用 AI 图片处理', () => {
+  it('直接读取 PNG、JPEG、GIF 与 WebP data URL 的真实长宽', () => {
+    const png = Buffer.alloc(24);
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(png);
+    png.writeUInt32BE(13, 8);
+    png.write('IHDR', 12, 'ascii');
+    png.writeUInt32BE(2049, 16);
+    png.writeUInt32BE(1200, 20);
+
+    const jpeg = Buffer.from([
+      0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0x00, 0x00, 0xff, 0xc0, 0x00, 0x07, 0x08, 0x08, 0x00,
+      0x04, 0xb0, 0x03,
+    ]);
+    const gif = Buffer.alloc(10);
+    gif.write('GIF89a', 0, 'ascii');
+    gif.writeUInt16LE(640, 6);
+    gif.writeUInt16LE(480, 8);
+    const webp = Buffer.alloc(30);
+    webp.write('RIFF', 0, 'ascii');
+    webp.write('WEBP', 8, 'ascii');
+    webp.write('VP8X', 12, 'ascii');
+    webp.writeUIntLE(2047, 24, 3);
+    webp.writeUIntLE(2046, 27, 3);
+    const url = (bytes: Buffer, type = 'png') =>
+      `data:image/${type};base64,${bytes.toString('base64')}`;
+
+    expect(readDataUrlImageDimensions(url(png))).toEqual({ width: 2049, height: 1200 });
+    expect(readDataUrlImageDimensions(url(jpeg, 'jpeg'))).toEqual({ width: 1200, height: 2048 });
+    expect(readDataUrlImageDimensions(url(gif, 'gif'))).toEqual({ width: 640, height: 480 });
+    expect(readDataUrlImageDimensions(url(webp, 'webp'))).toEqual({ width: 2048, height: 2047 });
+    expect(readDataUrlImageDimensions('https://fixture.invalid/a.png')).toBeNull();
+    expect(readDataUrlImageDimensions('data:image/png;base64,bm90LWltYWdl')).toBeNull();
+
+    const budget = directImageBudget();
+    expect(budget(url(png))).toBe(false);
+    expect(budget(url(webp, 'webp'))).toBe(true);
+    expect(DIRECT_IMAGE_MAX_LONG_EDGE).toBe(2048);
+  });
   it('仅本地处理时复用描述，缺少缓存回落本地 OCR，禁止发图和视觉请求', async () => {
     const fetch = vi.fn();
     vi.stubGlobal('fetch', fetch);

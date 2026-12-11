@@ -11,6 +11,7 @@
  * - 二阶不可信边界：转发子消息保留独立结构与原始发言人，不裸拼进外层正文。
  */
 
+import { deriveModelBudgets } from '@weq/agentlab';
 import { decodeElement, type MsgCacheRecord, withFlashPhotoFlag } from '@weq/codec';
 import type { ForwardCacheKind } from '@weq/db';
 import { formatUnixTime } from '@weq/time';
@@ -43,6 +44,11 @@ export const DEFAULT_AI_HYDRATION_BUDGETS: AiHydrationBudgets = {
   quoteMaxLookups: 5,
   quoteCharBudget: 800,
 };
+
+/** 水合预算与目标模型窗口共用同一套档位，避免各消费侧各自硬编码。 */
+export function hydrationBudgetsFromModel(contextWindowTokens?: number): AiHydrationBudgets {
+  return deriveModelBudgets(contextWindowTokens).hydration;
+}
 
 export interface HydratedForwardAttachment {
   kind: string;
@@ -308,6 +314,75 @@ export function expandForwardRecordsForAi(
     messages,
     ...(truncated || messages.length < records.length ? { truncated: true } : {}),
   };
+}
+
+function escapePromptText(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function renderForwardAttachments(attachments: readonly HydratedForwardAttachment[]): string[] {
+  const out: string[] = [];
+  for (const attachment of attachments) {
+    if (attachment.kind === 'forward' && attachment.messages?.length) {
+      out.push(
+        `<forwarded_messages>\n${renderForwardMessages(attachment.messages)}\n</forwarded_messages>`,
+      );
+      continue;
+    }
+    out.push(
+      `<attachment kind="${escapePromptText(attachment.kind)}"` +
+        `${attachment.title ? ` title="${escapePromptText(attachment.title)}"` : ''}` +
+        `${attachment.truncated ? ' truncated="true"' : ''}>` +
+        `${attachment.kind === 'forward' ? '[合并转发内容未缓存]' : '[附件]'}</attachment>`,
+    );
+  }
+  return out;
+}
+
+function renderForwardMessages(messages: readonly HydratedForwardMessage[]): string {
+  return messages
+    .map((message) => {
+      const parts = [
+        ...(message.sender ? [`<sender>${escapePromptText(message.sender)}</sender>`] : []),
+        ...(message.sentAt ? [`<time>${escapePromptText(message.sentAt)}</time>`] : []),
+        ...(message.text ? [`<text>${escapePromptText(message.text)}</text>`] : []),
+        ...renderForwardAttachments(message.attachments ?? []),
+      ];
+      return `<message>\n${parts.join('\n')}\n</message>`;
+    })
+    .join('\n');
+}
+
+/** 把水合结果渲染为明确的外层正文 + 引用 + 独立转发数据块。 */
+export function formatHydratedRowForTextPrompt(
+  baseText: string,
+  hydration?: RowAiHydration,
+): string {
+  const blocks: string[] = [];
+  const quotes = Object.values(hydration?.quotes ?? {}).filter((quote) => quote.text);
+  for (const quote of quotes) {
+    blocks.push(
+      `<quoted_message${quote.senderName ? ` sender="${escapePromptText(quote.senderName)}"` : ''}>` +
+        `${escapePromptText(quote.text!.trim())}</quoted_message>`,
+    );
+  }
+  for (const forward of hydration?.forwards ?? []) {
+    if (forward.status === 'expanded' && forward.messages?.length) {
+      blocks.push(
+        `<forwarded_messages>\n${renderForwardMessages(forward.messages)}\n</forwarded_messages>`,
+      );
+    } else if (forward.status === 'unavailable') {
+      blocks.push('[合并转发（未缓存）]');
+    }
+  }
+  const base = baseText.trim();
+  const hasOnlyPlaceholder = !base || /^(\s*(\[回复\]|\[合并转发\]|\[长消息\]))+\s*$/.test(base);
+  if (!blocks.length) return base;
+  return [hasOnlyPlaceholder ? '' : base, ...blocks].filter(Boolean).join('\n');
 }
 
 /**

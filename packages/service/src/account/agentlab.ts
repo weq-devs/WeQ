@@ -18,6 +18,7 @@ import {
   AgentRuntime,
   applyRelationDelta,
   buildPersonaArtifacts,
+  deriveEndpointBudgets,
   distillMemories,
   embedTexts,
   extractExpressions,
@@ -72,6 +73,7 @@ import {
   type AgentLabRelation,
   type AgentLabWillingConfig,
   type AgentLabTypoConfig,
+  type ModelBudgets,
   type TtsPort,
   type TtsProviderConfig,
   type TtsService,
@@ -100,6 +102,13 @@ import { JsonGroupStore } from './agentlab_group_store';
 import { JsonRelationStore } from './agentlab_relation_store';
 import { getLogger } from '../common/logger';
 import { automaticAiRestricted } from '../common/transfer_policy';
+import {
+  formatHydratedRowForTextPrompt,
+  hydrateMessagesForAi,
+  hydrationBudgetsFromModel,
+  type RowAiHydration,
+} from './ai_message_hydration';
+import type { SuggestionElement, SuggestionMessage } from './intent_suggestion_prompt';
 import {
   CloneConversationRuns,
   DeferredCloneLearning,
@@ -236,6 +245,8 @@ function textFromElements(elements: Element[]): string {
       if (el.kind === 'video') return '[视频]';
       if (el.kind === 'ptt') return '[语音]';
       if (el.kind === 'reply') return '[回复]';
+      if (el.kind === 'multiMsg') return '[合并转发]';
+      if (el.kind === 'structLongMsg') return '[长消息]';
       return '';
     })
     .filter(Boolean)
@@ -1089,11 +1100,16 @@ export class AgentLabService extends EventEmitter {
                 // 决策原因回传给生成层，让回复贴合「为什么接这句话」的念头。
                 let replyReason = '被@了';
                 if (!(mentioned && mustReply)) {
+                  const decisionBudgets = deriveEndpointBudgets(chatEndpoint);
                   const rel = this.relations.get(member.memberId, trigger.senderId);
                   const decision = await decideGroupReply(chatEndpoint, {
                     personaName: rec.persona.name,
                     tone: rec.persona.profile?.card?.tone || rec.persona.profile?.styleSummary,
-                    transcript: this.renderNeutralTranscript(members, roundBase, 12),
+                    transcript: this.renderNeutralTranscript(
+                      members,
+                      roundBase,
+                      decisionBudgets.groupDecisionTranscriptMessages,
+                    ),
                     currentSpeaker:
                       trigger.senderKind === 'user'
                         ? '我'
@@ -1817,10 +1833,34 @@ export class AgentLabService extends EventEmitter {
     personaId?: string,
     signal?: AbortSignal,
     stickerOutcomes = new Map<string, AiImageOutcome>(),
+    budgets?: ModelBudgets,
   ): Promise<AgentLabMessage[]> {
     const canTranscribe = !!this.media?.transcribe && (this.media.voiceReady?.() ?? false);
     let transcribed = 0;
     const out: AgentLabMessage[] = [];
+    let hydrations = new Map<string, RowAiHydration>();
+    if (this.session.forwardMsgs && rawMsgs.length > 0) {
+      const hydrationRows: SuggestionMessage[] = rawMsgs
+        .filter((msg) => msg.msgId != null)
+        .map((msg) => ({
+          msgId: msg.msgId.toString(),
+          msgSeq: msg.msgSeq?.toString(),
+          mine: msg.senderUin.toString() === selfUin,
+          senderUid: msg.senderUid,
+          senderUin: msg.senderUin.toString(),
+          sendTime: Number(msg.sendTime),
+          text: textFromElements(msg.elements),
+          elementsRaw: msg.elements as SuggestionElement[],
+        }));
+      hydrations = (
+        await hydrateMessagesForAi(
+          'c2c',
+          hydrationRows,
+          this.session.forwardMsgs,
+          budgets?.hydration ?? hydrationBudgetsFromModel(),
+        )
+      ).hydrations;
+    }
     let lastYield = performance.now();
     const report = (index: number, detail?: string) => {
       if (personaId)
@@ -1897,6 +1937,10 @@ export class AgentLabService extends EventEmitter {
             });
           }
         }
+      }
+      const hydration = msg.msgId != null ? hydrations.get(msg.msgId.toString()) : undefined;
+      if (hydration) {
+        text = formatHydratedRowForTextPrompt(text, hydration);
       }
       if (!text) continue;
       out.push({ role, text, ts, senderName: role === 'user' ? selfName : peerName, modality });
@@ -2054,7 +2098,7 @@ export class AgentLabService extends EventEmitter {
   }
 
   /**
-   * 深层画像 map-reduce：全量历史切块 → 并发 3 块提取部分画像 → 合并。
+   * 深层画像 map-reduce：按模型窗口切块 → 有界并发（小窗口 1 / 云端大档 3）提取部分画像 → 合并。
    * 内部不抛：单块失败跳过、合并失败退回最新一份（近况优先），保证 deep 失败不拖垮 card/fewShots。
    */
   private async extractDeepProfileMapReduce(
@@ -2070,16 +2114,19 @@ export class AgentLabService extends EventEmitter {
       boundaries: [],
       sharedEvents: [],
     };
-    const chunks = renderProfileChunks(turns, friendName);
+    const budgets = deriveEndpointBudgets(endpoint);
+    const chunks = renderProfileChunks(turns, friendName, {
+      chunkChars: budgets.profileChunkChars,
+      maxChunks: budgets.profileMaxChunks,
+    });
     if (chunks.length === 0) return empty;
 
-    // 深层画像占一路，与表达风格、备用风格合计最多三路。
     const parts: Array<AgentLabPersonaDeepProfile | undefined> = new Array(chunks.length);
     let next = 0;
     let done = 0;
-    const CONCURRENCY = 1;
+    const concurrency = Math.max(1, budgets.profileChunkConcurrency);
     await Promise.all(
-      Array.from({ length: Math.min(CONCURRENCY, chunks.length) }, async () => {
+      Array.from({ length: Math.min(concurrency, chunks.length) }, async () => {
         while (next < chunks.length) {
           endpoint.signal?.throwIfAborted();
           const i = next++;
@@ -2131,6 +2178,7 @@ export class AgentLabService extends EventEmitter {
     targetUid: string,
     personaId?: string,
     signal?: AbortSignal,
+    budgets?: ModelBudgets,
   ): Promise<AgentLabMessage[]> {
     const groups = await this.session.groupMembers.listUserGroups(targetUid, 50);
     const picked = [...groups]
@@ -2157,8 +2205,31 @@ export class AgentLabService extends EventEmitter {
         const oldest = page[page.length - 1];
         if (!oldest) break;
         beforeSeq = oldest.msgSeq;
-        for (const m of page) {
-          if (m.senderUid !== targetUid) continue;
+        const targetMsgs = page.filter((m) => m.senderUid === targetUid);
+        let pageHydrations = new Map<string, RowAiHydration>();
+        if (this.session.forwardMsgs && targetMsgs.length > 0) {
+          const rows: SuggestionMessage[] = targetMsgs
+            .filter((m) => m.msgId != null)
+            .map((m) => ({
+              msgId: m.msgId.toString(),
+              msgSeq: m.msgSeq?.toString(),
+              mine: false,
+              senderUid: m.senderUid,
+              senderUin: m.senderUin.toString(),
+              sendTime: Number(m.sendTime),
+              text: textFromElements(m.elements),
+              elementsRaw: m.elements as SuggestionElement[],
+            }));
+          pageHydrations = (
+            await hydrateMessagesForAi(
+              'group',
+              rows,
+              this.session.forwardMsgs,
+              budgets?.hydration ?? hydrationBudgetsFromModel(),
+            )
+          ).hydrations;
+        }
+        for (const m of targetMsgs) {
           signal?.throwIfAborted();
           let text = textFromElements(m.elements);
           if (this.media?.images && m.elements.some((element) => element.kind === 'pic')) {
@@ -2178,6 +2249,10 @@ export class AgentLabService extends EventEmitter {
               signal,
             });
             text = trainingImageText(text, prepared.outcomes);
+          }
+          const hydration = m.msgId != null ? pageHydrations.get(m.msgId.toString()) : undefined;
+          if (hydration) {
+            text = formatHydratedRowForTextPrompt(text, hydration);
           }
           if (!isMeaningful(text)) continue;
           out.push({ role: 'assistant', text, ts: Number(m.sendTime) * 1000, modality: 'text' });
@@ -2348,6 +2423,8 @@ export class AgentLabService extends EventEmitter {
     );
     chatEndpoint.signal?.throwIfAborted();
 
+    const budgets = deriveEndpointBudgets(chatEndpoint);
+
     // 2) 映射成语料（顺手把语音转录成文本，并收集 TA 的干净语音做克隆参考）。
     this.emitProgress(input.personaId, '整理语料 / 图片分析 / 转录语音', 28);
     const voiceClips: VoiceClipCandidate[] = [];
@@ -2361,6 +2438,7 @@ export class AgentLabService extends EventEmitter {
       input.personaId,
       chatEndpoint.signal,
       stickerOutcomes,
+      budgets,
     );
     chatEndpoint.signal?.throwIfAborted();
 
@@ -2383,7 +2461,12 @@ export class AgentLabService extends EventEmitter {
     }
     const groupStyleMessages = needGroup
       ? await step('群聊语料', () =>
-          this.collectGroupStyleMessages(input.targetUid, input.personaId, chatEndpoint.signal),
+          this.collectGroupStyleMessages(
+            input.targetUid,
+            input.personaId,
+            chatEndpoint.signal,
+            budgets,
+          ),
         )
       : [];
 
@@ -2408,7 +2491,10 @@ export class AgentLabService extends EventEmitter {
       messages,
     };
 
-    let artifacts = buildPersonaArtifacts({ name: peerName, source: sample, groupStyleMessages });
+    let artifacts = buildPersonaArtifacts(
+      { name: peerName, source: sample, groupStyleMessages },
+      budgets,
+    );
 
     // 让克隆体自己起名（可选，仅训练使用）：先用真实昵称渲染的语料让 AI 起一个贴合的名字，
     // 再让整条训练管线（语料 / 画像 / 风格提炼 / 表情 / 语音场景）都用新名字称呼 TA。
@@ -2425,11 +2511,14 @@ export class AgentLabService extends EventEmitter {
         /* 起名失败退回默认昵称 */
       }
       if (trainingName !== peerName) {
-        const renamed = buildPersonaArtifacts({
-          name: trainingName,
-          source: sample,
-          groupStyleMessages,
-        });
+        const renamed = buildPersonaArtifacts(
+          {
+            name: trainingName,
+            source: sample,
+            groupStyleMessages,
+          },
+          budgets,
+        );
         // 「关系摘要」面向用户展示（记忆/画像灯箱），保留真实昵称。
         renamed.profile.relationshipSummary = artifacts.profile.relationshipSummary;
         artifacts = renamed;

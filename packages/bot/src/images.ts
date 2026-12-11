@@ -7,7 +7,9 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   AiImageProcessor,
+  DIRECT_IMAGE_MAX_LONG_EDGE,
   imageDescriptionCache,
+  readDataUrlImageDimensions,
   type AiImageRef,
   type UsageSink,
 } from '@weq/agentlab';
@@ -27,6 +29,29 @@ function mime(bytes: Buffer) {
   if (bytes.subarray(8, 12).toString() === 'WEBP') return 'image/webp';
   if (bytes.subarray(0, 4).equals(Buffer.from([137, 80, 78, 71]))) return 'image/png';
   throw new Error('图片格式不可用');
+}
+async function dataUrlWithinLongEdge(bytes: Buffer): Promise<string> {
+  const format = mime(bytes);
+  const original = `data:${format};base64,${bytes.toString('base64')}`;
+  const dimensions = readDataUrlImageDimensions(original);
+  if (!dimensions || Math.max(dimensions.width, dimensions.height) <= DIRECT_IMAGE_MAX_LONG_EDGE)
+    return original;
+  try {
+    const sharp = (await import('sharp')).default;
+    const resized = await sharp(bytes)
+      .rotate()
+      .resize({
+        width: DIRECT_IMAGE_MAX_LONG_EDGE,
+        height: DIRECT_IMAGE_MAX_LONG_EDGE,
+        fit: 'inside',
+        withoutEnlargement: true,
+      })
+      .toFormat(format === 'image/jpeg' ? 'jpeg' : format === 'image/webp' ? 'webp' : 'png')
+      .toBuffer();
+    return `data:${format === 'image/gif' ? 'image/png' : format};base64,${resized.toString('base64')}`;
+  } catch {
+    return original;
+  }
 }
 async function download(url: string, signal?: AbortSignal): Promise<Buffer> {
   if (!/^https?:\/\//.test(url)) throw new Error('图片 URL 不可用');
@@ -225,9 +250,10 @@ export function createBotImages(
     load: async (image, signal) => {
       const path = await resolveFile(image, signal);
       const bytes = await readFile(path);
+      const key = createHash('sha256').update(bytes).digest('hex');
       return {
-        dataUrl: `data:${mime(bytes)};base64,${bytes.toString('base64')}`,
-        key: createHash('sha256').update(bytes).digest('hex'),
+        dataUrl: await dataUrlWithinLongEdge(bytes),
+        key,
       };
     },
     ocr: async (image, signal, refresh) => {
