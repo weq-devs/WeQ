@@ -31,6 +31,43 @@ export function withoutReasoningEffort(path: string, init: RequestInit): Request
   return withoutChatParameter(path, init, 'reasoning_effort');
 }
 
+/**
+ * 仅对 JSON 聊天请求的 `response_format` 做逐级降级：
+ * `json_schema` → `json_object` → 删除 `response_format`；不动其它请求字段与取消信号。
+ */
+export function downgradeResponseFormat(
+  path: string,
+  init: RequestInit,
+): { init: RequestInit; nextLevel: 'json_object' | 'none' } | null {
+  if (
+    path !== '/chat/completions' ||
+    init.method?.toUpperCase() !== 'POST' ||
+    typeof init.body !== 'string'
+  )
+    return null;
+  try {
+    const body: unknown = JSON.parse(init.body);
+    if (
+      !body ||
+      typeof body !== 'object' ||
+      Array.isArray(body) ||
+      !Object.hasOwn(body, 'response_format')
+    )
+      return null;
+    const record = body as Record<string, unknown>;
+    const current = object(record.response_format);
+    const next = { ...record };
+    if (current?.type === 'json_schema') {
+      next.response_format = { type: 'json_object' };
+      return { init: { ...init, body: JSON.stringify(next) }, nextLevel: 'json_object' };
+    }
+    delete next.response_format;
+    return { init: { ...init, body: JSON.stringify(next) }, nextLevel: 'none' };
+  } catch {
+    return null;
+  }
+}
+
 const PARAMETER_CODES = new Set([
   'unsupported_parameter',
   'unknown_parameter',
@@ -153,6 +190,65 @@ export function isUnsupportedReasoningEffort(raw: unknown, status: number): bool
     /\breasoning_effort\b.{0,120}\b(?:does\s+not\s+support|not\s+supported|unsupported|invalid)\b/i,
     /(?:不支持|不接受)\s*[「“"'`]?reasoning_effort\b/i,
     /\breasoning_effort[」”"'`]?\s*(?:参数)?\s*(?:不支持|不允许|不接受)/i,
+  ].some((pattern) => pattern.test(message));
+}
+
+/** 仅接受明确的 response_format / json_schema / structured_outputs 参数不兼容，不误判鉴权或限流错误。 */
+export function isUnsupportedResponseFormat(raw: unknown, status: number): boolean {
+  if (status !== 200 && status !== 400 && status !== 422) return false;
+  const root = object(raw);
+  if (root && Array.isArray(root.choices) && root.choices.length > 0) return false;
+  const directCode = typeof root?.code === 'string' ? root.code.toLowerCase() : '';
+  if (
+    status === 200 &&
+    !root?.error &&
+    !PARAMETER_CODES.has(directCode) &&
+    directCode !== 'unsupported_value'
+  )
+    return false;
+  if (root && Array.isArray(root.detail)) {
+    return root.detail.some((item: unknown) => {
+      const detail = object(item);
+      return (
+        detail &&
+        Array.isArray(detail.loc) &&
+        detail.loc.some((part) => part === 'response_format' || part === 'json_schema')
+      );
+    });
+  }
+  const error = object(root?.error) ?? root;
+  const param = error?.param ?? error?.parameter;
+  if (
+    param != null &&
+    param !== 'response_format' &&
+    param !== 'response_format.type' &&
+    param !== 'json_schema'
+  )
+    return false;
+  const code = typeof error?.code === 'string' ? error.code.toLowerCase() : '';
+  const type = typeof error?.type === 'string' ? error.type.toLowerCase() : '';
+  if (/(?:auth|permission|api_key|quota|rate_limit)/.test(`${code} ${type}`)) return false;
+  if (
+    (param === 'response_format' || param === 'response_format.type' || param === 'json_schema') &&
+    (PARAMETER_CODES.has(code) || code === 'unsupported_value' || code === 'invalid_value')
+  )
+    return true;
+  const message =
+    typeof raw === 'string'
+      ? raw
+      : typeof root?.error === 'string'
+        ? root.error
+        : typeof error?.message === 'string'
+          ? error.message
+          : typeof root?.detail === 'string'
+            ? root.detail
+            : '';
+  return [
+    /\b(?:response_format|json_schema|structured_outputs?)\b.{0,120}\b(?:not\s+(?:supported|allowed|available|valid)|unsupported|invalid|unknown|unrecognized)\b/i,
+    /\b(?:unsupported|unknown|unrecognized|invalid)\s+(?:request\s+)?(?:parameter|argument|field|option|value|type)?\s*:?\s*["'`]?(?:response_format|json_schema|structured_outputs?)\b/i,
+    /\b(?:does\s+not|doesn't|cannot)\s+(?:support|accept)\s+(?:the\s+)?(?:parameter\s+)?["'`]?(?:response_format|json_schema|structured_outputs?)\b/i,
+    /(?:不支持|不接受)\s*[「“"'`]?(?:response_format|json_schema|structured_outputs?)\b/i,
+    /\b(?:response_format|json_schema|structured_outputs?)[」”"'`]?\s*(?:参数|格式)?\s*(?:不支持|不允许|不接受|无效)/i,
   ].some((pattern) => pattern.test(message));
 }
 

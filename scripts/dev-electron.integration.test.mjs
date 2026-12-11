@@ -27,12 +27,12 @@ const { publishDevelopmentWindow } = await tsImport(
 );
 
 const run = promisify(execFile);
-const eventTimeout = 10_000;
-// Windows runner 的首次构建和宿主启动有独立预算，后续热更新仍使用事件超时。
+const eventTimeout = process.platform === 'win32' ? 25_000 : 10_000;
+// Windows runner 的首次构建、宿主启动与增量重建都需要更宽松的预算。
 const firstStartTimeout = process.platform === 'win32' ? 30_000 : eventTimeout;
 
 test('真实 electron-vite：菜单和开发更新都在原 Vite 会话中重启 Electron', {
-  timeout: firstStartTimeout + 20_000,
+  timeout: firstStartTimeout + eventTimeout * 4,
 }, async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'weq-watch-'));
   let child;
@@ -47,7 +47,7 @@ test('真实 electron-vite：菜单和开发更新都在原 Vite 会话中重启
         await closed;
       }
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
   await writeFile(join(root, 'package.json'), '{"type":"module","main":"out/main/index.js"}');
@@ -297,7 +297,7 @@ test('真实 electron-vite：菜单和开发更新都在原 Vite 会话中重启
 
 test('已退出会话的窗口控制端点不会重建启动锁', async (t) => {
   const repo = await mkdtemp(join(tmpdir(), 'weq-dev-window-'));
-  t.after(() => rm(repo, { recursive: true, force: true }));
+  t.after(() => rm(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const lock = join(repo, '.weq-dev/running');
   const release = await acquireProcessLock(lock);
   await release();
@@ -315,10 +315,10 @@ test('已退出会话的窗口控制端点不会重建启动锁', async (t) => {
 });
 
 test('重复启动等候开发版就绪，每次请求只在当前会话新开一个窗口', {
-  timeout: 10_000,
+  timeout: eventTimeout,
 }, async (t) => {
   const repo = await mkdtemp(join(tmpdir(), 'weq-dev-window-'));
-  t.after(() => rm(repo, { recursive: true, force: true }));
+  t.after(() => rm(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const launched = Promise.withResolvers();
   const finish = Promise.withResolvers();
   const waiting = Promise.withResolvers();

@@ -2,22 +2,32 @@
 import { EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { electronNetworkFetch, installDesktopNetwork } from '../src/main/network';
+import {
+  closeAnnouncementConnections,
+  electronAnnouncementFetch,
+  electronNetworkFetch,
+  installDesktopNetwork,
+} from '../src/main/network';
 
-const { net, onErrorOccurred } = vi.hoisted(() => ({
-  net: { request: vi.fn(), fetch: vi.fn() },
-  onErrorOccurred:
-    vi.fn<
-      (
-        filter: { urls: string[] } | null,
-        listener?: (details: { url: string; error: string }) => void,
-      ) => void
-    >(),
-}));
+const { net, onErrorOccurred, announcementSession, fromPartition } = vi.hoisted(() => {
+  const announcementSession = { closeAllConnections: vi.fn<() => Promise<void>>() };
+  return {
+    net: { request: vi.fn(), fetch: vi.fn() },
+    onErrorOccurred:
+      vi.fn<
+        (
+          filter: { urls: string[] } | null,
+          listener?: (details: { url: string; error: string }) => void,
+        ) => void
+      >(),
+    announcementSession,
+    fromPartition: vi.fn(() => announcementSession),
+  };
+});
 vi.mock('electron', () => ({
   net,
   app: { on: vi.fn(), off: vi.fn() },
-  session: { defaultSession: { webRequest: { onErrorOccurred } }, fromPartition: () => ({}) },
+  session: { defaultSession: { webRequest: { onErrorOccurred } }, fromPartition },
 }));
 
 function clientRequest() {
@@ -27,7 +37,10 @@ function incoming(headers: Record<string, string | string[] | undefined>, status
   return Object.assign(Readable.from([Buffer.from('%PDF-synthetic')]), { headers, statusCode });
 }
 
-beforeEach(() => vi.resetAllMocks());
+beforeEach(() => {
+  vi.resetAllMocks();
+  fromPartition.mockReturnValue(announcementSession);
+});
 
 it('开发日志只将已配置的 GitHub 发布镜像连接失败降到 DEBUG', () => {
   vi.stubEnv('WEQ_DEV_CONSOLE', '1');
@@ -226,5 +239,21 @@ describe('Electron 下载传输', () => {
     const work = electronNetworkFetch('https://synthetic.invalid/file', { method });
     request.emit('response', incoming({}, status));
     expect((await work).body).toBeNull();
+  });
+
+  it('公告请求始终使用独立分区，并支持刷新后关闭该分区连接', async () => {
+    const request = clientRequest();
+    net.request.mockReturnValue(request);
+    announcementSession.closeAllConnections.mockResolvedValue();
+    const work = electronAnnouncementFetch('https://synthetic.invalid/announcements-v1.json');
+    request.emit('response', incoming({}, 200));
+    const result = await work;
+    await result.text();
+    expect(fromPartition).toHaveBeenCalledWith('weq-announcements');
+    expect(net.request).toHaveBeenCalledWith(
+      expect.objectContaining({ session: announcementSession }),
+    );
+    await closeAnnouncementConnections();
+    expect(announcementSession.closeAllConnections).toHaveBeenCalledOnce();
   });
 });

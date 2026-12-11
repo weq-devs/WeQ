@@ -1,8 +1,9 @@
 import { NumericText } from '../NumericText';
 import { preciseTimeFormatter, formatDuration } from '@weq/time';
 import { useEffect, useId, useMemo, useState } from 'react';
-import { ChevronDown, RefreshCw, X } from 'lucide-react';
-import { trpc } from '../../trpc/client';
+import { ChevronDown, FastForward, RefreshCw, X } from 'lucide-react';
+import { client, trpc } from '../../trpc/client';
+import type { ReplySuggestionContextSummary, ReplySuggestionTimings } from '@weq/service';
 import { Modal } from '../Dialog';
 import type { TaskLogLine } from '../TaskLogConsole';
 import { ModelRequestLog } from '../ModelRequestLog';
@@ -24,6 +25,44 @@ function formatPromptDetail(
   return parts.length ? parts.join('，') : null;
 }
 
+function formatTimingsDetail(timings?: ReplySuggestionTimings): string | null {
+  if (!timings) return null;
+  const parts: string[] = [];
+  if (timings.hydrationMs != null && timings.hydrationMs > 0)
+    parts.push(`水合 ${duration(timings.hydrationMs)}`);
+  if (timings.imagesMs != null && timings.imagesMs > 0)
+    parts.push(`读图 ${duration(timings.imagesMs)}`);
+  if (timings.modelMs != null) {
+    const ttft = timings.ttftMs != null ? `（首字 ${duration(timings.ttftMs)}）` : '';
+    parts.push(`模型 ${duration(timings.modelMs)}${ttft}`);
+  }
+  return parts.length ? parts.join(' · ') : null;
+}
+
+function formatContextSummary(ctx?: ReplySuggestionContextSummary): string | null {
+  if (!ctx) return null;
+  const parts: string[] = [];
+  if (ctx.forwardsExpanded > 0 || ctx.forwardsUnavailable > 0) {
+    const unavail =
+      ctx.forwardsUnavailable > 0 ? `（${ctx.forwardsUnavailable} 条缺本地缓存）` : '';
+    parts.push(`展开转发 ${ctx.forwardsExpanded} 条${unavail}`);
+  }
+  if (ctx.quotesResolved > 0) parts.push(`补全引用 ${ctx.quotesResolved} 条`);
+  if (ctx.imagesTotal > 0) {
+    const breakdown: string[] = [];
+    if (ctx.imagesCached > 0) breakdown.push(`缓存 ${ctx.imagesCached}`);
+    if (ctx.imagesDirect > 0) breakdown.push(`直传 ${ctx.imagesDirect}`);
+    if (ctx.imagesOcr > 0) breakdown.push(`OCR ${ctx.imagesOcr}`);
+    if (ctx.imagesVision > 0) breakdown.push(`视觉 ${ctx.imagesVision}`);
+    if (ctx.imagesSkipped > 0) breakdown.push(`跳过 ${ctx.imagesSkipped}`);
+    if (ctx.imagesFailed > 0) breakdown.push(`失败 ${ctx.imagesFailed}`);
+    const detail = breakdown.length ? `（${breakdown.join(' / ')}）` : '';
+    parts.push(`图片 ${ctx.imagesTotal} 张${detail}`);
+  }
+  if (ctx.preprocessSkipped) parts.push('已跳过部分预处理');
+  return parts.length ? parts.join(' · ') : null;
+}
+
 export function ReplySuggestionDetailsPanel({
   kind,
   conv,
@@ -31,6 +70,7 @@ export function ReplySuggestionDetailsPanel({
   generating = false,
   anchor,
   onClose,
+  onRerun,
 }: {
   kind: 'c2c' | 'group';
   conv: string;
@@ -38,12 +78,14 @@ export function ReplySuggestionDetailsPanel({
   generating?: boolean;
   anchor: HTMLButtonElement;
   onClose: () => void;
+  onRerun?: (options: { skipImages?: boolean }) => void;
 }) {
   const headingId = useId();
   const restricted = useClientDataSaver();
   const budgeted = IS_WEB && restricted;
   const [logOpen, setLogOpen] = useState(id === undefined);
   const [roundId, setRoundId] = useState(id);
+  const [skipping, setSkipping] = useState(false);
   const details = trpc.account.intentSense.getSuggestionDetails.useQuery(
     { kind, conv, id: roundId },
     {
@@ -73,6 +115,8 @@ export function ReplySuggestionDetailsPanel({
     : null;
   const completionDetail =
     generation?.usage?.reasoningTokens != null ? `思考 ${generation.usage.reasoningTokens}` : null;
+  const timingsDetail = formatTimingsDetail(generation?.timings);
+  const contextDetail = formatContextSummary(generation?.contextSummary);
   const lines = useMemo((): TaskLogLine[] => {
     if (!value?.trace) return [];
     if (value.trace.logs?.length) return value.trace.logs;
@@ -135,9 +179,60 @@ export function ReplySuggestionDetailsPanel({
         ) : (
           <>
             {progress ? (
-              <p role="status" aria-live="polite">
-                {progress.stage}
-              </p>
+              <div className="weq-int-round-status-row">
+                <p role="status" aria-live="polite">
+                  {progress.detail || progress.stage}
+                  {progress.queuedForLatest ? '（已排队，本轮完成后针对最新消息更新）' : ''}
+                </p>
+                {running && progress.preprocessCanSkip ? (
+                  <button
+                    type="button"
+                    className="weq-int-round-action-btn"
+                    disabled={skipping}
+                    onClick={async () => {
+                      if (skipping) return;
+                      setSkipping(true);
+                      try {
+                        await client.account.intentSense.skipSuggestionPreprocess?.mutate({
+                          kind,
+                          conv,
+                        });
+                        void details.refetch();
+                      } finally {
+                        setSkipping(false);
+                      }
+                    }}
+                  >
+                    <FastForward size={12} aria-hidden />
+                    {skipping ? '正在跳过…' : '跳过预处理，立即生成'}
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+            {!running && onRerun ? (
+              <div className="weq-int-round-rerun-bar">
+                <button
+                  type="button"
+                  className="weq-int-round-action-btn"
+                  onClick={() => {
+                    onClose();
+                    onRerun({ skipImages: true });
+                  }}
+                >
+                  不含图极速重跑
+                </button>
+                <button
+                  type="button"
+                  className="weq-int-round-action-btn"
+                  onClick={() => {
+                    onClose();
+                    onRerun({});
+                  }}
+                >
+                  <RefreshCw size={12} aria-hidden />
+                  完整重新生成
+                </button>
+              </div>
             ) : null}
             <section className="weq-int-round-summary">
               <h4>模型概括</h4>
@@ -229,6 +324,22 @@ export function ReplySuggestionDetailsPanel({
                   </NumericText>
                 </dd>
               </div>
+              {timingsDetail ? (
+                <div>
+                  <dt>阶段耗时</dt>
+                  <dd>
+                    <NumericText>{timingsDetail}</NumericText>
+                  </dd>
+                </div>
+              ) : null}
+              {contextDetail ? (
+                <div>
+                  <dt>上下文清单</dt>
+                  <dd>
+                    <NumericText>{contextDetail}</NumericText>
+                  </dd>
+                </div>
+              ) : null}
               {generation?.usage ? (
                 <>
                   <div>

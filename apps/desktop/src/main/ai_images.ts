@@ -4,7 +4,9 @@ import { mkdir, readFile, writeFile, stat } from 'node:fs/promises';
 import { basename, join, resolve, sep } from 'node:path';
 import {
   AiImageProcessor,
+  DIRECT_IMAGE_MAX_LONG_EDGE,
   imageDescriptionCache,
+  readDataUrlImageDimensions,
   type AiImagePort,
   type AiImageRef,
 } from '@weq/agentlab';
@@ -42,6 +44,45 @@ function imageFormat(bytes: Buffer): 'png' | 'jpeg' | 'gif' | 'webp' {
   if (bytes.subarray(0, 4).toString() === 'RIFF' && bytes.subarray(8, 12).toString() === 'WEBP')
     return 'webp';
   throw new Error('请使用 PNG、JPEG、WebP 或 GIF 图片');
+}
+function isAnimatedPng(bytes: Buffer): boolean {
+  let offset = 8;
+  while (offset + 8 <= bytes.length) {
+    const length = bytes.readUInt32BE(offset);
+    const type = bytes.subarray(offset + 4, offset + 8).toString('ascii');
+    if (type === 'acTL') return true;
+    if (type === 'IDAT' || type === 'IEND') return false;
+    offset += 12 + length;
+  }
+  return false;
+}
+async function dataUrlWithinLongEdge(
+  bytes: Buffer,
+  format: 'png' | 'jpeg' | 'gif' | 'webp',
+): Promise<string> {
+  const original = `data:image/${format};base64,${bytes.toString('base64')}`;
+  const dimensions = readDataUrlImageDimensions(original);
+  if (!dimensions || Math.max(dimensions.width, dimensions.height) <= DIRECT_IMAGE_MAX_LONG_EDGE)
+    return original;
+  // sharp 不支持保留 APNG 动画帧写回，避免静默压成静态首帧，交由直传长边护栏走降级路径。
+  if (format === 'png' && isAnimatedPng(bytes)) return original;
+  try {
+    const { default: sharp } = await import('sharp');
+    const animated = format === 'gif' || format === 'webp';
+    const resized = await sharp(bytes, animated ? { animated: true } : undefined)
+      .rotate()
+      .resize({
+        width: DIRECT_IMAGE_MAX_LONG_EDGE,
+        height: DIRECT_IMAGE_MAX_LONG_EDGE,
+        fit: 'inside',
+        withoutEnlargement: true,
+      })
+      .toFormat(format)
+      .toBuffer();
+    return `data:image/${format};base64,${resized.toString('base64')}`;
+  } catch {
+    return original;
+  }
 }
 function context() {
   const ctx = getAppContext();
@@ -250,9 +291,10 @@ function processor(): AiImageProcessor {
       if (bytes.length > MAX_BYTES) throw new Error('图片超过 32 MiB');
       await imageMetadata(bytes, 64 * 1024 * 1024);
       check(signal);
+      const key = createHash('sha256').update(bytes).digest('hex');
       return {
-        dataUrl: `data:image/${imageFormat(bytes)};base64,${bytes.toString('base64')}`,
-        key: createHash('sha256').update(bytes).digest('hex'),
+        dataUrl: await dataUrlWithinLongEdge(bytes, imageFormat(bytes)),
+        key,
       };
     },
     ocr: async (image, signal, refresh, offlineOnly) => {

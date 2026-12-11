@@ -1,8 +1,15 @@
 import { networkFetch } from '@weq/network';
 import { randomUUID } from 'node:crypto';
-import type { AgentLabEndpoint, AgentLabUsage } from './types';
+import type {
+  AgentLabEndpoint,
+  AgentLabUsage,
+  JsonSchemaSpec,
+  StructuredResponseFormat,
+} from './types';
 import {
+  downgradeResponseFormat,
   isUnsupportedReasoningEffort,
+  isUnsupportedResponseFormat,
   isUnsupportedTemperature,
   readParameterRejection,
   withoutReasoningEffort,
@@ -14,6 +21,8 @@ export const DEFAULT_API_TIMEOUT_MS = 3_600_000;
 const LOWEST_REASONING_EFFORTS = ['none', 'minimal', 'low'] as const;
 /** 进程内记住拒绝 reasoning_effort 的模型端点，避免后续请求反复触发 400。 */
 const unsupportedReasoningModels = new Set<string>();
+/** 进程内记住降级后的 response_format 支持等级，避免后续请求反复触发 400。 */
+const downgradedResponseFormatModels = new Map<string, 'json_object' | 'none'>();
 
 export class ApiHttpError extends Error {
   constructor(
@@ -55,6 +64,42 @@ export function resolveReasoningEffort(endpoint: AgentLabEndpoint): string | nul
 
 export function resetUnsupportedReasoningModels(): void {
   unsupportedReasoningModels.clear();
+}
+
+/**
+ * 为无工具单轮 JSON 任务按模型元数据与运行时降级状态分级解析 `response_format`：
+ * `json_schema`（目录声明支持结构化输出）→ `json_object`（声明支持或未知默认）→ `undefined`（显式不支持或已降级）。
+ */
+export function resolveStructuredResponseFormat(
+  endpoint: AgentLabEndpoint,
+  spec: JsonSchemaSpec,
+): StructuredResponseFormat | undefined {
+  const key = endpointModelKey(endpoint);
+  const downgraded = downgradedResponseFormatModels.get(key);
+  const declared = endpoint.requestProperties?.structuredOutputSupport;
+  if (declared === 'none' || downgraded === 'none') return undefined;
+  if (declared === 'json_schema' && downgraded !== 'json_object') {
+    return {
+      type: 'json_schema',
+      json_schema: {
+        name: spec.name,
+        schema: spec.schema,
+        strict: spec.strict ?? true,
+      },
+    };
+  }
+  return { type: 'json_object' };
+}
+
+export function resetResponseFormatSupportCache(): void {
+  downgradedResponseFormatModels.clear();
+}
+
+export function recordResponseFormatDowngrade(
+  endpoint: AgentLabEndpoint,
+  nextLevel: 'json_object' | 'none',
+): void {
+  downgradedResponseFormatModels.set(endpointModelKey(endpoint), nextLevel);
 }
 
 /** 不估算缺失的分项；仅两个分项都已知时才可求和。 */
@@ -249,7 +294,8 @@ export async function fetchApi(
     const mayRejectParameter = [400, 422].includes(response.status);
     const temperatureFallback = mayRejectParameter ? withoutTemperature(path, init) : null;
     const reasoningFallback = mayRejectParameter ? withoutReasoningEffort(path, init) : null;
-    if (temperatureFallback || reasoningFallback) {
+    const responseFormatFallback = mayRejectParameter ? downgradeResponseFormat(path, init) : null;
+    if (temperatureFallback || reasoningFallback || responseFormatFallback) {
       const rejection = await readParameterRejection(response);
       init.signal?.throwIfAborted();
       if (temperatureFallback && isUnsupportedTemperature(rejection, response.status)) {
@@ -270,6 +316,16 @@ export async function fetchApi(
           reasoningFallback,
           stream,
         );
+      }
+      if (responseFormatFallback && isUnsupportedResponseFormat(rejection, response.status)) {
+        downgradedResponseFormatModels.set(
+          endpointModelKey(endpoint),
+          responseFormatFallback.nextLevel,
+        );
+        usage.report(rejection);
+        usage.finish('failed');
+        await response.body?.cancel().catch(() => {});
+        return await fetchApi(endpoint, path, responseFormatFallback.init, stream);
       }
     }
     return {
@@ -344,10 +400,13 @@ async function requestApiJsonWithinDeadline<T>(
     usage.report(data);
     const temperatureRejected = isUnsupportedTemperature(data, response.status);
     const reasoningRejected = isUnsupportedReasoningEffort(data, response.status);
+    const responseFormatRejected = isUnsupportedResponseFormat(data, response.status);
     const error =
       apiErrorMessage(data) ??
-      (temperatureRejected || reasoningRejected ? apiErrorMessage({ error: data }) : null);
-    if (error || temperatureRejected || reasoningRejected) {
+      (temperatureRejected || reasoningRejected || responseFormatRejected
+        ? apiErrorMessage({ error: data })
+        : null);
+    if (error || temperatureRejected || reasoningRejected || responseFormatRejected) {
       const tempFallback = temperatureOmitted ? null : withoutTemperature(path, init);
       if (tempFallback && temperatureRejected) {
         usage.finish('failed');
@@ -362,6 +421,12 @@ async function requestApiJsonWithinDeadline<T>(
           path,
           effortFallback,
         );
+      }
+      const formatFallback = downgradeResponseFormat(path, init);
+      if (formatFallback && responseFormatRejected) {
+        downgradedResponseFormatModels.set(endpointModelKey(endpoint), formatFallback.nextLevel);
+        usage.finish('failed');
+        return await requestApiJsonWithinDeadline<T>(endpoint, path, formatFallback.init);
       }
       throw new Error(`模型服务错误：${error ?? '模型不支持请求参数'}`);
     }

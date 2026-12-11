@@ -2,9 +2,6 @@
 export const FILE_MIRRORS = [
   '',
   'https://github.chenc.dev/',
-  'https://ghproxy.cfd/',
-  'https://github.tbedu.top/',
-  'https://ghproxy.cc/',
   'https://gh.monlor.com/',
   'https://cdn.akaere.online/',
   'https://gh.idayer.com/',
