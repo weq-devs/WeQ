@@ -606,7 +606,7 @@ async function main(): Promise<void> {
   log(`已发包（${elapsed}ms），回包 ${reply.length} 字节`);
   if (reply.length === 0) warn('回包是空的：服务端多半静默拒绝了（命令 / 身份 / 参数不认）');
   log('回包 hex:');
-  console.log(reply.toString('hex'));
+  console.log(Buffer.from(reply).toString('hex'));
 }
 
 main().catch((error: unknown) => {
