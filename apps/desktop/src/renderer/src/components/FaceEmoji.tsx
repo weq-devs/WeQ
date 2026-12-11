@@ -32,7 +32,8 @@ import {
   pokeFaceSize,
 } from '@renderer/lib/pokeFace';
 import { cn } from '@renderer/lib/utils';
-import { useLottiePlayback } from '../hooks/useLottiePlayback';
+import { useLottieActive } from '../hooks/useLottiePlayback';
+import { subscribeFaceLottie } from '../lib/faceLottie';
 import { resolveUnicodeFaceGlyph } from './unicodeFaceMap';
 
 /**
@@ -254,75 +255,51 @@ function FaceLottie({
   className?: string;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [failed, setFailed] = useState(false);
-  const bindAnimation = useLottiePlayback(containerRef, !failed);
+  const active = useLottieActive(containerRef, !failed);
+  const [index, setIndex] = useState(0);
+  const position = useRef({ frame: 0, finished: false });
   const sourcesKey = sources.join('|');
-  // sources 每次渲染都是新数组；用 join 出来的 key 作为唯一触发源，effect 内部读 ref
-  // 拿最新值，避免父组件重渲染就重放动画。
   const sourcesRef = useRef(sources);
   sourcesRef.current = sources;
 
   useEffect(() => {
-    let destroyed = false;
-    const loading = new AbortController();
-    let anim: import('lottie-web').AnimationItem | undefined;
-    setFailed(false);
-
-    void (async () => {
-      try {
-        // `lottie_light` drops the expression evaluator (which uses `eval`),
-        // keeping us within CSP `script-src 'self'`. The dice/rps animations
-        // carry no expressions, so nothing is lost.
-        const [{ default: lottie }, ...payloads] = await Promise.all([
-          import('lottie-web/build/player/lottie_light'),
-          ...sourcesRef.current.map(async (src) => {
-            const res = await fetch(src, { signal: loading.signal });
-            if (!res.ok) throw new Error(`lottie fetch ${res.status}`);
-            return (await res.json()) as unknown;
-          }),
-        ]);
-        if (destroyed || !containerRef.current) return;
-
-        // Play each clip in turn; the final clip stops on its last frame.
-        const playAt = (index: number) => {
-          if (destroyed || !containerRef.current) return;
-          const isLast = index === payloads.length - 1;
-          bindAnimation();
-          anim?.destroy();
-          const current = lottie.loadAnimation({
-            container: containerRef.current,
-            renderer: 'svg',
-            // Only the final clip may loop (used by big animated stickers); the
-            // intro→result interactive sequence never loops.
-            loop: isLast ? loop : false,
-            autoplay: false,
-            animationData: payloads[index],
-          });
-          anim = current;
-          bindAnimation(current);
-          if (!isLast) {
-            current.addEventListener('complete', () => playAt(index + 1));
-          }
-        };
-        playAt(0);
-      } catch {
-        loading.abort();
-        if (!destroyed) {
-          bindAnimation();
-          anim?.destroy();
-          anim = undefined;
-          setFailed(true);
+    const canvas = canvasRef.current;
+    if (!active || !canvas || position.current.finished) return;
+    // 每条消息只保留当前画面的像素，播放器按资源共享，离屏释放后从原进度恢复。
+    if (!canvas.width || !canvas.height) {
+      const size = containerRef.current?.getBoundingClientRect();
+      const ratio = Math.min(3, canvas.ownerDocument.defaultView?.devicePixelRatio ?? 1);
+      canvas.width = Math.max(1, Math.min(512, Math.ceil((size?.width || 135) * ratio)));
+      canvas.height = Math.max(1, Math.min(512, Math.ceil((size?.height || 135) * ratio)));
+    }
+    let cancelled = false;
+    const release = subscribeFaceLottie(sourcesRef.current[index]!, {
+      canvas,
+      frame: position.current.frame,
+      loop: loop && index === sourcesRef.current.length - 1,
+      onFrame(frame) {
+        position.current.frame = frame;
+      },
+      onComplete() {
+        if (cancelled) return;
+        if (index < sourcesRef.current.length - 1) {
+          position.current.frame = 0;
+          setIndex(index + 1);
+        } else {
+          position.current.finished = true;
         }
-      }
-    })();
-
+      },
+      onError() {
+        if (!cancelled) setFailed(true);
+      },
+    });
     return () => {
-      destroyed = true;
-      loading.abort();
-      bindAnimation();
-      anim?.destroy();
+      cancelled = true;
+      release();
     };
-  }, [sourcesKey, loop, bindAnimation]);
+  }, [active, sourcesKey, index, loop]);
 
   if (failed) {
     return <FaceImage src={fallbackSrc} label={label} style={style} className={className} />;
@@ -336,6 +313,8 @@ function FaceLottie({
       role="img"
       aria-label={label}
       title={label}
-    />
+    >
+      <canvas ref={canvasRef} width={0} height={0} aria-hidden="true" />
+    </div>
   );
 }

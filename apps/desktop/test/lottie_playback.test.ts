@@ -8,13 +8,26 @@ import { TabActivity } from '../src/renderer/src/components/RetainedTabs';
 
 const player = vi.hoisted(() => ({ loadAnimation: vi.fn() }));
 vi.mock('lottie-web/build/player/lottie_light', () => ({ default: player }));
+vi.mock('lottie-web/build/player/lottie_light_canvas', () => ({ default: player }));
+vi.mock('../src/renderer/src/lib/backgroundLoad', () => ({
+  scheduleBackgroundLoad(run: () => void) {
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) run();
+    });
+    return () => {
+      cancelled = true;
+    };
+  },
+}));
 
 type TestAnimation = {
   play: ReturnType<typeof vi.fn>;
   pause: ReturnType<typeof vi.fn>;
   destroy: ReturnType<typeof vi.fn>;
   complete(): void;
-  frame: SVGSVGElement;
+  frame: SVGSVGElement | HTMLCanvasElement;
+  goToAndStop: ReturnType<typeof vi.fn>;
   playing: boolean;
 };
 const animations: TestAnimation[] = [];
@@ -24,10 +37,33 @@ let root: Root;
 let node: HTMLDivElement;
 let documentHidden = false;
 let visibilityDescriptor: PropertyDescriptor | undefined;
+let initiallyNear = true;
+let timestamp = 0;
+let nextFrame = 0;
+const frames = new Map<number, FrameRequestCallback>();
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   documentHidden = false;
+  initiallyNear = true;
+  timestamp = 0;
+  frames.clear();
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+    frames.set(++nextFrame, callback);
+    return nextFrame;
+  });
+  vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => {
+    frames.delete(id);
+  });
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function () {
+    return {
+      canvas: this,
+      clearRect: vi.fn(),
+      drawImage: vi.fn((source: HTMLCanvasElement) => {
+        this.dataset.frame = source.dataset.frame;
+      }),
+    } as unknown as CanvasRenderingContext2D;
+  });
   visibilityDescriptor = Object.getOwnPropertyDescriptor(document, 'visibilityState');
   Object.defineProperty(document, 'visibilityState', {
     configurable: true,
@@ -35,42 +71,57 @@ beforeEach(() => {
   });
   animations.length = 0;
   observers.length = 0;
-  player.loadAnimation.mockReset().mockImplementation((config: AnimationConfigWithData) => {
-    const listeners = new Map<string, Set<() => void>>();
-    const frame = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    config.container.appendChild(frame);
-    const animation: TestAnimation = {
-      playing: config.autoplay !== false,
-      frame,
-      play: vi.fn(() => {
-        animation.playing = true;
-      }),
-      pause: vi.fn(() => {
-        animation.playing = false;
-      }),
-      destroy: vi.fn(() => {
-        animation.playing = false;
-        frame.remove();
-        listeners.clear();
-      }),
-      complete() {
-        animation.pause();
-        for (const listener of [...(listeners.get('complete') ?? [])]) listener();
-      },
-    };
-    animations.push(animation);
-    return {
-      ...animation,
-      addEventListener(event: string, callback: () => void) {
-        if (!listeners.has(event)) listeners.set(event, new Set());
-        listeners.get(event)!.add(callback);
-      },
-      removeEventListener(event: string, callback: () => void) {
-        listeners.get(event)?.delete(callback);
-      },
-    } as unknown as AnimationItem;
-  });
-  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) }));
+  player.loadAnimation
+    .mockReset()
+    .mockImplementation((config: AnimationConfigWithData<'svg' | 'canvas'>) => {
+      const listeners = new Map<string, Set<() => void>>();
+      const frame =
+        config.renderer === 'canvas'
+          ? (config.rendererSettings as { context: CanvasRenderingContext2D }).context.canvas
+          : document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      config.container?.appendChild(frame);
+      const animation: TestAnimation = {
+        playing: config.autoplay !== false,
+        frame,
+        goToAndStop: vi.fn((value: number) => {
+          frame.dataset.frame = String(value);
+        }),
+        play: vi.fn(() => {
+          animation.playing = true;
+        }),
+        pause: vi.fn(() => {
+          animation.playing = false;
+        }),
+        destroy: vi.fn(() => {
+          animation.playing = false;
+          frame.remove();
+          listeners.clear();
+        }),
+        complete() {
+          animation.pause();
+          for (const listener of [...(listeners.get('complete') ?? [])]) listener();
+        },
+      };
+      animations.push(animation);
+      return {
+        ...animation,
+        isLoaded: true,
+        totalFrames: 120,
+        frameRate: 60,
+        setSubframe: vi.fn(),
+        addEventListener(event: string, callback: () => void) {
+          if (!listeners.has(event)) listeners.set(event, new Set());
+          listeners.get(event)!.add(callback);
+        },
+        removeEventListener(event: string, callback: () => void) {
+          listeners.get(event)?.delete(callback);
+        },
+      } as unknown as AnimationItem;
+    });
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockResolvedValue({ ok: true, json: async () => ({}), text: async () => '{}' }),
+  );
   vi.stubGlobal(
     'IntersectionObserver',
     class {
@@ -81,7 +132,7 @@ beforeEach(() => {
       }
       observe(target: Element) {
         this.target = target;
-        this.notify(true);
+        this.notify(initiallyNear);
       }
       notify(near: boolean) {
         this.callback(
@@ -133,119 +184,268 @@ it.each([
   expect(recovered?.getAttribute('aria-label')).toBe(label);
 });
 
-it('离屏、隐藏标签及隐藏文档只暂停表情，回来复用同一帧和请求', async () => {
-  await act(async () => root.render(face()));
-  expect(animations).toHaveLength(1);
-  expect(observers).toHaveLength(1);
-  const animation = animations[0]!;
-  expect(animation.playing).toBe(true);
-  expect(node.contains(animation.frame)).toBe(true);
+async function tick(elapsed = 0) {
+  timestamp += elapsed;
+  const callbacks = [...frames.values()];
+  frames.clear();
+  await act(async () => {
+    for (const callback of callbacks) callback(timestamp);
+  });
+}
 
-  await act(async () => observers[0]!.notify(false));
-  expect(animation.playing).toBe(false);
-  expect(node.contains(animation.frame)).toBe(true);
-  await act(async () => observers[0]!.notify(true));
-  expect(animation.playing).toBe(true);
-  await visibility(true);
-  expect(animation.playing).toBe(false);
-  await visibility(false);
-  expect(animation.playing).toBe(true);
-  await act(async () => root.render(face(false)));
-  expect(animation.playing).toBe(false);
+async function finishClip() {
+  await tick();
+  await tick(2001);
+}
+
+it('首次离屏不取 JSON，可见才展开，离屏释放并保留像素与进度', async () => {
+  initiallyNear = false;
   await act(async () => root.render(face()));
-  expect(animation.playing).toBe(true);
-  expect(animation.destroy).not.toHaveBeenCalled();
+  expect(fetch).not.toHaveBeenCalled();
+  expect(animations).toHaveLength(0);
+  await act(async () => observers[0]!.notify(true));
+  await tick();
+  await tick(100);
+  const canvas = node.querySelector('canvas')!;
+  expect(canvas.dataset.frame).toBe('6');
+  await act(async () => observers[0]!.notify(false));
+  expect(animations[0]!.destroy).toHaveBeenCalledTimes(1);
+  expect(node.contains(canvas)).toBe(true);
+  expect(canvas.dataset.frame).toBe('6');
+  await act(async () => observers[0]!.notify(true));
+  await tick();
+  expect(canvas.dataset.frame).toBe('6');
+  expect(animations).toHaveLength(2);
+  await visibility(true);
+  expect(animations[1]!.destroy).toHaveBeenCalledTimes(1);
+  await visibility(false);
+  await tick();
+  expect(canvas.dataset.frame).toBe('6');
+});
+
+it('22 条相同动画共用一份资源与播放器，最后一个订阅离开才销毁', async () => {
+  const renderFaces = (count: number) =>
+    h(
+      'div',
+      null,
+      Array.from({ length: count }, (_, key) =>
+        h(FaceEmoji, { key, element: { faceId: 534 }, animated: true }),
+      ),
+    );
+  await act(async () => root.render(renderFaces(22)));
+  await tick();
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(player.loadAnimation).toHaveBeenCalledTimes(1);
-  expect(player.loadAnimation.mock.calls[0]![0].autoplay).toBe(false);
+  expect(node.querySelectorAll('canvas')).toHaveLength(22);
+  expect(animations[0]!.goToAndStop).toHaveBeenCalledTimes(1);
+  await act(async () => root.render(renderFaces(1)));
+  expect(animations[0]!.destroy).not.toHaveBeenCalled();
+  await act(async () => root.render(null));
+  expect(animations[0]!.destroy).toHaveBeenCalledTimes(1);
+  expect(frames.size).toBe(0);
 });
 
-it('交互表情保持前奏次数与最终结果，完成后不因重新可见而重播', async () => {
+it('共享同一资源的后到消息从自己的首帧开始', async () => {
+  const renderFaces = (second: boolean) =>
+    h(
+      'div',
+      null,
+      h(FaceEmoji, { key: 'first', element: { faceId: 534 }, animated: true }),
+      second && h(FaceEmoji, { key: 'second', element: { faceId: 534 }, animated: true }),
+    );
+  await act(async () => root.render(renderFaces(false)));
+  await tick();
+  await tick(500);
+  await act(async () => root.render(renderFaces(true)));
+  await tick();
+  const canvases = node.querySelectorAll('canvas');
+  expect(canvases[0]!.dataset.frame).toBe('30');
+  expect(canvases[1]!.dataset.frame).toBe('0');
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(animations).toHaveLength(1);
+});
+
+it('共享加载保留剩余订阅，最后一条消息卸载才中止请求', async () => {
+  let resolve!: (response: { ok: boolean; text(): Promise<string> }) => void;
+  vi.mocked(fetch).mockImplementationOnce(
+    () => new Promise((done) => (resolve = done)) as Promise<Response>,
+  );
+  const renderFaces = (count: number) =>
+    h(
+      'div',
+      null,
+      Array.from({ length: count }, (_, key) =>
+        h(FaceEmoji, { key, element: { faceId: 534 }, animated: true }),
+      ),
+    );
+  await act(async () => root.render(renderFaces(2)));
+  const signal = vi.mocked(fetch).mock.calls[0]![1]?.signal;
+  await act(async () => root.render(renderFaces(1)));
+  expect(signal?.aborted).toBe(false);
+  await act(async () => root.render(null));
+  expect(signal?.aborted).toBe(true);
+  await act(async () => resolve({ ok: true, text: async () => '{}' }));
+  expect(player.loadAnimation).not.toHaveBeenCalled();
+});
+
+it('共享资源解析失败时所有消息回退，资源槽位可供新表情使用', async () => {
+  vi.mocked(fetch).mockResolvedValueOnce({ ok: true, text: async () => '{' } as Response);
+  await act(async () =>
+    root.render(
+      h(
+        'div',
+        null,
+        h(FaceEmoji, { element: { faceId: 534 }, animated: true }),
+        h(FaceEmoji, { element: { faceId: 534 }, animated: true }),
+      ),
+    ),
+  );
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(node.querySelectorAll('img')).toHaveLength(2);
+  expect(player.loadAnimation).not.toHaveBeenCalled();
+  expect(frames.size).toBe(0);
+  await act(async () => root.render(face()));
+  await tick();
+  expect(animations).toHaveLength(1);
+  expect(node.querySelector('canvas')?.dataset.frame).toBe('0');
+});
+
+it('交互表情依次播放前奏与结果，末帧保留像素并释放播放器', async () => {
   await act(async () => root.render(face(true, 359, '2')));
   expect(animations).toHaveLength(1);
-  await act(async () => animations[0]!.complete());
+  await finishClip();
   expect(animations).toHaveLength(2);
   expect(animations[0]!.destroy).toHaveBeenCalledTimes(1);
-  await act(async () => observers[0]!.notify(false));
-  expect(animations[1]!.playing).toBe(false);
-  await act(async () => observers[0]!.notify(true));
-  expect(animations[1]!.playing).toBe(true);
-  await act(async () => animations[1]!.complete());
+  await finishClip();
   expect(animations).toHaveLength(3);
-  const result = animations[2]!;
-  await act(async () => result.complete());
-  const plays = result.play.mock.calls.length;
+  expect(animations[1]!.destroy).toHaveBeenCalledTimes(1);
+  await finishClip();
+  expect(animations[2]!.destroy).toHaveBeenCalledTimes(1);
+  const canvas = node.querySelector('canvas')!;
+  expect(canvas.dataset.frame).toBe('119');
   await act(async () => observers[0]!.notify(false));
   await act(async () => observers[0]!.notify(true));
   await visibility(true);
   await visibility(false);
-  expect(result.play).toHaveBeenCalledTimes(plays);
-  expect(result.playing).toBe(false);
-  expect(node.contains(result.frame)).toBe(true);
-  expect(fetch).toHaveBeenCalledTimes(3);
+  expect(animations).toHaveLength(3);
+  expect(canvas.dataset.frame).toBe('119');
+  expect(frames.size).toBe(0);
 });
 
-it('资源到达时已离屏仍准备首帧，只在重新可见后开播，不重新取资源', async () => {
-  let resolve!: (response: { ok: boolean; json(): Promise<object> }) => void;
+it('资源到达前离屏中止请求，迟到响应释放后不展开', async () => {
+  let resolve!: (response: { ok: boolean; text(): Promise<string> }) => void;
   vi.mocked(fetch).mockImplementationOnce(
     () => new Promise((done) => (resolve = done)) as Promise<Response>,
   );
   await act(async () => root.render(face()));
+  const signal = vi.mocked(fetch).mock.calls[0]![1]?.signal;
   await act(async () => observers[0]!.notify(false));
-  await act(async () => resolve({ ok: true, json: async () => ({}) }));
-  const animation = animations[0]!;
-  expect(animation.playing).toBe(false);
-  expect(node.contains(animation.frame)).toBe(true);
+  expect(signal?.aborted).toBe(true);
+  await act(async () => resolve({ ok: true, text: async () => '{}' }));
+  expect(animations).toHaveLength(0);
   await act(async () => observers[0]!.notify(true));
-  expect(animation.playing).toBe(true);
-  expect(fetch).toHaveBeenCalledTimes(1);
-  expect(player.loadAnimation).toHaveBeenCalledTimes(1);
+  expect(animations).toHaveLength(1);
 });
 
-it('缺失动画仍回退图片，换表情重新创建观察和播放器', async () => {
+it('缺失动画回退图片，换表情重新加载', async () => {
   vi.mocked(fetch).mockRejectedValueOnce(new Error('合成资源不存在'));
   await act(async () => root.render(face()));
   expect(node.querySelector('.face-emoji-lottie')).toBeNull();
   expect(node.querySelector('img')?.getAttribute('src')).toContain('358.png');
   expect(observers[0]!.disconnect).toHaveBeenCalledTimes(1);
   await act(async () => root.render(face(true, 360)));
+  await tick();
   expect(animations).toHaveLength(1);
   expect(observers).toHaveLength(2);
-  expect(observers[0]!.disconnect).toHaveBeenCalledTimes(1);
-  expect(node.contains(animations[0]!.frame)).toBe(true);
-  expect(animations[0]!.playing).toBe(true);
+  expect(node.querySelector('canvas')?.dataset.frame).toBe('0');
 });
 
-it('没有 IntersectionObserver 仍可播放，文档隐藏仍暂停，卸载销毁', async () => {
+it('没有 IntersectionObserver 仍可播放，隐藏标签和卸载释放资源', async () => {
   vi.stubGlobal('IntersectionObserver', undefined);
   await act(async () => root.render(face()));
-  const animation = animations[0]!;
-  expect(animation.playing).toBe(true);
-  await visibility(true);
-  expect(animation.playing).toBe(false);
+  await tick();
+  expect(node.querySelector('canvas')?.dataset.frame).toBe('0');
+  await act(async () => root.render(face(false)));
+  expect(animations[0]!.destroy).toHaveBeenCalledTimes(1);
+  await act(async () => root.render(face()));
+  expect(animations).toHaveLength(2);
   await act(async () => root.render(null));
-  expect(animation.destroy).toHaveBeenCalledTimes(1);
-  await visibility(false);
-  expect(animation.playing).toBe(false);
+  expect(animations[1]!.destroy).toHaveBeenCalledTimes(1);
+  expect(frames.size).toBe(0);
 });
 
-it('换表情和卸载中止旧 JSON 请求，迟到结果不创建播放器', async () => {
-  let resolve!: (response: { ok: boolean; json(): Promise<object> }) => void;
+it('换表情和卸载中止旧请求，迟到结果不创建播放器', async () => {
+  let resolve!: (response: { ok: boolean; text(): Promise<string> }) => void;
   vi.mocked(fetch).mockImplementationOnce(
     () => new Promise((done) => (resolve = done)) as Promise<Response>,
   );
   await act(async () => root.render(face()));
   const signal = vi.mocked(fetch).mock.calls[0]![1]?.signal;
-  expect(signal).toBeInstanceOf(AbortSignal);
   await act(async () => root.render(face(true, 360)));
   expect(signal?.aborted).toBe(true);
   expect(animations).toHaveLength(1);
-  await act(async () => resolve({ ok: true, json: async () => ({}) }));
+  await act(async () => resolve({ ok: true, text: async () => '{}' }));
   expect(animations).toHaveLength(1);
   const nextSignal = vi.mocked(fetch).mock.calls[1]![1]?.signal;
   await act(async () => root.render(null));
   expect(nextSignal?.aborted).toBe(true);
   expect(animations[0]!.destroy).toHaveBeenCalledTimes(1);
+});
+
+it('不同资源最多同时展开六份，循环动画轮转给排队资源', async () => {
+  await act(async () =>
+    root.render(
+      h(
+        'div',
+        null,
+        Array.from({ length: 8 }, (_, key) =>
+          h(FaceEmoji, { key, element: { faceId: 600 + key }, animated: true }),
+        ),
+      ),
+    ),
+  );
+  expect(fetch).toHaveBeenCalledTimes(6);
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+  expect(animations).toHaveLength(6);
+  await tick();
+  await tick(2001);
+  expect(fetch).toHaveBeenCalledTimes(8);
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+  expect(animations.filter((animation) => animation.destroy.mock.calls.length === 0)).toHaveLength(
+    6,
+  );
+  await tick();
+  expect(
+    [...node.querySelectorAll('canvas')].every((canvas) => canvas.dataset.frame !== undefined),
+  ).toBe(true);
+  await act(async () => root.render(null));
+  expect(animations.every((animation) => animation.destroy.mock.calls.length === 1)).toBe(true);
+});
+
+it('重动画用完绘制预算后让出，下一帧轮到后续资源', async () => {
+  await act(async () =>
+    root.render(
+      h(
+        'div',
+        null,
+        Array.from({ length: 3 }, (_, key) =>
+          h(FaceEmoji, { key, element: { faceId: 534 + key }, animated: true }),
+        ),
+      ),
+    ),
+  );
+  let clock = 0;
+  vi.spyOn(performance, 'now').mockImplementation(() => {
+    clock += 10;
+    return clock;
+  });
+  await tick();
+  expect(
+    animations.filter((animation) => animation.goToAndStop.mock.calls.length > 0),
+  ).toHaveLength(1);
+  await tick();
+  await tick();
+  expect(animations.every((animation) => animation.goToAndStop.mock.calls.length === 1)).toBe(true);
 });
 
 it('浮屏挂件同样只暂停而不销毁重建，卸载中止资源并释放观察器', async () => {
