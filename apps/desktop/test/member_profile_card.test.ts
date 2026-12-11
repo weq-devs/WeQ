@@ -80,6 +80,14 @@ vi.mock('@renderer/trpc/client', () => ({
         groupMemberMute: { useMutation: () => ({ mutateAsync: vi.fn() }) },
       },
       profileExtras: {
+        sports: {
+          useQuery: () => ({
+            data: undefined,
+            isFetching: false,
+            error: null,
+            refetch: vi.fn(async () => ({ data: undefined })),
+          }),
+        },
         region: { useQuery: () => ({ data: undefined }) },
         educationHistory: { useQuery: () => ({ data: undefined }) },
         energy: { useQuery: () => ({ data: undefined }) },

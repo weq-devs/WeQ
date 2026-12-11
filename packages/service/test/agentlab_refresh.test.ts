@@ -209,21 +209,24 @@ it('关闭账号会取消构建并等待读取收尾，不保存未完成画像'
 
 it('深层画像取消不被单块降级吞掉，不继续启动后续分块', async () => {
   const f = fixture();
-  mocks.chunks.mockReturnValue(['合成第一块', '合成第二块']);
-  let signal: AbortSignal | undefined;
+  mocks.chunks.mockReturnValue(['合成第一块', '合成第二块', '合成第三块', '合成第四块']);
+  const signals: AbortSignal[] = [];
   mocks.chunk.mockImplementation(
     (endpoint) =>
       new Promise((_resolve, reject) => {
-        signal = endpoint.signal;
-        signal?.addEventListener('abort', () => reject(signal?.reason), { once: true });
+        const signal = endpoint.signal as AbortSignal;
+        signals.push(signal);
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
       }),
   );
   const checked = expect(f.service.refreshFromC2c(f.persona.id)).rejects.toThrow();
-  await vi.waitFor(() => expect(mocks.chunk).toHaveBeenCalledOnce());
+  // 默认 128K 模型同时提取三块，第四块应在取消后保持排队。
+  await vi.waitFor(() => expect(mocks.chunk).toHaveBeenCalledTimes(3));
   await f.service.close();
   await checked;
-  expect(signal?.aborted).toBe(true);
-  expect(mocks.chunk).toHaveBeenCalledOnce();
+  expect(signals).toHaveLength(3);
+  expect(signals.every((signal) => signal.aborted)).toBe(true);
+  expect(mocks.chunk).toHaveBeenCalledTimes(3);
   expect(f.store.getPersona(f.persona.id)?.persona.profile).toEqual(f.persona.profile);
 });
 

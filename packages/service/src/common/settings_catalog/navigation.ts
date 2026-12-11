@@ -1128,7 +1128,7 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
         '窄屏点击收藏与商城表情',
         '手机端点击收藏表情',
         '收藏表情直接发送',
-        '商城表情点击行为',
+        '窄屏商城表情点击行为',
       ],
       ['quote-backspace-remove', '按退格键移除引用', '退格取消引用', 'Backspace'],
       ['auto-transcribe-voice', '语音消息自动转文字', '语音自动识别'],
