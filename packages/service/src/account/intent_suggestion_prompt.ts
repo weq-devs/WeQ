@@ -506,7 +506,11 @@ const mediaResend =
 const implicitLoadProblem =
   /(?:没(?:有)?(?:能)?|未)(?:加载|刷出来|显示出来)|(?:加载|显示|刷)不出来|加载(?:失败|不了|不全)|一片空白/;
 
-/** 拦住模型把附件处理状态写成发言；证据只从相邻聊天的原话取。 */
+/**
+ * 拦住模型把附件处理/缓存缺失状态误写成我方发言；证据只从相邻聊天的原话取。
+ * 2026-12-11 20 组水合对照实测（deepseek-v4.1-flash）显示已展开转发与已读图均 0 误报，
+ * 但未缓存转发（contentStatus="unavailable"）仍偶发「打不开/截图发我」幻觉，故作为真实护栏保留。
+ */
 export function suggestionMediaReplyFilter(rows: readonly SuggestionMessage[]) {
   const recent = rows.slice(-4);
   const hasAttachment = recent.some((row) =>
@@ -795,7 +799,7 @@ export function buildSuggestionPrompt({
     '- status：recalled=已撤回、deleted=已删除（视为失效）；send_failed=发送失败、not_delivered=未确认送达（视为对方可能未收到）；system_notice=系统提示（仅作背景）。unsentMessages 仅记录我方未送达/失败事件且不含正文，不猜测内容。',
     '- sender 为成员编号（0 表示我，null 表示未知），成员首次出现时通过 senderName 或 mentions[].name 给出昵称；mentions 每项含 target（成员编号、all 全体、null 未知）及可选 name 与展示文字 text。不可因昵称相同合并身份，也不可按昵称猜测未知 @ 目标。',
     '- references 描述引用：含 messageId 时指向本轮 messages 中对应 id 的原消息；不含 messageId 时为窗口外引用，quoteText 仅为摘录，不猜测缺失正文。',
-    '- attachments 可能含 title（标题/文件名/摘要）、desc（副标题）、transcript（语音转写）、durationSec（语音秒数）、ocr（识别文字）、description（视觉描述）及可选 imageId（对应同编号输入图片）；合并转发（forward/long_message）若含 messages，表示已展开的转发子消息（其中 sender 为转发记录内的原始称呼，独立于当前会话成员编号；truncated=true 表示部分内容已截断），若 contentStatus="unavailable" 或仅有类型与 title，表示完整正文不可读。',
+    '- attachments 可能含 title（标题/文件名/摘要）、desc（副标题）、transcript（语音转写）、durationSec（语音秒数）、ocr（识别文字）、description（视觉描述）及可选 imageId（对应同编号输入图片）；合并转发（forward/long_message）若含 messages，表示已展开的转发子消息（其中 sender 为转发记录内的原始称呼，独立于当前会话成员编号；truncated=true 表示部分内容已截断），若 contentStatus="unavailable" 或仅有类型与 title，仅表示本地暂未展开该附件缓存（不代表我方客户端打不开或消息损坏，严禁替我说「打不开/看不到/重发」）。',
     '',
     '## 回应规则与边界',
     '- 聚焦回应目标及紧邻上下文，结合时间间隔判断话题切换，较早消息仅作背景，避免答复过时问题或将旧约定当作现状。',

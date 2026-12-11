@@ -4040,4 +4040,64 @@ describe('IntentSenseService', () => {
     expect(calls).toBe(3);
     expect(resumed?.suggestions[0]?.text).toBe('吃火锅吧');
   });
+
+  it('云端 API 意图分析移除前置词面 hint 与事后覆写脚手架，保留模型基于语境的原始判断', async () => {
+    const msgs = [
+      textMsg(1n, 'u_self', '我终于拿到梦校 offer 了！！', 1000),
+      textMsg(2n, 'u_peer', '你开心就好，真替你高兴！', 1020),
+    ];
+    let capturedUser: { messages?: Array<Record<string, unknown>> } | undefined;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: unknown, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body)) as { messages: Array<{ content: string }> };
+        capturedUser = JSON.parse(body.messages[1]!.content);
+        return Response.json({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  results: [
+                    {
+                      i: 0,
+                      reason: '分享喜讯',
+                      intent: 'share',
+                      emotion: 'excitement',
+                      intensity: 80,
+                      sentiment: 85,
+                      confidence: 0.9,
+                    },
+                    {
+                      i: 1,
+                      reason: '承接喜讯真诚祝贺',
+                      intent: 'praise',
+                      emotion: 'joy',
+                      intensity: 75,
+                      sentiment: 85,
+                      confidence: 0.9,
+                    },
+                  ],
+                }),
+              },
+            },
+          ],
+        });
+      }),
+    );
+
+    const svc = new IntentSenseService(makeSession(msgs), dir, {
+      resolveEndpoint: (ref) => ({ baseUrl: 'http://api', apiKey: 'k', model: ref.model }),
+    });
+    await svc.setConfig({
+      enabled: true,
+      engine: 'api',
+      providerRef: { providerId: 'p', model: 'm' },
+    });
+
+    await svc.ensureAnalysis('c2c', 'u_peer', 10);
+    expect(capturedUser?.messages?.every((m) => !('hint' in m))).toBe(true);
+    const got = svc.getMessageAnalyses('c2c', 'u_peer', ['2'])[0];
+    expect(got).toMatchObject({ intent: 'praise', emotion: 'joy', engine: 'api' });
+    expect(got?.sentiment).toBe(85);
+  });
 });

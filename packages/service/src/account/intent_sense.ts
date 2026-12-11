@@ -1890,7 +1890,7 @@ export class IntentSenseService {
   }
 
   /**
-   * 一次 OpenAI 兼容调用分析一批消息（带前序上下文 + 语用提示 + 后置校准）。
+   * 一次 OpenAI 兼容调用分析一批消息（带前序上下文 + 前置 reason 依据；不再注入词面 hint 或事后规则覆写）。
    * 返回 `null` 表示端点未就绪、处于熔断冷却或网络/HTTP 失败（调用方应熔断或降级本地引擎）。
    */
   private async analyzeBatchViaApi(
@@ -1935,9 +1935,6 @@ export class IntentSenseService {
         i,
         turn: turnIndex(b),
         context: context.length ? context : undefined,
-        hint: hasIntentImages(b, b.context)
-          ? undefined
-          : analyzePragmatics(b.text, b.context, b.sendTime).promptHint || undefined,
       };
     });
     const system =
@@ -1951,11 +1948,11 @@ export class IntentSenseService {
         .map(([key, label]) => `${key}=${label}`)
         .join(', ')}。\n` +
       '重要语用准则：\n' +
-      '0. 基线原则（最重要）：日常普通对话、客观陈述、简单应答（如「好的」「收到」「在干嘛」「原来如此」）优先判为 intent="chat" 或 "info" 或 "question"，emotion="neutral"（平静），intensity 20~45，sentiment -10~+30。切勿将普通对话过度解读为 boast（炫耀）、flattery（吹捧）或 admiration（赞叹）！只有措辞或语境确实强烈时才使用高强度标签。\n' +
-      '1. 夸张式赞叹与字面负面区分：若上文确为展示正面成果、作品、战绩或厉害操作（且上下文新鲜有效），下文回复「吓哭了」「看傻了」「给跪了」「头皮发麻」「恐怖如斯」「太变态了」「怪物吧」「这是人能做出来的？」「卧槽」「逆天」「？？？」等通常表惊叹佩服，判为 intent="praise", emotion="admiration", sentiment +75~+95；若上文是突发事故、恐怖经历或真实困扰，则仍按字面负面情绪判定。\n' +
-      '2. 程度副词化的「死/哭」：「笑死/笑哭/蚌埠住了」是玩梗+开心(joy)；「羡慕哭了/馋哭了」是夸赞+赞叹(admiration)；「感动哭了/泪目/awsl」是亲昵(affection)。\n' +
-      '3. 反语、敷衍与阴阳怪气：「好好好/行行行/啊对对对/你开心就好/我真的会谢/栓Q」判为 intent="perfunctory" 或 "vent", emotion="irony" 或 "anger", sentiment<0。\n' +
-      '4. 炫耀、吹捧、吃瓜、撒娇：明确秀战绩/晒抽卡/凡尔赛才判为 boast；狂吹大佬/捧哏才判为 flattery；尊嘟假嘟/求细说/蹲后续判为 gossip；求带/呜呜呜/贴贴判为 coquetry。\n' +
+      '0. 基线原则（最重要）：日常普通对话、客观陈述、简单应答（如「好的」「收到」「在干嘛」）优先判为 intent="chat" 或 "info" 或 "question"，emotion="neutral"（平静），intensity 20~45，sentiment -10~+30；切勿过度解读为 boast、flattery 或 admiration。\n' +
+      '1. 夸张式赞叹与字面负面区分：若新鲜上文在展示正面成果或战绩，下文「吓哭了」「给跪了」「这是人能做出来的？」等通常表惊叹佩服（intent="praise", emotion="admiration", sentiment +75~+95）；若上文是事故、惊吓或真实困扰，按字面负面判定。\n' +
+      '2. 程度副词化的「死/哭」：「笑死/蚌埠住了」偏玩梗开心(joy)；「羡慕哭了」偏夸赞赞叹(admiration)；「感动哭了/泪目」偏亲昵(affection)。\n' +
+      '3. 反语与敷衍：「好好好」「啊对对对」「你开心就好」等在敷衍或阴阳语境下判为 intent="perfunctory" 或 "vent", emotion="irony" 或 "anger", sentiment<0；若上下文为真诚祝贺或随和配合，按真实正面语境判定。\n' +
+      '4. 炫耀、吹捧、吃瓜、撒娇：明确晒战绩/凡尔赛判 boast；狂吹大佬判 flattery；「尊嘟假嘟/求细说」判 gossip；「求带/呜呜呜」判 coquetry。\n' +
       'intensity 0-100（情绪强度），sentiment -100..100（消极到积极），confidence 0..1。' +
       '若正文包含图片编号，对应输入中同编号的图片，请结合图片内容理解该消息。' +
       '只输出 JSON：{"results":[{"i":序号,"reason":"简短一句语境依据","intent":"...","emotion":"...","intensity":0,"sentiment":0,"confidence":0}]}，不要输出其它内容。';
@@ -2062,30 +2059,16 @@ export class IntentSenseService {
           sentiment: clamp(Number(r.sentiment ?? 0) || 0, -100, 100),
           confidence: clamp(Number(r.confidence ?? 0.5) || 0, 0, 1),
         };
-        const target = messages[i]!;
-        // 仅凭文字的规则无法判断模型已看到的画面。
-        const calibrated =
-          attachedTurns.has(target.turn) ||
-          target.context?.some((index) => attachedTurns.has(index))
-            ? raw
-            : calibrateIntentSense(
-                raw,
-                resolvedTexts.get(target.turn) ?? src.text,
-                src.context.map((turn, index) => ({
-                  ...turn,
-                  text: resolvedTexts.get(target.context?.[index] ?? -1) ?? turn.text,
-                })),
-                src.sendTime,
-              );
+        // 云端强模型已通过前置 reason 与语用锚点直接判读，不再用词面规则事后覆写（本地 Laya 路径保留校准）。
         out.push({
           msgId: src.msgId,
           mine: src.mine,
           sendTime: src.sendTime,
-          intent: calibrated.intent,
-          emotion: calibrated.emotion,
-          intensity: clamp(calibrated.intensity, 0, 100),
-          sentiment: clamp(calibrated.sentiment, -100, 100),
-          confidence: clamp(calibrated.confidence, 0, 1),
+          intent: raw.intent,
+          emotion: raw.emotion,
+          intensity: clamp(raw.intensity, 0, 100),
+          sentiment: clamp(raw.sentiment, -100, 100),
+          confidence: clamp(raw.confidence, 0, 1),
           engine: 'api',
           analyzedAt: Date.now(),
         });

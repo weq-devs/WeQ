@@ -425,4 +425,37 @@ describe('WeQ Prompt 审计根治回归验证', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('推荐回复提示词明确区分本地未缓存与附件损坏，媒体过滤护栏继续拦截未报异常时的打不开/重发幻觉', async () => {
+    const { buildSuggestionPrompt, suggestionMediaReplyFilter } = await import(
+      '../src/account/intent_suggestion_prompt'
+    );
+    const rows = [
+      {
+        msgId: '10',
+        mine: false,
+        senderName: '好友',
+        sendTime: 1_700_000_100,
+        text: '你看看这个记录',
+        elementsRaw: [
+          { kind: 'text', textContent: '你看看这个记录' },
+          { kind: 'multiMsg', xmlContent: '<title>群聊纪要</title>' },
+        ],
+        hydration: { forwards: [{ status: 'unavailable' as const }] },
+      },
+    ];
+    const prompt = buildSuggestionPrompt({
+      kind: 'c2c',
+      rows,
+      self: { uin: '10001', uid: 'u_self', name: '我' },
+      people: [{ uin: '20001', uid: 'u_peer', name: '好友' }],
+      now: 1_700_000_200_000,
+      count: 3,
+      targetChars: 40,
+    });
+    expect(prompt.system).toContain('不代表我方客户端打不开或消息损坏');
+    const keep = suggestionMediaReplyFilter(rows);
+    expect(keep({ text: '这个转发我这边打不开，能截图发我看看吗' })).toBe(false);
+    expect(keep({ text: '好嘞，我这就点开看看' })).toBe(true);
+  });
 });
