@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { isBiomeTarget, planFastChecks } from './ci-fast.mjs';
+import { isBiomeTarget, parseCliArgs, planFastChecks } from './ci-fast.mjs';
 
 test('isBiomeTarget 只匹配主仓受支持文件，跳过子模块', () => {
   assert.equal(isBiomeTarget('apps/desktop/src/renderer/src/App.tsx'), true);
@@ -72,4 +72,27 @@ test('改动开发脚本与工作流时触发对应脚本单测', () => {
   const ids = steps.map((step) => step.id);
   assert.ok(ids.includes('test-ci-scripts'));
   assert.ok(ids.includes('test-dev-bootstrap'));
+});
+
+test('仅改动 packages/* 时检查 web 类型但不连带触发 @weq/web 离线单测', () => {
+  const steps = planFastChecks(['packages/network/src/mirrors.mjs'], {
+    baseRef: 'origin/dev',
+  });
+  const ids = steps.map((step) => step.id);
+  assert.ok(ids.includes('typecheck-packages'));
+  assert.ok(ids.includes('typecheck-web'));
+  assert.ok(!ids.includes('test-web'));
+
+  const webSteps = planFastChecks(['apps/web/src/server/http.ts'], {
+    baseRef: 'origin/dev',
+  });
+  const webIds = webSteps.map((step) => step.id);
+  assert.ok(webIds.includes('typecheck-web'));
+  assert.ok(webIds.includes('test-web'));
+});
+
+test('parseCliArgs 支持 --quiet / -q 与组合参数', () => {
+  assert.equal(parseCliArgs(['--push', '--skip-tests', '--quiet']).quiet, true);
+  assert.equal(parseCliArgs(['-q']).quiet, true);
+  assert.equal(parseCliArgs(['--push']).quiet, false);
 });

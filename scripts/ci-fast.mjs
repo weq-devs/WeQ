@@ -8,6 +8,7 @@
  *   pnpm ci:fast --push          # 仅检查 @{upstream}...HEAD 待推提交（用于 pre-push）
  *   pnpm ci:fast --base origin/dev  # 指定对比基准
  *   pnpm ci:fast --skip-tests    # 只跑 Biome、子模块、文档与清单契约快检
+ *   pnpm ci:fast --quiet         # 安静模式：通过时仅输出精简摘要，失败时回显子命令日志
  *   pnpm ci:fast --fix           # 先对命中的源码跑 Biome 自动修复，再执行检查
  *   pnpm ci:fast --list          # 只打印命中的检查计划，不执行
  */
@@ -195,7 +196,8 @@ export function planFastChecks(
   const touchedPackages = new Set();
   let touchedDesktopNode = false;
   let touchedDesktopWeb = false;
-  let touchedWeb = false;
+  let touchedWebTypecheck = false;
+  let touchedWebDirect = false;
   let touchedWeqbot = false;
   let touchedSharedConfig = false;
 
@@ -222,7 +224,8 @@ export function planFastChecks(
       touchedDesktopNode = true;
       touchedDesktopWeb = true;
     } else if (file.startsWith('apps/web/')) {
-      touchedWeb = true;
+      touchedWebTypecheck = true;
+      touchedWebDirect = true;
     }
   }
 
@@ -237,7 +240,7 @@ export function planFastChecks(
     });
     touchedDesktopNode = true;
     touchedDesktopWeb = true;
-    touchedWeb = true;
+    touchedWebTypecheck = true;
   }
   if (touchedDesktopNode) {
     steps.push({
@@ -259,7 +262,7 @@ export function planFastChecks(
       fixHint: '修复 apps/desktop 渲染层类型报错',
     });
   }
-  if (touchedWeb) {
+  if (touchedWebTypecheck) {
     steps.push({
       id: 'typecheck-web',
       name: 'TypeScript 类型检查（web）',
@@ -316,7 +319,7 @@ export function planFastChecks(
     }
   }
 
-  if (touchedWeb) {
+  if (touchedWebDirect || touchedSharedConfig) {
     steps.push({
       id: 'test-web',
       name: 'Web 服务端离线断言（@weq/web）',
@@ -437,10 +440,11 @@ function hasDirtyTrackedSourceFiles(root) {
   return dirty.length > 0;
 }
 
-function parseCliArgs(argv) {
+export function parseCliArgs(argv) {
   let mode = 'working';
   let baseRef = '';
   let skipTests = false;
+  let quiet = false;
   let fix = false;
   let listOnly = false;
   let help = false;
@@ -451,6 +455,7 @@ function parseCliArgs(argv) {
     else if (arg === '--staged') mode = 'staged';
     else if (arg === '--push') mode = 'push';
     else if (arg === '--skip-tests') skipTests = true;
+    else if (arg === '--quiet' || arg === '-q') quiet = true;
     else if (arg === '--fix') fix = true;
     else if (arg === '--list') listOnly = true;
     else if (arg === '--base') {
@@ -463,18 +468,21 @@ function parseCliArgs(argv) {
     }
   }
 
-  return { mode, baseRef, skipTests, fix, listOnly, help };
+  return { mode, baseRef, skipTests, quiet, fix, listOnly, help };
 }
 
-function runCommand(command, args, cwd) {
+function runCommand(command, args, cwd, { quiet = false } = {}) {
   const started = Date.now();
   const res = spawnSync(command, args, {
     cwd,
-    stdio: 'inherit',
+    encoding: quiet ? 'utf8' : undefined,
+    maxBuffer: quiet ? 16 * 1024 * 1024 : undefined,
+    stdio: quiet ? ['ignore', 'pipe', 'pipe'] : 'inherit',
     shell: process.platform === 'win32' && command === 'pnpm',
   });
   const seconds = ((Date.now() - started) / 1000).toFixed(1);
-  return { ok: res.status === 0, seconds, status: res.status, signal: res.signal };
+  const output = quiet ? [res.stdout, res.stderr].filter(Boolean).join('').trim() : '';
+  return { ok: res.status === 0, seconds, status: res.status, signal: res.signal, output };
 }
 
 async function main() {
@@ -487,6 +495,7 @@ async function main() {
         '  --push          仅检查待推提交 @{upstream}...HEAD（用于 pre-push）',
         '  --base <ref>    指定对比基准（默认自动检测 @{upstream}）',
         '  --skip-tests    仅运行 Biome、子模块、生成文档与装扮清单校验',
+        '  --quiet, -q     安静模式：通过时仅输出精简摘要，失败时回显子命令日志',
         '  --fix           先对命中的源码运行 Biome 自动修复，再执行检查',
         '  --list          只列出命中的检查计划，不执行',
       ].join('\n'),
@@ -497,12 +506,13 @@ async function main() {
   const baseRef = options.baseRef || resolveDefaultBase(repoRoot);
   const changedFiles = collectChangedFiles(repoRoot, { mode: options.mode, baseRef });
   if (changedFiles.length === 0) {
-    console.log('ci:fast：未检测到改动文件，跳过。');
+    if (!options.quiet) console.log('ci:fast：未检测到改动文件，跳过。');
     return;
   }
 
   const existingFiles = new Set(changedFiles.filter((file) => existsSync(resolve(repoRoot, file))));
-  const dirtySource = options.mode === 'push' ? hasDirtyTrackedSourceFiles(repoRoot) : false;
+  const dirtySource =
+    options.mode === 'push' && !options.skipTests ? hasDirtyTrackedSourceFiles(repoRoot) : false;
   const steps = planFastChecks(changedFiles, {
     mode: options.mode,
     baseRef,
@@ -512,7 +522,9 @@ async function main() {
   });
 
   if (steps.length === 0) {
-    console.log(`ci:fast：检测到 ${changedFiles.length} 个改动文件，无需额外检查。`);
+    if (!options.quiet) {
+      console.log(`ci:fast：检测到 ${changedFiles.length} 个改动文件，无需额外检查。`);
+    }
     return;
   }
 
@@ -533,37 +545,54 @@ async function main() {
   if (options.fix) {
     const biomeStep = steps.find((step) => step.id === 'biome');
     if (biomeStep?.biomeFiles?.length) {
-      console.log(`\n▶ 自动修复 Biome（${biomeStep.biomeFiles.length} 个文件）`);
+      if (!options.quiet) {
+        console.log(`\n▶ 自动修复 Biome（${biomeStep.biomeFiles.length} 个文件）`);
+      }
       runCommand(
         'pnpm',
         ['exec', 'biome', 'check', '--write', '--no-errors-on-unmatched', ...biomeStep.biomeFiles],
         repoRoot,
+        { quiet: options.quiet },
       );
     }
   }
 
   const failed = [];
   for (const step of steps) {
-    console.log(`\n▶ ${step.name}`);
+    if (!options.quiet) console.log(`\n▶ ${step.name}`);
     let result;
     if (step.kind === 'dress-manifest') {
       const started = Date.now();
       try {
         checkDressManifest(repoRoot);
-        result = { ok: true, seconds: ((Date.now() - started) / 1000).toFixed(1) };
+        result = { ok: true, seconds: ((Date.now() - started) / 1000).toFixed(1), output: '' };
       } catch (error) {
-        console.error(error instanceof Error ? error.message : String(error));
-        result = { ok: false, seconds: ((Date.now() - started) / 1000).toFixed(1) };
+        const message = error instanceof Error ? error.message : String(error);
+        if (!options.quiet) console.error(message);
+        result = {
+          ok: false,
+          seconds: ((Date.now() - started) / 1000).toFixed(1),
+          output: message,
+        };
       }
     } else {
-      result = runCommand(step.command, step.args, repoRoot);
+      result = runCommand(step.command, step.args, repoRoot, { quiet: options.quiet });
     }
 
     if (result.ok) {
-      console.log(`  ✓ 通过（${result.seconds}s）`);
+      if (options.quiet) {
+        console.log(`ci:fast ✓ ${step.name}（${result.seconds}s）`);
+      } else {
+        console.log(`  ✓ 通过（${result.seconds}s）`);
+      }
     } else {
-      console.error(`  ✗ 失败（${result.seconds}s）`);
-      if (step.fixHint) console.error(`    修复建议：${step.fixHint}`);
+      if (options.quiet) {
+        console.error(`ci:fast ✗ ${step.name}（${result.seconds}s）`);
+        if (result.output) console.error(result.output);
+      } else {
+        console.error(`  ✗ 失败（${result.seconds}s）`);
+      }
+      if (step.fixHint) console.error(`  修复建议：${step.fixHint}`);
       failed.push(step);
     }
   }
@@ -577,7 +606,9 @@ async function main() {
     return;
   }
 
-  console.log(`\nci:fast 全部通过（${steps.length} 项）`);
+  if (!options.quiet) {
+    console.log(`\nci:fast 全部通过（${steps.length} 项）`);
+  }
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
