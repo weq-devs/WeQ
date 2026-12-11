@@ -74,6 +74,26 @@ test('改动开发脚本与工作流时触发对应脚本单测', () => {
   assert.ok(ids.includes('test-dev-bootstrap'));
 });
 
+test('push 阶段设置 submodulesVerified 时跳过重复子模块校验但保留其余门禁', () => {
+  const pushSteps = planFastChecks(['vendor/weqbot', 'native/pinned.json', 'scripts/ci-fast.mjs'], {
+    mode: 'push',
+    skipTests: true,
+    submodulesVerified: true,
+  });
+  const pushIds = pushSteps.map((step) => step.id);
+  assert.ok(!pushIds.includes('submodules'));
+  assert.ok(pushIds.includes('biome'));
+  assert.ok(pushIds.includes('feature-docs'));
+  assert.ok(pushIds.includes('dress-manifest'));
+
+  const workingSteps = planFastChecks(['vendor/weqbot'], {
+    mode: 'working',
+    skipTests: true,
+    submodulesVerified: true,
+  });
+  assert.ok(workingSteps.some((step) => step.id === 'submodules'));
+});
+
 test('仅改动 packages/* 时检查 web 类型但不连带触发 @weq/web 离线单测', () => {
   const steps = planFastChecks(['packages/network/src/mirrors.mjs'], {
     baseRef: 'origin/dev',

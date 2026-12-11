@@ -104,6 +104,7 @@ export function planFastChecks(
     baseRef = 'HEAD',
     skipTests = false,
     hasDirtyTrackedSource = false,
+    submodulesVerified = false,
     existingFiles = null,
   } = {},
 ) {
@@ -134,10 +135,13 @@ export function planFastChecks(
     });
   }
 
-  // 2. 子模块远端可达性检查
+  // 2. 子模块远端可达性检查（push 阶段若同步器已完成同轮核验，跳过重复远端 fetch）
   const gitmodulesChanged = files.includes('.gitmodules');
   const changedSubmodules = SUBMODULE_PATHS.filter((sub) => files.includes(sub));
-  if (gitmodulesChanged || changedSubmodules.length > 0) {
+  if (
+    !(mode === 'push' && submodulesVerified) &&
+    (gitmodulesChanged || changedSubmodules.length > 0)
+  ) {
     const subArgs = ['scripts/check-submodules.mjs', mode === 'staged' ? '--staged' : 'HEAD'];
     if (!gitmodulesChanged) {
       for (const sub of changedSubmodules) {
@@ -513,13 +517,22 @@ async function main() {
   const existingFiles = new Set(changedFiles.filter((file) => existsSync(resolve(repoRoot, file))));
   const dirtySource =
     options.mode === 'push' && !options.skipTests ? hasDirtyTrackedSourceFiles(repoRoot) : false;
+  const submodulesVerified = options.mode === 'push' && process.env.WEQ_SUBMODULES_VERIFIED === '1';
+  const hasSubmoduleChanges =
+    changedFiles.includes('.gitmodules') ||
+    SUBMODULE_PATHS.some((sub) => changedFiles.includes(sub));
   const steps = planFastChecks(changedFiles, {
     mode: options.mode,
     baseRef,
     skipTests: options.skipTests,
     hasDirtyTrackedSource: dirtySource,
+    submodulesVerified,
     existingFiles,
   });
+
+  if (submodulesVerified && hasSubmoduleChanges && !options.quiet) {
+    console.log('提示：检测到 WEQ_SUBMODULES_VERIFIED=1，push 阶段跳过重复子模块远端可达性校验。');
+  }
 
   if (steps.length === 0) {
     if (!options.quiet) {
