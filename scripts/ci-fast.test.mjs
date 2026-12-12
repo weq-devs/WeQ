@@ -92,6 +92,15 @@ test('push 阶段设置 submodulesVerified 时跳过重复子模块校验但保�
     submodulesVerified: true,
   });
   assert.ok(workingSteps.some((step) => step.id === 'submodules'));
+
+  const stagedSteps = planFastChecks(['docs', 'vendor/weqbot', 'scripts/ci-fast.mjs'], {
+    mode: 'staged',
+    skipTests: true,
+  });
+  const stagedIds = stagedSteps.map((step) => step.id);
+  assert.ok(!stagedIds.includes('submodules'));
+  assert.ok(stagedIds.includes('biome'));
+  assert.ok(stagedIds.includes('feature-docs'));
 });
 
 test('仅改动 packages/* 时检查 web 类型但不连带触发 @weq/web 离线单测', () => {

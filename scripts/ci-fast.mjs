@@ -135,14 +135,16 @@ export function planFastChecks(
     });
   }
 
-  // 2. 子模块远端可达性检查（push 阶段若同步器已完成同轮核验，跳过重复远端 fetch）
+  // 2. 子模块远端可达性检查（staged/pre-commit 仅做本地提交门禁，不联网拦未推子模块；
+  //    push 阶段若同步器已完成同轮核验，跳过重复远端 fetch）
   const gitmodulesChanged = files.includes('.gitmodules');
   const changedSubmodules = SUBMODULE_PATHS.filter((sub) => files.includes(sub));
   if (
+    mode !== 'staged' &&
     !(mode === 'push' && submodulesVerified) &&
     (gitmodulesChanged || changedSubmodules.length > 0)
   ) {
-    const subArgs = ['scripts/check-submodules.mjs', mode === 'staged' ? '--staged' : 'HEAD'];
+    const subArgs = ['scripts/check-submodules.mjs', 'HEAD'];
     if (!gitmodulesChanged) {
       for (const sub of changedSubmodules) {
         subArgs.push('--only', sub);
