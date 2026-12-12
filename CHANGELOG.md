@@ -2,6 +2,8 @@
 
 ## Unreleased - 进行中
 
+- **MCP 检索与联系人查找**：修复 `find_contact`、`search_buddies` 与 `search_groups` 在超 200 最近会话或超 500 好友/群聊时的静默截断，并为 `list_conversations` 补充 `kind` 过滤与 `offset` 分页、`list_buddies` 补充昵称与备注；`search_messages`、`search_in_conversation` 与 `find_people_who_mentioned` 接入 SQL 层发送者（`mineOnly`/`sender`）、日期区间、多词 AND、会话集合与 `before` 游标翻页；`get_messages` 支持 `aroundMsgId` 上下文窗口跳转；`get_daily_digest` 改用全量 SQL 聚合统计、`rank_my_groups_by_activity` 超时保留阶段性结果。
+
 - **主页头像**：修复主页忽略 QQ 秀展示优先级的问题。QQ 未设为默认展示 QQ 秀时，主页显示本人头像和已有挂件。
 
 - **消息与导出**：修复多库监听时消息更新可能延迟、头像换图后仍显示旧图，以及 XLSX 归档中止后文件仍被占用的问题。
