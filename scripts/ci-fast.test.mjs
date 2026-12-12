@@ -122,6 +122,44 @@ test('仅改动 packages/* 时检查 web 类型但不连带触发 @weq/web 离�
 
 test('parseCliArgs 支持 --quiet / -q 与组合参数', () => {
   assert.equal(parseCliArgs(['--push', '--skip-tests', '--quiet']).quiet, true);
+  assert.equal(parseCliArgs(['--staged', '--skip-typecheck', '--skip-tests']).skipTypecheck, true);
   assert.equal(parseCliArgs(['-q']).quiet, true);
   assert.equal(parseCliArgs(['--push']).quiet, false);
+});
+
+test('设置与功能参考页间接依赖文件及 docs 子模块指针变更均能触发对应文档校验', () => {
+  for (const file of [
+    'packages/service/src/common/contact_card.ts',
+    'packages/service/src/common/notification_settings.ts',
+    'packages/service/src/common/intent_context.ts',
+    'packages/service/src/common/client_preferences.ts',
+    'docs',
+  ]) {
+    const ids = planFastChecks([file], { skipTypecheck: true, skipTests: true }).map((s) => s.id);
+    assert.ok(ids.includes('settings-docs'), `${file} 应触发 settings-docs`);
+  }
+
+  for (const file of [
+    'apps/desktop/src/main/mcp/tools.ts',
+    'apps/desktop/src/main/mcp/frontend_capabilities.ts',
+    'docs',
+  ]) {
+    const ids = planFastChecks([file], { skipTypecheck: true, skipTests: true }).map((s) => s.id);
+    assert.ok(ids.includes('feature-docs'), `${file} 应触发 feature-docs`);
+  }
+});
+
+test('--skip-tests 保留增量类型检查，--skip-typecheck 才跳过类型检查', () => {
+  const pushSteps = planFastChecks(['apps/desktop/src/renderer/src/App.tsx'], {
+    mode: 'push',
+    skipTests: true,
+  }).map((s) => s.id);
+  assert.deepEqual(pushSteps, ['biome', 'typecheck-desktop-web']);
+
+  const commitSteps = planFastChecks(['apps/desktop/src/renderer/src/App.tsx'], {
+    mode: 'staged',
+    skipTypecheck: true,
+    skipTests: true,
+  }).map((s) => s.id);
+  assert.deepEqual(commitSteps, ['biome']);
 });

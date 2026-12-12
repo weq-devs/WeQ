@@ -7,8 +7,9 @@
  *   pnpm ci:fast --staged        # 仅检查暂存区改动（用于 pre-commit）
  *   pnpm ci:fast --push          # 仅检查 @{upstream}...HEAD 待推提交（用于 pre-push）
  *   pnpm ci:fast --base origin/dev  # 指定对比基准
- *   pnpm ci:fast --skip-tests    # 只跑 Biome、子模块、文档与清单契约快检
- *   pnpm ci:fast --quiet         # 安静模式：通过时仅输出精简摘要，失败时回显子命令日志
+ *   pnpm ci:fast --skip-typecheck   # 跳过增量 TypeScript 类型检查（配合 pre-commit 快速门禁）
+ *   pnpm ci:fast --skip-tests       # 跳过单测与脚本测试，保留 Biome、文档、清单与增量类型检查
+ *   pnpm ci:fast --quiet            # 安静模式：通过时仅输出精简摘要，失败时回显子命令日志
  *   pnpm ci:fast --fix           # 先对命中的源码跑 Biome 自动修复，再执行检查
  *   pnpm ci:fast --list          # 只打印命中的检查计划，不执行
  */
@@ -39,6 +40,11 @@ const SUBMODULE_PATHS = ['docs', 'vendor/weqbot'];
 
 const SETTINGS_DOC_TRIGGERS = [
   'packages/service/src/common/settings_catalog',
+  'packages/service/src/common/contact_card.ts',
+  'packages/service/src/common/notification_settings.ts',
+  'packages/service/src/common/intent_context.ts',
+  'packages/service/src/common/client_preferences.ts',
+  'docs',
   'scripts/sync-settings-docs.ts',
 ];
 
@@ -47,9 +53,12 @@ const FEATURE_DOC_TRIGGERS = [
   'apps/desktop/src/shared/feature_access',
   'apps/desktop/src/shared/feature_links',
   'apps/desktop/src/main/mcp/tool_permissions',
+  'apps/desktop/src/main/mcp/tools.ts',
+  'apps/desktop/src/main/mcp/frontend_capabilities.ts',
   'packages/service/src/account/assistant_local_tools',
   'apps/desktop/src/renderer/src/lib/appNavigation',
   'apps/desktop/src/renderer/src/components/search/appSearchCatalog',
+  'docs',
   'vendor/weqbot',
   'scripts/sync-feature-docs.ts',
 ];
@@ -102,6 +111,7 @@ export function planFastChecks(
   {
     mode = 'working',
     baseRef = 'HEAD',
+    skipTypecheck = false,
     skipTests = false,
     hasDirtyTrackedSource = false,
     submodulesVerified = false,
@@ -196,7 +206,7 @@ export function planFastChecks(
     });
   }
 
-  if (skipTests) return steps;
+  if (skipTypecheck && skipTests) return steps;
 
   // 6. TypeScript 分包增量类型检查
   const touchedPackages = new Set();
@@ -235,49 +245,53 @@ export function planFastChecks(
     }
   }
 
-  if (touchedSharedConfig || touchedPackages.size > 0 || touchedWeqbot) {
-    steps.push({
-      id: 'typecheck-packages',
-      name: 'TypeScript 类型检查（packages）',
-      kind: 'exec',
-      command: 'pnpm',
-      args: ['-r', '--filter', './packages/*', '--no-bail', 'typecheck'],
-      fixHint: '修复 packages/* 的类型报错后重试',
-    });
-    touchedDesktopNode = true;
-    touchedDesktopWeb = true;
-    touchedWebTypecheck = true;
+  if (!skipTypecheck) {
+    if (touchedSharedConfig || touchedPackages.size > 0 || touchedWeqbot) {
+      steps.push({
+        id: 'typecheck-packages',
+        name: 'TypeScript 类型检查（packages）',
+        kind: 'exec',
+        command: 'pnpm',
+        args: ['-r', '--filter', './packages/*', '--no-bail', 'typecheck'],
+        fixHint: '修复 packages/* 的类型报错后重试',
+      });
+      touchedDesktopNode = true;
+      touchedDesktopWeb = true;
+      touchedWebTypecheck = true;
+    }
+    if (touchedDesktopNode) {
+      steps.push({
+        id: 'typecheck-desktop-node',
+        name: 'TypeScript 类型检查（desktop-node）',
+        kind: 'exec',
+        command: 'pnpm',
+        args: ['--filter', '@weq/desktop', 'typecheck:node'],
+        fixHint: '修复 apps/desktop 主进程/预加载类型报错',
+      });
+    }
+    if (touchedDesktopWeb) {
+      steps.push({
+        id: 'typecheck-desktop-web',
+        name: 'TypeScript 类型检查（desktop-web）',
+        kind: 'exec',
+        command: 'pnpm',
+        args: ['--filter', '@weq/desktop', 'typecheck:web'],
+        fixHint: '修复 apps/desktop 渲染层类型报错',
+      });
+    }
+    if (touchedWebTypecheck) {
+      steps.push({
+        id: 'typecheck-web',
+        name: 'TypeScript 类型检查（web）',
+        kind: 'exec',
+        command: 'pnpm',
+        args: ['--filter', '@weq/web', 'typecheck'],
+        fixHint: '修复 apps/web 服务端类型报错',
+      });
+    }
   }
-  if (touchedDesktopNode) {
-    steps.push({
-      id: 'typecheck-desktop-node',
-      name: 'TypeScript 类型检查（desktop-node）',
-      kind: 'exec',
-      command: 'pnpm',
-      args: ['--filter', '@weq/desktop', 'typecheck:node'],
-      fixHint: '修复 apps/desktop 主进程/预加载类型报错',
-    });
-  }
-  if (touchedDesktopWeb) {
-    steps.push({
-      id: 'typecheck-desktop-web',
-      name: 'TypeScript 类型检查（desktop-web）',
-      kind: 'exec',
-      command: 'pnpm',
-      args: ['--filter', '@weq/desktop', 'typecheck:web'],
-      fixHint: '修复 apps/desktop 渲染层类型报错',
-    });
-  }
-  if (touchedWebTypecheck) {
-    steps.push({
-      id: 'typecheck-web',
-      name: 'TypeScript 类型检查（web）',
-      kind: 'exec',
-      command: 'pnpm',
-      args: ['--filter', '@weq/web', 'typecheck'],
-      fixHint: '修复 apps/web 服务端类型报错',
-    });
-  }
+
+  if (skipTests) return steps;
 
   // 7. 增量单测与脚本门禁
   const skipVitestChanged = mode === 'push' && hasDirtyTrackedSource;
@@ -449,6 +463,7 @@ function hasDirtyTrackedSourceFiles(root) {
 export function parseCliArgs(argv) {
   let mode = 'working';
   let baseRef = '';
+  let skipTypecheck = false;
   let skipTests = false;
   let quiet = false;
   let fix = false;
@@ -460,6 +475,7 @@ export function parseCliArgs(argv) {
     if (arg === '--help' || arg === '-h') help = true;
     else if (arg === '--staged') mode = 'staged';
     else if (arg === '--push') mode = 'push';
+    else if (arg === '--skip-typecheck') skipTypecheck = true;
     else if (arg === '--skip-tests') skipTests = true;
     else if (arg === '--quiet' || arg === '-q') quiet = true;
     else if (arg === '--fix') fix = true;
@@ -474,7 +490,7 @@ export function parseCliArgs(argv) {
     }
   }
 
-  return { mode, baseRef, skipTests, quiet, fix, listOnly, help };
+  return { mode, baseRef, skipTypecheck, skipTests, quiet, fix, listOnly, help };
 }
 
 function runCommand(command, args, cwd, { quiet = false } = {}) {
@@ -499,8 +515,9 @@ async function main() {
         '用法：pnpm ci:fast [选项]',
         '  --staged        仅检查暂存区（用于 pre-commit）',
         '  --push          仅检查待推提交 @{upstream}...HEAD（用于 pre-push）',
-        '  --base <ref>    指定对比基准（默认自动检测 @{upstream}）',
-        '  --skip-tests    仅运行 Biome、子模块、生成文档与装扮清单校验',
+        '  --base <ref>      指定对比基准（默认自动检测 @{upstream}）',
+        '  --skip-typecheck  跳过增量 TypeScript 类型检查',
+        '  --skip-tests      跳过单测与脚本测试，保留 Biome、文档、清单与增量类型检查',
         '  --quiet, -q     安静模式：通过时仅输出精简摘要，失败时回显子命令日志',
         '  --fix           先对命中的源码运行 Biome 自动修复，再执行检查',
         '  --list          只列出命中的检查计划，不执行',
@@ -526,6 +543,7 @@ async function main() {
   const steps = planFastChecks(changedFiles, {
     mode: options.mode,
     baseRef,
+    skipTypecheck: options.skipTypecheck,
     skipTests: options.skipTests,
     hasDirtyTrackedSource: dirtySource,
     submodulesVerified,

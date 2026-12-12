@@ -3,4 +3,4 @@ if [ "${WEQ_SKIP_HOOKS:-0}" = "1" ]; then
   exit 0
 fi
 
-exec node scripts/ci-fast.mjs --staged --skip-tests --quiet
+exec node scripts/ci-fast.mjs --staged --skip-typecheck --skip-tests --quiet

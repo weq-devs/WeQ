@@ -32,6 +32,7 @@
     "test:export-schema": "node --test schemas/export/v1/contract.test.mjs",
     "ci:fast": "node scripts/ci-fast.mjs",
     "ci:local": "node scripts/ci-local.mjs",
+    "prepare": "node scripts/install-git-hooks.mjs --if-possible --quiet",
     "hooks:install": "node scripts/install-git-hooks.mjs",
     "submodules:check": "node scripts/check-submodules.mjs",
     "native:fetch": "node scripts/fetch-native.mjs",
