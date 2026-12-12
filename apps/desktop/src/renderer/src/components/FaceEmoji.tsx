@@ -257,9 +257,7 @@ function FaceSurprise({
     typeof window !== 'undefined' &&
     typeof window.matchMedia === 'function' &&
     window.matchMedia('(pointer: coarse)').matches;
-  const surpriseFile = touchScreen
-    ? `${surpriseId}.json`
-    : `${surpriseId}_padLandScape.json`;
+  const surpriseFile = touchScreen ? `${surpriseId}.json` : `${surpriseId}_padLandScape.json`;
 
   return (
     <div className={cn('face-surprise', className)} role="img" aria-label={`表情 ${faceId}`}>
