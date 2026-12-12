@@ -30,7 +30,7 @@ import { collectFaceIds } from './element_text';
 import { MessageAudit } from './message_audit';
 import { mediaRelPath } from './element_text';
 import { basename, dirname } from 'node:path';
-import { archiveResource } from './archive_resource';
+import { archiveResource, ArchiveDirectorySyncQueue } from './archive_resource';
 import { MessageJournal } from './message_journal';
 import { recordRevision } from './archive';
 import type { JsonMetaExportOptions } from './json_meta_exporter';
@@ -65,6 +65,8 @@ interface ContentContext {
   hasExpanded?: { value: boolean };
   forwardNodes?: Map<string, string[]>;
   activeForwards?: Set<string>;
+  /** 批量归档时目录 fsync 去重；未提供时保持逐文件同步。 */
+  directorySync?: ArchiveDirectorySyncQueue;
 }
 async function orderedMap<T, R>(
   values: readonly T[],
@@ -257,6 +259,7 @@ export async function archiveContent(
               mediaRelPath(element) ?? undefined,
               receipt,
               context.sourceRoot,
+              context.directorySync,
             )
           : receipt,
       );
@@ -399,6 +402,8 @@ export async function exportArchiveConversation(
   deps: SenderResolveDeps = {},
 ): Promise<ExportResult> {
   const started = Date.now();
+  // 媒体资源逐文件发布共用队列：整场会话扫描结束时统一做一次目录 fsync。
+  const directorySync = new ArchiveDirectorySyncQueue();
   const options = opts.archive ?? {};
   const profile = options.profile ?? 'basic';
   const policy = options.content ? normalizeExportContent(options.content) : undefined;
@@ -651,6 +656,7 @@ export async function exportArchiveConversation(
         withMediaPaths: opts.withMediaPaths,
         transcripts: opts.transcripts,
         ocr: opts.ocr,
+        directorySync,
       });
       if (profile === 'full') {
         const consumed = new Set([
@@ -956,6 +962,7 @@ export async function exportArchiveConversation(
     await writeArchiveEntries(opts.outputPath, opts.format, header, entries(), {
       retainInterrupted: true,
     });
+  await directorySync.flush();
   return {
     coverage: audit.coverage,
     filePath: opts.outputPath,

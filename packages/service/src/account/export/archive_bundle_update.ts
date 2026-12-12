@@ -3,7 +3,12 @@ import assert from 'node:assert/strict';
 import { lstat, mkdir, readdir } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
 import { readArchiveHeader, scanArchiveFile, streamArchiveEvents } from './archive_stream';
-import { archiveResource, fileDigest, publishArchiveResourceFile } from './archive_resource';
+import {
+  archiveResource,
+  ArchiveDirectorySyncQueue,
+  fileDigest,
+  publishArchiveResourceFile,
+} from './archive_resource';
 import { updateArchiveFile } from './archive_update';
 import { stableId, type ArchiveHeader } from './archive';
 
@@ -66,6 +71,7 @@ async function publishArchiveBundleUpdate(
     }
   };
   await visit(stage);
+  const directorySync = new ArchiveDirectorySyncQueue();
   assert(
     files.some((file) => file.path === target.primaryRelative),
     '本轮缺少所选正式归档',
@@ -104,10 +110,22 @@ async function publishArchiveBundleUpdate(
         signal,
       ))
         if (event.type === 'resource' && event.value.status === 'saved')
-          await archiveResource(resourceRoot, String(event.value.path), event.value, sourceRoot);
-      await publishArchiveResourceFile(file.source, path, await fileDigest(file.source));
+          await archiveResource(
+            resourceRoot,
+            String(event.value.path),
+            event.value,
+            sourceRoot,
+            directorySync,
+          );
+      await publishArchiveResourceFile(
+        file.source,
+        path,
+        await fileDigest(file.source),
+        directorySync,
+      );
     }
     published.set(file.path, path);
   }
+  await directorySync.flush();
   return published;
 }

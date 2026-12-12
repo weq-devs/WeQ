@@ -9,7 +9,7 @@ import type { ResourceExportRunContext, ResourceExportSummary } from '../export/
 import { DomainArchive } from '../export/archive_domain';
 import { stableId, type ArchiveOptions, type JsonObject } from '../export/archive';
 import { unixTime } from '../export/archive_value';
-import { archiveResource } from '../export/archive_resource';
+import { archiveResource, ArchiveDirectorySyncQueue } from '../export/archive_resource';
 import type { MailAddress } from './types';
 
 export interface MailArchiveOptions extends ArchiveOptions {
@@ -114,6 +114,7 @@ export async function exportMailMessages(
     formats: [archiveOptions.format ?? 'json'],
     selection: { ids: [...ids], filter: { ...filter } },
   });
+  const directorySync = new ArchiveDirectorySyncQueue();
   const current = () => {
     signal.throwIfAborted();
     check();
@@ -202,13 +203,19 @@ export async function exportMailMessages(
           current();
           attachments.push({ name: attachment.name, size: attachment.size, file });
           receipts.push(
-            await archiveResource(directory, `${folder}/${file}`, {
-              id: stableId('resource', archive.identity('mail', detail.id, attachment.id)),
-              role: 'original',
-              status: 'not-requested',
-              name: attachment.name,
-              observedAt: unixTime(Date.now(), true),
-            }),
+            await archiveResource(
+              directory,
+              `${folder}/${file}`,
+              {
+                id: stableId('resource', archive.identity('mail', detail.id, attachment.id)),
+                role: 'original',
+                status: 'not-requested',
+                name: attachment.name,
+                observedAt: unixTime(Date.now(), true),
+              },
+              directory,
+              directorySync,
+            ),
           );
         } catch (error) {
           current();
@@ -288,6 +295,7 @@ export async function exportMailMessages(
     }
     progress(index + 1, queue.length);
   }
+  await directorySync.flush();
   current();
   const indexPath = join(directory, `index.${archiveOptions.format ?? 'json'}`);
   const writeIndex = () => archive.write(indexPath, archiveOptions.format ?? 'json');
