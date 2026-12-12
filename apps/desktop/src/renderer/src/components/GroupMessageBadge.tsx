@@ -1,5 +1,9 @@
 import '../styles/group-message-badge.css';
-import { pickGroupTitle, resolveTitleDisplayPolicy } from '../lib/groupTitleDisplay';
+import {
+  pickGroupTitle,
+  resolveGroupBadgeTone,
+  resolveTitleDisplayPolicy,
+} from '../lib/groupTitleDisplay';
 
 export interface GroupBadgeMember {
   role?: string;
@@ -14,19 +18,23 @@ export function GroupMessageBadge({
   member,
   showLevel = true,
   showTitle = true,
+  omitRoleTitle = false,
 }: {
   member: GroupBadgeMember;
   showLevel?: boolean;
   showTitle?: boolean;
+  omitRoleTitle?: boolean;
 }) {
+  const policy = resolveTitleDisplayPolicy(member.titleDisplay);
   const picked = pickGroupTitle({
-    policy: resolveTitleDisplayPolicy(member.titleDisplay),
+    policy,
     role: member.role,
     customTitle: member.customTitle,
     levelName: member.levelName,
     memberLevel: member.memberLevel,
     showTitle,
     showLevel,
+    omitRoleTitle,
   });
   // 等级文字与头衔两路独立：等级开关关掉时不画数字，但策略仍可退回等级头衔。
   const level =
@@ -38,9 +46,17 @@ export function GroupMessageBadge({
       : '';
   const title = picked?.text ?? '';
   if (!title && !level) return null;
-  // 被策略选中的头衔才决定配色；没有头衔时等级用中性色。
-  const tone = title ? (picked?.tone ?? 'neutral') : 'neutral';
-  const customTitleVisible = showTitle && title === (member.customTitle?.trim() ?? '');
+  // 配色只取决于身份与专属头衔，与最终选出的文字（含仅数字等级）无关。
+  const tone =
+    picked?.tone ??
+    resolveGroupBadgeTone({
+      policy,
+      role: member.role,
+      customTitle: member.customTitle,
+      showTitle,
+    });
+  const customTitleVisible =
+    showTitle && Boolean(title) && title === (member.customTitle?.trim() ?? '');
   const text = level && title && level !== title ? `${level} · ${title}` : title || level;
   return (
     <small

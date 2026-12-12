@@ -162,11 +162,13 @@ const GroupMemberRow = memo(function GroupMemberRow({
           {!titleIsRole || !roleTitle ? (
             <GroupMessageBadge
               member={{
+                role: member.role,
                 customTitle: member.customTitle,
                 levelName: member.levelName,
                 titleDisplay: member.titleDisplay,
               }}
               showTitle={!titleIsRole}
+              omitRoleTitle={Boolean(roleTitle)}
             />
           ) : null}
         </span>

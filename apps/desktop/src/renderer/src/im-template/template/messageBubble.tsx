@@ -784,6 +784,7 @@ function MessageBubbleBody({
             sender.memberLevel,
             sender.customTitle,
             sender.levelName,
+            sender.titleDisplay,
             sender.role,
           ],
         ]}

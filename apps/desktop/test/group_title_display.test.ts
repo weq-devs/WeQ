@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   pickGroupTitle,
+  resolveGroupBadgeTone,
   resolveTitleDisplayPolicy,
   type GroupTitleInput,
 } from '../src/renderer/src/lib/groupTitleDisplay';
@@ -84,10 +85,66 @@ describe('pickGroupTitle（策略 × 显示开关）', () => {
       ).toEqual({ text: label, tone: 'identity' });
   });
 
-  it('315 这类未识别 3xx 只显示等级，无视专属头衔', () => {
+  it('315 这类未识别 3xx 只显示等级，无视专属头衔文案，但配色仍按身份 > 专属头衔', () => {
     expect(
       pickGroupTitle({ ...base, policy: resolveTitleDisplayPolicy(315), customTitle: '装逼卫士' }),
-    ).toEqual({ text: 'Lv1', tone: 'neutral' });
+    ).toEqual({ text: 'Lv1', tone: 'custom-title' });
+    expect(pickGroupTitle({ ...base, policy: resolveTitleDisplayPolicy(315) })).toEqual({
+      text: 'Lv1',
+      tone: 'neutral',
+    });
+    expect(
+      pickGroupTitle({
+        ...base,
+        role: 'owner',
+        policy: resolveTitleDisplayPolicy(315),
+        levelName: '潜水',
+      }),
+    ).toEqual({ text: '潜水', tone: 'owner' });
+    expect(
+      pickGroupTitle({
+        ...base,
+        role: 'admin',
+        policy: resolveTitleDisplayPolicy(315),
+        customTitle: '值班',
+        levelName: '潜水',
+      }),
+    ).toEqual({ text: '潜水', tone: 'admin' });
+    expect(
+      pickGroupTitle({
+        ...base,
+        role: 'admin',
+        policy: resolveTitleDisplayPolicy(333),
+        customTitle: '讲师',
+      }),
+    ).toEqual({ text: '老师', tone: 'admin' });
+    expect(
+      resolveGroupBadgeTone({
+        policy: resolveTitleDisplayPolicy(315),
+        role: 'owner',
+        customTitle: '',
+        showTitle: true,
+      }),
+    ).toBe('owner');
+  });
+
+  it('omitRoleTitle 会跳过重复角色文字，但保留成员身份配色', () => {
+    expect(
+      pickGroupTitle({
+        ...base,
+        role: 'admin',
+        levelName: '活跃成员',
+        omitRoleTitle: true,
+      }),
+    ).toEqual({ text: '活跃成员', tone: 'admin' });
+    expect(
+      pickGroupTitle({
+        ...base,
+        role: 'owner',
+        customTitle: '项目组长',
+        omitRoleTitle: true,
+      }),
+    ).toEqual({ text: '项目组长', tone: 'owner' });
   });
 
   it('关掉头衔后身份 / 角色退回等级；关掉等级后只留身份', () => {

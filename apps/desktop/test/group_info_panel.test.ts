@@ -167,13 +167,36 @@ describe('群资料面板', () => {
     mountPanel();
     expect(document.querySelector('.group-info-member-row')?.textContent).toContain('测试成员');
   });
-  it('按实际角色显示管理身份，并保留 QQ 配置选出的头衔', () => {
+  it('按实际角色显示管理身份，并保留 QQ 配置选出的头衔与统一身份配色', () => {
     const cases = [
-      [{ role: 'owner', customTitle: '项目组长' }, ['群主', '项目组长']],
-      [{ role: 'admin', titleDisplay: 315, levelName: '活跃成员' }, ['管理员', '活跃成员']],
-      [{ role: 'admin', titleDisplay: 333, customTitle: '讲师' }, ['管理员', '老师']],
-      [{ role: 'owner', titleDisplay: 300, customTitle: '项目组长' }, ['群主']],
-      [{ role: 'member', titleDisplay: 301, levelName: '新成员' }, ['新成员']],
+      [
+        { role: 'owner', customTitle: '项目组长' },
+        [
+          ['群主', 'owner'],
+          ['项目组长', 'owner'],
+        ],
+      ],
+      [
+        { role: 'admin', titleDisplay: 315, levelName: '活跃成员' },
+        [
+          ['管理员', 'admin'],
+          ['活跃成员', 'admin'],
+        ],
+      ],
+      [
+        { role: 'admin', titleDisplay: 333, customTitle: '讲师' },
+        [
+          ['管理员', 'admin'],
+          ['老师', 'admin'],
+        ],
+      ],
+      [{ role: 'owner', titleDisplay: 300, customTitle: '项目组长' }, [['群主', 'owner']]],
+      [{ role: 'member', titleDisplay: 301, levelName: '新成员' }, [['新成员', 'neutral']]],
+      [
+        { role: 'member', titleDisplay: 315, customTitle: '热心同学', levelName: '活跃成员' },
+        [['活跃成员', 'custom-title']],
+      ],
+      [{ role: 'member', titleDisplay: 333, customTitle: '讲师' }, [['老师', 'identity']]],
     ] as const;
     const members = cases.map(([fields], index) => ({
       ...CONVERSATION.members[0],
@@ -186,8 +209,15 @@ describe('群资料面板', () => {
     });
     const rows = [...document.querySelectorAll('.group-info-member-row')];
     expect(
-      rows.map((row) => [...row.querySelectorAll('small')].map((badge) => badge.textContent)),
-    ).toEqual(cases.map(([, labels]) => labels));
+      rows.map((row) =>
+        [...row.querySelectorAll('small')].map((badge) => [
+          badge.textContent,
+          ['owner', 'admin', 'custom-title', 'identity', 'neutral'].find((tone) =>
+            badge.classList.contains(tone),
+          ),
+        ]),
+      ),
+    ).toEqual(cases.map(([, badges]) => badges));
     expect(rows[0]?.getAttribute('aria-description')).toBe('群主');
     expect(rows[1]?.getAttribute('aria-description')).toBe('管理员');
     expect(rows[4]?.hasAttribute('aria-description')).toBe(false);

@@ -2773,9 +2773,10 @@ html[data-theme='dark'] .composer-send:disabled {
 .mention-menu .mention-role-badge {
   min-width: 34px;
   padding: 3px 6px;
+  border: 0.5px solid #d3ac57;
   border-radius: 6px;
-  background: #fff2cf;
-  color: #c68100;
+  background: #ffe3a0;
+  color: #714800;
   font-size: 12px;
   font-weight: 700;
   line-height: 1;
@@ -2783,13 +2784,15 @@ html[data-theme='dark'] .composer-send:disabled {
 }
 
 .mention-menu .mention-role-badge.admin {
-  background: #e7f3ff;
-  color: #1687e8;
+  border-color: #80baac;
+  background: #c9eee5;
+  color: #075c4e;
 }
 
 .mention-menu .mention-role-badge.owner {
-  background: #fff2cf;
-  color: #c68100;
+  border-color: #d3ac57;
+  background: #ffe3a0;
+  color: #714800;
 }
 
 /* Empty chat placeholder: one large flat-colour QQ penguin, QQ-native style. */
