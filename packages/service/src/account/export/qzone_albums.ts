@@ -6,7 +6,11 @@ import type { QzoneMediaStore } from './qzone_media_store';
 import { DomainArchive } from './archive_domain';
 import { actor, recordRevision, stableId, type ArchiveOptions } from './archive';
 import { unixTime } from './archive_value';
-import { archiveResource, ArchiveDirectorySyncQueue } from './archive_resource';
+import {
+  archiveResource,
+  ArchiveDirectorySyncQueue,
+  ArchiveResourceVerifyCache,
+} from './archive_resource';
 
 export interface QzoneAlbumExportDeps {
   fetchAlbumPage(targetUin: string, offset: number, signal?: AbortSignal): Promise<QzoneAlbumPage>;
@@ -167,6 +171,7 @@ export async function exportQzoneAlbums(
   });
   const owner = actor(opts.targetUin);
   const directorySync = new ArchiveDirectorySyncQueue();
+  const verifyCache = new ArchiveResourceVerifyCache();
   for (const record of records) {
     const { id, name, desc, createTime, ...properties } = record.album;
     const album = archive.add(
@@ -250,6 +255,7 @@ export async function exportQzoneAlbums(
           },
           opts.directory,
           directorySync,
+          verifyCache,
         ),
       ];
       if (error)

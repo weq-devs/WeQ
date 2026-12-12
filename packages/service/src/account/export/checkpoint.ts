@@ -40,7 +40,10 @@ export class ExportCheckpoint {
     try {
       const packed = await pending;
       this.signal?.throwIfAborted();
-      return deserialize(packed) as T;
+      // v8 反序列化出的 Buffer 可能直接引用 packed 的底层内存，并发调用方会共享字节
+      // （一方改写会串到其他方）。每位调用方先从独立字节副本恢复，隔离语义与原先
+      // 「每调用方各自 serialize+deserialize」完全一致。
+      return deserialize(Buffer.from(packed)) as T;
     } finally {
       this.pending.delete(hash);
     }

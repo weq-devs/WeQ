@@ -6,6 +6,7 @@ import { readArchiveHeader, scanArchiveFile, streamArchiveEvents } from './archi
 import {
   archiveResource,
   ArchiveDirectorySyncQueue,
+  ArchiveResourceVerifyCache,
   fileDigest,
   publishArchiveResourceFile,
 } from './archive_resource';
@@ -72,6 +73,7 @@ async function publishArchiveBundleUpdate(
   };
   await visit(stage);
   const directorySync = new ArchiveDirectorySyncQueue();
+  const verifyCache = new ArchiveResourceVerifyCache();
   assert(
     files.some((file) => file.path === target.primaryRelative),
     '本轮缺少所选正式归档',
@@ -116,6 +118,7 @@ async function publishArchiveBundleUpdate(
             event.value,
             sourceRoot,
             directorySync,
+            verifyCache,
           );
       await publishArchiveResourceFile(
         file.source,

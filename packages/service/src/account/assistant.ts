@@ -403,6 +403,10 @@ function hookRunSnapshotExitFlush(flush: () => void): void {
     for (const flush of runSnapshotExitFlushes) flush();
   });
 }
+/** 待写集合清空后摘除实例的冲刷回调，避免已关闭账号的 AssistantService 被长期持有。 */
+function unhookRunSnapshotExitFlush(flush: () => void): void {
+  runSnapshotExitFlushes.delete(flush);
+}
 
 /**
  * 助手持久化分桶前缀。每个会话独占一个桶，桶 key 为 `assistant:<sessionId>`；
@@ -540,6 +544,8 @@ export class AssistantService {
   private readonly pendingTitles = new Map<string, AbortController>();
   /** 每个会话一份待落盘的断点快照（去抖合并高频 persistRun）。 */
   private readonly runSnapshotPending = new Map<string, PendingRunSnapshot>();
+  /** 有待写快照期间挂到进程退出钩子的冲刷回调；待写清空即摘除，防止已关闭账号的实例被长期持有。 */
+  private runSnapshotExitFlush: (() => void) | null = null;
 
   constructor(
     private readonly rootDir: string,
@@ -598,8 +604,8 @@ export class AssistantService {
     this.migrateLegacyConversation();
     // 启动即把已存的外部 MCP 配置交给 Hub，连接在首次用到时惰性建立。
     this.tools?.syncExternalMcp?.(this.config.mcpServers);
-    // 进程退出前把去抖窗口内的待写快照同步落盘（崩溃恢复语义不弱于旧同步写）。
-    hookRunSnapshotExitFlush(() => this.flushPendingRunSnapshotsSync());
+    // 退出钩子的注册改为「有待写快照时挂上、待写清空即摘除」（见
+    // ensureRunSnapshotExitFlush），避免反复开关账号时泄漏旧实例。
   }
 
   getConfig(): AssistantConfig {
@@ -1867,6 +1873,14 @@ export class AssistantService {
 
             emit({ kind: 'tool_call', id: call.id, name: call.function.name, args });
 
+            // 有副作用或无法确认只读的工具：执行前把刚入队的断点同步提交。否则进程若在
+            // 工具生效后、去抖落盘前被强制终止，磁盘上的断点缺少「该调用执行中」标记，
+            // 恢复时可能重复执行写操作。只读工具与普通进度快照仍走去抖路径。
+            const sideEffectingTool =
+              call.function.name !== ANALYZE_ATTACHED_IMAGE_SPEC.function.name &&
+              this.tools?.isReadOnly?.(call.function.name, permissionMode) !== true;
+            if (sideEffectingTool) this.commitPendingRunSnapshotSync(sessionId);
+
             // write_report：service 内部处理 —— 写盘 + emit artifact（卡片）。不 emit
             // tool_result（否则折叠过程里会出现一条与卡片重复的 JSON 预览）；仍 push 一条
             // 简短成功结果给模型，让它知道写成功、拿到文件名。
@@ -2195,8 +2209,9 @@ export class AssistantService {
    * 把当前任务状态落盘为断点快照。高频调用点（每个工具调用前后）按会话去抖合并：
    * 'running' 快照在 {@link RUN_SNAPSHOT_DEBOUNCE_MS} trailing edge 落盘一次，批量写
    * 异步进行、不阻塞主流程；'aborted' 是终态快照（「继续回答」的依据），保持旧有的
-   * 同步落盘语义。进程退出前统一同步冲刷待写项（见构造函数注册的退出钩子）。
-   * 失败静默——不能拖慢主流程。
+   * 同步落盘语义。进程退出前统一同步冲刷待写项（退出钩子按「有待写才注册」挂载，
+   * 见 ensureRunSnapshotExitFlush）。有副作用的工具在执行前会把断点同步提交，
+   * 见 commitPendingRunSnapshotSync。失败静默——不能拖慢主流程。
    */
   private persistRun(
     sessionId: string,
@@ -2213,14 +2228,49 @@ export class AssistantService {
         // 先作废旧待写项再同步落盘：已触发但尚未提交的异步写会因身份失效而放弃。
         this.runSnapshotPending.delete(sessionId);
         this.writeRunSnapshotSync(sessionId, pending);
+        this.releaseRunSnapshotExitFlushIfIdle();
         return;
       }
       this.runSnapshotPending.set(sessionId, pending);
+      this.ensureRunSnapshotExitFlush();
       pending.timer = setTimeout(() => {
         void this.flushRunSnapshot(sessionId, pending);
       }, RUN_SNAPSHOT_DEBOUNCE_MS);
       // 快照去抖计时器不得拖住进程退出；退出钩子负责最终落盘。
       pending.timer.unref?.();
+    } catch {
+      /* 断点快照写失败不影响本轮运行 */
+    }
+  }
+
+  /** 有待写快照时把本实例的冲刷回调挂到进程退出钩子（重复调用幂等）。 */
+  private ensureRunSnapshotExitFlush(): void {
+    if (this.runSnapshotExitFlush) return;
+    this.runSnapshotExitFlush = () => this.flushPendingRunSnapshotsSync();
+    hookRunSnapshotExitFlush(this.runSnapshotExitFlush);
+  }
+
+  /** 待写集合清空后摘除退出钩子上的冲刷回调，避免旧实例被模块级集合长期持有。 */
+  private releaseRunSnapshotExitFlushIfIdle(): void {
+    if (!this.runSnapshotExitFlush || this.runSnapshotPending.size > 0) return;
+    unhookRunSnapshotExitFlush(this.runSnapshotExitFlush);
+    this.runSnapshotExitFlush = null;
+  }
+
+  /**
+   * 把指定会话刚入队的待写快照立即同步落盘。身份语义与去抖路径一致：先从待写表
+   * 摘除（已触发未提交的异步写会自行放弃），再同步写。用于有副作用或无法确认只读
+   * 的工具执行前——进程若在工具生效后、去抖落盘前被杀，磁盘上必须已有「该调用
+   * 执行中」的断点，否则恢复时可能重复执行写操作。
+   */
+  private commitPendingRunSnapshotSync(sessionId: string): void {
+    try {
+      const pending = this.runSnapshotPending.get(sessionId);
+      if (!pending) return;
+      if (pending.timer) clearTimeout(pending.timer);
+      this.runSnapshotPending.delete(sessionId);
+      this.writeRunSnapshotSync(sessionId, pending);
+      this.releaseRunSnapshotExitFlushIfIdle();
     } catch {
       /* 断点快照写失败不影响本轮运行 */
     }
@@ -2252,6 +2302,7 @@ export class AssistantService {
       }
       this.runSnapshotPending.delete(sessionId);
       this.commitRunSnapshotFile(target, tmp, payload);
+      this.releaseRunSnapshotExitFlushIfIdle();
     } catch {
       /* 断点快照写失败不影响本轮运行 */
     }
@@ -2311,6 +2362,7 @@ export class AssistantService {
       this.writeRunSnapshotSync(sessionId, pending);
     }
     this.runSnapshotPending.clear();
+    this.releaseRunSnapshotExitFlushIfIdle();
   }
 
   private loadRun(sessionId: string): AssistantRunSnapshot | null {
@@ -2349,6 +2401,7 @@ export class AssistantService {
       const pending = this.runSnapshotPending.get(sessionId);
       if (pending?.timer) clearTimeout(pending.timer);
       this.runSnapshotPending.delete(sessionId);
+      this.releaseRunSnapshotExitFlushIfIdle();
       unlinkSync(this.runSnapshotPath(sessionId));
     } catch {
       /* 不存在即空 */

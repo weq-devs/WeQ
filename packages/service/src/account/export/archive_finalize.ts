@@ -8,7 +8,11 @@ import {
   type JsonObject,
 } from './archive';
 import { scanArchiveFile, streamArchiveEvents } from './archive_stream';
-import { archiveResource, ArchiveDirectorySyncQueue } from './archive_resource';
+import {
+  archiveResource,
+  ArchiveDirectorySyncQueue,
+  ArchiveResourceVerifyCache,
+} from './archive_resource';
 import { mediaRelPath } from './element_text';
 
 /** 仅处理本轮尚未发布的正式产物，不回读 QQ，不重新请求转发/下载或模型。 */
@@ -39,6 +43,7 @@ export async function finalizeArchiveMessages(
     if (event.type === 'revision') inspect(event.value.data);
   const receipts: JsonObject[] = [];
   const directorySync = new ArchiveDirectorySyncQueue();
+  const verifyCache = new ArchiveResourceVerifyCache();
   for (const receipt of scan.resources.values()) {
     const type = mediaTypes.get(String(receipt.id));
     const sourceType =
@@ -57,7 +62,14 @@ export async function finalizeArchiveMessages(
         : undefined;
     receipts.push(
       options.media
-        ? await archiveResource(dirname(path), localPath, receipt, dirname(path), directorySync)
+        ? await archiveResource(
+            dirname(path),
+            localPath,
+            receipt,
+            dirname(path),
+            directorySync,
+            verifyCache,
+          )
         : receipt,
     );
   }

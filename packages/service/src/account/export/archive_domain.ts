@@ -15,7 +15,11 @@ import {
 import { sourceValue, unixTime, nativeValue } from './archive_value';
 import { qzoneImageCompletionScope } from '../../common/qzone_media_scope';
 import type { GeneratedContentSnapshot } from '../generated_content';
-import { archiveResource, ArchiveDirectorySyncQueue } from './archive_resource';
+import {
+  archiveResource,
+  ArchiveDirectorySyncQueue,
+  ArchiveResourceVerifyCache,
+} from './archive_resource';
 import { dirname } from 'node:path';
 import type { EmotionWithInteraction, QzoneExportData, QzoneWriteOpts } from './qzone_export';
 import type { CollectionExportRow, CollectionExportCoverage } from './collection_export';
@@ -117,6 +121,7 @@ async function webMedia(
   const content: JsonObject[] = [],
     resources: JsonObject[] = [];
   const directorySync = new ArchiveDirectorySyncQueue();
+  const verifyCache = new ArchiveResourceVerifyCache();
   for (const [index, item] of items.entries()) {
     const id = stableId('resource', [...identity, 'media', item.sourceId ?? index]);
     const receipt: JsonObject = {
@@ -128,7 +133,9 @@ async function webMedia(
       ...(item.name ? { name: item.name } : {}),
       ...(item.error ? { error: item.error } : {}),
     };
-    resources.push(await archiveResource(root, item.localPath, receipt, root, directorySync));
+    resources.push(
+      await archiveResource(root, item.localPath, receipt, root, directorySync, verifyCache),
+    );
     content.push({
       type: 'media',
       mediaType: item.mediaType,

@@ -9,7 +9,11 @@ import type { ResourceExportRunContext, ResourceExportSummary } from '../export/
 import { DomainArchive } from '../export/archive_domain';
 import { stableId, type ArchiveOptions, type JsonObject } from '../export/archive';
 import { unixTime } from '../export/archive_value';
-import { archiveResource, ArchiveDirectorySyncQueue } from '../export/archive_resource';
+import {
+  archiveResource,
+  ArchiveDirectorySyncQueue,
+  ArchiveResourceVerifyCache,
+} from '../export/archive_resource';
 import type { MailAddress } from './types';
 
 export interface MailArchiveOptions extends ArchiveOptions {
@@ -115,6 +119,7 @@ export async function exportMailMessages(
     selection: { ids: [...ids], filter: { ...filter } },
   });
   const directorySync = new ArchiveDirectorySyncQueue();
+  const verifyCache = new ArchiveResourceVerifyCache();
   const current = () => {
     signal.throwIfAborted();
     check();
@@ -215,6 +220,7 @@ export async function exportMailMessages(
               },
               directory,
               directorySync,
+              verifyCache,
             ),
           );
         } catch (error) {

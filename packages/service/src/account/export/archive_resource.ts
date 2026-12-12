@@ -43,50 +43,52 @@ export class ArchiveDirectorySyncQueue {
   }
 }
 
-/** 已验证归档资源的进程内指纹：ino+size+mtimeNs 未变说明还是同一份字节，跳过重哈希。 */
+/** 已验证归档资源的指纹：ino+size+mtimeNs 未变说明还是同一份字节，跳过重哈希。 */
 interface VerifiedResource {
   ino: bigint;
   size: bigint;
   mtimeNs: bigint;
   sha256: string;
 }
-/** 缓存未命中只是回退到整读校验，淘汰不影响正确性。 */
-const VERIFIED_RESOURCE_LIMIT = 50_000;
-const verifiedResources = new Map<string, VerifiedResource>();
+/**
+ * 本轮导出的已验证资源指纹缓存。安全边界：只信任本轮导出中由导出管线亲自发布
+ * 或整读校验过的文件——进程级跨任务复用会被「覆写内容 + utimes 恢复原时间」绕过
+ * （ino/size/mtimeNs 全不变而字节已改），因此跨导出任务复用的正式资源必须重新核对
+ * SHA-256。缓存未命中只是回退到整读校验，淘汰不影响正确性。
+ */
+export class ArchiveResourceVerifyCache {
+  private static readonly LIMIT = 50_000;
+  private readonly verified = new Map<string, VerifiedResource>();
 
-function rememberVerifiedResource(
-  path: string,
-  info: { ino: bigint; size: bigint; mtimeNs: bigint },
-  sha256: string,
-): void {
-  verifiedResources.delete(path);
-  verifiedResources.set(path, {
-    ino: info.ino,
-    size: info.size,
-    mtimeNs: info.mtimeNs,
-    sha256,
-  });
-  if (verifiedResources.size > VERIFIED_RESOURCE_LIMIT) {
-    const oldest = verifiedResources.keys().next();
-    if (!oldest.done) verifiedResources.delete(oldest.value);
+  remember(
+    path: string,
+    info: { ino: bigint; size: bigint; mtimeNs: bigint },
+    sha256: string,
+  ): void {
+    this.verified.delete(path);
+    this.verified.set(path, { ino: info.ino, size: info.size, mtimeNs: info.mtimeNs, sha256 });
+    if (this.verified.size > ArchiveResourceVerifyCache.LIMIT) {
+      const oldest = this.verified.keys().next();
+      if (!oldest.done) this.verified.delete(oldest.value);
+    }
   }
-}
 
-/** 元数据未变且指纹匹配已验证内容时，已归档资源无需每次增量导出都整读重哈希。 */
-function verifiedResourceUnchanged(
-  path: string,
-  info: { ino: bigint; size: bigint; mtimeNs: bigint },
-  receipt: JsonObject,
-): boolean {
-  const cached = verifiedResources.get(path);
-  return (
-    cached !== undefined &&
-    cached.sha256 === receipt.sha256 &&
-    String(info.size) === receipt.size &&
-    info.ino === cached.ino &&
-    info.size === cached.size &&
-    info.mtimeNs === cached.mtimeNs
-  );
+  /** 元数据未变且指纹匹配本轮已验证内容时，无需重复整读重哈希。 */
+  unchanged(
+    path: string,
+    info: { ino: bigint; size: bigint; mtimeNs: bigint },
+    receipt: JsonObject,
+  ): boolean {
+    const cached = this.verified.get(path);
+    return (
+      cached !== undefined &&
+      cached.sha256 === receipt.sha256 &&
+      String(info.size) === receipt.size &&
+      info.ino === cached.ino &&
+      info.size === cached.size &&
+      info.mtimeNs === cached.mtimeNs
+    );
+  }
 }
 
 export async function fileDigest(
@@ -164,6 +166,7 @@ export async function archiveResource(
   receipt: JsonObject,
   sourceRoot = root,
   syncQueue?: ArchiveDirectorySyncQueue,
+  verifyCache?: ArchiveResourceVerifyCache,
 ): Promise<JsonObject> {
   if (receipt.status === 'saved') {
     assert(receipt.path === `media/${receipt.sha256}`, '资源路径不符内容寻址');
@@ -177,9 +180,10 @@ export async function archiveResource(
         within && !within.startsWith(`..${sep}`) && !isAbsolute(within) && info.isFile(),
         '正式资源不是包内普通文件',
       );
-      // 快路径：本进程已验证过该文件且 ino+size+mtimeNs 均未变，跳过重哈希；
-      // 未验证过（如跨进程重启）或元数据变化时回退到整读校验。
-      if (verifiedResourceUnchanged(file, info, receipt)) return receipt;
+      // 快路径：本轮导出已验证过该文件且 ino+size+mtimeNs 均未变，跳过重哈希；
+      // 未传本轮缓存（跨任务复用）或元数据变化时必须整读校验——元数据可被覆写+
+      // utimes 伪造，不能凭它信任上一轮导出的结论。
+      if (verifyCache?.unchanged(file, info, receipt)) return receipt;
       const actual = await fileDigest(source);
       assert(actual.sha256 === receipt.sha256 && actual.size === receipt.size, '正式资源校验失败');
       // 校验期间文件稳定才记录指纹（元数据漂移后自此收敛回快路径）；仍在变化的文件下次继续重哈希。
@@ -189,7 +193,7 @@ export async function archiveResource(
         refreshed.size === info.size &&
         refreshed.mtimeNs === info.mtimeNs
       )
-        rememberVerifiedResource(file, refreshed, String(receipt.sha256));
+        verifyCache?.remember(file, refreshed, String(receipt.sha256));
       return receipt;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
@@ -247,7 +251,7 @@ export async function archiveResource(
       await unlink(temporary).catch(() => {});
     }
   }
-  // 记录目标文件的已验证指纹，本进程内下次增量导出的 'saved' 快路径凭它跳过重哈希。
-  rememberVerifiedResource(target, await lstat(target, { bigint: true }), digest.sha256);
+  // 记录目标文件的本轮已验证指纹，同一轮导出内 'saved' 快路径凭它跳过重哈希。
+  verifyCache?.remember(target, await lstat(target, { bigint: true }), digest.sha256);
   return { ...receipt, status: 'saved', path, ...digest };
 }

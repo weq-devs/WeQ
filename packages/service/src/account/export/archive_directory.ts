@@ -1,7 +1,11 @@
 import { readdir, lstat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { DomainArchive } from './archive_domain';
-import { archiveResource, ArchiveDirectorySyncQueue } from './archive_resource';
+import {
+  archiveResource,
+  ArchiveDirectorySyncQueue,
+  ArchiveResourceVerifyCache,
+} from './archive_resource';
 import {
   recordRevision,
   canonical,
@@ -44,6 +48,7 @@ export async function selectedResourceEntries(
 ): Promise<ArchiveEntry[]> {
   const archive = new DomainArchive(options);
   const directorySync = new ArchiveDirectorySyncQueue();
+  const verifyCache = new ArchiveResourceVerifyCache();
   for (const source of metadata) {
     const identity = archive.identity('selected-resource', source.sourceId);
     const variants = [
@@ -70,6 +75,7 @@ export async function selectedResourceEntries(
           },
           root,
           directorySync,
+          verifyCache,
         ),
       );
     }
@@ -111,6 +117,7 @@ export async function writeResourceDirectoryArchive(
 ): Promise<void> {
   const archive = new DomainArchive(options);
   const directorySync = new ArchiveDirectorySyncQueue();
+  const verifyCache = new ArchiveResourceVerifyCache();
   const byPath = new Map(metadata.filter((item) => item.path).map((item) => [item.path!, item]));
   const visited = new Set<string>();
   const directories = new Map<string, string>();
@@ -164,6 +171,7 @@ export async function writeResourceDirectoryArchive(
           },
           root,
           directorySync,
+          verifyCache,
         ),
       );
     }

@@ -364,48 +364,13 @@ function layoutWords(
 
   const placed: PlacedWord[] = [];
   const rects: Array<{ x: number; y: number; w: number; h: number }> = [];
-  // 均匀网格做空间索引：碰撞检测只比对候选矩形覆盖格子里的已放置矩形（rectsOverlap 带
-  // 3px 外扩，登记与查询都按此外扩范围覆盖格子，判定结果与全量扫描一致），放置顺序与
-  // 视觉结果不变，但整体复杂度从 O(n²) 降到接近 O(n)。
-  const CELL = 32;
-  const PAD = 3;
-  const grid = new Map<string, number[]>();
-  const stamps: number[] = [];
-  let query = 0;
-  const cellRange = (rect: { x: number; y: number; w: number; h: number }) => ({
-    x0: Math.floor((rect.x - PAD) / CELL),
-    x1: Math.floor((rect.x + rect.w + PAD) / CELL),
-    y0: Math.floor((rect.y - PAD) / CELL),
-    y1: Math.floor((rect.y + rect.h + PAD) / CELL),
-  });
-  const collides = (rect: { x: number; y: number; w: number; h: number }): boolean => {
-    query += 1;
-    const { x0, x1, y0, y1 } = cellRange(rect);
-    for (let gx = x0; gx <= x1; gx += 1) {
-      for (let gy = y0; gy <= y1; gy += 1) {
-        const bucket = grid.get(`${gx},${gy}`);
-        if (!bucket) continue;
-        for (const index of bucket) {
-          if (stamps[index] === query) continue;
-          stamps[index] = query;
-          if (rectsOverlap(rects[index], rect)) return true;
-        }
-      }
-    }
-    return false;
-  };
+  // 碰撞检测保持线性扫描：本组件最多 80 个词，本地微基准（80 个双字词、640×300，
+  // 51 次中位数）下网格索引的字符串键 + Map 查询开销（1.96ms）反而高于线性扫描
+  // （0.65ms）；规模上限固定，O(n²) 的最坏情况可控。宽度分桶与布局缓存仍保留。
+  const collides = (rect: { x: number; y: number; w: number; h: number }): boolean =>
+    rects.some((other) => rectsOverlap(other, rect));
   const insert = (rect: { x: number; y: number; w: number; h: number }) => {
-    const index = rects.length;
     rects.push(rect);
-    const { x0, x1, y0, y1 } = cellRange(rect);
-    for (let gx = x0; gx <= x1; gx += 1) {
-      for (let gy = y0; gy <= y1; gy += 1) {
-        const key = `${gx},${gy}`;
-        const bucket = grid.get(key);
-        if (bucket) bucket.push(index);
-        else grid.set(key, [index]);
-      }
-    }
   };
   const cx = width / 2;
   const cy = height / 2;
