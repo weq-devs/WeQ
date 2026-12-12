@@ -106,6 +106,8 @@ beforeEach(() => {
       return {
         ...animation,
         isLoaded: true,
+        currentFrame: 0,
+        goToAndPlay: animation.play,
         totalFrames: 120,
         frameRate: 60,
         setSubframe: vi.fn(),
@@ -163,6 +165,51 @@ afterEach(async () => {
 
 const face = (active = true, faceId = 358, innerId?: string) =>
   h(TabActivity, { active }, h(FaceEmoji, { element: { faceId, innerId }, animated: true }));
+
+it('将彩蛋叠在聊天消息区前方并在播完后移除覆盖层', async () => {
+  const layers = [
+    { ind: 73, ty: 4 },
+    { ind: 89, ty: 4 },
+    { ind: 17, ty: 0 },
+  ];
+  vi.mocked(fetch).mockResolvedValueOnce({
+    ok: true,
+    text: async () => JSON.stringify({ w: 550, h: 550, layers }),
+  } as Response);
+
+  await act(async () =>
+    root.render(
+      h(
+        'div',
+        { className: 'chat-pane' },
+        h(
+          'div',
+          { className: 'message-scroll' },
+          h(FaceEmoji, {
+            element: { faceId: 534, surpriseId: new TextEncoder().encode('100') },
+            size: 135,
+            maxWidth: 256,
+          }),
+        ),
+      ),
+    ),
+  );
+
+  const overlay = node.querySelector('.chat-pane > .face-surprise-overlay-chat');
+  expect(overlay?.querySelector('svg')).toBe(animations[0]?.frame);
+  expect(node.querySelector('.message-scroll .face-surprise img')).not.toBeNull();
+  expect(player.loadAnimation.mock.calls[0]?.[0].animationData.layers).toEqual([
+    { ...layers[0], hd: true },
+    { ...layers[1], hd: true },
+    layers[2],
+  ]);
+  expect(animations[0]?.play).toHaveBeenCalledOnce();
+
+  await act(async () => animations[0]?.complete());
+  expect(node.querySelector('.face-surprise-overlay-chat')).toBeNull();
+  expect(node.querySelector('.message-scroll .face-surprise img')).not.toBeNull();
+  expect(animations[0]?.destroy).toHaveBeenCalledOnce();
+});
 
 async function visibility(hidden: boolean) {
   documentHidden = hidden;

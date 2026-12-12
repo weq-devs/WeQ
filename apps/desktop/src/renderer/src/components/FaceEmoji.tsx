@@ -13,7 +13,7 @@
  *     `<id>/lottie/<id>_<innerId>.json`. Variant clips loop, while dice, RPS and
  *     basketball hold on their final result. Missing/invalid values use the base clip.
  *   - A face carrying `surpriseId` plays `<surpriseId>_padLandScape.json` once
- *     behind the centered face on desktop. Touch screens use the portrait JSON.
+ *     over the face on desktop. Touch screens use the portrait JSON.
  *   - subType=5 poke faces (戳一戳) render a static PNG from the bundled
  *     `resources/pokeemoji/<faceId>.png` set (ids 0-6; out-of-range → 0).
  *
@@ -23,6 +23,8 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import type { AnimationItem } from 'lottie-web';
 import { Smile } from 'lucide-react';
 import type { FaceElement } from '@weq/codec';
 import { bundledSystemFaceText, suppliedSystemFaceText } from '@weq/service/system-face-text';
@@ -35,6 +37,7 @@ import {
 } from '@renderer/lib/pokeFace';
 import { cn } from '@renderer/lib/utils';
 import { useLottieActive } from '../hooks/useLottiePlayback';
+import { scheduleBackgroundLoad } from '../lib/backgroundLoad';
 import { subscribeFaceLottie } from '../lib/faceLottie';
 import { resolveUnicodeFaceGlyph } from './unicodeFaceMap';
 
@@ -101,11 +104,11 @@ export function FaceEmoji({
   const boxStyle = dim ? { width: dim, height: dim } : undefined;
 
   const surprise = decodeSurpriseId(surpriseId);
-  // The large background belongs to standalone sticker faces. Inline faces keep
-  // their text-line geometry.
+  // 彩蛋只在独立的大表情上播放。
   if (surprise && !suppressSurprise && maxWidth !== undefined) {
     return (
       <FaceSurprise
+        key={`${faceId}:${surprise}`}
         element={element}
         surpriseId={surprise}
         size={size}
@@ -253,34 +256,139 @@ function FaceSurprise({
   isSender: boolean;
 }) {
   const faceId = String(element.faceId);
+  const anchorRef = useRef<HTMLSpanElement>(null);
+  const overlayRef = useRef<HTMLSpanElement>(null);
+  const playerRef = useRef<HTMLSpanElement>(null);
+  const frame = useRef(0);
+  const [pane, setPane] = useState<HTMLElement | null>(null);
+  const [finished, setFinished] = useState(false);
+  const active = useLottieActive(anchorRef, !finished, '0px');
   const touchScreen =
     typeof window !== 'undefined' &&
     typeof window.matchMedia === 'function' &&
     window.matchMedia('(pointer: coarse)').matches;
   const surpriseFile = touchScreen ? `${surpriseId}.json` : `${surpriseId}_padLandScape.json`;
+  const source = emojiUrl(faceId, 'lottie', 'surprise', surpriseFile);
+
+  useEffect(() => {
+    setPane(anchorRef.current?.closest<HTMLElement>('.chat-pane') ?? null);
+  }, []);
+
+  useEffect(() => {
+    const anchor = anchorRef.current;
+    const overlay = overlayRef.current;
+    const player = playerRef.current;
+    if (!active || !anchor || !overlay || !player) return;
+
+    const document = anchor.ownerDocument;
+    const place = () => {
+      const face = anchor.getBoundingClientRect();
+      const area = overlay.getBoundingClientRect();
+      player.style.left = `${face.left + face.width / 2 - area.left}px`;
+      player.style.top = `${face.top + face.height / 2 - area.top}px`;
+    };
+    place();
+    document.addEventListener('scroll', place, { capture: true, passive: true });
+    const resize = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(place);
+    resize?.observe(anchor);
+    resize?.observe(overlay);
+
+    const controller = new AbortController();
+    const { signal } = controller;
+    let animation: AnimationItem | undefined;
+    let cancelLoad: (() => void) | undefined;
+    const finish = () => {
+      if (!signal.aborted) setFinished(true);
+    };
+    void Promise.all([
+      import('lottie-web/build/player/lottie_light'),
+      fetch(source, { signal }).then((response) => {
+        if (!response.ok) throw new Error(`Lottie fetch ${response.status}`);
+        return response.text();
+      }),
+    ])
+      .then(([{ default: lottie }, json]) => {
+        if (signal.aborted) return;
+        cancelLoad = scheduleBackgroundLoad(() => {
+          if (signal.aborted) return;
+          try {
+            const data = JSON.parse(json);
+            if (!(data.w > 0 && data.h > 0 && Number.isFinite(data.w + data.h))) {
+              finish();
+              return;
+            }
+            player.style.setProperty('--face-surprise-aspect', String(data.w / data.h));
+            removeSurpriseBackdrop(data, faceId, surpriseId);
+            // SVG 保留颜色和透明度使用不同停靠点的渐变。
+            animation = lottie.loadAnimation({
+              container: player,
+              renderer: 'svg',
+              animationData: data,
+              autoplay: false,
+              loop: false,
+            });
+            const play = () => animation?.goToAndPlay(frame.current, true);
+            if (animation.isLoaded) play();
+            else animation.addEventListener('DOMLoaded', play);
+            animation.addEventListener('complete', finish);
+            animation.addEventListener('data_failed', finish);
+            animation.addEventListener('error', finish);
+          } catch {
+            finish();
+          }
+        }, 0);
+      })
+      .catch(finish);
+
+    return () => {
+      controller.abort();
+      cancelLoad?.();
+      if (animation) {
+        frame.current = animation.currentFrame;
+        animation.destroy();
+      }
+      document.removeEventListener('scroll', place, true);
+      resize?.disconnect();
+    };
+  }, [active, pane, source, faceId, surpriseId]);
+
+  const overlay = active ? (
+    <span
+      ref={overlayRef}
+      className={cn('face-surprise-overlay', pane && 'face-surprise-overlay-chat')}
+      aria-hidden="true"
+    >
+      <span ref={playerRef} className="face-surprise-player" />
+    </span>
+  ) : null;
 
   return (
-    <div className={cn('face-surprise', className)} role="img" aria-label={`表情 ${faceId}`}>
-      <FaceLottie
-        sources={[emojiUrl(faceId, 'lottie', 'surprise', surpriseFile)]}
-        label={`表情 ${faceId} 彩蛋`}
-        style={{ width: '100%', height: '100%' }}
-        className="face-surprise-background"
+    <span ref={anchorRef} className={cn('face-surprise', className)}>
+      <FaceEmoji
+        element={element}
+        size={size}
+        maxWidth={maxWidth}
+        animated={animated}
+        fallbackText={fallbackText}
+        isSender={isSender}
+        suppressSurprise
       />
-      <div className="face-surprise-center">
-        <FaceEmoji
-          element={{ ...element, surpriseId: undefined }}
-          size={size}
-          maxWidth={maxWidth}
-          animated={animated}
-          className="face-surprise-face"
-          fallbackText={fallbackText}
-          isSender={isSender}
-          suppressSurprise
-        />
-      </div>
-    </div>
+      {pane ? createPortal(overlay, pane) : overlay}
+    </span>
   );
+}
+
+function removeSurpriseBackdrop(
+  data: { layers?: { ind?: number; ty?: number; hd?: boolean }[] },
+  faceId: string,
+  surpriseId: string,
+) {
+  if (faceId !== '534' || surpriseId !== '100' || !Array.isArray(data.layers)) return;
+  // 「英雄大招」横竖版的铺底渐变。保留图层本身供子图层读取父级变换。
+  const backdrop = new Set([1, 2, 3, 4, 73, 76, 89]);
+  for (const layer of data.layers) {
+    if (layer.ty === 4 && backdrop.has(layer.ind ?? 0)) layer.hd = true;
+  }
 }
 
 function FaceImage({

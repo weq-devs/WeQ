@@ -4,8 +4,12 @@ import { useTabActive } from '../components/RetainedTabs.shared';
 import { useRenderDocument } from '../lib/renderDocument';
 import { useNearViewport } from './useNearViewport';
 
-export function useLottieActive(container: RefObject<HTMLElement | null>, enabled = true) {
-  const { near } = useNearViewport(container, { enabled });
+export function useLottieActive(
+  container: RefObject<HTMLElement | null>,
+  enabled = true,
+  rootMargin?: string,
+) {
+  const { near } = useNearViewport(container, { enabled, rootMargin });
   const tabActive = useTabActive();
   const document = useRenderDocument();
   const [documentVisible, setDocumentVisible] = useState(document.visibilityState !== 'hidden');

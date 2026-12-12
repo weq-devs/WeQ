@@ -622,45 +622,44 @@ html[data-theme='dark'] .emoji-panel {
   height: 100%;
 }
 
-/* Surprise faces keep the ordinary face centered over a one-shot background. */
 .face-surprise {
   position: relative;
-  display: inline-grid;
-  width: min(360px, 70vw);
-  height: min(360px, 70vw);
-  place-items: center;
+  display: inline-block;
+  max-width: 100%;
   vertical-align: middle;
-  user-select: none;
+  line-height: 0;
 }
 
-.face-surprise-background,
-.face-surprise-center {
+.face-surprise-overlay {
   position: absolute;
   inset: 0;
-  display: grid;
-  place-items: center;
-}
-
-.face-surprise-background {
-  z-index: 0;
-  pointer-events: none;
-  opacity: 0.96;
-}
-
-.face-surprise-center {
-  z-index: 1;
+  z-index: 2;
+  overflow: clip;
+  container-type: size;
   pointer-events: none;
 }
 
-.face-surprise-face {
-  filter: drop-shadow(0 2px 8px rgb(0 0 0 / 18%));
+.chat-pane > .face-surprise-overlay-chat {
+  grid-area: 2 / 1 / 3 / 2;
 }
 
-@media (pointer: coarse) {
-  .face-surprise {
-    width: min(92vw, 550px);
-    height: min(82vh, 1180px);
-  }
+.face-surprise-player {
+  --face-surprise-aspect: 1;
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: max(100cqw, calc(115cqh * var(--face-surprise-aspect)));
+  aspect-ratio: var(--face-surprise-aspect);
+  translate: -50% -50%;
+  /* 淡出素材画布边缘，避免伸出画布的光效出现直线切边。 */
+  mask-image:
+    linear-gradient(to right, transparent, black 7%, black 93%, transparent),
+    linear-gradient(to bottom, transparent, black 7%, black 93%, transparent);
+  mask-composite: intersect;
+}
+
+.face-surprise-player > svg {
+  display: block;
 }
 
 /* Text-size fallback shown when a face image fails to load. */
