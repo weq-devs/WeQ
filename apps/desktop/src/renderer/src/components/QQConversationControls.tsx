@@ -184,7 +184,7 @@ export function QQConversationControls({
         readback: async () => {
           const updated = await snapshot.refetch();
           if (updated.error) throw updated.error;
-          return updated.data?.[field] === value;
+          return updated.data != null && (updated.data[field] ?? '') === value;
         },
       },
     );

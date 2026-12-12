@@ -1,5 +1,6 @@
 import { act, createElement as h, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { QQRemarkDialog } from '../src/renderer/src/components/QQRemarkDialog';
 import type { QQWriteBinding, QQWriteOutcome } from '../src/renderer/src/hooks/useQQWriteSession';
@@ -7,11 +8,17 @@ import { useViewState } from '../src/renderer/src/state/view';
 
 const state = vi.hoisted(() => ({
   configId: 'source-a',
-  remark: '原备注',
+  remark: '原备注' as string | null,
   friend: true,
   confirm: vi.fn(async () => true),
   write: vi.fn(async (_input: unknown): Promise<QQWriteOutcome> => ({ state: 'accepted' })),
-  refetch: vi.fn(async () => ({ error: null })),
+  refetch: vi.fn(
+    async (): Promise<{ error: null; data: { remark: string | null } }> => ({
+      error: null,
+      data: { remark: state.remark },
+    }),
+  ),
+  lastReadback: null as boolean | null,
 }));
 vi.mock('../src/renderer/src/components/Dialog', () => ({
   Modal: ({ children }: { children: ReactNode }) => h('div', { role: 'dialog' }, children),
@@ -35,9 +42,9 @@ vi.mock('../src/renderer/src/hooks/useQQWriteSession', () => ({
       options?: { readback?: () => Promise<boolean> },
     ) => {
       await action({ expectedAccountUin: '10001', expectedAccountConfigId: state.configId });
-      await options?.readback?.();
+      state.lastReadback = options?.readback ? await options.readback() : true;
       await refresh?.();
-      return true;
+      return state.lastReadback;
     },
   }),
 }));
@@ -79,6 +86,7 @@ beforeEach(() => {
   state.refetch
     .mockReset()
     .mockImplementation(async () => ({ error: null, data: { remark: state.remark } }));
+  state.lastReadback = null;
   state.confirm.mockReset().mockResolvedValue(true);
   useViewState.setState({ openedUin: '10001' });
 });
@@ -90,23 +98,30 @@ afterEach(() => {
 function fixture(kind: 'group' | 'c2c') {
   const host = document.createElement('div');
   document.body.append(host);
+  const queryClient = new QueryClient();
+  const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
   const root = createRoot(host),
     close = vi.fn();
   const render = () =>
     act(() =>
       root.render(
-        h(QQRemarkDialog, {
-          target: { kind, conv: kind === 'group' ? '123' : 'u_peer', name: '目标会话' },
-          onClose: close,
-        }),
+        h(
+          QueryClientProvider,
+          { client: queryClient },
+          h(QQRemarkDialog, {
+            target: { kind, conv: kind === 'group' ? '123' : 'u_peer', name: '目标会话' },
+            onClose: close,
+          }),
+        ),
       ),
     );
   cleanups.push(() => {
     act(() => root.unmount());
+    queryClient.clear();
     host.remove();
   });
   render();
-  return { host, render, close };
+  return { host, render, close, invalidateSpy };
 }
 function input(host: HTMLElement, value: string) {
   const node = host.querySelector('input')!;
@@ -139,6 +154,8 @@ describe('右键备注编辑器', () => {
         }),
       );
       expect(state.refetch).toHaveBeenCalledOnce();
+      expect(state.lastReadback).toBe(true);
+      expect(f.invalidateSpy).toHaveBeenCalled();
       await act(async () =>
         f.host.querySelector<HTMLButtonElement>('[aria-label="关闭备注编辑"]')!.click(),
       );
@@ -146,6 +163,13 @@ describe('右键备注编辑器', () => {
       expect(f.close).toHaveBeenCalledOnce();
     },
   );
+  it.each(['group', 'c2c'] as const)('%s 清空备注后读回返回 null 仍视为已清空', async (kind) => {
+    const f = fixture(kind);
+    state.refetch.mockResolvedValueOnce({ error: null, data: { remark: null } });
+    input(f.host, '');
+    await act(async () => f.host.querySelector<HTMLButtonElement>('[aria-label^="保存"]')!.click());
+    expect(state.lastReadback).toBe(true);
+  });
   it('未保存的修改关闭前确认，同号切数据源不保留旧草稿', async () => {
     const f = fixture('c2c');
     input(f.host, '未保存');
