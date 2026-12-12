@@ -91,6 +91,7 @@ const automaticFields: readonly ContactCardContent[] = [
   'level',
   'likes',
   'energy',
+  'sports',
   'company',
   'description',
   'email',

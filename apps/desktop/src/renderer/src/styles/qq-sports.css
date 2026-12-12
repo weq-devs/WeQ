@@ -4,12 +4,6 @@
   color: var(--weq-fg-primary);
   font-size: 13px;
 }
-.weq-sports-inline {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-.weq-sports-muted,
 .weq-sports-hint {
   color: var(--weq-fg-secondary);
 }

@@ -102,6 +102,7 @@ export function ContactWorkspace({
             'likes',
             'privileges',
             'energy',
+            'sports',
             'botDescription',
             'botFeatures',
           ])}
@@ -136,7 +137,7 @@ export function ContactWorkspace({
     if (key === 'group') return <ContactGroupWorkspace contact={contact} />;
     return (
       <>
-        {content(['sports', 'qqShow', 'labels', 'photos'])}
+        {content(['qqShow', 'labels', 'photos'])}
         {hasQQ && contact.kind !== 'bot' ? <ContactDressRow person={contact} /> : null}
         {human ? (
           <ProfileDisplayEntry field="anonymousQuestions" unframed>

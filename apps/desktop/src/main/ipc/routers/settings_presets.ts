@@ -84,6 +84,7 @@ const contactFields = [
   'marks',
   'energy',
   'likes',
+  'sports',
   'company',
   'email',
   'description',

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AlertCircle, Check, Footprints, Minus, Plus, RefreshCw, Send } from 'lucide-react';
 import { client, trpc } from '../trpc/client';
 import { useQQWriteSession } from '../hooks/useQQWriteSession';
+import { PROFILE_QUERY_OPTIONS } from '../lib/profileQuery';
 import { EditorDialog } from './EditorDialog';
 import { NumericText } from './NumericText';
 import { ContactRow } from './contactProfile/ContactRow';
@@ -16,46 +17,40 @@ function useSports(uin: string) {
     uin,
   };
   const query = trpc.account.profileExtras.sports.useQuery(input, {
+    ...PROFILE_QUERY_OPTIONS,
     enabled: session.available && /^[1-9]\d{0,19}$/.test(uin),
-    staleTime: 30_000,
-    cacheTime: 60_000,
-    retry: false,
-    refetchOnWindowFocus: false,
   });
-  return { session, query, input };
+  const data = query.data?.targetUin === uin ? query.data : null;
+  return { session, query, input, data };
 }
 
 export function SportsProfileRow({ uin }: { uin: string }) {
-  const { session, query } = useSports(uin);
+  const { session, data } = useSports(uin);
+  const [open, setOpen] = useState(false);
+  const self = session.available && session.binding?.expectedAccountUin === uin;
   return (
-    <ContactRow label="今日步数" icon={<Footprints size={13} />}>
-      <span className="weq-sports-inline">
-        {query.data ? (
-          <NumericText>{`${query.data.steps.toLocaleString()} 步`}</NumericText>
-        ) : (
-          <span className="weq-sports-muted">
-            {!session.available ? 'QQ 未连接' : query.isFetching ? '读取中…' : '暂未读到步数'}
-          </span>
-        )}
-        {session.available ? (
-          <button
-            type="button"
-            className="weq-sports-icon"
-            aria-label="刷新今日步数"
-            title={query.error?.message ?? '刷新今日步数'}
-            disabled={query.isFetching}
-            onClick={() => void query.refetch()}
-          >
-            <RefreshCw size={12} />
-          </button>
-        ) : null}
-      </span>
-    </ContactRow>
+    <>
+      <ContactRow
+        label="今日步数"
+        value={
+          data ? <NumericText>{`${data.steps.toLocaleString('zh-CN')} 步`}</NumericText> : null
+        }
+        onActivate={self ? () => setOpen(true) : undefined}
+        activateTitle={self ? '查看并上报今日步数' : undefined}
+      />
+      {open && self ? (
+        <QQSportsDialog
+          key={`${session.binding?.expectedAccountConfigId}:${uin}`}
+          uin={uin}
+          onClose={() => setOpen(false)}
+        />
+      ) : null}
+    </>
   );
 }
 
 export function QQSportsDialog({ uin, onClose }: { uin: string; onClose: () => void }) {
-  const { session, query, input } = useSports(uin);
+  const { session, query, input, data } = useSports(uin);
   const [value, setValue] = useState('');
   const [feedback, setFeedback] = useState<{
     text: string;
@@ -73,15 +68,15 @@ export function QQSportsDialog({ uin, onClose }: { uin: string; onClose: () => v
     };
   }, []);
   useEffect(() => {
-    if (!initialized.current && query.data) {
+    if (!initialized.current && data) {
       initialized.current = true;
-      setValue(String(query.data.steps));
+      setValue(String(data.steps));
     }
-  }, [query.data]);
+  }, [data]);
   const steps = Number(value);
   const valid = /^\d+$/.test(value) && Number.isInteger(steps) && steps >= 0 && steps <= 0xffffffff;
   const canWrite = session.available && session.binding?.expectedAccountUin === uin;
-  const changed = initialized.current && value !== String(query.data?.steps);
+  const changed = initialized.current && value !== String(data?.steps);
   function adjust(delta: number) {
     initialized.current = true;
     setValue(String(Math.max(0, Math.min(0xffffffff, (valid ? steps : 0) + delta))));
@@ -152,7 +147,7 @@ export function QQSportsDialog({ uin, onClose }: { uin: string; onClose: () => v
             </button>
           </div>
           <div className="weq-sports-count">
-            <NumericText>{query.data ? query.data.steps.toLocaleString() : '—'}</NumericText>
+            <NumericText>{data ? data.steps.toLocaleString('zh-CN') : '—'}</NumericText>
             <span>步</span>
           </div>
           <p className="weq-sports-wording">
@@ -162,13 +157,13 @@ export function QQSportsDialog({ uin, onClose }: { uin: string; onClose: () => v
                 ? query.error.message
                 : query.isInitialLoading
                   ? '正在读取今日步数…'
-                  : query.data?.wording || '每一步，都算数'}
+                  : data?.wording || '每一步，都算数'}
           </p>
           <div className="weq-sports-track" aria-hidden>
             {milestones.map((milestone) => (
               <span
                 key={milestone}
-                className={milestone <= (query.data?.steps ?? 0) ? 'is-filled' : ''}
+                className={milestone <= (data?.steps ?? 0) ? 'is-filled' : ''}
               />
             ))}
           </div>
@@ -229,7 +224,7 @@ export function QQSportsDialog({ uin, onClose }: { uin: string; onClose: () => v
                   setFeedback(null);
                 }}
               >
-                <NumericText>{preset.toLocaleString()}</NumericText>
+                <NumericText>{preset.toLocaleString('zh-CN')}</NumericText>
                 <span>步</span>
               </button>
             ))}

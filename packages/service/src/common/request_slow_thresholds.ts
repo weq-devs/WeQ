@@ -40,6 +40,7 @@ const trpcQueries = new Map<string, number>([
   ['account.profileExtras.region', 2_000],
   ['account.profileExtras.signatureHistory', 2_000],
   ['account.profileExtras.similarity', 2_000],
+  ['account.profileExtras.sports', 2_000],
   ['account.qqActions.favorites', 2_000],
   ['account.qqActions.groupJoinManagement', 2_000],
   ['account.qqActions.groupPermissions', 2_000],
