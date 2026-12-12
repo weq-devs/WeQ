@@ -16,11 +16,7 @@ import {
 } from 'react';
 import { useViewState } from './state/view';
 import { ClientStateSync } from './components/ClientStateSync';
-import {
-  effectiveDisplaySettings,
-  preferenceValue,
-  useClientPreferences,
-} from './lib/clientPreferences';
+import { useEffectiveDisplaySettings, usePreferenceValue } from './lib/clientPreferences';
 import './styles/client-sync.css';
 import { BootstrapView } from './views/BootstrapView';
 import { SettingsDialog } from './components/lazyWorkspaces';
@@ -107,12 +103,12 @@ function TextMarkdownProvider({
   children: ReactNode;
   cacheScope: string;
 }): ReactElement {
-  useClientPreferences((state) => state.tick);
   const query = trpc.bootstrap.getSettings.useQuery(undefined, {
     refetchOnWindowFocus: false,
     staleTime: 60_000,
   });
-  const settings = { ...query, data: query.data && effectiveDisplaySettings(query.data) };
+  // 只订阅界面显示类偏好：其它偏好写入或账号状态同步不再重渲染整棵树。
+  const settings = { ...query, data: useEffectiveDisplaySettings(query.data) };
   const bubble = settings.data?.showMessageBubble ?? settings.data?.showMsgDecoration ?? true;
   const font =
     settings.data?.showMessageFont ??
@@ -166,7 +162,6 @@ function SelfPendantProvider({
   accountOpen: boolean;
   children: ReactNode;
 }): ReactElement {
-  useClientPreferences((state) => state.tick);
   const settings = trpc.bootstrap.getSettings.useQuery(undefined, {
     refetchOnWindowFocus: false,
     staleTime: 60_000,
@@ -176,7 +171,7 @@ function SelfPendantProvider({
     refetchOnWindowFocus: false,
     staleTime: 60_000,
   });
-  const enabled = preferenceValue('showAvatarPendant', settings.data?.showAvatarPendant);
+  const enabled = usePreferenceValue('showAvatarPendant', settings.data?.showAvatarPendant);
   const url = enabled ? dressUrl(dress.data?.widgetUrl ?? '') : '';
   return (
     <SelfBubbleContext.Provider value={dress.data?.bubbleId ?? 0}>

@@ -59,6 +59,7 @@ import {
   type DragEvent,
   type KeyboardEvent,
   type MouseEvent,
+  type ReactNode,
 } from 'react';
 import type { ContactMetricRows } from '@weq/service';
 import { conversationPinned } from '@weq/service/conversation-order';
@@ -95,7 +96,7 @@ import { useConversationClickTarget } from '../../hooks/useConversationClickTarg
 import { useConversationHoverOrder } from '../../hooks/useConversationHoverOrder';
 import { useMobileBack } from '../../hooks/useMobileNavigation';
 import { useMobileWebLayout } from '../../hooks/useMobileWebViewport';
-import { preferenceValue, useClientPreferences } from '../../lib/clientPreferences';
+import { usePreferenceValue } from '../../lib/clientPreferences';
 import { useViewState } from '../../state/view';
 import {
   ConversationDirectoryContext,
@@ -233,6 +234,21 @@ function useProgressiveRowCount(total: number): number {
 }
 
 /**
+ * 通讯录展开分组可能一次挂上千行：复用 useProgressiveRowCount，首帧只挂首批，
+ * 随后按小批量补齐，展开交互与行样式不变。折叠卸载后重新展开会重新渐进挂载。
+ */
+function ProgressiveContactRows({
+  items,
+  renderRow,
+}: {
+  items: readonly Contact[];
+  renderRow: (contact: Contact) => ReactNode;
+}) {
+  const visibleCount = useProgressiveRowCount(items.length);
+  return <>{items.slice(0, visibleCount).map(renderRow)}</>;
+}
+
+/**
  * 会话列表底部的「加载更多」哨兵：滚到可见区域自动拉下一页，同时给出手动按钮兜底。
  */
 function ConversationListLoadMore({
@@ -345,9 +361,9 @@ export function ConversationList({
   const density = useThemeStore((state) => state.density);
   const componentStyle = useThemeStore((state) => state.componentStyle);
   const menuRef = useRef<HTMLDivElement>(null);
-  useClientPreferences((state) => state.tick);
-  const keepPosition = preferenceValue('keepConversationPositionOnHover');
-  const showPreview = preferenceValue('showConversationPreview');
+  // 按 key 细粒度订阅：其它偏好写入或账号状态同步不再重渲染整个会话列表。
+  const keepPosition = usePreferenceValue('keepConversationPositionOnHover');
+  const showPreview = usePreferenceValue('showConversationPreview');
   const account = useViewState((state) => state.openedUin);
   const listKey = `${account}:${view}:${keyword}`;
   const reportVisibleConversations = directory?.onVisibleConversations;
@@ -2754,8 +2770,10 @@ const ContactListContent = memo(function ContactListContent({
                   ) : null}
                 </div>
               ) : null}
-              {open
-                ? category.items.map((contact) => {
+              {open ? (
+                <ProgressiveContactRows
+                  items={category.items}
+                  renderRow={(contact) => {
                     const conversation = conversationByContact.get(contact.id);
                     return (
                       <ContactDirectoryRow
@@ -2789,8 +2807,9 @@ const ContactListContent = memo(function ContactListContent({
                         events={rowEvents}
                       />
                     );
-                  })
-                : null}
+                  }}
+                />
+              ) : null}
             </div>
           );
         })}

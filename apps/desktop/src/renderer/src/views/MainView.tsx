@@ -190,9 +190,9 @@ import {
   currentAccountScope,
   patchAccountRecords,
   useAccountRecords,
-  useClientPreferences,
   preferenceValue,
-  readingPositionJumpMode,
+  usePreferenceValue,
+  useReadingPositionJumpMode,
   accountBinding as sharedAccountBinding,
   useShowHistoricalNames,
 } from '../lib/clientPreferences';
@@ -1872,16 +1872,16 @@ function MainWorkspace(): ReactElement {
     if (canRestoreSelection) selection.restore();
     if (mobileLayout) setMobileConversationList(true);
   });
-  useClientPreferences((state) => state.tick);
-  const showInteractionBadge = preferenceValue('showInteractionBadge');
+  // 按 key 细粒度订阅偏好：任意偏好写入或账号状态快照同步不再重渲染整个 MainView。
+  const showInteractionBadge = usePreferenceValue('showInteractionBadge');
   const showRecallBanner = useNotificationPolicy((state) => state.events.recall.banner);
   const interactionBadges = useConversationInteractionBadges(
     pinSession.binding,
     showInteractionBadge || showRecallBanner,
   );
   const interactionViewportLocked = useAppLock((state) => state.locked);
-  const includeHiddenConversations = preferenceValue('allConversationsIncludeHidden');
-  const includeDeletedConversations = preferenceValue('allConversationsIncludeDeleted');
+  const includeHiddenConversations = usePreferenceValue('allConversationsIncludeHidden');
+  const includeDeletedConversations = usePreferenceValue('allConversationsIncludeDeleted');
   const allConversationOptions = useMemo(
     () => ({
       includeHidden: includeHiddenConversations,
@@ -6361,15 +6361,17 @@ function MainWorkspace(): ReactElement {
     () => void undoConversationReadState(),
     readUndo?.action,
   );
-  const mergeChatJumpButtons = preferenceValue('mergeChatJumpButtons');
-  const combinedJumpMode = preferenceValue('combinedChatJumpMode');
-  const firstJumpMode = mergeChatJumpButtons
-    ? combinedJumpMode
-    : preferenceValue('firstUnreadJumpMode');
-  const importantJumpMode = mergeChatJumpButtons
-    ? combinedJumpMode
-    : preferenceValue('importantJumpMode');
-  const readingJumpMode = readingPositionJumpMode();
+  const mergeChatJumpButtons = usePreferenceValue('mergeChatJumpButtons');
+  const combinedJumpMode = usePreferenceValue('combinedChatJumpMode');
+  const firstUnreadJumpMode = usePreferenceValue('firstUnreadJumpMode');
+  const importantUnreadJumpMode = usePreferenceValue('importantJumpMode');
+  const firstJumpMode = mergeChatJumpButtons ? combinedJumpMode : firstUnreadJumpMode;
+  const importantJumpMode = mergeChatJumpButtons ? combinedJumpMode : importantUnreadJumpMode;
+  const readingJumpMode = useReadingPositionJumpMode();
+  const showMessageUnreadBadge = usePreferenceValue(
+    'showMessageUnreadBadge',
+    displaySettings.data?.showMessageUnreadBadge,
+  );
   const unreadSelectionId =
     (!mobileLayout || !mobileConversationList) &&
     selectedConversation &&
@@ -12085,14 +12087,7 @@ function MainWorkspace(): ReactElement {
                 (shell.view === 'messages' && Boolean(specialChat)) ||
                 (shell.view === 'agentlab' && Boolean(virtualOpen || cloneSearchTarget)))
             }
-            messageBadgeCount={
-              preferenceValue(
-                'showMessageUnreadBadge',
-                displaySettings.data?.showMessageUnreadBadge,
-              )
-                ? messageBadgeCount
-                : 0
-            }
+            messageBadgeCount={showMessageUnreadBadge ? messageBadgeCount : 0}
             contactBadgeCount={
               unreadMarkers.contactNavigation ? friendNoticeCount + groupNoticeCount : 0
             }

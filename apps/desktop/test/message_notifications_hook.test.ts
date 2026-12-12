@@ -62,6 +62,7 @@ vi.mock('../src/renderer/src/lib/clientPreferences', () => ({
   PREFERENCES_CHANGED: 'weq:test-preferences-changed',
   useClientPreferences: () => 0,
   preferenceValue: (key: keyof typeof f.values) => f.values[key],
+  usePreferenceValue: (key: keyof typeof f.values) => f.values[key],
   accountBinding: () => ({ expectedAccountUin: '10001', expectedAccountConfigId: 'fixture' }),
   isAccountStateReady: () => true,
   sharedAccountRecords: () => f.scopes,

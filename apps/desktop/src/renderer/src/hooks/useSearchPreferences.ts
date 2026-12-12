@@ -1,4 +1,4 @@
-import { changePreference, preferenceValue, useClientPreferences } from '../lib/clientPreferences';
+import { changePreference, preferenceValue, usePreferenceValue } from '../lib/clientPreferences';
 import { useMemo, useState } from 'react';
 import {
   normalizeSearchPreferences,
@@ -19,9 +19,8 @@ export function readSearchPreferences(): CurrentSearchPreferences {
 }
 
 export function useSearchPreferences() {
-  useClientPreferences((state) => state.tick);
   const [initial] = useState(readSearchPreferences);
-  const saved = preferenceValue('search', initial);
+  const saved = usePreferenceValue('search', initial);
   const { categories, sources, appEnabled, numberLookupEnabled } = useMemo(
     () => normalizeSearchPreferences(saved),
     [saved],

@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { useShallow } from 'zustand/react/shallow';
 import { useCallback, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react';
 import {
   legacyPreferenceKeys,
@@ -132,20 +133,58 @@ function notify(error?: string) {
   }));
   window.dispatchEvent(new Event(PREFERENCES_CHANGED));
 }
+// contactOrder 合并结果缓存：usePreferenceValue 依赖引用相等判断是否需要重渲染，
+// 每次新拼一个对象会让订阅者在任何偏好变化时都重渲染。
+let contactOrderCache: {
+  shared: unknown;
+  pending: unknown;
+  merged: Record<string, unknown>;
+} | null = null;
 export function preferenceValue<K extends PreferenceKey>(
   key: K,
   fallback?: PreferenceValues[K],
 ): PreferenceValues[K] {
   const active = pending.get(key);
-  if (key === 'contactOrder')
-    return {
-      ...shared.contactOrder,
-      ...(active?.value as Record<string, unknown> | undefined),
-    } as PreferenceValues[K];
+  if (key === 'contactOrder') {
+    const sharedOrder = shared.contactOrder;
+    const pendingOrder = active?.value as Record<string, unknown> | undefined;
+    if (
+      contactOrderCache &&
+      contactOrderCache.shared === sharedOrder &&
+      contactOrderCache.pending === pendingOrder
+    )
+      return contactOrderCache.merged as PreferenceValues[K];
+    const merged = { ...sharedOrder, ...pendingOrder };
+    contactOrderCache = { shared: sharedOrder, pending: pendingOrder, merged };
+    return merged as PreferenceValues[K];
+  }
   return (active?.value ??
     shared[key] ??
     fallback ??
     preferenceDefaults[key]) as PreferenceValues[K];
+}
+
+/**
+ * 按 key 细粒度订阅单个偏好：只有该 key 的值（含未完成写入）变化时才重渲染，
+ * 避免订阅裸 tick 导致任意偏好写入或账号状态同步都重渲染整棵树。
+ */
+export function usePreferenceValue<K extends PreferenceKey>(
+  key: K,
+  fallback?: PreferenceValues[K],
+): PreferenceValues[K] {
+  return useClientPreferences(() => preferenceValue(key, fallback));
+}
+
+/**
+ * 多个偏好键的批量订阅（浅比较）：任一值变化才重渲染。
+ * 供一次消费多个键的订阅点使用，键集合必须稳定。
+ */
+export function usePreferenceValues<K extends PreferenceKey>(
+  keys: readonly K[],
+): Pick<PreferenceValues, K> {
+  return useClientPreferences(
+    useShallow(() => Object.fromEntries(keys.map((key) => [key, preferenceValue(key)]))),
+  ) as Pick<PreferenceValues, K>;
 }
 export function changePreference<K extends PreferenceKey>(
   key: K,
@@ -162,19 +201,19 @@ export function changePreference<K extends PreferenceKey>(
 export function usePreferenceState<K extends PreferenceKey>(
   key: K,
 ): [PreferenceValues[K], Dispatch<SetStateAction<PreferenceValues[K]>>] {
-  useClientPreferences((state) => state.tick);
+  const current = usePreferenceValue(key);
   const set = useCallback<Dispatch<SetStateAction<PreferenceValues[K]>>>(
     (action) => {
-      const current = preferenceValue(key);
+      const previous = preferenceValue(key);
       const value =
         typeof action === 'function'
-          ? (action as (previous: PreferenceValues[K]) => PreferenceValues[K])(current)
+          ? (action as (previous: PreferenceValues[K]) => PreferenceValues[K])(previous)
           : action;
-      if (!Object.is(value, current)) void changePreference(key, value);
+      if (!Object.is(value, previous)) void changePreference(key, value);
     },
     [key],
   );
-  return [preferenceValue(key), set];
+  return [current, set];
 }
 
 export function readingPositionJumpMode() {
@@ -182,6 +221,24 @@ export function readingPositionJumpMode() {
     ? preferenceValue('showReadingPositionButton')
     : shared.showReadingPositionButton;
   return preferenceValue('readingPositionJumpMode', readingPositionJumpModeFallback(legacyToggle));
+}
+
+/** readingPositionJumpMode 的响应式版本：只在最终跳转模式变化时重渲染。 */
+export function useReadingPositionJumpMode() {
+  return useClientPreferences(() => readingPositionJumpMode());
+}
+
+/**
+ * 订阅全部界面显示类偏好并返回生效设置：任一显示偏好变化时重算，
+ * 其余偏好写入或账号状态同步不会触发重渲染。无设置数据时原样返回。
+ */
+export function useEffectiveDisplaySettings<T extends object | null | undefined>(settings: T): T {
+  useClientPreferences(
+    useShallow(() =>
+      Object.fromEntries(displayPreferenceKeys.map((key) => [key, preferenceValue(key)])),
+    ),
+  );
+  return settings ? effectiveDisplaySettings(settings) : settings;
 }
 
 /** 恢复前先收齐已发出的偏好写入，避免迟到的保存再次覆盖默认值。 */
