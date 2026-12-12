@@ -41,12 +41,6 @@ export interface MediaBlob {
   contentType: string;
   /** Whether the bytes came off disk (true) or a fresh upstream fetch (false). */
   fromCache: boolean;
-  /**
-   * 内容弱版本键（`路径:mtimeMs:size`），仅当字节有确定的磁盘来源时存在。
-   * 供 avatarResponse 按版本缓存内容 sha256 ETag：文件内容变化时 mtime/size 随之
-   * 变化，键自然失效；省去每次请求都对全量字节重算哈希。
-   */
-  etagHint?: string;
 }
 
 /** Backward compatibility alias. */
@@ -221,18 +215,9 @@ export class MediaCacheService {
     if (!isHttpUrl(url)) return null;
     const base = this.basePath(url, subdir);
     for (const ext of ['png', 'jpg', 'gif', 'webp']) {
-      const path = `${base}.${ext}`;
       try {
-        const st = await stat(path);
-        if (!st.isFile()) continue;
-        const data = await readFile(path);
-        if (data.length)
-          return {
-            data,
-            contentType: contentTypeForExt(ext),
-            fromCache: true,
-            etagHint: `${path}:${st.mtimeMs}:${st.size}`,
-          };
+        const data = await readFile(`${base}.${ext}`);
+        if (data.length) return { data, contentType: contentTypeForExt(ext), fromCache: true };
       } catch {
         /* 未缓存或不可读时尝试下一种格式。 */
       }
@@ -345,12 +330,7 @@ export class MediaCacheService {
           await unlink(path).catch(() => {});
           continue;
         }
-        return {
-          data,
-          contentType: contentTypeForExt(ext),
-          fromCache: true,
-          etagHint: `${path}:${st.mtimeMs}:${st.size}`,
-        };
+        return { data, contentType: contentTypeForExt(ext), fromCache: true };
       } catch {
         // Missing (ENOENT) or unreadable — try the next extension.
       }
@@ -376,10 +356,8 @@ export class MediaCacheService {
     }
 
     const ext = extFor(contentType, url);
-    let etagHint: string | undefined;
     try {
-      const path = `${this.basePath(url, subdir)}.${ext}`;
-      await writeFile(path, data);
+      await writeFile(`${this.basePath(url, subdir)}.${ext}`, data);
       // 显式刷新失败时保留旧图；成功后再清理旧格式，避免优先命中旧扩展名。
       if (refresh)
         await Promise.all(
@@ -387,14 +365,12 @@ export class MediaCacheService {
             .filter((other) => other !== ext)
             .map((other) => unlink(`${this.basePath(url, subdir)}.${other}`).catch(() => {})),
         );
-      const st = await stat(path).catch(() => null);
-      if (st) etagHint = `${path}:${st.mtimeMs}:${st.size}`;
     } catch {
       // A cache-write failure shouldn't fail the request — serve the bytes we
       // already fetched; the next request just re-fetches.
     }
 
-    return { data, contentType: contentTypeForExt(ext), fromCache: false, etagHint };
+    return { data, contentType: contentTypeForExt(ext), fromCache: false };
   }
 }
 

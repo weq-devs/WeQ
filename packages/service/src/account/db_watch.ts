@@ -109,6 +109,8 @@ interface WatchEntry {
   /** 各文件分别比较，不能让较新的主文件时间遮住 WAL 的原地写入。 */
   lastSignature: string;
   watcher?: FSWatcher;
+  lastWatcherEventAt?: number;
+  lastSilentChangeAt?: number;
   /** A change was seen but the hook hasn't consumed it yet (trailing edge). */
   dirty: boolean;
   /** The hook is mid-flight — don't start a second copy. */
@@ -120,10 +122,7 @@ export class DbWatchService {
   private readonly entries = new Set<WatchEntry>();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private eventTimer: ReturnType<typeof setTimeout> | null = null;
-  /** 最近一次 fs.watch 事件时间（0 = 从未收到）：通道活跃度的证据。 */
-  private lastWatcherEventAt = 0;
-  /** 最近一次「无事件却检出变化」的时间（0 = 从未发生）：通道漏事件的证据。 */
-  private lastSilentChangeAt = 0;
+  private nextPollAt = 0;
 
   constructor(opts: DbWatchOptions = {}) {
     this.intervalMs = opts.intervalMs ?? DEFAULT_INTERVAL_MS;
@@ -154,13 +153,14 @@ export class DbWatchService {
       entry.watcher = watch(dirname(dbPath), { persistent: false }, (_event, filename) => {
         if (!this.entries.has(entry)) return;
         if (filename !== null && !filename.toString().startsWith(basename(dbPath))) return;
-        this.lastWatcherEventAt = Date.now();
+        if (filename !== null) entry.lastWatcherEventAt = Date.now();
         this.requestPoll();
       });
       entry.watcher.on('error', () => {
         // watcher 失效不代表任务卸载；共享轮询继续驱动原 hook。
         entry.watcher?.close();
         entry.watcher = undefined;
+        if (this.entries.has(entry)) this.ensureLoop();
       });
     } catch {
       // 不支持文件事件时仍由原有轮询检测变化。
@@ -207,7 +207,9 @@ export class DbWatchService {
   }
 
   private ensureLoop(): void {
-    if (this.timer) return;
+    // 新任务、监听报错或漏事件时缩短已排定的慢轮询，避免推迟更早到期的轮询。
+    if (this.timer && this.nextPollAt <= Date.now() + this.intervalMs) return;
+    if (this.timer) clearTimeout(this.timer);
     this.scheduleTick(this.intervalMs);
   }
 
@@ -217,6 +219,7 @@ export class DbWatchService {
    * （不用 setInterval：固定周期无法随通道状态伸缩。）
    */
   private scheduleTick(delay: number): void {
+    this.nextPollAt = Date.now() + delay;
     this.timer = setTimeout(() => {
       this.timer = null;
       // tick 自身已兜住各类失败；这里再保一层，与旧 setInterval「一轮出错不致命」对齐。
@@ -225,7 +228,7 @@ export class DbWatchService {
       } catch {
         /* 一轮轮询失败不能停掉共享兜底循环 */
       }
-      if (this.entries.size > 0) this.scheduleTick(this.pollIntervalMs());
+      if (this.entries.size > 0 && !this.timer) this.scheduleTick(this.pollIntervalMs());
     }, delay);
     // Don't keep the process alive just for the watcher.
     this.timer.unref();
@@ -238,14 +241,18 @@ export class DbWatchService {
    * - 其余（从未收到事件、或刚检出漏事件）→ 密集档。
    */
   private pollIntervalMs(): number {
-    for (const entry of this.entries) {
-      if (!entry.watcher) return this.intervalMs;
-    }
     const now = Date.now();
-    const channelActive =
-      this.lastWatcherEventAt > 0 && now - this.lastWatcherEventAt < EVENT_HEALTH_WINDOW_MS;
-    const channelDoubted = now - this.lastSilentChangeAt < UNRELIABLE_WINDOW_MS;
-    return channelActive && !channelDoubted ? HEALTHY_INTERVAL_MS : this.intervalMs;
+    for (const entry of this.entries) {
+      if (
+        !entry.watcher ||
+        entry.lastWatcherEventAt === undefined ||
+        now - entry.lastWatcherEventAt >= EVENT_HEALTH_WINDOW_MS ||
+        (entry.lastSilentChangeAt !== undefined &&
+          now - entry.lastSilentChangeAt < UNRELIABLE_WINDOW_MS)
+      )
+        return this.intervalMs;
+    }
+    return HEALTHY_INTERVAL_MS;
   }
 
   private stopLoop(): void {
@@ -272,8 +279,14 @@ export class DbWatchService {
         entry.dirty = true;
         // 有 watcher 却超出正常事件延迟仍未见事件 → 通道漏事件的实证，短期回落密集档。
         // 偶发误判（事件恰好在轮询前一刻到达、回调尚未执行）代价只是回到旧的 1Hz。
-        if (entry.watcher && at - this.lastWatcherEventAt > SILENT_CHANGE_GRACE_MS)
-          this.lastSilentChangeAt = at;
+        if (
+          entry.watcher &&
+          (entry.lastWatcherEventAt === undefined ||
+            at - entry.lastWatcherEventAt > SILENT_CHANGE_GRACE_MS)
+        ) {
+          entry.lastSilentChangeAt = at;
+          if (this.timer) this.ensureLoop();
+        }
       }
       // Skip if nothing new, or the previous hook run hasn't finished — its
       // trailing-edge re-check (driven by `dirty`) will catch what it missed.

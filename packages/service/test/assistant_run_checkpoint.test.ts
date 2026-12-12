@@ -44,7 +44,7 @@ it('写工具开始执行前断点已落盘，且标注执行中的调用不要�
   const service = new AssistantService(
     dir,
     () => ({ baseUrl: 'https://fixture.invalid', apiKey: 'fixture', model: 'fixture' }),
-    new TokenUsageStore(join(dir, 'usage.json')),
+    new TokenUsageStore(':memory:'),
     new ConversationStore(join(dir, 'conversation.json')),
     tools,
   );

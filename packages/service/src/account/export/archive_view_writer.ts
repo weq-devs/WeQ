@@ -1,5 +1,7 @@
 import ExcelJS from 'exceljs';
+import { createWriteStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
+import { finished } from 'node:stream/promises';
 import { createExportWriter } from './stream_utils';
 import { escapeCsv } from './table_writer';
 import type { ArchiveEntry } from './archive';
@@ -30,14 +32,20 @@ export async function openArchiveView(
   path: string,
   format: 'txt' | 'csv' | 'xlsx' | 'html',
 ): Promise<ArchiveViewWriter> {
-  const workbook =
-    format === 'xlsx'
-      ? new ExcelJS.stream.xlsx.WorkbookWriter({
-          filename: path,
-          useStyles: false,
-          useSharedStrings: false,
-        })
-      : null;
+  // ExcelJS 到提交阶段才监听输出错误，提前接管流以处理打开失败和扫描中止。
+  const output = format === 'xlsx' ? createWriteStream(path) : null;
+  const completed = output ? finished(output) : null;
+  let outputError: unknown;
+  completed?.catch((error) => {
+    outputError = error;
+  });
+  const workbook = output
+    ? new ExcelJS.stream.xlsx.WorkbookWriter({
+        stream: output,
+        useStyles: false,
+        useSharedStrings: false,
+      })
+    : null;
   const sheet = workbook?.addWorksheet('导出数据');
   const writer = workbook ? null : createExportWriter(path);
   const write = async (text: string) => {
@@ -57,6 +65,7 @@ export async function openArchiveView(
   };
   return {
     async emit(entry) {
+      if (outputError) throw outputError;
       const cells = [
         entry.record.kind,
         entry.record.id,
@@ -73,14 +82,17 @@ export async function openArchiveView(
     },
     async commit() {
       if (format === 'html') await write('</tbody></table></html>');
-      if (sheet && workbook) {
+      if (sheet && workbook && completed) {
+        if (outputError) throw outputError;
         sheet.commit();
-        await workbook.commit();
+        await Promise.all([workbook.commit(), completed]);
       }
       await close();
       return (await stat(path)).size;
     },
     async abort() {
+      output?.destroy();
+      await completed?.catch(() => {});
       await close().catch(() => {});
     },
   };
@@ -93,13 +105,12 @@ export async function writeArchiveView(
   produce: (emit: (entry: ArchiveEntry) => Promise<void>) => Promise<ExportResult>,
 ): Promise<ExportResult> {
   const view = await openArchiveView(path, format);
-  let result: ExportResult;
   try {
-    result = await produce(view.emit);
+    const result = await produce(view.emit);
+    const fileSize = await view.commit();
+    return { ...result, filePath: path, format, fileSize };
   } catch (error) {
     await view.abort();
     throw error;
   }
-  const fileSize = await view.commit();
-  return { ...result, filePath: path, format, fileSize };
 }
