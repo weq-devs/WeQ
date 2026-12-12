@@ -33,6 +33,7 @@ import { messageSequence, showsRoamingSource } from '../../components/MessagePro
 import type { Message } from './types';
 import { cn } from './classNames';
 import { canRepeatMessage } from '../../lib/messageRepeat';
+import { messageLogicalKey } from '../../lib/messageSelection';
 import { forwardContentBlockReason } from '../../lib/sequentialForward';
 import { messageCardElements } from './messageContextMenu.shared';
 import { ReactionPicker } from './reactionPicker';
@@ -131,6 +132,7 @@ export function MessageContextMenu(props: Props) {
   const tabActive = useTabActive();
   const { layer, scope } = useOverlayLayerScope(tabActive, { kind: 'menu' });
   const message = state.message;
+  const messageKey = messageLogicalKey(message);
   const metadataId = useId();
   const time = props.metadataPrecision
     ? formatDateTime(message.createdAt, props.metadataPrecision)
@@ -143,7 +145,7 @@ export function MessageContextMenu(props: Props) {
   const timeId = time ? `${metadataId}-time` : undefined;
   const roamingId = roaming ? `${metadataId}-roaming` : undefined;
   const originElement = state.originElement;
-  const { panel: menuRef } = useTabPanelMotion(JSON.stringify([message.id, state.x, state.y]));
+  const { panel: menuRef } = useTabPanelMotion(JSON.stringify([messageKey, state.x, state.y]));
   useSurfaceRemovalFade(menuRef, { enabled: tabActive });
   const focusedIndex = useRef(0);
   const restoreFocus = useRef(true);
@@ -153,7 +155,7 @@ export function MessageContextMenu(props: Props) {
   const [feedbackHost, setFeedbackHost] = useState<HTMLDivElement | null>(null);
   const [reactionCapacity, setReactionCapacity] = useState(0);
   const [picker, setPicker] = useState<{ messageId: string; offsetY: number } | null>(null);
-  const pickerOffsetY = reactionCatalog && picker?.messageId === message.id ? picker.offsetY : null;
+  const pickerOffsetY = reactionCatalog && picker?.messageId === messageKey ? picker.offsetY : null;
   const pickerOpen = pickerOffsetY !== null;
   const showReactions = Boolean(reactionCatalog);
   useSurfaceOutside(menuRef, onClose, tabActive, { secondaryPress: true });
@@ -221,7 +223,7 @@ export function MessageContextMenu(props: Props) {
           previousFocus.focus({ preventScroll: true });
       });
     };
-  }, [message.id, originElement, buttons, document, window, tabActive, menuRef]);
+  }, [messageKey, originElement, buttons, document, window, tabActive, menuRef]);
 
   useLayoutEffect(() => {
     const el = menuRef.current;
@@ -447,7 +449,7 @@ export function MessageContextMenu(props: Props) {
                       disabled={Boolean(props.reactBlockedReason) || !props.onSetReaction}
                       onClick={() =>
                         setPicker({
-                          messageId: message.id,
+                          messageId: messageKey,
                           offsetY: (menuRef.current?.offsetTop ?? state.y) - state.y,
                         })
                       }
