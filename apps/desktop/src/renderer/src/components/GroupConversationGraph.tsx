@@ -16,7 +16,14 @@ import { usePrivacyStore } from '../state/privacy';
 import { useTabActive } from './RetainedTabs.shared';
 import { useThemeStore } from '../state/theme';
 import { usePrefersReducedMotion } from '../views/annual-report/Odometer.shared';
-import * as d3 from 'd3';
+import {
+  forceCenter,
+  forceCollide,
+  forceLink,
+  forceManyBody,
+  forceSimulation,
+  type Simulation,
+} from 'd3-force';
 import { cachedAvatarUrl } from '../lib/avatarCache';
 import { drawPersonGlyph } from '../lib/canvasAvatar';
 import { formatNumber } from './analyticsCharts.shared';
@@ -249,7 +256,7 @@ export function GroupConversationGraph({
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const tooltipRef = useRef<HTMLDivElement | null>(null);
-  const simulationRef = useRef<d3.Simulation<GNode, undefined> | null>(null);
+  const simulationRef = useRef<Simulation<GNode, undefined> | null>(null);
   const viewRef = useRef({ scale: 0.9, x: 0, y: 0 });
   const sizeRef = useRef({ w: 0, h: 0, dpr: 1 });
   const imgCache = useRef(new Map<string, HTMLImageElement>());
@@ -333,25 +340,22 @@ export function GroupConversationGraph({
       prevSim.stop();
     }
 
-    const sim = d3
-      .forceSimulation(model.nodes)
+    const sim = forceSimulation(model.nodes)
       .force(
         'link',
-        d3
-          .forceLink(model.edges)
+        forceLink(model.edges)
           .id((d: GNode) => d.id)
           .distance((d: GEdge) => d.dist)
           .strength((d: GEdge) => d.strength),
       )
-      .force('charge', d3.forceManyBody().strength(-190))
+      .force('charge', forceManyBody().strength(-190))
       .force(
         'collide',
-        d3
-          .forceCollide()
+        forceCollide()
           .radius((d: GNode) => d.radius + 3)
           .iterations(2),
       )
-      .force('center', d3.forceCenter(w / 2 || 400, h / 2 || 260)); // 离屏导出：一步到位把布局算完，别让抓帧撞上还在飘的半成品。
+      .force('center', forceCenter(w / 2 || 400, h / 2 || 260)); // 离屏导出：一步到位把布局算完，别让抓帧撞上还在飘的半成品。
     if (instant) {
       sim.stop();
       for (let i = 0; i < INSTANT_TICKS; i++) sim.tick();
@@ -385,7 +389,7 @@ export function GroupConversationGraph({
       canvas.style.width = `${rect.width}px`;
       canvas.style.height = `${rect.height}px`;
       const sim = simulationRef.current;
-      sim?.force('center', d3.forceCenter(rect.width / 2, rect.height / 2));
+      sim?.force('center', forceCenter(rect.width / 2, rect.height / 2));
       if (instant) {
         // 尺寸定下来之后再定一次局：这样物理中心才是真正的画布中心。
         sim?.stop();

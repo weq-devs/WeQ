@@ -560,7 +560,9 @@ export function ChatTimeline(props: ChatTimelineProps) {
   return <ChatTimelineTransition {...props} />;
 }
 
-const PREVIEW_VIEWPORTS = 32;
+// 预览覆盖范围限制在当前视口前后各 6 屏：足够兜底快速滚动时未挂载的行，
+// 又不让模糊文本层在滚动期间铺满整段历史。
+const PREVIEW_VIEWPORTS = 6;
 const PREVIEW_ROWS_PER_SIDE = 256;
 
 function renderScrollPreview(
@@ -718,9 +720,12 @@ function ChatTimelineContent({
       cancelled = true;
     };
   }, [observeMessageVisibility, renderedItems]);
-  // 完整行尚未挂载的位置用简化正文兜底。
+  // 完整行尚未挂载的位置用简化正文兜底。预览层只在滚动期间挂载：静止时可见行都已挂载，
+  // 常驻数百行模糊文本只会白占光栅层；virtualizer.isScrolling 变化会触发重渲染
+  // （见 virtual-core maybeNotify 的依赖），滚动一开始预览就就位，Chromium 依旧能提前
+  // 记录这段有界滤镜层中的正文，快速滚动时不至于来不及绘制。
   const preview =
-    IS_ELECTRON && active && timeline.enabled
+    IS_ELECTRON && active && timeline.enabled && timeline.virtualizer.isScrolling
       ? renderScrollPreview(timeline, messages, deleted, ownSenderId)
       : null;
   return children(timeline, captureContent, rowSpacing, preview, rowCache);

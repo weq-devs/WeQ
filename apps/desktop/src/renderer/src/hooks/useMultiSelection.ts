@@ -22,6 +22,20 @@ type SelectionCommand = Pick<
   'key' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'preventDefault' | 'stopPropagation'
 >;
 
+/** itemProps 返回的行选择 props 对象；按 id 缓存后同一行反复渲染也能保住引用相等。 */
+export type MultiSelectionItemProps = {
+  'data-weq-select-id': string;
+  'data-weq-selection-id': string;
+  tabIndex: number;
+  'aria-disabled': boolean | undefined;
+  onPointerDownCapture: (event: PointerEvent<HTMLElement>) => void;
+  onClickCapture: (event: MouseEvent<HTMLElement>) => void;
+  onContextMenuCapture: (event: MouseEvent<HTMLElement>) => void;
+};
+
+const selectionModified = (event: SelectionModifiers) =>
+  event.ctrlKey || event.metaKey || event.shiftKey;
+
 /** 所有列表的范围以稳定身份为锚；键盘只作用于当前聚焦的选择组。 */
 export function useMultiSelection<K extends string | number>({
   ids,
@@ -177,52 +191,72 @@ export function useMultiSelection<K extends string | number>({
     });
     return () => cancelAnimationFrame(frame);
   }, [focusRequest]);
-  const modified = (event: SelectionModifiers) => event.ctrlKey || event.metaKey || event.shiftKey;
-  const itemProps = (id: K, disabled = false) => ({
-    'data-weq-select-id': String(id),
-    'data-weq-selection-id': String(getSelectionId?.(id) ?? id),
-    tabIndex: disabled || locked ? -1 : 0,
-    'aria-disabled': disabled || locked || undefined,
-    onPointerDownCapture: (event: PointerEvent<HTMLElement>) => {
-      pointer.current = null;
-      if (
-        disabled ||
-        locked ||
-        event.currentTarget.closest('fieldset:disabled') ||
-        event.button !== 0 ||
-        !modified(event)
-      )
-        return;
-      event.preventDefault();
-      event.stopPropagation();
-      pointer.current = String(id);
-      toggle(id, event);
-      event.currentTarget.focus();
-    },
-    onClickCapture: (event: MouseEvent<HTMLElement>) => {
-      if (disabled || locked || event.currentTarget.closest('fieldset:disabled')) {
-        event.preventDefault();
-        event.stopPropagation();
-        return;
-      }
-      const handledPointer = pointer.current === String(id);
-      // checkbox 的 checked 会先原生切换；已处理的 pointer 尾随点击才需取消默认。
-      if (!handledPointer && (!enabled || normalClick === 'passthrough') && !modified(event))
-        return;
-      if (
-        !(event.target instanceof InputClass && event.target.type === 'checkbox') ||
-        handledPointer
-      )
-        event.preventDefault();
-      event.stopPropagation();
-      if (!handledPointer) toggle(id, event);
-      pointer.current = null;
-      event.currentTarget.focus();
-    },
-    onContextMenuCapture: (event: MouseEvent<HTMLElement>) => {
-      if (event.ctrlKey) event.preventDefault();
-    },
-  });
+  // 事件闭包统一经 ref 读最新状态，按 id 缓存的 props 才不会绑定到过期的渲染。
+  const latest = useRef({ toggle, enabled, normalClick, locked });
+  latest.current = { toggle, enabled, normalClick, locked };
+  const itemProps = useMemo(() => {
+    const cache = new Map<string, MultiSelectionItemProps>();
+    return (id: K, disabled = false): MultiSelectionItemProps => {
+      const key = `${disabled ? 1 : 0}:${String(id)}`;
+      const cached = cache.get(key);
+      if (cached) return cached;
+      const props: MultiSelectionItemProps = {
+        'data-weq-select-id': String(id),
+        'data-weq-selection-id': String(getSelectionId?.(id) ?? id),
+        tabIndex: disabled || locked ? -1 : 0,
+        'aria-disabled': disabled || locked || undefined,
+        onPointerDownCapture: (event: PointerEvent<HTMLElement>) => {
+          pointer.current = null;
+          if (
+            disabled ||
+            latest.current.locked ||
+            event.currentTarget.closest('fieldset:disabled') ||
+            event.button !== 0 ||
+            !selectionModified(event)
+          )
+            return;
+          event.preventDefault();
+          event.stopPropagation();
+          pointer.current = String(id);
+          latest.current.toggle(id, event);
+          event.currentTarget.focus();
+        },
+        onClickCapture: (event: MouseEvent<HTMLElement>) => {
+          if (
+            disabled ||
+            latest.current.locked ||
+            event.currentTarget.closest('fieldset:disabled')
+          ) {
+            event.preventDefault();
+            event.stopPropagation();
+            return;
+          }
+          const handledPointer = pointer.current === String(id);
+          // checkbox 的 checked 会先原生切换；已处理的 pointer 尾随点击才需取消默认。
+          if (
+            !handledPointer &&
+            (!latest.current.enabled || latest.current.normalClick === 'passthrough') &&
+            !selectionModified(event)
+          )
+            return;
+          if (
+            !(event.target instanceof InputClass && event.target.type === 'checkbox') ||
+            handledPointer
+          )
+            event.preventDefault();
+          event.stopPropagation();
+          if (!handledPointer) latest.current.toggle(id, event);
+          pointer.current = null;
+          event.currentTarget.focus();
+        },
+        onContextMenuCapture: (event: MouseEvent<HTMLElement>) => {
+          if (event.ctrlKey) event.preventDefault();
+        },
+      };
+      cache.set(key, props);
+      return props;
+    };
+  }, [locked, getSelectionId, InputClass]);
   const handleCommand = (event: SelectionCommand): boolean => {
     if (locked) return false;
     const command = event.ctrlKey || event.metaKey;
@@ -348,5 +382,3 @@ export function useMultiSelection<K extends string | number>({
     },
   };
 }
-
-export type MultiSelectionItemProps = ReturnType<ReturnType<typeof useMultiSelection>['itemProps']>;

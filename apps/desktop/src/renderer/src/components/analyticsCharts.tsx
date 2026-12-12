@@ -10,7 +10,7 @@ import * as timeFormat from '@weq/time';
  */
 
 import { Loader2, CalendarDays } from 'lucide-react';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { cn } from '../im-template/template/classNames';
 import { formatNumber, ACCENT } from './analyticsCharts.shared';
 import '../styles/group-media.css';
@@ -364,6 +364,49 @@ function layoutWords(
 
   const placed: PlacedWord[] = [];
   const rects: Array<{ x: number; y: number; w: number; h: number }> = [];
+  // 均匀网格做空间索引：碰撞检测只比对候选矩形覆盖格子里的已放置矩形（rectsOverlap 带
+  // 3px 外扩，登记与查询都按此外扩范围覆盖格子，判定结果与全量扫描一致），放置顺序与
+  // 视觉结果不变，但整体复杂度从 O(n²) 降到接近 O(n)。
+  const CELL = 32;
+  const PAD = 3;
+  const grid = new Map<string, number[]>();
+  const stamps: number[] = [];
+  let query = 0;
+  const cellRange = (rect: { x: number; y: number; w: number; h: number }) => ({
+    x0: Math.floor((rect.x - PAD) / CELL),
+    x1: Math.floor((rect.x + rect.w + PAD) / CELL),
+    y0: Math.floor((rect.y - PAD) / CELL),
+    y1: Math.floor((rect.y + rect.h + PAD) / CELL),
+  });
+  const collides = (rect: { x: number; y: number; w: number; h: number }): boolean => {
+    query += 1;
+    const { x0, x1, y0, y1 } = cellRange(rect);
+    for (let gx = x0; gx <= x1; gx += 1) {
+      for (let gy = y0; gy <= y1; gy += 1) {
+        const bucket = grid.get(`${gx},${gy}`);
+        if (!bucket) continue;
+        for (const index of bucket) {
+          if (stamps[index] === query) continue;
+          stamps[index] = query;
+          if (rectsOverlap(rects[index], rect)) return true;
+        }
+      }
+    }
+    return false;
+  };
+  const insert = (rect: { x: number; y: number; w: number; h: number }) => {
+    const index = rects.length;
+    rects.push(rect);
+    const { x0, x1, y0, y1 } = cellRange(rect);
+    for (let gx = x0; gx <= x1; gx += 1) {
+      for (let gy = y0; gy <= y1; gy += 1) {
+        const key = `${gx},${gy}`;
+        const bucket = grid.get(key);
+        if (bucket) bucket.push(index);
+        else grid.set(key, [index]);
+      }
+    }
+  };
   const cx = width / 2;
   const cy = height / 2;
 
@@ -383,13 +426,13 @@ function layoutWords(
       const py = cy + r * Math.sin(tt) * 0.62 - h / 2;
       if (px < 2 || py < 2 || px + w > width - 2 || py + h > height - 2) continue;
       const rect = { x: px, y: py, w, h };
-      if (!rects.some((o) => rectsOverlap(o, rect))) {
+      if (!collides(rect)) {
         found = rect;
         break;
       }
     }
     if (found) {
-      rects.push(found);
+      insert(found);
       placed.push({
         word: item.word,
         count: item.count,
@@ -406,28 +449,31 @@ function layoutWords(
 
 export function WordCloud({ words, height = 300 }: { words: WordCloudItem[]; height?: number }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const [width, setWidth] = useState(0);
-  const [placed, setPlaced] = useState<PlacedWord[]>([]);
+  // 宽度按 16px 分桶：窗口拖拽的逐像素变化不再反复触发整份螺旋布局。
+  const [metrics, setMetrics] = useState({ width: 0, fontFamily: 'sans-serif' });
 
   useLayoutEffect(() => {
     const el = containerRef.current;
     if (!el) return;
-    const update = () => setWidth(el.clientWidth);
+    const update = () =>
+      setMetrics((previous) => {
+        const width = Math.round(el.clientWidth / 16) * 16;
+        const fontFamily = getComputedStyle(el).fontFamily || 'sans-serif';
+        return previous.width === width && previous.fontFamily === fontFamily
+          ? previous
+          : { width, fontFamily };
+      });
     update();
     const ro = new ResizeObserver(update);
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
 
-  useEffect(() => {
-    const el = containerRef.current;
-    if (!el || width <= 0) {
-      setPlaced([]);
-      return;
-    }
-    const fontFamily = getComputedStyle(el).fontFamily || 'sans-serif';
-    setPlaced(layoutWords(words, width, height, fontFamily));
-  }, [words, width, height]);
+  // 布局结果按 words + 分桶宽度 + 字体缓存，无关重渲染不再重算。
+  const placed = useMemo(
+    () => layoutWords(words, metrics.width, height, metrics.fontFamily),
+    [words, metrics, height],
+  );
 
   return (
     <div className="ga-wordcloud" ref={containerRef} style={{ height }}>
