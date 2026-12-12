@@ -94,3 +94,17 @@ it('头像返回时已经暂停但尚未写盘，不提交空的完成记录，�
   expect(get).toHaveBeenCalledTimes(2);
   expect(existsSync(join(root, 'avatars', '10001.png'))).toBe(true);
 });
+
+it('并发等待同一断点的调用方拿到互不影响的字节副本', async () => {
+  const root = fixture();
+  const checkpoint = new ExportCheckpoint(root);
+  const produce = vi.fn(async () => {
+    // 让两个并发调用确实共享同一份在途结果（pending 去重窗口）。
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    return { bytes: Buffer.from('ok') };
+  });
+  const [a, b] = await Promise.all([checkpoint.run('k', produce), checkpoint.run('k', produce)]);
+  expect(produce).toHaveBeenCalledTimes(1);
+  a.bytes[0] = 33; // '!';若反序列化共享底层字节，b 会被串改
+  expect(b.bytes.toString()).toBe('ok');
+});

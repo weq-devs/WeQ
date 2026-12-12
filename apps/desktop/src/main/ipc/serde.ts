@@ -1046,6 +1046,17 @@ export function replyMediaToWire<T extends { msgId: string; elements: unknown[] 
  * Deep-sanitize any object to be IPC-safe.
  * - Uint8Array -> hex string
  * - bigint -> string
+ *
+ * 性能约定（B7+F4 审计后的保底优化）：superjson transformer 是全局的（electron-trpc
+ * 主进程按 router 配置反序列化全部输入、序列化全部输出；@trpc/client v10 的
+ * transformer 也是 client 级而非 link 级），无法对纯 JSON 热路由摘掉了了之，因此
+ * 这里避免「手工 serde 深拷贝 + superjson 再遍历」的双重代价——子树不含任何
+ * bigint/Uint8Array 时**按引用原样返回**（等值对象不重复分配，见 AGENTS.md 性能
+ * 原则），只在确有转换时重建该层。wire 值本就只在序列化前短暂存活，调用方不应
+ * 再原地改写它（与旧行为唯一的差别是干净了不再拷一份）。
+ *
+ * 非 plain object（Date/Map/类实例…）不享受按引用透传：维持旧行为，仍按可枚举键
+ * 重建成 plain object（例如 Date 旧行为就是落成 {}，不能因透传给 superjson 而变）。
  */
 function sanitize<T>(v: T): T {
   if (v === null || v === undefined) return v;
@@ -1053,14 +1064,42 @@ function sanitize<T>(v: T): T {
   if (v instanceof Uint8Array) {
     return Buffer.from(v).toString('hex') as T;
   }
-  if (Array.isArray(v)) return v.map((item) => sanitize(item)) as T;
-  if (typeof v === 'object') {
-    const record = v as Record<string, unknown>;
-    const out: Record<string, unknown> = {};
-    for (const k of Object.keys(record)) {
-      out[k] = sanitize(record[k]);
+  if (Array.isArray(v)) {
+    let out: unknown[] | null = null;
+    for (let i = 0; i < v.length; i++) {
+      const item = sanitize(v[i]);
+      if (out) out[i] = item;
+      else if (item !== v[i]) {
+        out = v.slice();
+        out[i] = item;
+      }
     }
-    return out as T;
+    return (out ?? v) as T;
+  }
+  if (typeof v === 'object') {
+    const proto = Object.getPrototypeOf(v) as object | null;
+    if (proto !== Object.prototype && proto !== null) {
+      const record = v as Record<string, unknown>;
+      const out: Record<string, unknown> = {};
+      for (const k of Object.keys(record)) {
+        out[k] = sanitize(record[k]);
+      }
+      return out as T;
+    }
+    const record = v as Record<string, unknown>;
+    let out: Record<string, unknown> | null = null;
+    for (const k of Object.keys(record)) {
+      const item = sanitize(record[k]);
+      if (out) out[k] = item;
+      else if (item !== record[k]) {
+        // 懒拷贝：首个需要转换的键出现时，按 Object.keys（仅字符串键）复制原值，
+        // 与旧实现的逐键重建逐字段等价。
+        out = {};
+        for (const k2 of Object.keys(record)) out[k2] = record[k2];
+        out[k] = item;
+      }
+    }
+    return (out ?? v) as T;
   }
   return v;
 }

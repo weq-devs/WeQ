@@ -15,11 +15,7 @@ import {
   useState,
   type CSSProperties,
 } from 'react';
-import {
-  preferenceValue,
-  changePreference,
-  useClientPreferences,
-} from '../../lib/clientPreferences';
+import { changePreference, usePreferenceValue } from '../../lib/clientPreferences';
 import { MailListResizeHandle } from './MailListResizeHandle';
 import { z } from 'zod/v3';
 import { usePageState } from '../../components/PageSnapshots.shared';
@@ -148,8 +144,7 @@ export function MailPage({
   const requestExport = useRequestContentExport();
   const activity = useQQReadActivity(active, { remoteCache: true });
   const [status, setStatus] = useState(initialStatus);
-  useClientPreferences((state) => state.tick);
-  const savedWidth = preferenceValue('mailListWidth');
+  const savedWidth = usePreferenceValue('mailListWidth');
   const [dragWidth, setDragWidth] = useState<number | null>(null);
   const layout = useRef<HTMLDivElement>(null);
   const [maxListWidth, setMaxListWidth] = useState(560);

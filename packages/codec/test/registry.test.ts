@@ -245,7 +245,7 @@ describe('FaceElement (elementType=6)', () => {
     // field, not error out.
     //
     // 47699 must stay OUTSIDE ElementWire — an earlier version of this test
-    // used 47608, which was later modelled as `faceFlag47608` (BYTES), so the
+    // used 47608, which was later modelled as `surpriseId` (BYTES), so the
     // varint payload below started decoding as a length prefix and blew up.
     const codec = new ProtoMsg(ElementWire);
     const knownBytes = codec.encode({

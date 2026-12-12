@@ -21,6 +21,7 @@ describe('名片设置分区', () => {
     expect(contactCardFieldGroup('common')).toBe('social');
     expect(contactCardFieldGroup('photos')).toBe('display');
     expect(contactCardFieldGroup('likes')).toBe('account');
+    expect(contactCardFieldGroup('sports')).toBe('account');
     expect(contactCardFieldGroup('botFeatures')).toBe('bot');
   });
 

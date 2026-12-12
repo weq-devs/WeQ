@@ -1,0 +1,108 @@
+name: QQ 关联词库 watch
+
+# 每天探一次官方「关联词库」（输入框关键词联想梗图用的词表），有新版本就用
+# commit 直接替换 `resources/meme-suggest/words.json`。
+#
+# 数据源与 WeQ 前端实际拉的是同一条 CDN 路径：
+#   https://wa.qq.com/qgif-web-permanent/associate-words/<YYYYMMDD>_lianxiangciku.zip
+#
+# 两个容易想错的地方（详见 `scripts/refresh-meme-words.mjs` 头部注释）：
+#   1. 官方不是天天发，而是散点发布；且存在回填——某天上传的可能是前几天
+#      命名的那份。所以按「今天往前回看 7 天」探测，而不是只看当天。
+#   2. 包里的 `version` 字段常年不变（2026 全年 17 个包都是 `1.0.198`），
+#      只能用「文件名日期」判断新旧，不能信 version。
+#
+# 失败策略与 `qq-version-watch.yml` 一致：抓不到就跳过（404 是常态，不算
+# 错误），解析出来的词库为空或结构异常才让 job 红——那说明上游换了格式，
+# 需要人来看。
+on:
+  schedule:
+    # UTC 17:10 = 北京时间 01:10。比版本清单任务晚一小时，避免撞在一起；
+    # 避开整点，减少 GitHub cron 的排队延迟。
+    - cron: '10 17 * * *'
+  workflow_dispatch:
+    inputs:
+      days:
+        description: '回看天数（默认 7）'
+        type: string
+        default: '7'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: meme-words-watch
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    name: Refresh meme word list
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          # 这个任务不装依赖，只要 node 本体。
+          package-manager-cache: false
+
+      # 脚本只用 node: 内置模块，不装依赖就能跑——省掉一遍 pnpm install。
+      - name: Probe and refresh word list
+        id: refresh
+        env:
+          DAYS: ${{ inputs.days || '7' }}
+        run: node scripts/refresh-meme-words.mjs --write --days "$DAYS"
+
+      - name: Commit if changed
+        if: steps.refresh.outputs.changed == 'true'
+        run: |
+          set -euo pipefail
+          # 用 status 而不是 diff：source.json 首次建立时是未跟踪文件，
+          # `git diff` 看不到它，会误判成「没有差异」。
+          if [ -z "$(git status --porcelain -- resources/meme-suggest)" ]; then
+            echo "工作区没有实际差异，跳过提交"
+            exit 0
+          fi
+          node --input-type=module -e '
+            import fs from "node:fs";
+            const source = JSON.parse(
+              fs.readFileSync("resources/meme-suggest/source.json", "utf8"),
+            );
+            fs.appendFileSync(
+              process.env.GITHUB_STEP_SUMMARY,
+              ["## 新词库", "", "```json", JSON.stringify(source, null, 2), "```"].join("\n") + "\n",
+            );
+          '
+
+          git config user.name  'ninebird-bot[bot]'
+          git config user.email '317614958+ninebird-bot[bot]@users.noreply.github.com'
+          git add resources/meme-suggest
+          git commit -m "chore(meme-suggest): 更新关联词库至 ${{ steps.refresh.outputs.date }}
+
+          来源：$(node -p 'require("./resources/meme-suggest/source.json").sourceUrl')
+          词条：${{ steps.refresh.outputs.words }} 条（version ${{ steps.refresh.outputs.version }}）
+          由 .github/workflows/meme-words-watch.yml 自动生成。"
+          # main 上可能有新提交，先 rebase 再推送。
+          git pull --rebase --autostash origin main
+          if ! git push origin HEAD:main; then
+            echo "::error::词库推送失败（main 可能刚被改动），需要人工确认"
+            exit 1
+          fi
+          echo "pushed: $(git rev-parse --short HEAD)"
+
+      - name: Summary
+        run: |
+          echo "## QQ 关联词库" >> "$GITHUB_STEP_SUMMARY"
+          if [ -f resources/meme-suggest/source.json ]; then
+            {
+              echo '```json'
+              cat resources/meme-suggest/source.json
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "本地还没有 source.json（尚未建立基线）" >> "$GITHUB_STEP_SUMMARY"
+          fi

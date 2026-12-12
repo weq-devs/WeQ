@@ -29,6 +29,7 @@ const profileProcedures = new Set([
   'profileExtras.educationHistory',
   'profileExtras.energy',
   'profileExtras.personalityLabels',
+  'profileExtras.sports',
   'mutualMark.get',
   'qqWrite.commonRelationships',
 ]);

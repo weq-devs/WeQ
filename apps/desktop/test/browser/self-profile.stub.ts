@@ -273,6 +273,15 @@ export const trpc = withFallback({
       editSelfProfile: mutation,
     },
     profileExtras: {
+      sports: {
+        useQuery: () =>
+          useFixtureQuery(() => ({
+            targetUin: account,
+            uin: account,
+            steps: 8316,
+            wording: '稳步向前 8316 步',
+          })),
+      },
       signatureHistory: { useInfiniteQuery: () => useFixtureQuery(() => ({ pages: [] })) },
       energy: {
         useQuery: () => useFixtureQuery(() => ({ targetUin: account, score: 831, level: 1 })),
@@ -283,6 +292,7 @@ export const trpc = withFallback({
 });
 export const client = withFallback({
   account: {
+    profileExtras: { reportSteps: { mutate: async () => ({ state: 'accepted' }) } },
     giftMall: {
       wall: {
         query: async ({ isSend }: { isSend: boolean }) => ({

@@ -34,6 +34,55 @@ import { useClosingContent } from '../../hooks/useClosingContent';
 import { prefersReducedMotion, surfaceMotionTiming } from '../../lib/surfaceMotion';
 import '../../styles/intent-sense.css';
 
+interface LiveSuggestionProgress {
+  stage: string;
+  detail?: string;
+  preprocessCanSkip?: boolean;
+  queuedForLatest?: boolean;
+}
+
+/** 仅在生成中且详情查询可用时挂载，复用同一 query key 获取实时阶段，避免无详情 mock 的单测受影响。 */
+function SuggestionLiveProgressWatcher({
+  kind,
+  conv,
+  onProgress,
+}: {
+  kind: 'c2c' | 'group';
+  conv: string;
+  onProgress: (progress: LiveSuggestionProgress | null) => void;
+}) {
+  const details = trpc.account.intentSense.getSuggestionDetails.useQuery(
+    { kind, conv },
+    {
+      refetchOnWindowFocus: false,
+      staleTime: 0,
+      cacheTime: 0,
+      retry: false,
+      refetchInterval: (data) => (data?.progress?.status === 'running' ? 600 : false),
+    },
+  );
+  const progress = details.data?.progress;
+  const running = progress?.status === 'running';
+  const stage = running ? progress.stage : '';
+  const detail = running ? (progress.detail ?? '') : '';
+  const preprocessCanSkip = running ? progress.preprocessCanSkip === true : false;
+  const queuedForLatest = running ? progress.queuedForLatest === true : false;
+  useEffect(() => {
+    if (!running) {
+      onProgress(null);
+      return;
+    }
+    onProgress({
+      stage,
+      ...(detail ? { detail } : {}),
+      ...(preprocessCanSkip ? { preprocessCanSkip: true } : {}),
+      ...(queuedForLatest ? { queuedForLatest: true } : {}),
+    });
+  }, [running, stage, detail, preprocessCanSkip, queuedForLatest, onProgress]);
+  useEffect(() => () => onProgress(null), [onProgress]);
+  return null;
+}
+
 export function IntentSuggestionBar({
   kind,
   conv,
@@ -109,6 +158,8 @@ export function IntentSuggestionBar({
   if (entry.current.scope !== scope) entry.current = { scope, at: Date.now() };
   const [stopped, setStopped] = useState<string | null>(null);
   const [stopping, setStopping] = useState(false);
+  const [skippingPreprocess, setSkippingPreprocess] = useState(false);
+  const [liveProgress, setLiveProgress] = useState<LiveSuggestionProgress | null>(null);
   const [actionHovered, setActionHovered] = useState(false);
   const [pageVisible, setPageVisible] = useState(
     () => typeof document === 'undefined' || document.visibilityState !== 'hidden',
@@ -137,12 +188,27 @@ export function IntentSuggestionBar({
     }
     return null;
   }, [messages]);
+  // 连发自适应防抖：若最近两条正常消息间隔 ≤ 5 秒，适当放宽防抖上限，减少首条抢跑。
+  const effectiveDebounceMs = useMemo(() => {
+    if (debounceMs <= 0 || !messages || messages.length < 2) return debounceMs;
+    const times: number[] = [];
+    for (let index = messages.length - 1; index >= 0 && times.length < 2; index--) {
+      const item = messages[index]!;
+      if (item.optimistic === 'failed' || item.optimisticRejected) continue;
+      const parsed = Date.parse(item.createdAt);
+      if (Number.isFinite(parsed)) times.push(parsed);
+    }
+    if (times.length === 2 && Math.abs(times[0]! - times[1]!) <= 5000) {
+      return Math.max(debounceMs, 3500);
+    }
+    return debounceMs;
+  }, [debounceMs, messages]);
   const [settledContext, setSettledContext] = useState<string | null>(null);
   const remainingDebounceMs = useMemo(() => {
-    if (debounceMs <= 0 || latestMessageAt === null) return 0;
+    if (effectiveDebounceMs <= 0 || latestMessageAt === null) return 0;
     const ageMs = Math.max(0, Date.now() - latestMessageAt);
-    return ageMs < debounceMs ? debounceMs - ageMs : 0;
-  }, [debounceMs, latestMessageAt, messageContext]);
+    return ageMs < effectiveDebounceMs ? effectiveDebounceMs - ageMs : 0;
+  }, [effectiveDebounceMs, latestMessageAt, messageContext]);
   useEffect(() => {
     if (!active || manual || !replyAllowed || !tabActive || !pageVisible) return;
     if (remainingDebounceMs <= 0) return;
@@ -395,12 +461,57 @@ export function IntentSuggestionBar({
     return () => track.removeEventListener('wheel', onWheel);
   }, [visible, kind, conv]);
   if (!visible) return null;
+  const triggerManualRefresh = async (opts?: { skipImages?: boolean }) => {
+    if (refreshPending.current || loading) return;
+    refreshPending.current = true;
+    const expected = requestContext.current;
+    const epoch = ++requestEpoch.current;
+    setStopped(null);
+    setBusy(true);
+    setRefreshError(null);
+    try {
+      const round = await client.account.intentSense.getSuggestionRound.query({
+        kind,
+        conv,
+        revision: status.data?.suggestionRevision ?? 0,
+        ...(latestMessageId !== undefined ? { targetId: latestMessageId } : {}),
+        ...(unsentMessages ? { unsentMessages } : {}),
+        refresh: true,
+        ...(opts?.skipImages ? { skipImages: true } : {}),
+      });
+      if (requestContext.current === expected && requestEpoch.current === epoch && round) {
+        setPrevious({ scope, round });
+        void history.refetch();
+      }
+    } catch (error) {
+      if (requestContext.current === expected && requestEpoch.current === epoch) {
+        setRefreshError({
+          context: expected,
+          message: error instanceof Error ? error.message : String(error),
+        });
+        notificationToast.push({
+          tone: 'error',
+          message: '刷新推荐回复失败',
+          detail: error instanceof Error ? error.message : String(error),
+        });
+      }
+    } finally {
+      refreshPending.current = false;
+      if (requestEpoch.current === epoch) setBusy(false);
+    }
+  };
+  const liveStageText = liveProgress?.detail || liveProgress?.stage || '正在生成推荐回复';
+  const canWatchLiveProgress =
+    loading && Boolean(trpc.account.intentSense?.getSuggestionDetails?.useQuery);
 
   return (
     <div
       className={`weq-int-suggest${historyPresent ? ' is-history-open' : ''}${historyClosing ? ' is-history-closing' : ''}`}
       aria-label="推荐回复"
     >
+      {canWatchLiveProgress ? (
+        <SuggestionLiveProgressWatcher kind={kind} conv={conv} onProgress={setLiveProgress} />
+      ) : null}
       {detail?.scope === scope ? (
         <ReplySuggestionDetailsPanel
           key={detail.id ?? 'in-progress'}
@@ -410,6 +521,7 @@ export function IntentSuggestionBar({
           generating={loading}
           anchor={detail.anchor}
           onClose={() => setDetail(null)}
+          onRerun={(opts) => void triggerManualRefresh(opts)}
         />
       ) : null}
       {historyPresent ? (
@@ -468,7 +580,30 @@ export function IntentSuggestionBar({
             {waitingForPointer && list.length === 0 ? (
               <span className="weq-int-suggest-empty">移开鼠标后显示推荐回复</span>
             ) : loading && list.length === 0 ? (
-              <span className="weq-int-suggest-empty">正在生成推荐回复</span>
+              <span className="weq-int-suggest-empty weq-int-suggest-progress">
+                <span>{liveStageText}</span>
+                {liveProgress?.preprocessCanSkip ? (
+                  <button
+                    type="button"
+                    className="weq-int-suggest-skip"
+                    disabled={skippingPreprocess}
+                    onClick={async () => {
+                      if (skippingPreprocess) return;
+                      setSkippingPreprocess(true);
+                      try {
+                        await client.account.intentSense.skipSuggestionPreprocess?.mutate({
+                          kind,
+                          conv,
+                        });
+                      } finally {
+                        setSkippingPreprocess(false);
+                      }
+                    }}
+                  >
+                    {skippingPreprocess ? '正在跳过…' : '跳过读图'}
+                  </button>
+                ) : null}
+              </span>
             ) : expiredAge !== null ? (
               <span className="weq-int-suggest-empty weq-int-suggest-expired" title={emptyText}>
                 <span className="weq-int-suggest-expired-label">上次推荐已过期</span>
@@ -507,8 +642,12 @@ export function IntentSuggestionBar({
         <div className="weq-int-suggest-actions">
           <button
             type="button"
-            className="weq-int-suggest-refresh"
-            title="查看当前推荐详情"
+            className={`weq-int-suggest-refresh${loading && list.length > 0 ? ' is-progress' : ''}`}
+            title={
+              loading
+                ? `当前阶段：${liveStageText}（点击查看详情${liveProgress?.preprocessCanSkip ? '或跳过预处理' : ''}）`
+                : '查看当前推荐详情'
+            }
             aria-label="查看当前推荐详情"
             disabled={!currentRound && !loading}
             onClick={(event) =>
@@ -564,46 +703,7 @@ export function IntentSuggestionBar({
                 }
                 return;
               }
-              if (refreshPending.current || loading) return;
-              refreshPending.current = true;
-              const expected = requestContext.current;
-              const epoch = ++requestEpoch.current;
-              setStopped(null);
-              setBusy(true);
-              setRefreshError(null);
-              try {
-                const round = await client.account.intentSense.getSuggestionRound.query({
-                  kind,
-                  conv,
-                  revision: status.data?.suggestionRevision ?? 0,
-                  ...(latestMessageId !== undefined ? { targetId: latestMessageId } : {}),
-                  ...(unsentMessages ? { unsentMessages } : {}),
-                  refresh: true,
-                });
-                if (
-                  requestContext.current === expected &&
-                  requestEpoch.current === epoch &&
-                  round
-                ) {
-                  setPrevious({ scope, round });
-                  void history.refetch();
-                }
-              } catch (error) {
-                if (requestContext.current === expected && requestEpoch.current === epoch) {
-                  setRefreshError({
-                    context: expected,
-                    message: error instanceof Error ? error.message : String(error),
-                  });
-                  notificationToast.push({
-                    tone: 'error',
-                    message: '刷新推荐回复失败',
-                    detail: error instanceof Error ? error.message : String(error),
-                  });
-                }
-              } finally {
-                refreshPending.current = false;
-                if (requestEpoch.current === epoch) setBusy(false);
-              }
+              await triggerManualRefresh();
             }}
           >
             {showStop ? (

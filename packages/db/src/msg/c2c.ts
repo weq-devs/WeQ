@@ -1333,6 +1333,80 @@ export class C2cMsgDb {
     return out;
   }
 
+  /**
+   * 一次 SQL 聚合某天 [startSec, endSec) 全部个人私聊会话的消息计数、我的发言数、
+   * 最后活跃秒数及按北京小时（相对 startSec）分布，避免逐会话解码 protobuf。
+   */
+  async dailyDigestStats(
+    startSec: number,
+    endSec: number,
+    opts: { senderUid?: string } = {},
+  ): Promise<{
+    peers: Array<{ peerUid: string; total: number; myCount: number; lastSec: number }>;
+    hourlyMine: Array<{ hour: number; count: number; firstSec: number; lastSec: number }>;
+  }> {
+    const conditions: string[] = [
+      `"40021" IS NOT NULL`,
+      `"40021" != ''`,
+      `"40050" >= ?`,
+      `"40050" < ?`,
+    ];
+    const directCond = await this.directChatTypeCondition();
+    if (directCond) conditions.push(directCond);
+    const minePredicate = opts.senderUid ? `"40020" = ?` : `"40020" != "40021" AND "40020" != ''`;
+    const whereClause = conditions.join(' AND ');
+    const peerParams: SqlValue[] = [
+      ...(opts.senderUid ? [opts.senderUid] : []),
+      BigInt(startSec),
+      BigInt(endSec),
+    ];
+    const hourParams: SqlValue[] = [
+      BigInt(startSec),
+      BigInt(startSec),
+      BigInt(endSec),
+      ...(opts.senderUid ? [opts.senderUid] : []),
+    ];
+    const [peerRows, hourRows] = await Promise.all([
+      this.qq.query(
+        `SELECT "40021", COUNT(*) AS total, SUM(CASE WHEN ${minePredicate} THEN 1 ELSE 0 END) AS mine, MAX("40050") AS lastSec
+         FROM ${this.table}
+         WHERE ${whereClause}
+         GROUP BY "40021"`,
+        peerParams,
+      ),
+      this.qq.query(
+        `SELECT CAST(("40050" - ?) / 3600 AS INTEGER) AS hr, COUNT(*) AS n, MIN("40050"), MAX("40050")
+         FROM ${this.table}
+         WHERE ${whereClause} AND (${minePredicate})
+         GROUP BY 1`,
+        hourParams,
+      ),
+    ]);
+    const peers: Array<{ peerUid: string; total: number; myCount: number; lastSec: number }> = [];
+    for (const row of peerRows) {
+      const peerUid = String(row[0] ?? '');
+      const total = Number(row[1] ?? 0);
+      const myCount = Math.min(Number(row[2] ?? 0), total);
+      const lastSec = Number(row[3] ?? 0);
+      if (peerUid && total > 0) peers.push({ peerUid, total, myCount, lastSec });
+    }
+    const hourlyMine: Array<{ hour: number; count: number; firstSec: number; lastSec: number }> =
+      [];
+    for (const row of hourRows) {
+      const hour = Number(row[0] ?? -1);
+      const count = Number(row[1] ?? 0);
+      if (hour >= 0 && hour < 24 && count > 0) {
+        hourlyMine.push({
+          hour,
+          count,
+          firstSec: Number(row[2] ?? 0),
+          lastSec: Number(row[3] ?? 0),
+        });
+      }
+    }
+    return { peers, hourlyMine };
+  }
+
   /** Drop the cached native connection. Call on account switch / shutdown. */
   close(): void {
     this.qq.close();

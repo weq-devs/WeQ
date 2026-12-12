@@ -37,6 +37,15 @@ function fixture() {
       getAnonymousQuestions,
       getEducationHistory: vi.fn(async (_nt, _pid, targetUin) => ({ targetUin, items: [] })),
       getProfileDetails: details,
+      getUserStep: vi.fn(async (_nt, _pid, { uin }) => ({
+        uin: String(uin),
+        steps: 0,
+        wording: '',
+        jumpUrl: '',
+        card: null,
+        notice: '',
+      })),
+      reportSteps: vi.fn(async () => ({ code: 0, msg: '' })),
       getProfileRegion: async (_nt, _pid, targetUin) => ({
         targetUin,
         region: ['1', '51', '1'],
@@ -66,6 +75,23 @@ function fixture() {
 }
 it('已撤下的勋章墙不保留可调用路由', () => {
   expect(fixture().procedures).not.toHaveProperty('medalWall');
+});
+it('运动查询保留零步，上报只绑定本人且拒绝无效数值与外部目标', async () => {
+  const { caller } = fixture();
+  expect(await caller.sports(binding)).toMatchObject({ targetUin: '10002', steps: 0 });
+  const { uin: _uin, ...source } = binding;
+  expect(await caller.reportSteps({ ...source, steps: 8000 })).toEqual({
+    targetUin: '10001',
+    state: 'accepted',
+  });
+  await expect(caller.reportSteps({ ...source, steps: -1 })).rejects.toThrow();
+  await expect(caller.reportSteps({ ...source, steps: 1.2 })).rejects.toThrow();
+  await expect(
+    caller.reportSteps({ ...source, steps: 8000, uin: '10002' } as never),
+  ).rejects.toThrow();
+  await expect(
+    caller.reportSteps({ ...source, expectedAccountConfigId: 'other', steps: 8000 }),
+  ).rejects.toThrow('账号');
 });
 it('只读路由保留零值并绑定目标', async () => {
   const { caller } = fixture();

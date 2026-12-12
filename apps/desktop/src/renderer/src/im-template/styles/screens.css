@@ -375,13 +375,15 @@ html[data-theme='dark'] .mention-menu button:hover {
 }
 
 html[data-theme='dark'] .mention-menu .mention-role-badge.owner {
-  background: #4a3518;
-  color: #ffc85d;
+  border-color: #a77d23;
+  background: #614713;
+  color: #ffe3a0;
 }
 
 html[data-theme='dark'] .mention-menu .mention-role-badge.admin {
-  background: #18314f;
-  color: #75bbff;
+  border-color: #287565;
+  background: #164c42;
+  color: #a8e6d7;
 }
 
 html[data-theme='dark'] .message-line.mine .message-bubble.context-active .message-content {

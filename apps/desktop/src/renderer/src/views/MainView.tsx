@@ -190,9 +190,9 @@ import {
   currentAccountScope,
   patchAccountRecords,
   useAccountRecords,
-  useClientPreferences,
   preferenceValue,
-  readingPositionJumpMode,
+  usePreferenceValue,
+  useReadingPositionJumpMode,
   accountBinding as sharedAccountBinding,
   useShowHistoricalNames,
 } from '../lib/clientPreferences';
@@ -1872,16 +1872,16 @@ function MainWorkspace(): ReactElement {
     if (canRestoreSelection) selection.restore();
     if (mobileLayout) setMobileConversationList(true);
   });
-  useClientPreferences((state) => state.tick);
-  const showInteractionBadge = preferenceValue('showInteractionBadge');
+  // 按 key 细粒度订阅偏好：任意偏好写入或账号状态快照同步不再重渲染整个 MainView。
+  const showInteractionBadge = usePreferenceValue('showInteractionBadge');
   const showRecallBanner = useNotificationPolicy((state) => state.events.recall.banner);
   const interactionBadges = useConversationInteractionBadges(
     pinSession.binding,
     showInteractionBadge || showRecallBanner,
   );
   const interactionViewportLocked = useAppLock((state) => state.locked);
-  const includeHiddenConversations = preferenceValue('allConversationsIncludeHidden');
-  const includeDeletedConversations = preferenceValue('allConversationsIncludeDeleted');
+  const includeHiddenConversations = usePreferenceValue('allConversationsIncludeHidden');
+  const includeDeletedConversations = usePreferenceValue('allConversationsIncludeDeleted');
   const allConversationOptions = useMemo(
     () => ({
       includeHidden: includeHiddenConversations,
@@ -3917,18 +3917,41 @@ function MainWorkspace(): ReactElement {
     [client, hydrateMergeForwardMedia],
   );
 
+  const startForwardPreparationHint = (title: string) => {
+    const key = 'forward-prepare';
+    const timer = window.setTimeout(() => {
+      pushToast({ key, event: 'progress', loading: true, ttl: 0, title });
+    }, 180);
+    return () => {
+      window.clearTimeout(timer);
+      useToast.getState().resolve(key);
+    };
+  };
+
   async function prepareCompositionSelection(
     messages: Message[],
     action: 'merge' | 'material',
     conversation?: Conversation,
     downloadImages = false,
   ): Promise<MfDraft | null> {
-    if (!messages.length || forwardPreparation.current || forwardReview.review) return null;
+    if (!messages.length || forwardReview.review) return null;
+    if (forwardPreparation.current) {
+      pushToast({
+        key: 'forward-prepare-busy',
+        tone: 'info',
+        durationKind: 'success',
+        title: '正在准备上一批消息，请稍候',
+      });
+      return null;
+    }
     const scope = forwardReviewScopeRef.current;
     const isCurrent = () =>
       scope === forwardReviewScopeRef.current && messageScopeRef.current === messageScope;
     const assessments = new Map<string, MessageBatchDecision>();
     forwardPreparation.current = true;
+    const stopHint = startForwardPreparationHint(
+      action === 'material' ? '正在准备素材内容' : '正在准备合并转发',
+    );
     try {
       const prepared = await buildMergeForwardDraft(
         messages,
@@ -3938,6 +3961,7 @@ function MainWorkspace(): ReactElement {
         pinSession.binding ?? undefined,
         downloadImages,
       );
+      stopHint();
       if (!isCurrent()) return null;
       const accepted = await reviewForwardSelection(action, messages, conversation, assessments);
       if (!accepted?.length || !isCurrent()) return null;
@@ -3947,6 +3971,7 @@ function MainWorkspace(): ReactElement {
       });
       return { ...createEmptyDraft(), nodes };
     } finally {
+      stopHint();
       forwardPreparation.current = false;
     }
   }
@@ -6361,15 +6386,17 @@ function MainWorkspace(): ReactElement {
     () => void undoConversationReadState(),
     readUndo?.action,
   );
-  const mergeChatJumpButtons = preferenceValue('mergeChatJumpButtons');
-  const combinedJumpMode = preferenceValue('combinedChatJumpMode');
-  const firstJumpMode = mergeChatJumpButtons
-    ? combinedJumpMode
-    : preferenceValue('firstUnreadJumpMode');
-  const importantJumpMode = mergeChatJumpButtons
-    ? combinedJumpMode
-    : preferenceValue('importantJumpMode');
-  const readingJumpMode = readingPositionJumpMode();
+  const mergeChatJumpButtons = usePreferenceValue('mergeChatJumpButtons');
+  const combinedJumpMode = usePreferenceValue('combinedChatJumpMode');
+  const firstUnreadJumpMode = usePreferenceValue('firstUnreadJumpMode');
+  const importantUnreadJumpMode = usePreferenceValue('importantJumpMode');
+  const firstJumpMode = mergeChatJumpButtons ? combinedJumpMode : firstUnreadJumpMode;
+  const importantJumpMode = mergeChatJumpButtons ? combinedJumpMode : importantUnreadJumpMode;
+  const readingJumpMode = useReadingPositionJumpMode();
+  const showMessageUnreadBadge = usePreferenceValue(
+    'showMessageUnreadBadge',
+    displaySettings.data?.showMessageUnreadBadge,
+  );
   const unreadSelectionId =
     (!mobileLayout || !mobileConversationList) &&
     selectedConversation &&
@@ -8173,12 +8200,22 @@ function MainWorkspace(): ReactElement {
   } | null>(null);
   const openSequentialForward = useStableCallback(
     async (messages: Message[], conversation?: Conversation) => {
-      if (forwardPreparation.current || forwardReview.review) return;
+      if (forwardReview.review) return;
+      if (forwardPreparation.current) {
+        pushToast({
+          key: 'forward-prepare-busy',
+          tone: 'info',
+          durationKind: 'success',
+          title: '正在准备上一批消息，请稍候',
+        });
+        return;
+      }
       forwardPreparation.current = true;
       forwardReplyExcerpt.current = false;
       const scope = forwardReviewScopeRef.current;
       const prepared = new Map<string, NonNullable<Message['composerDraft']>>();
       const assessments = new Map<string, MessageBatchDecision>();
+      const stopHint = startForwardPreparationHint('正在准备转发内容');
       try {
         for (const message of messages) {
           if (scope !== forwardReviewScopeRef.current || messageScopeRef.current !== messageScope)
@@ -8199,6 +8236,7 @@ function MainWorkspace(): ReactElement {
             });
           }
         }
+        stopHint();
         if (scope !== forwardReviewScopeRef.current) return;
         const accepted = await reviewForwardSelection(
           'forward',
@@ -8227,6 +8265,7 @@ function MainWorkspace(): ReactElement {
       } catch (error) {
         pushToast({ tone: 'error', title: '准备转发失败', detail: composerSendError(error) });
       } finally {
+        stopHint();
         forwardPreparation.current = false;
       }
     },
@@ -12085,14 +12124,7 @@ function MainWorkspace(): ReactElement {
                 (shell.view === 'messages' && Boolean(specialChat)) ||
                 (shell.view === 'agentlab' && Boolean(virtualOpen || cloneSearchTarget)))
             }
-            messageBadgeCount={
-              preferenceValue(
-                'showMessageUnreadBadge',
-                displaySettings.data?.showMessageUnreadBadge,
-              )
-                ? messageBadgeCount
-                : 0
-            }
+            messageBadgeCount={showMessageUnreadBadge ? messageBadgeCount : 0}
             contactBadgeCount={
               unreadMarkers.contactNavigation ? friendNoticeCount + groupNoticeCount : 0
             }

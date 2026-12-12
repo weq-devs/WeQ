@@ -10,6 +10,12 @@ export interface FtsRecordBounds {
   senderUid?: string;
   start?: number;
   end?: number;
+  /** 仅返回发送时间或主键严格早于游标的消息（用于无漏分页）。 */
+  before?: { sendTime: bigint; msgId: bigint };
+  /** 附加必须同时包含的关键词（与主 keyword 取 AND）。 */
+  extraKeywords?: readonly string[];
+  /** 限定多个会话分区键（40027）。 */
+  partitions?: ReadonlyArray<string | bigint>;
 }
 
 /** 搜索正文字段，先应用可用索引字段，再交给业务层有界回查原消息。 */

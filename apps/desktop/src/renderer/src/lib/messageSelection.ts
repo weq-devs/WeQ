@@ -6,6 +6,7 @@ import { selfIdentityValues } from './selfIdentity';
 import { plainMessageText } from '@weq/service/message-plain-text';
 import { messageGapCount, isSeqBetween } from '../im-template/template/messageGap.shared';
 import { isUnpositionedFailure } from './localOutgoing';
+import { grayTipOf } from '../im-template/template/messageRow.shared';
 
 export interface SelectionMessageLoad {
   mode: 'local' | 'roaming';
@@ -148,6 +149,57 @@ export function selectMessageIds(
 
 export function isLocalOutgoingMessage(message: Message): boolean {
   return Boolean(message.optimistic) || message.id.startsWith('optimistic-');
+}
+
+/** 同一条消息从本地回显 / 实时漫游过渡到正式入库记录时共用的稳定界面标识。 */
+export function messageLogicalKey(
+  message: Pick<Message, 'id' | 'outgoingId' | 'timelineKey'>,
+): string {
+  return message.outgoingId ?? message.timelineKey ?? message.id;
+}
+
+function verifiedMessageSeq(message: Message, privateChat: boolean): string | null {
+  if (!message.msgSeq || !/^[1-9]\d*$/.test(message.msgSeq)) return null;
+  if (privateChat && message.sourceFormat === 'protocol' && !message.ntSeqVerified) return null;
+  return message.msgSeq;
+}
+
+/**
+ * 在当前时间线中定位菜单或操作快照对应的最新消息。
+ *
+ * 本地乐观发送（`optimistic-*`）、实时代理行与漫游缓存（`roaming:*`）在 QQ 落库同步后
+ * 会替换为新的 `id`，但会保留 `outgoingId` / `timelineKey` 或相同的协议定位字段。
+ */
+export function resolveLiveMessage(
+  messages: readonly Message[],
+  target: Message,
+  privateChat: boolean,
+): Message | undefined {
+  const exact = messages.find((row) => row.id === target.id);
+  if (exact) return exact;
+  const aliased = messages.find(
+    (row) =>
+      (Boolean(row.outgoingId) &&
+        (row.outgoingId === target.id || row.outgoingId === target.outgoingId)) ||
+      (Boolean(target.outgoingId) && row.id === target.outgoingId) ||
+      (Boolean(row.timelineKey) &&
+        (row.timelineKey === target.id || row.timelineKey === target.timelineKey)) ||
+      (Boolean(target.timelineKey) && row.id === target.timelineKey),
+  );
+  if (aliased) return aliased;
+  if (grayTipOf(target)) return undefined;
+  const seq = verifiedMessageSeq(target, privateChat);
+  if (!seq) return undefined;
+  const targetMsgId =
+    target.msgId && target.msgId !== '0' && !isLocalOutgoingMessage(target) ? target.msgId : null;
+  const targetRandom = target.msgRandom && target.msgRandom !== '0' ? target.msgRandom : null;
+  return messages.find((row) => {
+    if (grayTipOf(row) || verifiedMessageSeq(row, privateChat) !== seq) return false;
+    if (targetMsgId && row.msgId === targetMsgId) return true;
+    if (!targetRandom || row.msgRandom !== targetRandom) return false;
+    if (target.senderUid && row.senderUid) return row.senderUid === target.senderUid;
+    return row.senderId === target.senderId;
+  });
 }
 
 export function outgoingActionBlockReason(message: Message): string | null {

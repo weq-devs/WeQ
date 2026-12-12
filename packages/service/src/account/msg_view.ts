@@ -265,6 +265,7 @@ export interface RenderFaceElement {
     superEmojiFlag1?: number;
     superEmojiFlag2?: number;
     innerId?: string;
+    surpriseId?: Uint8Array;
     superEmojiFlag3?: number;
     superEmojiFlag4?: number;
     canChain?: boolean;
@@ -900,6 +901,7 @@ function mapFace(el: FaceElement): RenderFaceElement {
       // superEmojiFlag1: el.superEmojiFlag1,
       // superEmojiFlag2: el.superEmojiFlag2,
       innerId: el.innerId,
+      surpriseId: el.surpriseId,
       // superEmojiFlag3: el.superEmojiFlag3,
       // superEmojiFlag4: el.superEmojiFlag4,
       canChain: el.canChain,

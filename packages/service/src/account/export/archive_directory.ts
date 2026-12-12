@@ -1,7 +1,11 @@
 import { readdir, lstat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { DomainArchive } from './archive_domain';
-import { archiveResource } from './archive_resource';
+import {
+  archiveResource,
+  ArchiveDirectorySyncQueue,
+  ArchiveResourceVerifyCache,
+} from './archive_resource';
 import {
   recordRevision,
   canonical,
@@ -43,6 +47,8 @@ export async function selectedResourceEntries(
   options: ArchiveOptions,
 ): Promise<ArchiveEntry[]> {
   const archive = new DomainArchive(options);
+  const directorySync = new ArchiveDirectorySyncQueue();
+  const verifyCache = new ArchiveResourceVerifyCache();
   for (const source of metadata) {
     const identity = archive.identity('selected-resource', source.sourceId);
     const variants = [
@@ -56,14 +62,21 @@ export async function selectedResourceEntries(
       if (seen.has(key)) continue;
       seen.add(key);
       resources.push(
-        await archiveResource(root, variant.path, {
-          id: stableId('resource', [...identity, variant.role, variant.path]),
-          role: variant.role,
-          status:
-            variant.role === 'original' ? (source.status ?? 'not-requested') : 'not-requested',
-          name: source.name,
-          observedAt: archive.observedAt,
-        }),
+        await archiveResource(
+          root,
+          variant.path,
+          {
+            id: stableId('resource', [...identity, variant.role, variant.path]),
+            role: variant.role,
+            status:
+              variant.role === 'original' ? (source.status ?? 'not-requested') : 'not-requested',
+            name: source.name,
+            observedAt: archive.observedAt,
+          },
+          root,
+          directorySync,
+          verifyCache,
+        ),
       );
     }
     if (source.status && !source.path)
@@ -90,6 +103,7 @@ export async function selectedResourceEntries(
     );
     entry.resources = resources;
   }
+  await directorySync.flush();
   return archive.entries;
 }
 /** 资源任务的正式文件清单；数据库/图片/HTML/运行包本身仍保留原格式。 */
@@ -102,6 +116,8 @@ export async function writeResourceDirectoryArchive(
   signal?: AbortSignal,
 ): Promise<void> {
   const archive = new DomainArchive(options);
+  const directorySync = new ArchiveDirectorySyncQueue();
+  const verifyCache = new ArchiveResourceVerifyCache();
   const byPath = new Map(metadata.filter((item) => item.path).map((item) => [item.path!, item]));
   const visited = new Set<string>();
   const directories = new Map<string, string>();
@@ -143,13 +159,20 @@ export async function writeResourceDirectoryArchive(
       if (seen.has(key)) continue;
       seen.add(key);
       receipts.push(
-        await archiveResource(root, variant.path, {
-          id: stableId('resource', [...identity, variant.role, variant.path]),
-          role: variant.role,
-          status: 'not-requested',
-          name: source.name,
-          observedAt: archive.observedAt,
-        }),
+        await archiveResource(
+          root,
+          variant.path,
+          {
+            id: stableId('resource', [...identity, variant.role, variant.path]),
+            role: variant.role,
+            status: 'not-requested',
+            name: source.name,
+            observedAt: archive.observedAt,
+          },
+          root,
+          directorySync,
+          verifyCache,
+        ),
       );
     }
     if (!primary && !variants.some((variant) => variant.role === 'original'))
@@ -241,6 +264,7 @@ export async function writeResourceDirectoryArchive(
         entry.record.data.resourceIds = entry.resources.map((receipt) => receipt.id!);
       }
     }
+  await directorySync.flush();
   for (const [index, failure] of failed.entries()) {
     const identity = archive.identity('resource-directory-failure', failure.fileName, index);
     const resourceId = stableId('resource', identity);

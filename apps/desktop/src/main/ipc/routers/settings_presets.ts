@@ -53,6 +53,8 @@ const clientValues = {
   autoFetchMissingContext: [false, false],
   autoMentionOnQuote: [true, false],
   slashEmojiAutoReplace: [true, false],
+  stickerClickModeWide: ['insert', 'smart'],
+  stickerClickModeNarrow: ['send', 'smart'],
 } as const satisfies PresetValues<PreferenceValues>;
 const intentValues = {
   enabled: [false, true],
@@ -82,6 +84,7 @@ const contactFields = [
   'marks',
   'energy',
   'likes',
+  'sports',
   'company',
   'email',
   'description',

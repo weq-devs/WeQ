@@ -21,7 +21,12 @@ const state = vi.hoisted(() => ({
   refreshWait: null as Promise<void> | null,
   readback: undefined as (() => Promise<boolean>) | undefined,
   autoReadback: false,
-  writeOptions: null as { feedback?: string } | null,
+  writeOptions: null as {
+    feedback?: string;
+    readback?: () => Promise<boolean>;
+    readbackSuccessText?: string | (() => string | null);
+    source?: { target?: unknown; label?: string };
+  } | null,
   write: vi.fn(async (_input: unknown): Promise<QQWriteOutcome> => ({ state: 'accepted' })),
   forward: vi.fn(async (_input: unknown): Promise<QQWriteOutcome> => ({ state: 'accepted' })),
   pickImage: vi.fn(async () => ({ path: '/synthetic/image.png', fileName: '合成图片.png' })),
@@ -106,7 +111,12 @@ vi.mock('../src/renderer/src/hooks/useQQWriteSession', () => ({
     run: async (
       action: (binding: QQWriteBinding) => Promise<QQWriteOutcome>,
       refresh?: () => Promise<unknown>,
-      options?: { feedback?: string; readback?: () => Promise<boolean> },
+      options?: {
+        feedback?: string;
+        readback?: () => Promise<boolean>;
+        readbackSuccessText?: string | (() => string | null);
+        source?: { target?: unknown; label?: string };
+      },
     ) => {
       state.writeOptions = options ?? null;
       state.readback = options?.readback;
@@ -970,7 +980,16 @@ it('转发弹窗上方预填引用并将光标定位开头，下方保留原动�
       reason: '//：合成说说',
     }),
   );
-  expect(state.writeOptions?.feedback).toBe('failure-only');
+  expect(state.writeOptions?.feedback).toBe('all');
+  expect(
+    typeof state.writeOptions?.readbackSuccessText === 'function'
+      ? state.writeOptions.readbackSuccessText()
+      : state.writeOptions?.readbackSuccessText,
+  ).toBe('转发已完成');
+  expect(state.writeOptions?.source?.target).toEqual({
+    kind: 'qzone',
+    target: { kind: 'space', uin: '10001' },
+  });
   expect(document.querySelector('.weq-qzn-forward-dialog')).toBeNull();
   expect(await state.readback!()).toBe(false);
   state.posts.mockResolvedValueOnce({

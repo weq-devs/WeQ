@@ -30,6 +30,17 @@ import { readdirSync, statSync, watch, type FSWatcher } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 
 const DEFAULT_INTERVAL_MS = 1_000;
+/**
+ * 事件通道被证明可用时的兜底轮询周期：fs.watch 事件是主通道，轮询只兜底丢事件。
+ * 最近收到过事件（通道活跃）且没有「无事件却检出变化」的漏事件实证时，用慢档。
+ */
+const HEALTHY_INTERVAL_MS = 8_000;
+/** 距最近一次 fs.watch 事件多久以内视为「通道近期活跃」。 */
+const EVENT_HEALTH_WINDOW_MS = 60_000;
+/** 事件 → 合并轮询的正常延迟上限；超出它仍无事件却检出变化 → 记一次漏事件实证。 */
+const SILENT_CHANGE_GRACE_MS = 2_000;
+/** 检出漏事件后多久以内回到密集轮询（过后若通道持续活跃再回慢档）。 */
+const UNRELIABLE_WINDOW_MS = 60_000;
 
 export interface DbWatchOptions {
   /** Poll interval in ms. Default 1000. */
@@ -98,6 +109,8 @@ interface WatchEntry {
   /** 各文件分别比较，不能让较新的主文件时间遮住 WAL 的原地写入。 */
   lastSignature: string;
   watcher?: FSWatcher;
+  lastWatcherEventAt?: number;
+  lastSilentChangeAt?: number;
   /** A change was seen but the hook hasn't consumed it yet (trailing edge). */
   dirty: boolean;
   /** The hook is mid-flight — don't start a second copy. */
@@ -107,8 +120,9 @@ interface WatchEntry {
 export class DbWatchService {
   private readonly intervalMs: number;
   private readonly entries = new Set<WatchEntry>();
-  private timer: ReturnType<typeof setInterval> | null = null;
+  private timer: ReturnType<typeof setTimeout> | null = null;
   private eventTimer: ReturnType<typeof setTimeout> | null = null;
+  private nextPollAt = 0;
 
   constructor(opts: DbWatchOptions = {}) {
     this.intervalMs = opts.intervalMs ?? DEFAULT_INTERVAL_MS;
@@ -139,12 +153,14 @@ export class DbWatchService {
       entry.watcher = watch(dirname(dbPath), { persistent: false }, (_event, filename) => {
         if (!this.entries.has(entry)) return;
         if (filename !== null && !filename.toString().startsWith(basename(dbPath))) return;
+        if (filename !== null) entry.lastWatcherEventAt = Date.now();
         this.requestPoll();
       });
       entry.watcher.on('error', () => {
         // watcher 失效不代表任务卸载；共享轮询继续驱动原 hook。
         entry.watcher?.close();
         entry.watcher = undefined;
+        if (this.entries.has(entry)) this.ensureLoop();
       });
     } catch {
       // 不支持文件事件时仍由原有轮询检测变化。
@@ -191,17 +207,59 @@ export class DbWatchService {
   }
 
   private ensureLoop(): void {
-    if (this.timer) return;
-    this.timer = setInterval(() => this.tick(), this.intervalMs);
+    // 新任务、监听报错或漏事件时缩短已排定的慢轮询，避免推迟更早到期的轮询。
+    if (this.timer && this.nextPollAt <= Date.now() + this.intervalMs) return;
+    if (this.timer) clearTimeout(this.timer);
+    this.scheduleTick(this.intervalMs);
+  }
+
+  /**
+   * 自排程轮询：每轮结束后按当前通道健康度决定下一轮间隔——所有任务都有健康的
+   * 事件通道时拉长到 {@link HEALTHY_INTERVAL_MS}，否则回落 {@link DbWatchOptions.intervalMs}。
+   * （不用 setInterval：固定周期无法随通道状态伸缩。）
+   */
+  private scheduleTick(delay: number): void {
+    this.nextPollAt = Date.now() + delay;
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      // tick 自身已兜住各类失败；这里再保一层，与旧 setInterval「一轮出错不致命」对齐。
+      try {
+        this.tick();
+      } catch {
+        /* 一轮轮询失败不能停掉共享兜底循环 */
+      }
+      if (this.entries.size > 0 && !this.timer) this.scheduleTick(this.pollIntervalMs());
+    }, delay);
     // Don't keep the process alive just for the watcher.
     this.timer.unref();
+  }
+
+  /**
+   * 当前兜底轮询周期。判定（保守优先，误判的代价只是暂时回到密集档）：
+   * - 任一任务没有可用 watcher（不支持／报错被摘除）→ 轮询是唯一手段，密集档；
+   * - 近期收到过事件且没有漏事件实证 → 事件通道可信，慢档；
+   * - 其余（从未收到事件、或刚检出漏事件）→ 密集档。
+   */
+  private pollIntervalMs(): number {
+    const now = Date.now();
+    for (const entry of this.entries) {
+      if (
+        !entry.watcher ||
+        entry.lastWatcherEventAt === undefined ||
+        now - entry.lastWatcherEventAt >= EVENT_HEALTH_WINDOW_MS ||
+        (entry.lastSilentChangeAt !== undefined &&
+          now - entry.lastSilentChangeAt < UNRELIABLE_WINDOW_MS)
+      )
+        return this.intervalMs;
+    }
+    return HEALTHY_INTERVAL_MS;
   }
 
   private stopLoop(): void {
     if (this.eventTimer !== null) clearTimeout(this.eventTimer);
     this.eventTimer = null;
     if (!this.timer) return;
-    clearInterval(this.timer);
+    clearTimeout(this.timer);
     this.timer = null;
   }
 
@@ -219,6 +277,16 @@ export class DbWatchService {
       // bump with constant size — the common case for steady-state WAL).
       if (signature !== entry.lastSignature) {
         entry.dirty = true;
+        // 有 watcher 却超出正常事件延迟仍未见事件 → 通道漏事件的实证，短期回落密集档。
+        // 偶发误判（事件恰好在轮询前一刻到达、回调尚未执行）代价只是回到旧的 1Hz。
+        if (
+          entry.watcher &&
+          (entry.lastWatcherEventAt === undefined ||
+            at - entry.lastWatcherEventAt > SILENT_CHANGE_GRACE_MS)
+        ) {
+          entry.lastSilentChangeAt = at;
+          if (this.timer) this.ensureLoop();
+        }
       }
       // Skip if nothing new, or the previous hook run hasn't finished — its
       // trailing-edge re-check (driven by `dirty`) will catch what it missed.
@@ -281,7 +349,7 @@ function aggregate(dbPath: string): {
   try {
     names = readdirSync(dir);
   } catch {
-    return { total: 0, files: [], signature: '[]' };
+    return { total: 0, files: [], signature: '' };
   }
   const files: DbFileSize[] = [];
   let total = 0;
@@ -297,5 +365,9 @@ function aggregate(dbPath: string): {
     }
   }
   files.sort((a, b) => a.name.localeCompare(b.name));
-  return { total, files, signature: JSON.stringify(files) };
+  // 签名用「名字:大小:mtime」直接拼接：与 JSON.stringify 整个数组等价的变更检测，
+  // 省掉每轮一遍的序列化分配（每秒一次、目录里文件越多越明显）。
+  let signature = '';
+  for (const file of files) signature += `${file.name}:${file.size}:${file.mtimeMs};`;
+  return { total, files, signature };
 }

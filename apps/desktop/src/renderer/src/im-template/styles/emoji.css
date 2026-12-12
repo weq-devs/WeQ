@@ -622,6 +622,64 @@ html[data-theme='dark'] .emoji-panel {
   height: 100%;
 }
 
+.face-surprise {
+  anchor-name: var(--face-surprise-anchor, none);
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: middle;
+  line-height: 0;
+}
+
+.face-surprise-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  overflow: clip;
+  container-type: size;
+  pointer-events: none;
+}
+
+.chat-pane > .face-surprise-overlay-chat {
+  grid-area: 2 / 1 / 3 / 2;
+}
+
+.face-surprise-player {
+  --face-surprise-aspect: 1;
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: max(100cqw, calc(115cqh * var(--face-surprise-aspect)));
+  aspect-ratio: var(--face-surprise-aspect);
+  translate: -50% -50%;
+  /* 淡出素材画布边缘，避免伸出画布的光效出现直线切边。 */
+  mask-image:
+    linear-gradient(to right, transparent, black 7%, black 93%, transparent),
+    linear-gradient(to bottom, transparent, black 7%, black 93%, transparent);
+  mask-composite: intersect;
+}
+
+.face-surprise-overlay-chat .face-surprise-player {
+  width: min(680px, 88cqw, max(72cqw, calc(75cqh * var(--face-surprise-aspect))));
+}
+
+.face-surprise-overlay-anchored {
+  /* 裁剪固定定位的播放器，同时保留消息区的可查询尺寸。 */
+  clip-path: inset(0);
+}
+
+.face-surprise-overlay-anchored .face-surprise-player {
+  position: fixed;
+  position-anchor: var(--face-surprise-anchor);
+  position-visibility: anchors-visible;
+  left: anchor(center);
+  top: anchor(center);
+}
+
+.face-surprise-player > svg {
+  display: block;
+}
+
 /* Text-size fallback shown when a face image fails to load. */
 .face-emoji-fallback {
   width: auto;

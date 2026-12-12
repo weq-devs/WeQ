@@ -142,6 +142,21 @@ export function messageNotificationSource(
   );
 }
 
+export function forwardedConversationsSource(
+  targets: readonly ForwardedConversationTarget[],
+  binding: NonNullable<ReturnType<typeof accountBinding>>,
+) {
+  return notificationSource(
+    { kind: 'forwarded-conversations', targets, binding },
+    targets.length > 1
+      ? '选择转发会话'
+      : targets[0]?.seq || targets[0]?.messageId
+        ? '定位已转发的消息'
+        : '打开转发会话',
+    binding,
+  );
+}
+
 export function savedFileNotificationSource(path: string | null | undefined) {
   if (!path || IS_WEB) return undefined;
   return notificationSource(

@@ -48,6 +48,27 @@ export function resolveTitleDisplayPolicy(raw?: number | null): TitleDisplayPoli
 
 export type TitleTone = 'owner' | 'admin' | 'custom-title' | 'identity' | 'neutral';
 
+export interface GroupBadgeToneInput {
+  policy: TitleDisplayPolicy;
+  role?: string | null;
+  customTitle?: string | null;
+  showTitle: boolean;
+}
+
+/**
+ * 徽标配色只取决于成员身份，其次是专属头衔，与最终展示的头衔／等级文字无关。
+ * 仅在显式关闭「头衔或身份」展示开关（`showTitle = false`）时退回中性色，避免泄露身份。
+ */
+export function resolveGroupBadgeTone(input: GroupBadgeToneInput): TitleTone {
+  if (!input.showTitle) return 'neutral';
+  const role = input.role === 'owner' || input.role === 'admin' ? input.role : '';
+  if (role) return role;
+  if (input.policy.source === 'role') return input.policy.role;
+  if (input.policy.source === 'identity') return 'identity';
+  if (input.customTitle?.trim()) return 'custom-title';
+  return 'neutral';
+}
+
 export interface GroupTitleInput {
   policy: TitleDisplayPolicy;
   role?: string | null;
@@ -80,28 +101,29 @@ export function pickGroupTitle(input: GroupTitleInput): GroupTitleResult | null 
 
   if (!showTitle && !showLevel) return null;
 
+  const tone = resolveGroupBadgeTone({
+    policy,
+    role: input.role,
+    customTitle: input.customTitle,
+    showTitle,
+  });
+
   switch (policy.source) {
     case 'role': {
       const text = policy.role === 'owner' ? '群主' : '管理员';
-      if (showTitle) return { text, tone: policy.role === 'owner' ? 'owner' : 'admin' };
-      return levelName ? { text: levelName, tone: 'neutral' } : null;
+      if (showTitle) return { text, tone };
+      return levelName ? { text: levelName, tone } : null;
     }
     case 'identity':
-      if (showTitle) return { text: policy.label, tone: 'identity' };
-      return levelName ? { text: levelName, tone: 'neutral' } : null;
+      if (showTitle) return { text: policy.label, tone };
+      return levelName ? { text: levelName, tone } : null;
     case 'level':
-      return levelName ? { text: levelName, tone: 'neutral' } : null;
+      return levelName ? { text: levelName, tone } : null;
     default:
       if (showTitle) {
-        if (customTitle) {
-          return {
-            text: customTitle,
-            // 群主/管理员带专属头衔时仍沿用角色配色，与 QQ 一致。
-            tone: role === 'owner' ? 'owner' : role === 'admin' ? 'admin' : 'custom-title',
-          };
-        }
-        if (roleTitle) return { text: roleTitle, tone: role === 'owner' ? 'owner' : 'admin' };
+        if (customTitle) return { text: customTitle, tone };
+        if (roleTitle) return { text: roleTitle, tone };
       }
-      return levelName ? { text: levelName, tone: 'neutral' } : null;
+      return levelName ? { text: levelName, tone } : null;
   }
 }

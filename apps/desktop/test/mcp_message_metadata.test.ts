@@ -121,6 +121,36 @@ const extraMocks = vi.hoisted(() => ({
     nextStartSeq: null,
     messages: [] as Array<Record<string, unknown>>,
   })),
+  profilesByUids: vi.fn(async (_uids: string[]) => [
+    { uid: 'u_peer', uin: 123456n, nick: 'Peer', remark: '同学甲', qid: '' },
+  ]),
+  searchContacts: vi.fn(
+    async (_kw: string, _pinyin?: boolean) =>
+      [] as Array<{ uid: string; uin: string; nick: string; remark: string; isFriend: boolean }>,
+  ),
+  searchGroupWithBudget: vi.fn(async () => ({
+    hits: [] as Array<Record<string, unknown>>,
+    timedOut: false,
+  })),
+  searchBuddyWithBudget: vi.fn(async () => ({
+    hits: [] as Array<Record<string, unknown>>,
+    timedOut: false,
+  })),
+  searchInGroupWithBudget: vi.fn(async () => ({
+    hits: [] as Array<Record<string, unknown>>,
+    timedOut: false,
+  })),
+  searchInBuddyWithBudget: vi.fn(async () => ({
+    hits: [] as Array<Record<string, unknown>>,
+    timedOut: false,
+  })),
+  rankMyGroupsByActivity: vi.fn(async () => ({
+    windowStart: null,
+    windowEnd: null,
+    by: 'me' as const,
+    items: [] as Array<{ groupCode: string; groupName: string; count: number }>,
+  })),
+  getHistoryPage: vi.fn(async () => [] as Array<Record<string, unknown>>),
 }));
 
 vi.mock('../src/main/context/app_context', async () => {
@@ -137,9 +167,8 @@ vi.mock('../src/main/context/app_context', async () => {
         getProfileByUin: async (uin: bigint) =>
           uin === 123456n ? { uid: 'u_peer', uin: 123456n, nick: 'Peer' } : null,
         nicksByUids: async () => ({}),
-        profilesByUids: async () => [
-          { uid: 'u_peer', uin: 123456n, nick: 'Peer', remark: '同学甲', qid: '' },
-        ],
+        profilesByUids: extraMocks.profilesByUids,
+        searchContacts: extraMocks.searchContacts,
         listBuddies: extraMocks.listBuddies,
         listCategories: extraMocks.listCategories,
       },
@@ -150,7 +179,14 @@ vi.mock('../src/main/context/app_context', async () => {
         listUserGroups: extraMocks.listUserGroups,
         getEssenceMessages: extraMocks.getEssenceMessages,
         getEssencePageWithContent: extraMocks.getEssencePageWithContent,
+        rankMyGroupsByActivity: extraMocks.rankMyGroupsByActivity,
         getMembersByUids,
+      },
+      msgSearch: {
+        searchGroupWithBudget: extraMocks.searchGroupWithBudget,
+        searchBuddyWithBudget: extraMocks.searchBuddyWithBudget,
+        searchInGroupConversationWithBudget: extraMocks.searchInGroupWithBudget,
+        searchInBuddyConversationWithBudget: extraMocks.searchInBuddyWithBudget,
       },
       msgs: Object.assign(
         new MsgService({
@@ -169,6 +205,7 @@ vi.mock('../src/main/context/app_context', async () => {
           getC2cMessageById: detailRows.c2cById,
           getLocalMessagePage: localMessagePage,
           getGroupBefore: legacyBefore,
+          getHistoryPage: extraMocks.getHistoryPage,
           getMsgDecoration: extraMocks.getMsgDecoration,
         },
       ),
@@ -687,4 +724,358 @@ it('get_group_essence supports online paging and fetch_history_window resolves c
     fetched: 1,
     messages: [{ msgSeq: '50', text: '漫游消息' }],
   });
+});
+
+it('find_contact 和 search_buddies 突破最近 200 与好友 500 截断，list_conversations 支持按 kind 过滤', async () => {
+  const manyBuddies = Array.from({ length: 530 }, (_, i) => ({
+    uid: `u_b_${i}`,
+    qid: i === 527 ? 'target_qid' : '',
+    uin: BigInt(200000 + i),
+    categoryId: 1,
+  }));
+  extraMocks.listBuddies.mockResolvedValueOnce(manyBuddies).mockResolvedValueOnce(manyBuddies);
+  extraMocks.profilesByUids
+    .mockResolvedValueOnce(
+      manyBuddies.slice(0, 500).map((b, i) => ({
+        uid: b.uid,
+        uin: b.uin,
+        nick: `路人${i}`,
+        remark: '',
+        qid: '',
+      })),
+    )
+    .mockResolvedValueOnce(
+      manyBuddies.slice(500).map((b, i) => ({
+        uid: b.uid,
+        uin: b.uin,
+        nick: i === 27 ? '目标昵称' : `路人${500 + i}`,
+        remark: i === 27 ? '深处好友' : '',
+        qid: b.qid,
+      })),
+    )
+    .mockResolvedValueOnce(
+      manyBuddies.slice(0, 500).map((b, i) => ({
+        uid: b.uid,
+        uin: b.uin,
+        nick: `路人${i}`,
+        remark: '',
+        qid: '',
+      })),
+    )
+    .mockResolvedValueOnce(
+      manyBuddies.slice(500).map((b, i) => ({
+        uid: b.uid,
+        uin: b.uin,
+        nick: i === 27 ? '目标昵称' : `路人${500 + i}`,
+        remark: i === 27 ? '深处好友' : '',
+        qid: b.qid,
+      })),
+    );
+
+  const findContact = AI_TOOLS.find((item) => item.name === 'find_contact')!;
+  const found = (await findContact.run(findContact.input.parse({ query: '深处好友' }))) as {
+    people: Array<Record<string, unknown>>;
+  };
+  expect(found.people).toMatchObject([
+    { uid: 'u_b_527', uin: '200527', name: '深处好友', isFriend: true },
+  ]);
+
+  const searchBuddies = AI_TOOLS.find((item) => item.name === 'search_buddies')!;
+  expect(await searchBuddies.run(searchBuddies.input.parse({ query: '深处好友' }))).toMatchObject([
+    { uid: 'u_b_527', remark: '深处好友', nick: '目标昵称' },
+  ]);
+
+  const listConvs = AI_TOOLS.find((item) => item.name === 'list_conversations')!;
+  const c2cOnly = (await listConvs.run(listConvs.input.parse({ kind: 'c2c', limit: 10 }))) as Array<
+    Record<string, unknown>
+  >;
+  expect(c2cOnly).toHaveLength(2);
+  expect(c2cOnly[0]).toMatchObject({ kind: 'c2c', conv: 'u_peer' });
+  const groupOnly = (await listConvs.run(
+    listConvs.input.parse({ kind: 'group', limit: 10 }),
+  )) as Array<Record<string, unknown>>;
+  expect(groupOnly).toHaveLength(1);
+  expect(groupOnly[0]).toMatchObject({ kind: 'group', conv: '456' });
+});
+
+it('search_messages / find_people_who_mentioned 透传 mineOnly、日期与游标，get_messages 支持 aroundMsgId', async () => {
+  const searchMessages = AI_TOOLS.find((item) => item.name === 'search_messages')!;
+  extraMocks.searchGroupWithBudget.mockResolvedValueOnce({
+    hits: [
+      {
+        msgId: 9002n,
+        chatType: 2,
+        targetUid: '938162139',
+        senderUid: 'u_self',
+        content: '技术垄断导致固化',
+        sendTime: 1796911200n,
+        fileName: '',
+        msgSeq: 2n,
+      },
+      {
+        msgId: 9001n,
+        chatType: 2,
+        targetUid: '938162139',
+        senderUid: 'u_self',
+        content: '更早一次技术讨论',
+        sendTime: 1796911100n,
+        fileName: '',
+        msgSeq: 1n,
+      },
+    ],
+    timedOut: false,
+  });
+
+  const searchRes = (await searchMessages.run(
+    searchMessages.input.parse({
+      keyword: '技术',
+      extraKeywords: ['固化'],
+      scope: 'group',
+      mineOnly: true,
+      startDate: '2026-12-01',
+      endDate: '2026-12-12',
+      limit: 1,
+    }),
+  )) as Record<string, unknown>;
+  expect(extraMocks.searchGroupWithBudget).toHaveBeenCalledWith(
+    '技术',
+    2,
+    expect.any(Object),
+    expect.objectContaining({
+      sort: 'recent',
+      bounds: expect.objectContaining({
+        senderUid: 'u_self',
+        extraKeywords: ['固化'],
+      }),
+    }),
+  );
+  expect(searchRes).toMatchObject({
+    hasMore: true,
+    nextBefore: 's1:1796911200:9002',
+    hits: [{ msgId: '9002', mine: true }],
+  });
+
+  const findPeople = AI_TOOLS.find((item) => item.name === 'find_people_who_mentioned')!;
+  extraMocks.searchGroupWithBudget.mockResolvedValueOnce({
+    hits: [
+      {
+        msgId: 9002n,
+        chatType: 2,
+        targetUid: '938162139',
+        senderUid: 'u_self',
+        content: '最近一条样本',
+        sendTime: 1796911200n,
+        fileName: '',
+        msgSeq: 2n,
+      },
+      {
+        msgId: 9001n,
+        chatType: 2,
+        targetUid: '938162139',
+        senderUid: 'u_self',
+        content: '更早一条样本',
+        sendTime: 1796911100n,
+        fileName: '',
+        msgSeq: 1n,
+      },
+    ],
+    timedOut: false,
+  });
+  const peopleRes = await findPeople.run(
+    findPeople.input.parse({
+      keyword: '技术',
+      scope: 'group',
+      mineOnly: true,
+      samplesPerPerson: 2,
+    }),
+  );
+  expect(peopleRes).toMatchObject({
+    mineOnly: true,
+    totalHits: 2,
+    items: [
+      {
+        name: '我',
+        hits: 2,
+        sampleKind: 'group',
+        sampleConv: '938162139',
+        sampleMsgId: '9002',
+        samples: [{ msgId: '9002' }, { msgId: '9001' }],
+      },
+    ],
+  });
+
+  const getMessages = AI_TOOLS.find((item) => item.name === 'get_messages')!;
+  extraMocks.getHistoryPage
+    .mockResolvedValueOnce([
+      {
+        msgId: 9007199254740992n,
+        msgSeq: 1n,
+        sendTime: 1792461590n,
+        senderUid: 'u_other',
+        senderUin: 2n,
+        targetGroupCode: '123',
+        elements: [{ type: 'text', data: { textContent: '上一句' } }],
+      },
+    ])
+    .mockResolvedValueOnce([
+      {
+        msgId: 9007199254740994n,
+        msgSeq: 3n,
+        sendTime: 1792461610n,
+        senderUid: 'u_other',
+        senderUin: 2n,
+        targetGroupCode: '123',
+        elements: [{ type: 'text', data: { textContent: '下一句' } }],
+      },
+    ]);
+  const aroundRes = await getMessages.run(
+    getMessages.input.parse({
+      kind: 'group',
+      conv: '123',
+      aroundMsgId: '9007199254740993',
+      context: 2,
+      includeIds: true,
+    }),
+  );
+  expect(aroundRes).toMatchObject({
+    found: true,
+    aroundMsgId: '9007199254740993',
+    hasMore: false,
+    hasMoreAfter: false,
+    messages: [
+      { msgId: '9007199254740992', text: '上一句' },
+      { msgId: '9007199254740993', anchor: true },
+      { msgId: '9007199254740994', text: '下一句' },
+    ],
+  });
+
+  const rankGroups = AI_TOOLS.find((item) => item.name === 'rank_my_groups_by_activity')!;
+  extraMocks.rankMyGroupsByActivity.mockImplementationOnce(
+    async (
+      _days: number,
+      _by: 'me' | 'all',
+      _win: unknown,
+      opts?: {
+        onProgress?: (
+          items: Array<{ groupCode: string; groupName: string; count: number }>,
+        ) => void;
+      },
+    ) => {
+      opts?.onProgress?.([{ groupCode: '938162139', groupName: '测试群', count: 42 }]);
+      throw new DOMException('timeout', 'TimeoutError');
+    },
+  );
+  expect(await rankGroups.run(rankGroups.input.parse({ days: 0 }))).toMatchObject({
+    timedOut: true,
+    partial: true,
+    activeGroups: 1,
+    items: [{ rank: 1, groupCode: '938162139', count: 42 }],
+  });
+});
+
+it('覆盖 diff-review 边界：无 profile 好友兜底、资料缓存检索、裸 QQ 会话路由、相关性跨路排序与限时分段标签', async () => {
+  const searchBuddies = AI_TOOLS.find((item) => item.name === 'search_buddies')!;
+  const noProfileHit = (await searchBuddies.run(
+    searchBuddies.input.parse({ query: '654321' }),
+  )) as Array<Record<string, unknown>>;
+  expect(noProfileHit).toEqual([
+    expect.objectContaining({ uid: 'u_fam', uin: '654321', categoryId: 2, categoryName: '家人' }),
+  ]);
+  const directAll = (await searchBuddies.run({} as never)) as Array<Record<string, unknown>>;
+  expect(directAll.map((r) => r.uid)).toEqual(['u_peer', 'u_fam']);
+
+  const findContact = AI_TOOLS.find((item) => item.name === 'find_contact')!;
+  extraMocks.searchContacts.mockClear();
+  extraMocks.searchContacts.mockResolvedValueOnce([
+    { uid: 'u_cached_only', uin: '777888', nick: '群友路人', remark: '', isFriend: false },
+  ]);
+  const contactRes = (await findContact.run(findContact.input.parse({ query: '群友路人' }))) as {
+    people: Array<Record<string, unknown>>;
+  };
+  expect(extraMocks.searchContacts).toHaveBeenCalledWith('群友路人', false);
+  expect(contactRes.people).toMatchObject([
+    { uid: 'u_cached_only', uin: '777888', nick: '群友路人', isFriend: false },
+  ]);
+
+  const searchMessages = AI_TOOLS.find((item) => item.name === 'search_messages')!;
+  extraMocks.searchInBuddyWithBudget.mockClear();
+  extraMocks.searchGroupWithBudget.mockClear();
+  extraMocks.searchInBuddyWithBudget.mockResolvedValueOnce({
+    hits: [
+      {
+        msgId: 18446744073709551615n,
+        chatType: 1,
+        targetUid: 'u_peer',
+        senderUid: 'u_peer',
+        content: '私聊命中超大 msgId',
+        sendTime: 1796911200n,
+        fileName: '',
+        msgSeq: 1n,
+      },
+      {
+        msgId: 100n,
+        chatType: 1,
+        targetUid: 'u_peer',
+        senderUid: 'u_peer',
+        content: '第二条私聊',
+        sendTime: 1796911100n,
+        fileName: '',
+        msgSeq: 2n,
+      },
+    ],
+    timedOut: false,
+  });
+  const bareQqSearch = (await searchMessages.run(
+    searchMessages.input.parse({ keyword: '私聊', scope: 'all', convs: ['123456'], limit: 1 }),
+  )) as { nextBefore: string; hits: Array<Record<string, unknown>> };
+  expect(extraMocks.searchInBuddyWithBudget).toHaveBeenCalledTimes(1);
+  expect(extraMocks.searchGroupWithBudget).not.toHaveBeenCalled();
+  expect(bareQqSearch.nextBefore).toBe('s1:1796911200:-1');
+  expect(bareQqSearch.hits).toHaveLength(1);
+
+  extraMocks.searchBuddyWithBudget.mockResolvedValueOnce({
+    hits: [
+      {
+        msgId: 2001n,
+        chatType: 1,
+        targetUid: 'u_peer',
+        senderUid: 'u_peer',
+        content: '这是一段很长的消息里面只有最后才勉强顺带提了一下技术两个字而已',
+        sendTime: 1796911999n,
+        fileName: '',
+        msgSeq: 10n,
+      },
+    ],
+    timedOut: false,
+  });
+  extraMocks.searchGroupWithBudget.mockResolvedValueOnce({
+    hits: [
+      {
+        msgId: 2002n,
+        chatType: 2,
+        targetUid: '938162139',
+        senderUid: 'u_self',
+        content: '技术',
+        sendTime: 1796911000n,
+        fileName: '',
+        msgSeq: 11n,
+      },
+    ],
+    timedOut: false,
+  });
+  const relRes = (await searchMessages.run(
+    searchMessages.input.parse({ keyword: '技术', scope: 'all', sort: 'relevance', limit: 5 }),
+  )) as { hits: Array<{ msgId: string }> };
+  expect(relRes.hits.map((h) => h.msgId)).toEqual(['2002', '2001']);
+
+  const rankGroups = AI_TOOLS.find((item) => item.name === 'rank_my_groups_by_activity')!;
+  extraMocks.rankMyGroupsByActivity.mockImplementationOnce(async () => {
+    throw new DOMException('timeout', 'TimeoutError');
+  });
+  const timedOut7 = (await rankGroups.run(rankGroups.input.parse({ days: 7 }))) as {
+    range: string;
+    timedOut: boolean;
+  };
+  expect(timedOut7.timedOut).toBe(true);
+  expect(timedOut7.range).toMatch(/^最近 7 天/);
 });

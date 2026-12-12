@@ -1521,6 +1521,74 @@ export class GroupMsgDb {
     return result;
   }
 
+  /**
+   * 一次 SQL 聚合某天 [startSec, endSec) 全部群聊的消息计数、我的发言数、
+   * 最后活跃秒数及按北京小时（相对 startSec）分布。
+   */
+  async dailyDigestStats(
+    startSec: number,
+    endSec: number,
+    opts: { senderUid?: string; selfUin?: bigint } = {},
+  ): Promise<{
+    groups: Array<{ groupCode: string; total: number; myCount: number; lastSec: number }>;
+    hourlyMine: Array<{ hour: number; count: number; firstSec: number; lastSec: number }>;
+  }> {
+    const mineExpr = opts.senderUid
+      ? `"40020" = ? AND "40020" != ''`
+      : opts.selfUin !== undefined && opts.selfUin > 0n
+        ? `"40033" = ?`
+        : null;
+    const timeIndex = await this.qq.findIndexPrefix('group_msg_table', ['40050']);
+    const index = timeIndex ? ` INDEXED BY "${timeIndex.replaceAll('"', '""')}"` : '';
+    const whereClause = `"40050" >= ? AND "40050" < ? AND "40027" IS NOT NULL AND "40027" != ''`;
+    const mineValue: SqlValue[] = mineExpr
+      ? [opts.senderUid ?? (opts.selfUin !== undefined ? opts.selfUin : 0n)]
+      : [];
+    const groupSelect = mineExpr ? `SUM(CASE WHEN ${mineExpr} THEN 1 ELSE 0 END)` : '0';
+    const [groupRows, hourRows] = await Promise.all([
+      this.qq.query(
+        `SELECT "40027", COUNT(*) AS total, ${groupSelect} AS mine, MAX("40050") AS lastSec
+         FROM group_msg_table${index}
+         WHERE ${whereClause}
+         GROUP BY "40027"`,
+        [...mineValue, BigInt(startSec), BigInt(endSec)],
+      ),
+      mineExpr
+        ? this.qq.query(
+            `SELECT CAST(("40050" - ?) / 3600 AS INTEGER) AS hr, COUNT(*) AS n, MIN("40050"), MAX("40050")
+             FROM group_msg_table${index}
+             WHERE ${whereClause} AND (${mineExpr})
+             GROUP BY 1`,
+            [BigInt(startSec), BigInt(startSec), BigInt(endSec), ...mineValue],
+          )
+        : Promise.resolve([]),
+    ]);
+    const groups: Array<{ groupCode: string; total: number; myCount: number; lastSec: number }> =
+      [];
+    for (const row of groupRows) {
+      const groupCode = String(row[0] ?? '');
+      const total = Number(row[1] ?? 0);
+      const myCount = Math.min(Number(row[2] ?? 0), total);
+      const lastSec = Number(row[3] ?? 0);
+      if (groupCode && total > 0) groups.push({ groupCode, total, myCount, lastSec });
+    }
+    const hourlyMine: Array<{ hour: number; count: number; firstSec: number; lastSec: number }> =
+      [];
+    for (const row of hourRows) {
+      const hour = Number(row[0] ?? -1);
+      const count = Number(row[1] ?? 0);
+      if (hour >= 0 && hour < 24 && count > 0) {
+        hourlyMine.push({
+          hour,
+          count,
+          firstSec: Number(row[2] ?? 0),
+          lastSec: Number(row[3] ?? 0),
+        });
+      }
+    }
+    return { groups, hourlyMine };
+  }
+
   /** Drop the cached native connection. Call on account switch / shutdown. */
   close(): void {
     this.senderNameIndex?.close();

@@ -75,7 +75,11 @@ describe('宿主官方公告', () => {
   function host(
     platform: AnnouncementPlatform = 'macos',
     version = '2.7.4',
-    roots: { dataRoot: string; sharedDataRoot?: string } = { dataRoot },
+    roots: {
+      dataRoot: string;
+      sharedDataRoot?: string;
+      releaseConnections?: () => void | Promise<void>;
+    } = { dataRoot },
   ) {
     const fetcher = vi.fn<typeof fetch>(async (url) => {
       const feed = url === ANNOUNCEMENT_URL ? origin : mirror;
@@ -173,7 +177,8 @@ describe('宿主官方公告', () => {
       sink: (line) => lines.push(line),
     });
     try {
-      const { instance, fetcher } = host();
+      const releaseConnections = vi.fn();
+      const { instance, fetcher } = host('macos', '2.7.4', { dataRoot, releaseConnections });
       const fetchFeed = fetcher.getMockImplementation()!;
       let mirrorAttempts = 0;
       fetcher.mockImplementation(async (input, init) => {
@@ -186,6 +191,7 @@ describe('宿主官方公告', () => {
       origin = 'offline';
       await instance.refresh();
       await instance.refresh();
+      expect(releaseConnections).toHaveBeenCalledTimes(2);
       expect(lines.filter((line) => line.includes('WARN  announcements'))).toHaveLength(1);
       expect(lines.join('')).toContain('官方公告暂不可用');
 
@@ -198,18 +204,24 @@ describe('宿主官方公告', () => {
       expect(lines.join('')).toContain('net::ERR_CONNECTION_CLOSED');
       expect(lines.join('')).not.toMatch(/(?:WARN |ERROR) announcements/);
 
-      mirror = null;
-      await instance.refresh();
+      lines.length = 0;
+      mirrorAttempts = 1;
       await instance.refresh();
       expect(await instance.list()).toMatchObject({ status: 'cached' });
+      expect(lines.join('')).toContain('官方公告修订未前进');
       expect(lines.filter((line) => line.includes('WARN  announcements'))).toHaveLength(1);
       expect(lines.join('')).toContain('显示已验签缓存');
+
+      mirror = null;
+      await instance.refresh();
+      expect(lines.filter((line) => line.includes('WARN  announcements'))).toHaveLength(1);
 
       origin = signed(2, [regular]);
       await instance.refresh();
       origin = 'offline';
       await instance.refresh();
       expect(lines.filter((line) => line.includes('WARN  announcements'))).toHaveLength(2);
+      expect(releaseConnections).toHaveBeenCalledTimes(7);
     } finally {
       configureConsoleLogger({ development: false, processName: 'announcement-test', env: {} });
     }

@@ -1,4 +1,5 @@
-import * as d3 from 'd3';
+import { forceCenter, forceCollide, forceLink, forceManyBody, forceSimulation } from 'd3-force';
+import { packSiblings } from 'd3-hierarchy';
 import { graphCommunitySpacingForce } from './graphCommunitySpacing';
 import {
   PACKED_LINK_EDGE_THRESHOLD,
@@ -44,7 +45,7 @@ export function createGraphSimulation(
     x: 0,
     y: 0,
   }));
-  d3.packSiblings(circles);
+  packSiblings(circles);
   const positions = new Map(previous.map((node) => [node.id, node]));
   for (const circle of circles) {
     circle.members.forEach((node, i) => {
@@ -79,7 +80,7 @@ export function createGraphSimulation(
     graph.nodes.length >= PREPARED_TREE_NODE_THRESHOLD
       ? createPreparedTreeForces(initialCharge)
       : undefined;
-  const charge = treeForces?.charge ?? d3.forceManyBody<GNode>().strength(initialCharge);
+  const charge = treeForces?.charge ?? forceManyBody<GNode>().strength(initialCharge);
   const degree = new Map<string, number>();
   for (const edge of smallEdges ?? []) {
     for (const endpoint of [edge.source, edge.target]) {
@@ -87,13 +88,11 @@ export function createGraphSimulation(
       degree.set(key, (degree.get(key) ?? 0) + 1);
     }
   }
-  const simulation = d3
-    .forceSimulation(graph.nodes)
+  const simulation = forceSimulation(graph.nodes)
     .force(
       'link',
       smallEdges
-        ? d3
-            .forceLink<GNode, GEdge>(smallEdges)
+        ? forceLink<GNode, GEdge>(smallEdges)
             .id((node) => node.id)
             .distance((edge) => edge.dist)
             .strength(
@@ -107,12 +106,9 @@ export function createGraphSimulation(
     .force(
       'collide',
       treeForces?.collide ??
-        d3
-          .forceCollide<GNode>()
-          .radius(graphCollisionRadius)
-          .iterations(GRAPH_COLLISION_ITERATIONS),
+        forceCollide<GNode>().radius(graphCollisionRadius).iterations(GRAPH_COLLISION_ITERATIONS),
     )
-    .force('center', d3.forceCenter<GNode>(0, 0))
+    .force('center', forceCenter<GNode>(0, 0))
     .force('community-spacing', graphCommunitySpacingForce());
   function updateCharge() {
     const strength = (chargeStrength * currentRepulsion) / 100;

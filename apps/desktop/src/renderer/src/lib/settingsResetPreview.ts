@@ -74,6 +74,12 @@ const chatJumpLabels: Record<string, string> = {
   keep: '切回后仍提示',
 };
 
+const stickerClickLabels: Record<string, string> = {
+  insert: '插入输入框',
+  smart: '空框直发，有草稿插入',
+  send: '直接发送',
+};
+
 function isReasoningEffortField(id: string): boolean {
   const key = id.split(':').at(-1) ?? '';
   return key === 'reasoningEffort' || key.endsWith('ReasoningEffort');
@@ -123,6 +129,13 @@ export function formatResetValue(value: unknown, id = ''): string {
     Object.hasOwn(chatJumpLabels, value)
   )
     return chatJumpLabels[value]!;
+  if (
+    (id === 'emoji-shortcuts:stickerClickModeWide' ||
+      id === 'emoji-shortcuts:stickerClickModeNarrow') &&
+    typeof value === 'string' &&
+    Object.hasOwn(stickerClickLabels, value)
+  )
+    return stickerClickLabels[value]!;
   if (id === 'qzone-person:qzonePersonClickAction') {
     if (value === 'profile') return '显示名片';
     if (value === 'space') return '进入对方空间';

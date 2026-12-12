@@ -33,6 +33,7 @@ export function SequentialForwardDialog({
   sourceKind,
   includeExcerpt,
   onSend,
+  onStarted,
   onClose,
   onOpenTarget,
   user = unknownUser,
@@ -42,6 +43,7 @@ export function SequentialForwardDialog({
   sourceKind?: ForwardChatKind;
   includeExcerpt?: boolean;
   onSend: SequentialForwardSend;
+  onStarted?: (task: { controller: AbortController; done: Promise<void> }) => void;
   onClose: () => void;
   onOpenTarget: (target: MfTarget) => void;
   user?: User;
@@ -83,7 +85,7 @@ export function SequentialForwardDialog({
       if (!accountConfig.data?.configId || accountConfig.data.uin !== user.identityValue)
         throw new Error('账号配置尚未就绪，请重新打开转发窗口');
       submitted.current = true;
-      startSequentialForward({
+      const task = startSequentialForward({
         scope: { uin: accountConfig.data.uin, configId: accountConfig.data.configId },
         messages,
         targets: picked,
@@ -94,6 +96,7 @@ export function SequentialForwardDialog({
         onOpenTarget,
       });
       setStarted(true);
+      onStarted?.(task);
       onClose();
     } catch (cause) {
       submitted.current = false;

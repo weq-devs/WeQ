@@ -416,3 +416,16 @@ test('报告保留失败、跳过和慢文件信息，不把用例时间当 CI �
   assert.equal(report.testResults[0].name, '/runner/fast.test.ts');
   assert.throws(() => testSummary({}), /缺少 testResults/);
 });
+
+test('云端 autofix 工作流检出子模块、防循环触发并优雅降级跨仓凭据', () => {
+  const autofix = load(
+    readFileSync(new URL('../.github/workflows/autofix.yml', import.meta.url), 'utf8'),
+  );
+  assert.deepEqual(autofix.on.push.branches, ['dev']);
+  assert.equal(autofix.permissions.contents, 'write');
+  const job = autofix.jobs.autofix;
+  assert.match(job.if, /chore\(autofix\):/);
+  const checkout = job.steps.find((step) => step.uses?.startsWith('actions/checkout@'));
+  assert.equal(checkout.with.submodules, 'recursive');
+  assert.match(checkout.with.token, /secrets\.WEQ_AUTOFIX_TOKEN \|\| github\.token/);
+});

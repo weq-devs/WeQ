@@ -15,6 +15,7 @@ export function EditorDialog({
   busy = false,
   width = 560,
   bodyClassName = '',
+  className = '',
   children,
 }: {
   title: string;
@@ -23,6 +24,7 @@ export function EditorDialog({
   busy?: boolean;
   width?: number;
   bodyClassName?: string;
+  className?: string;
   children: ReactNode | ((requestClose: () => void) => ReactNode);
 }) {
   const titleId = useId();
@@ -63,7 +65,7 @@ export function EditorDialog({
       onClose={close.requestClose}
       dismissOnOutside={false}
       width={width}
-      className="weq-message-modal weq-editor-dialog"
+      className={`weq-message-modal weq-editor-dialog ${className}`}
     >
       <div ref={ref} className="weq-dialog" aria-busy={busy}>
         <header className="weq-dialog-head">

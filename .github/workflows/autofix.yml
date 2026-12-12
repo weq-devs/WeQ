@@ -1,0 +1,125 @@
+name: Autofix
+
+# 在 dev 推送或手动触发时自动修复 Biome 格式并同步派生参考文档（settings-reference / features）。
+#
+# 凭据说明：
+# - 推荐在仓库 Secrets 配置 `WEQ_AUTOFIX_TOKEN`（Fine-grained PAT 或 GitHub App Token，
+#   需同时具备 `weq-devs/WeQ` 与 `weq-devs/WeqDocs` 的 `contents: write` 权限）：
+#   1. 自动推送 `docs` 子模块（WeqDocs main）并更新主仓子模块指针；
+#   2. 推送主仓修复提交后自动重新触发 `CI` 工作流验证变绿。
+# - 未配置 `WEQ_AUTOFIX_TOKEN` 时自动回退到内置 `GITHUB_TOKEN`：仅自动提交主仓 Biome
+#   格式修复，跳过 `docs` 子模块推送并输出警告（避免写入未推送的悬空子模块指针）。
+
+on:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: autofix-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  autofix:
+    name: Format & sync derived docs
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.actor != 'github-actions[bot]' &&
+        github.actor != 'ninebird-bot[bot]' &&
+        !startsWith(github.event.head_commit.message, 'chore(autofix):'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+          token: ${{ secrets.WEQ_AUTOFIX_TOKEN || github.token }}
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v5
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run Biome format and sync derived docs
+        run: |
+          pnpm format
+          pnpm settings:docs
+          pnpm features:docs
+
+      - name: Commit and push autofix changes
+        env:
+          HAS_CROSS_REPO_TOKEN: ${{ secrets.WEQ_AUTOFIX_TOKEN != '' }}
+          TARGET_BRANCH: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+
+          DOCS_UPDATED=0
+          DOCS_SKIPPED_NO_TOKEN=0
+
+          if [ -n "$(git -C docs status --porcelain)" ]; then
+            if [ "${HAS_CROSS_REPO_TOKEN}" = "true" ]; then
+              git -C docs checkout -- .
+              git -C docs fetch origin main
+              git -C docs checkout -B main origin/main
+              pnpm settings:docs
+              pnpm features:docs
+              if [ -n "$(git -C docs status --porcelain)" ]; then
+                git -C docs config user.name  'ninebird-bot[bot]'
+                git -C docs config user.email '317614958+ninebird-bot[bot]@users.noreply.github.com'
+                git -C docs add -A
+                git -C docs commit -m "chore(autofix): 同步派生参考文档"
+                git -C docs push origin HEAD:main
+                DOCS_UPDATED=1
+              fi
+            else
+              git -C docs checkout -- .
+              DOCS_SKIPPED_NO_TOKEN=1
+              echo "::warning::检测到派生参考文档需要同步，但未配置 WEQ_AUTOFIX_TOKEN（需对 weq-devs/WeQ 与 weq-devs/WeqDocs 具备 contents: write），已跳过 docs 子模块自动推送。"
+            fi
+          fi
+
+          FORMAT_UPDATED=0
+          if [ -n "$(git status --porcelain -- ':(exclude)docs')" ]; then
+            FORMAT_UPDATED=1
+          fi
+
+          if [ -n "$(git status --porcelain)" ]; then
+            git config user.name  'ninebird-bot[bot]'
+            git config user.email '317614958+ninebird-bot[bot]@users.noreply.github.com'
+            git add -A
+
+            if [ "${FORMAT_UPDATED}" = "1" ] && [ "${DOCS_UPDATED}" = "1" ]; then
+              COMMIT_MSG="chore(autofix): 自动格式化并同步派生参考文档"
+            elif [ "${DOCS_UPDATED}" = "1" ]; then
+              COMMIT_MSG="chore(autofix): 同步派生参考文档子模块指针"
+            else
+              COMMIT_MSG="chore(autofix): 自动格式化代码"
+            fi
+
+            git commit -m "${COMMIT_MSG}"
+            git pull --rebase --autostash origin "${TARGET_BRANCH}"
+            git push origin "HEAD:${TARGET_BRANCH}"
+            PUSHED_SHA="$(git rev-parse --short HEAD)"
+            echo "## Autofix 已推送修复" >> "$GITHUB_STEP_SUMMARY"
+            echo "- 分支：\`${TARGET_BRANCH}\`（\`${PUSHED_SHA}\`）" >> "$GITHUB_STEP_SUMMARY"
+            echo "- 提交：${COMMIT_MSG}" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "## Autofix 无需修改" >> "$GITHUB_STEP_SUMMARY"
+            echo "- 代码格式与派生参考文档均已最新。" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          if [ "${DOCS_SKIPPED_NO_TOKEN}" = "1" ]; then
+            echo "- ⚠️ 派生参考文档存在差异，但仓库未配置 \`WEQ_AUTOFIX_TOKEN\`，已跳过 \`docs\` 子模块推送；请本地执行 \`pnpm docs:sync\` 或补充跨仓 Token。" >> "$GITHUB_STEP_SUMMARY"
+          fi

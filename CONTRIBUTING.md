@@ -21,7 +21,8 @@
 
 ```bash
 git clone --recurse-submodules https://github.com/weq-devs/WeQ
-pnpm dev           # 自动补依赖、准备 native 与构建，然后启动桌面开发
+pnpm hooks:install      # 推荐：启用本地 pre-commit/pre-push 快检与子模块防漏推
+pnpm dev                # 自动补依赖、准备 native 与构建，然后启动桌面开发
 pnpm dev --prepare-only # 只准备开发环境，不启动应用
 ```
 
@@ -30,7 +31,16 @@ pnpm dev --prepare-only # 只准备开发环境，不启动应用
 
 ## 提交前检查
 
-日常改动按[最小充分验证](./docs/develop/testing.md#日常开发选择最小充分验证)选择检查，并在 PR 中简述实际验证范围与结果。CI 执行全量门禁。Windows 本地失败时先查清是否为路径、换行、大小写或原生模块差异。
+日常改动按[最小充分验证](./docs/develop/testing.md#日常开发选择最小充分验证)选择检查，推荐在提交/推送前运行 `pnpm ci:fast`（按 Diff 自动路由 Biome、子模块可达性、生成文档、装扮清单、受影响包类型检查与增量单测；可加 `--fix` 自动刷平格式、`--list` 预览计划），并在 PR 中简述实际验证范围与结果。CI 执行全量门禁。Windows 本地失败时先查清是否为路径、换行、大小写或原生模块差异。
+
+高频联动防呆速查：
+
+| 改动内容 | 必跑联动命令 / 注意事项 |
+| --- | --- |
+| 设置注册表、功能目录或 MCP 工具 | 运行 `pnpm docs:sync` 同步参考页，先提交并推送 `docs` 子模块，再更新主仓指针 |
+| `docs` 或 `vendor/weqbot` 子模块指针 | 先推送子模块到远端再推送主仓；用 `pnpm submodules:check` 核对 |
+| React 组件（`.tsx`） | 避免在组件文件混导非组件工具/常量，防止 HMR 告警触发 `--error-on-warnings` |
+| `native/pinned.json` / 装扮清单 | 确保 `resources/dress/index-manifest.json` 的 `nativeCommit` 与版本锚一致 |
 
 发版前或需要全量复核时运行 `pnpm ci:local`，一次汇总当前工作树的 lint、格式、生成文档、类型和测试结果。开发启动、集成、编排及打包脚本与线上 CI 共用测试入口。线上另有干净检出和跨平台验证。
 
@@ -45,6 +55,8 @@ git log --oneline '@{upstream}..HEAD'  # 待推送提交
 git diff '@{upstream}...HEAD'           # 待推送改动，相对于共同祖先
 node scripts/check-docs-submodule.mjs --staged  # 校验暂存的文档指针与配置
 node scripts/check-docs-submodule.mjs HEAD      # 校验要推送的提交，可传入具体 SHA
+pnpm submodules:check                           # 校验全部子模块（docs + vendor/weqbot）远端可达
+pnpm ci:fast                                    # 按 Diff 自动路由的快速本地门禁
 ```
 
 `test:changed` 使用当前工作树。即使为 Vitest 传入 `--changed=origin/dev`，也会同时使用暂存和未暂存改动。需要验证具体提交时，以该 SHA 的线上 CI 结果为准。
@@ -91,6 +103,11 @@ git checkout -b feat/your-feature
 ```
 
 常用类型为 `feat`、`fix`、`refactor`、`docs`、`style`、`test`、`chore`、`perf`。范围可选，描述可用中文，如 `fix(chat): 修复撤回提示`。
+
+### Issue 关联与关闭
+
+- 修复需要随正式版关闭 Issue 时，在提交正文写 `close #<编号>`。提交在 `dev` 时保持开放，随发布合入默认分支 `main` 后由 GitHub 自动关闭。仅作背景关联时使用 `关联 #<编号>`。
+- 发布 PR 正文核对本轮关闭项，漏写的补 `close #<编号>`。规则见 [GitHub 关闭关键字](https://docs.github.com/articles/closing-issues-using-keywords)。
 
 ## 更新日志
 

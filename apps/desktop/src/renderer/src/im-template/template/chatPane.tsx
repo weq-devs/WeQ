@@ -11,7 +11,7 @@ import {
 } from './chatTimelineModel';
 import type { ConversationInteraction } from '../../../../shared/conversation_interaction';
 import { PICKED_BROWSER_FILE_MAX_BYTES } from '../../../../shared/browser_file_upload';
-import { accountBinding, preferenceValue, useClientPreferences } from '../../lib/clientPreferences';
+import { accountBinding, preferenceValue, usePreferenceValues } from '../../lib/clientPreferences';
 import {
   searchSlashEmojis,
   type SlashEmojiFace,
@@ -56,6 +56,7 @@ import { useMediaSave } from '../../components/MediaSaveControls.shared';
 import { useMessageMarquee } from '../../hooks/useMessageMarquee';
 import { useStableCallback } from '../../hooks/useStableCallback';
 import { ProfileChatShortcutContext } from '../../lib/chatNavigation';
+import { messageNotificationSource } from '../../lib/notificationNavigation.shared';
 import { sendTargetOf } from '../../lib/conversationIdentity';
 import { useMobileWebLayout } from '../../hooks/useMobileWebViewport';
 import { useMobileBack } from '../../hooks/useMobileNavigation';
@@ -276,7 +277,9 @@ import type { PokeEmojiDraft, RandomFaceDraft } from './pokeEmojiPanel';
 import { copyTextToClipboard } from './clipboard';
 import {
   isLocalOutgoingMessage,
+  messageLogicalKey,
   outgoingActionBlockReason,
+  resolveLiveMessage,
   selectedMessagesText,
 } from '../../lib/messageSelection';
 import { cn } from './classNames';
@@ -966,14 +969,25 @@ function ChatPaneContent({
       : undefined,
   );
   const tabActive = useTabActive();
-  useClientPreferences((state) => state.tick);
-  const autoFetchGaps = tabActive && preferenceValue('autoFetchMissingMessages');
+  // 按 key 细粒度订阅偏好：其它偏好写入或账号状态同步不再重渲染整个聊天面板。
+  const {
+    autoFetchMissingMessages: autoFetchMissing,
+    showUnreadDivider,
+    swipeToQuote,
+    slashEmojiEnabled,
+    memeSuggestEnabled,
+  } = usePreferenceValues([
+    'autoFetchMissingMessages',
+    'showUnreadDivider',
+    'swipeToQuote',
+    'slashEmojiEnabled',
+    'memeSuggestEnabled',
+  ]);
+  const autoFetchGaps = tabActive && autoFetchMissing;
   const [readingJump, setReadingJump] = useState<{
     run: NonNullable<ChatPaneProps['onJumpToReadingPosition']>;
     done: boolean;
   }>();
-  const showUnreadDivider = preferenceValue('showUnreadDivider');
-  const swipeToQuote = preferenceValue('swipeToQuote');
   const directory = useContext(ConversationDirectoryContext);
   // 编辑器维护可见正文。只有发送可用性、草稿素材和打开的语音面板需要 React 状态。
   const bodyRef = useRef('');
@@ -1240,6 +1254,11 @@ function ChatPaneContent({
     };
   }
   const [contextMenu, setContextMenu] = useState<MessageContextMenuState | null>(null);
+  const activeContextMenu = useMemo(() => {
+    if (!contextMenu) return null;
+    const live = resolveLiveMessage(messages, contextMenu.message, conversation?.type === 'direct');
+    return live && live !== contextMenu.message ? { ...contextMenu, message: live } : contextMenu;
+  }, [contextMenu, messages, conversation?.type]);
   // 右键头像 → 「@他 / 戳一戳」轻互动菜单。
   const [adminEditor, setAdminEditor] = useState<{
     groupId: number;
@@ -1289,7 +1308,7 @@ function ChatPaneContent({
         selectionMode ||
         Boolean(contextMenu) ||
         arkOpen ||
-        (tabActive && preferenceValue('slashEmojiEnabled'))) &&
+        (tabActive && slashEmojiEnabled)) &&
       !restrictedSource,
     staleTime: 0,
     refetchOnMount: 'always',
@@ -1318,13 +1337,13 @@ function ChatPaneContent({
   } | null>(null);
   const translationScope = JSON.stringify([recallBinding, conversation?.id]);
   const translationText =
-    contextMenu &&
+    activeContextMenu &&
     !restrictedSource &&
     sendAvailable &&
     recallBinding &&
-    !grayTipOf(contextMenu.message) &&
-    !isLocalOutgoingMessage(contextMenu.message)
-      ? messageTranslationText(contextMenu.message)
+    !grayTipOf(activeContextMenu.message) &&
+    !isLocalOutgoingMessage(activeContextMenu.message)
+      ? messageTranslationText(activeContextMenu.message)
       : null;
   async function translateMessage(message: Message, text: string) {
     if (!recallBinding) return;
@@ -1386,11 +1405,11 @@ function ChatPaneContent({
       : { kind: 'all' };
   const selectionCancelRef = useRef<(() => void) | null>(null);
   const reactionMenuOpen =
-    contextMenu !== null &&
+    activeContextMenu !== null &&
     !restrictedSource &&
     conversation?.type === 'group' &&
-    !grayTipOf(contextMenu.message) &&
-    !isLocalOutgoingMessage(contextMenu.message);
+    !grayTipOf(activeContextMenu.message) &&
+    !isLocalOutgoingMessage(activeContextMenu.message);
   const recentReactions = trpc.account.emojiPanel.recentReactions.useQuery(
     { ...recallBinding },
     {
@@ -1462,7 +1481,7 @@ function ChatPaneContent({
   >(null);
   const slashDismissed = useRef<string | null>(null);
   const composerComposing = useRef(false);
-  const slashEnabled = preferenceValue('slashEmojiEnabled') && !readOnly;
+  const slashEnabled = slashEmojiEnabled && !readOnly;
   const slashMenuId = useId();
   const shortcuts = trpc.account.emojiPanel.shortcuts.useQuery(
     { ...recallBinding },
@@ -2547,9 +2566,11 @@ function ChatPaneContent({
 
   // 只关心「菜单开着 / 关着」和它锚在哪条消息上；重新定位读的是 setContextMenu 的
   // 函数式更新，所以不需要整体依赖 contextMenu（它每次重定位都会变新对象）。
-  const contextMenuOpen = contextMenu !== null;
-  const contextMenuVariant = contextMenu?.variant ?? null;
-  const contextMenuMessageId = contextMenu?.message.id ?? null;
+  const contextMenuOpen = activeContextMenu !== null;
+  const contextMenuVariant = activeContextMenu?.variant ?? null;
+  const contextMenuMessageKey = activeContextMenu
+    ? messageLogicalKey(activeContextMenu.message)
+    : null;
 
   useLayoutEffect(() => {
     if (!tabActive || !contextMenuOpen) {
@@ -2602,7 +2623,7 @@ function ChatPaneContent({
   // instead of floating in place. Dismisses once the message leaves the list
   // viewport. Mobile menus (long-press sheet) keep their fixed placement.
   useLayoutEffect(() => {
-    if (!tabActive || !contextMenuMessageId || contextMenuVariant === 'mobile') {
+    if (!tabActive || !contextMenuMessageKey || contextMenuVariant === 'mobile') {
       return;
     }
     const scroll = messageScrollRef.current;
@@ -2625,8 +2646,14 @@ function ChatPaneContent({
           if (!container) {
             return current;
           }
-          const idSelector = current.message.id.replace(/["\\]/g, '\\$&');
-          const el = container.querySelector<HTMLElement>(`[data-message-id="${idSelector}"]`);
+          const escapeAttr = (value: string) => value.replace(/["\\]/g, '\\$&');
+          const el =
+            container.querySelector<HTMLElement>(
+              `[data-message-id="${escapeAttr(current.message.id)}"]`,
+            ) ??
+            container.querySelector<HTMLElement>(
+              `[data-weq-motion-key="${escapeAttr(messageLogicalKey(current.message))}"]`,
+            );
           if (!el) {
             return null;
           }
@@ -2653,7 +2680,7 @@ function ChatPaneContent({
         window.cancelAnimationFrame(frame);
       }
     };
-  }, [tabActive, contextMenuMessageId, contextMenuVariant, messageScrollRef]);
+  }, [tabActive, contextMenuMessageKey, contextMenuVariant, messageScrollRef]);
 
   useLayoutEffect(() => {
     if (!tabActive || (!emojiOpen && !fontOpen)) {
@@ -3426,7 +3453,7 @@ function ChatPaneContent({
   }
 
   function changeMessageReaction(message: Message, code: string, isSet: boolean) {
-    const current = visibleMessages.find((row) => row.id === message.id);
+    const current = resolveLiveMessage(visibleMessages, message, false);
     if (!current || !conversation || conversation.type !== 'group') return;
     const reason = messageReactionBlockedReason(current);
     if (reason) {
@@ -3438,12 +3465,12 @@ function ChatPaneContent({
     reactionRequestPending.current = true;
     const scope = actionScope;
     const feedback = reactionFeedback.begin(
-      message.id,
+      current.id,
       code,
       isSet,
       current.setEmojiList,
       (item) => {
-        animateReactionConfirmation(renderedMessage(message.id), code, isSet, Boolean(item));
+        animateReactionConfirmation(renderedMessage(current.id), code, isSet, Boolean(item));
       },
     );
     setMessageReaction.mutate(
@@ -3667,12 +3694,16 @@ function ChatPaneContent({
   ): Promise<boolean> {
     setContextMenu(null);
     const current =
-      visibleMessages.find((row) => row.id === message.id) ??
+      resolveLiveMessage(visibleMessages, message, conversation?.type === 'direct') ??
       (options ? selection.messageCache.get(message.id) : undefined);
     if (!current || grayTipOf(current)) return Promise.resolve(false);
     message = current;
     const availability = recallAvailability(message);
-    if (!availability.show || availability.reason) return Promise.resolve(false);
+    if (!availability.show || availability.reason) {
+      if (availability.reason && !options?.quiet)
+        pushToast({ tone: 'warning', message: availability.reason });
+      return Promise.resolve(false);
+    }
     if (availability.warning && !options?.confirmedTimeWarning) {
       if (options || !recallBinding) return Promise.resolve(false);
       const binding = recallBinding;
@@ -3734,7 +3765,15 @@ function ChatPaneContent({
     return new Promise((resolve) => {
       recallMessage.mutate(params, {
         onSettled: finish,
-        onSuccess: () => resolve(true),
+        onSuccess: () => {
+          pushToast({
+            tone: 'success',
+            title: '已提交撤回请求',
+            detail: '以 QQ 后续同步结果为准。',
+            source: messageNotificationSource(conversation, message, recallBinding ?? undefined),
+          });
+          resolve(true);
+        },
         onError: (error) => {
           pushToast({
             tone: 'error',
@@ -4055,6 +4094,17 @@ function ChatPaneContent({
 
   function selectPanelEmoji(item: EmojiItem) {
     if (item.kind === 'fav' || item.kind === 'market') {
+      const mode = preferenceValue(
+        isMobileComposerViewport() ? 'stickerClickModeNarrow' : 'stickerClickModeWide',
+      );
+      if (mode === 'insert') {
+        insertEmoji(item);
+        return;
+      }
+      if (mode === 'send') {
+        sendDirectEmoji(item);
+        return;
+      }
       const editor = currentComposerEditor();
       const currentBody = editor ? serializeComposer(editor) : bodyRef.current;
       const hasDraft =
@@ -6394,7 +6444,9 @@ function ChatPaneContent({
     selectionBlockedReason ||
     moderationBlockedReason ||
     (!recallBinding ? '账号信息尚未就绪' : null);
-  const contextRecallInfo = contextMenu ? recallAvailability(contextMenu.message) : null;
+  const contextRecallInfo = activeContextMenu
+    ? recallAvailability(activeContextMenu.message)
+    : null;
   // 闪传文件框同样是**内联**的：占掉正文编辑区那一行（小屏与「只能单独发」的卡片
   // 占着那一行时仍是浮层，见 flash-composer.css 里那条 media query）。
   const flashPanelActive = flashOpen && !mobileComposerExpanded;
@@ -7175,7 +7227,7 @@ function ChatPaneContent({
                         ) : null}
                         <MessageRow
                           {...timelineMessageAppearance(message, groupPositions?.[index])}
-                          active={contextMenu?.message.id === message.id}
+                          active={activeContextMenu?.message.id === message.id}
                           onRestore={rowRestore}
                           onContextMenu={rowContext}
                           onLongPress={rowLongPress}
@@ -7573,7 +7625,7 @@ function ChatPaneContent({
       !selectionMode &&
       conversation?.type !== undefined &&
       !readOnly &&
-      preferenceValue('memeSuggestEnabled') &&
+      memeSuggestEnabled &&
       onSendMeme ? (
         <MemeSuggestBar
           subscribeText={subscribeComposerText}
@@ -8614,24 +8666,24 @@ function ChatPaneContent({
           onConfirm={clearConversationMessagesLocally}
         />
       ) : null}
-      {contextMenu ? (
+      {activeContextMenu ? (
         <MessageContextMenu
           onClose={() => setContextMenu(null)}
           metadataPrecision={
-            !grayTipOf(contextMenu.message)
-              ? conversation.generated || contextMenu.message.optimistic
+            !grayTipOf(activeContextMenu.message)
+              ? conversation.generated || activeContextMenu.message.optimistic
                 ? 'millisecond'
                 : 'second'
               : undefined
           }
           favoriteEmojiAction={
             !restrictedSource &&
-            !isLocalOutgoingMessage(contextMenu.message) &&
-            contextMenu.favoriteEmojiUrl ? (
+            !isLocalOutgoingMessage(activeContextMenu.message) &&
+            activeContextMenu.favoriteEmojiUrl ? (
               <MessageFavoriteEmojiAction
-                key={contextMenu.favoriteEmojiUrl}
-                url={contextMenu.favoriteEmojiUrl}
-                mediaLabel={contextMenu.mediaTarget?.label}
+                key={activeContextMenu.favoriteEmojiUrl}
+                url={activeContextMenu.favoriteEmojiUrl}
+                mediaLabel={activeContextMenu.mediaTarget?.label}
                 onClose={() => setContextMenu(null)}
               />
             ) : null
@@ -8640,7 +8692,7 @@ function ChatPaneContent({
             translationText ? (
               <MessageMenuButton
                 type="button"
-                onClick={() => void translateMessage(contextMenu.message, translationText)}
+                onClick={() => void translateMessage(activeContextMenu.message, translationText)}
               >
                 <Languages size={17} />
                 <span>翻译成中文</span>
@@ -8649,14 +8701,14 @@ function ChatPaneContent({
           }
           intentAction={
             intentActionAvailable &&
-            messageHasIntentText(contextMenu.message) &&
-            !grayTipOf(contextMenu.message) &&
-            !isLocalOutgoingMessage(contextMenu.message) ? (
+            messageHasIntentText(activeContextMenu.message) &&
+            !grayTipOf(activeContextMenu.message) &&
+            !isLocalOutgoingMessage(activeContextMenu.message) ? (
               <MessageMenuButton
                 type="button"
-                title={messageBatchBlockReason(contextMenu.message, 'analysis') || '意图感知'}
-                disabled={Boolean(messageBatchBlockReason(contextMenu.message, 'analysis'))}
-                onClick={() => void analyzeMessageIntents([contextMenu.message])}
+                title={messageBatchBlockReason(activeContextMenu.message, 'analysis') || '意图感知'}
+                disabled={Boolean(messageBatchBlockReason(activeContextMenu.message, 'analysis'))}
+                onClick={() => void analyzeMessageIntents([activeContextMenu.message])}
               >
                 <BrainCircuit size={17} />
                 <span>意图感知</span>
@@ -8666,12 +8718,12 @@ function ChatPaneContent({
           essenceAction={
             !restrictedSource &&
             conversation.type === 'group' &&
-            !grayTipOf(contextMenu.message) ? (
+            !grayTipOf(activeContextMenu.message) ? (
               <QQMessageEssenceAction
-                key={contextMenu.message.id}
+                key={messageLogicalKey(activeContextMenu.message)}
                 removeLabel="移除精华"
                 conversation={conversation}
-                message={contextMenu.message}
+                message={activeContextMenu.message}
                 onClose={() => setContextMenu(null)}
               />
             ) : null
@@ -8679,19 +8731,19 @@ function ChatPaneContent({
           todoAction={
             !restrictedSource &&
             conversation.type === 'group' &&
-            !grayTipOf(contextMenu.message) ? (
+            !grayTipOf(activeContextMenu.message) ? (
               <MessageTodoAction
                 conversation={conversation}
-                message={contextMenu.message}
+                message={activeContextMenu.message}
                 onClose={() => setContextMenu(null)}
               />
             ) : null
           }
           revealAction={
-            !IS_WEB && contextMenu.mediaTarget ? (
+            !IS_WEB && activeContextMenu.mediaTarget ? (
               <MessageMediaRevealAction
-                key={JSON.stringify([recallBinding, contextMenu.mediaTarget])}
-                target={contextMenu.mediaTarget}
+                key={JSON.stringify([recallBinding, activeContextMenu.mediaTarget])}
+                target={activeContextMenu.mediaTarget}
                 binding={recallBinding}
                 onClose={() => setContextMenu(null)}
               />
@@ -8710,17 +8762,17 @@ function ChatPaneContent({
                 }
               : undefined
           }
-          state={contextMenu}
+          state={activeContextMenu}
           onExport={
             requestExport &&
             conversationExportSelection(conversation) &&
-            contextMenu.forwardTarget &&
-            !messageBatchBlockReason(contextMenu.message, 'export')
+            activeContextMenu.forwardTarget &&
+            !messageBatchBlockReason(activeContextMenu.message, 'export')
               ? (message) => {
                   const scope = conversationExportSelection(conversation)!;
                   requestExport({
                     ...scope,
-                    owner: { ...scope.owner, forwardTarget: contextMenu.forwardTarget },
+                    owner: { ...scope.owner, forwardTarget: activeContextMenu.forwardTarget },
                     scope: { type: 'items', ids: [message.id] },
                   });
                   setContextMenu(null);
@@ -8729,7 +8781,7 @@ function ChatPaneContent({
           }
           onCopy={copyMessage}
           onRepeat={
-            onRepeatMessage && messageCanRepeat(contextMenu.message)
+            onRepeatMessage && messageCanRepeat(activeContextMenu.message)
               ? (message) => void repeatMessageFor(message)
               : undefined
           }
@@ -8745,14 +8797,14 @@ function ChatPaneContent({
               : undefined
           }
           forwardBlockedReason={
-            outgoingActionBlockReason(contextMenu.message) ||
+            outgoingActionBlockReason(activeContextMenu.message) ||
             (!sendAvailable ? sendBlockedReason || 'QQ 在线能力暂不可用' : null)
           }
           onDownloadImage={downloadMessageImage}
           onSaveMedia={
-            contextMenu.mediaTarget && messageMediaSaveSource(contextMenu.mediaTarget)
+            activeContextMenu.mediaTarget && messageMediaSaveSource(activeContextMenu.mediaTarget)
               ? () => {
-                  const source = messageMediaSaveSource(contextMenu.mediaTarget!);
+                  const source = messageMediaSaveSource(activeContextMenu.mediaTarget!);
                   setContextMenu(null);
                   if (source) void mediaSave.run(source);
                 }
@@ -8760,21 +8812,24 @@ function ChatPaneContent({
           }
           downloadDisabled={mediaSave.disabled}
           onDelete={
-            onDeleteMessage && !messageBatchBlockReason(contextMenu.message, 'delete')
+            onDeleteMessage && !messageBatchBlockReason(activeContextMenu.message, 'delete')
               ? deleteMessage
               : undefined
           }
-          deleteLabel={canDiscardFailedMessage(contextMenu.message) ? '移除失败消息' : '本地删除'}
+          deleteLabel={
+            canDiscardFailedMessage(activeContextMenu.message) ? '移除失败消息' : '本地删除'
+          }
           onViewDetails={openMessageDetails}
           onReply={restrictedSource ? undefined : startQuote}
           // 系统消息 / 缺少会话内序号不给引：菜单里那枚「引用」直接置灰并说明原因。
           replyBlockedReason={
-            outgoingActionBlockReason(contextMenu.message) ?? quoteBlockReason(contextMenu.message)
+            outgoingActionBlockReason(activeContextMenu.message) ??
+            quoteBlockReason(activeContextMenu.message)
           }
-          onMultiSelect={contextMenu.message.generatedPending ? undefined : enterSelection}
+          onMultiSelect={activeContextMenu.message.generatedPending ? undefined : enterSelection}
           reactionCatalog={reactionMenuOpen ? reactionChoices : undefined}
           // 贴表情仅群聊且需在线已注入的 QQ —— 不满足就置灰并说明原因。
-          reactBlockedReason={messageReactionBlockedReason(contextMenu.message)}
+          reactBlockedReason={messageReactionBlockedReason(activeContextMenu.message)}
           // 撤回：不是自己的消息且无群管理权限时整项不出现；否则受 2 分钟 / 越级规则。
           onRecall={
             !restrictedSource && contextRecallInfo?.show

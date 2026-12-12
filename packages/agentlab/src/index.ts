@@ -3,6 +3,12 @@ export { detectModelCapabilities, type CapabilityProbeResult } from './capabilit
 export { detectModelReasoning, type ReasoningProbeResult } from './capability_probe';
 export { modelEndpointIdentity } from './model_identity';
 export {
+  deriveModelBudgets,
+  deriveEndpointBudgets,
+  DEFAULT_MODEL_CONTEXT_WINDOW_TOKENS,
+  DEFAULT_MODEL_MAX_OUTPUT_TOKENS,
+} from './model_metadata';
+export {
   isDefaultModelSelection,
   normalizeModelSelection,
   modelSelectionKey,
@@ -139,8 +145,14 @@ export {
   apiErrorExcerpt,
   ApiHttpError,
   DEFAULT_API_TIMEOUT_MS,
+  resolveStructuredResponseFormat,
+  resetResponseFormatSupportCache,
 } from './api_usage';
-export { isUnsupportedTemperature } from './temperature_fallback';
+export {
+  isUnsupportedTemperature,
+  isUnsupportedResponseFormat,
+  downgradeResponseFormat,
+} from './temperature_fallback';
 export { requestChatCompletionStream } from './extract_stream';
 export { normalizeCloneGeneration } from './generation';
 export type { AgentLabGenerationConfig } from './generation';

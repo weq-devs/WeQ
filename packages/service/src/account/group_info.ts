@@ -2544,6 +2544,13 @@ export class GroupInfoService {
     days = 7,
     by: 'me' | 'all' = 'me',
     window?: { startTime: number; endTime: number },
+    opts?: {
+      signal?: AbortSignal;
+      batchSize?: number;
+      onProgress?: (
+        partial: Array<{ groupCode: string; groupName: string; count: number }>,
+      ) => void;
+    },
   ): Promise<{
     windowStart: number | null;
     windowEnd: number | null;
@@ -2557,16 +2564,47 @@ export class GroupInfoService {
 
     const groups = await this.session.groupDetail.listAll(2000, 0);
     const nameByCode = new Map(groups.map((g) => [String(g.groupCode), g.groupName]));
-    const codes = groups.map((g) => String(g.groupCode));
+    let codes = groups.map((g) => String(g.groupCode));
     if (codes.length === 0) {
       return { windowStart: startTime ?? null, windowEnd: endTime ?? null, by, items: [] };
     }
 
-    const counts = await this.session.groupMsgs.countByGroups(codes, {
-      startTime,
-      endTime,
-      ...(selfUid ? { senderUid: selfUid } : {}),
-    });
+    const batchSize = opts?.batchSize && opts.batchSize > 0 ? opts.batchSize : 0;
+    let counts: Record<string, number>;
+    if (batchSize > 0 && codes.length > batchSize && startTime === undefined) {
+      const lastTimes = await this.session.groupMsgs
+        .lastSendTimes()
+        .catch(() => new Map<string, number>());
+      codes = [...codes].sort((a, b) => (lastTimes.get(b) ?? 0) - (lastTimes.get(a) ?? 0));
+      counts = {};
+      for (let i = 0; i < codes.length; i += batchSize) {
+        opts?.signal?.throwIfAborted();
+        const chunk = codes.slice(i, i + batchSize);
+        const partialCounts = await this.session.groupMsgs.countByGroups(chunk, {
+          startTime,
+          endTime,
+          ...(selfUid ? { senderUid: selfUid } : {}),
+        });
+        Object.assign(counts, partialCounts);
+        if (opts?.onProgress) {
+          const partialItems = Object.entries(counts)
+            .filter(([, count]) => count > 0)
+            .map(([code, count]) => ({
+              groupCode: code,
+              groupName: nameByCode.get(code) || code,
+              count,
+            }))
+            .sort((a, b) => b.count - a.count);
+          opts.onProgress(partialItems);
+        }
+      }
+    } else {
+      counts = await this.session.groupMsgs.countByGroups(codes, {
+        startTime,
+        endTime,
+        ...(selfUid ? { senderUid: selfUid } : {}),
+      });
+    }
 
     const items = codes
       .map((code) => ({

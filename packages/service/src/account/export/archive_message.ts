@@ -30,7 +30,11 @@ import { collectFaceIds } from './element_text';
 import { MessageAudit } from './message_audit';
 import { mediaRelPath } from './element_text';
 import { basename, dirname } from 'node:path';
-import { archiveResource } from './archive_resource';
+import {
+  archiveResource,
+  ArchiveDirectorySyncQueue,
+  ArchiveResourceVerifyCache,
+} from './archive_resource';
 import { MessageJournal } from './message_journal';
 import { recordRevision } from './archive';
 import type { JsonMetaExportOptions } from './json_meta_exporter';
@@ -65,6 +69,10 @@ interface ContentContext {
   hasExpanded?: { value: boolean };
   forwardNodes?: Map<string, string[]>;
   activeForwards?: Set<string>;
+  /** 批量归档时目录 fsync 去重；未提供时保持逐文件同步。 */
+  directorySync?: ArchiveDirectorySyncQueue;
+  /** 本轮导出的已验证资源指纹；未提供时 'saved' 资源一律整读校验。 */
+  verifyCache?: ArchiveResourceVerifyCache;
 }
 async function orderedMap<T, R>(
   values: readonly T[],
@@ -257,6 +265,8 @@ export async function archiveContent(
               mediaRelPath(element) ?? undefined,
               receipt,
               context.sourceRoot,
+              context.directorySync,
+              context.verifyCache,
             )
           : receipt,
       );
@@ -399,6 +409,10 @@ export async function exportArchiveConversation(
   deps: SenderResolveDeps = {},
 ): Promise<ExportResult> {
   const started = Date.now();
+  // 媒体资源逐文件发布共用队列：整场会话扫描结束时统一做一次目录 fsync。
+  const directorySync = new ArchiveDirectorySyncQueue();
+  // 已验证资源指纹只在本轮导出内复用；跨任务必须重新核对 SHA-256。
+  const verifyCache = new ArchiveResourceVerifyCache();
   const options = opts.archive ?? {};
   const profile = options.profile ?? 'basic';
   const policy = options.content ? normalizeExportContent(options.content) : undefined;
@@ -651,6 +665,8 @@ export async function exportArchiveConversation(
         withMediaPaths: opts.withMediaPaths,
         transcripts: opts.transcripts,
         ocr: opts.ocr,
+        directorySync,
+        verifyCache,
       });
       if (profile === 'full') {
         const consumed = new Set([
@@ -956,6 +972,7 @@ export async function exportArchiveConversation(
     await writeArchiveEntries(opts.outputPath, opts.format, header, entries(), {
       retainInterrupted: true,
     });
+  await directorySync.flush();
   return {
     coverage: audit.coverage,
     filePath: opts.outputPath,

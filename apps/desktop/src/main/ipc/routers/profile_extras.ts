@@ -11,6 +11,7 @@ type Binding = z.infer<typeof target>;
 const cursor = z.string().min(1).max(32768).optional();
 export function createProfileExtrasRouter(
   resolve: (input: Binding) => { profileExtras: ProfileExtrasService },
+  assertWritable?: (input: Binding) => void,
 ) {
   async function read<T extends { targetUin: string }>(
     input: Binding,
@@ -23,6 +24,19 @@ export function createProfileExtrasRouter(
     return result;
   }
   return router({
+    sports: procedure.input(target).query(({ input }) => read(input, (s) => s.sports(input.uin))),
+    reportSteps: procedure
+      .input(
+        target
+          .omit({ uin: true })
+          .strict()
+          .extend({ steps: z.number().int().min(0).max(0xffffffff) }),
+      )
+      .mutation(async ({ input }) => {
+        const binding = { ...input, uin: input.expectedAccountUin };
+        assertWritable?.(binding);
+        return read(binding, (s) => s.reportSteps(input.steps));
+      }),
     region: procedure.input(target).query(({ input }) => read(input, (s) => s.region(input.uin))),
     similarity: procedure
       .input(target)

@@ -4,12 +4,28 @@ import { useTabActive } from '../components/RetainedTabs.shared';
 import { useRenderDocument } from '../lib/renderDocument';
 import { useNearViewport } from './useNearViewport';
 
-/** 只暂停离屏动画，不卸载播放器或清空当前帧，预挂载内容仍可立即绘制。 */
-export function useLottiePlayback(container: RefObject<HTMLElement | null>, enabled = true) {
-  const { near } = useNearViewport(container, { enabled });
+export function useLottieActive(
+  container: RefObject<HTMLElement | null>,
+  enabled = true,
+  rootMargin?: string,
+) {
+  const { near } = useNearViewport(container, { enabled, rootMargin });
   const tabActive = useTabActive();
   const document = useRenderDocument();
   const [documentVisible, setDocumentVisible] = useState(document.visibilityState !== 'hidden');
+  useEffect(() => {
+    if (!enabled) return;
+    const update = () => setDocumentVisible(document.visibilityState !== 'hidden');
+    update();
+    document.addEventListener('visibilitychange', update);
+    return () => document.removeEventListener('visibilitychange', update);
+  }, [document, enabled]);
+  return enabled && near && tabActive && documentVisible;
+}
+
+/** 挂件等持续动画离屏暂停，保留播放器与当前帧。 */
+export function useLottiePlayback(container: RefObject<HTMLElement | null>, enabled = true) {
+  const visible = useLottieActive(container, enabled);
   const active = useRef(false);
   const current = useRef<{ animation?: AnimationItem; finished: boolean }>({ finished: false });
   const sync = useCallback(() => {
@@ -35,17 +51,10 @@ export function useLottiePlayback(container: RefObject<HTMLElement | null>, enab
     [complete, sync],
   );
 
-  useEffect(() => {
-    if (!enabled) return;
-    const update = () => setDocumentVisible(document.visibilityState !== 'hidden');
-    update();
-    document.addEventListener('visibilitychange', update);
-    return () => document.removeEventListener('visibilitychange', update);
-  }, [document, enabled]);
   useLayoutEffect(() => {
-    active.current = enabled && near && tabActive && documentVisible;
+    active.current = visible;
     sync();
-  }, [enabled, near, tabActive, documentVisible, sync]);
+  }, [visible, sync]);
   useEffect(() => () => bindAnimation(), [bindAnimation]);
 
   return bindAnimation;

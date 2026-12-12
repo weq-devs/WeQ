@@ -8,7 +8,11 @@ import {
   type JsonObject,
 } from './archive';
 import { scanArchiveFile, streamArchiveEvents } from './archive_stream';
-import { archiveResource } from './archive_resource';
+import {
+  archiveResource,
+  ArchiveDirectorySyncQueue,
+  ArchiveResourceVerifyCache,
+} from './archive_resource';
 import { mediaRelPath } from './element_text';
 
 /** 仅处理本轮尚未发布的正式产物，不回读 QQ，不重新请求转发/下载或模型。 */
@@ -38,6 +42,8 @@ export async function finalizeArchiveMessages(
   for await (const event of streamArchiveEvents(path, format, { ...scan.state }, options.signal))
     if (event.type === 'revision') inspect(event.value.data);
   const receipts: JsonObject[] = [];
+  const directorySync = new ArchiveDirectorySyncQueue();
+  const verifyCache = new ArchiveResourceVerifyCache();
   for (const receipt of scan.resources.values()) {
     const type = mediaTypes.get(String(receipt.id));
     const sourceType =
@@ -55,9 +61,19 @@ export async function finalizeArchiveMessages(
         ? (mediaRelPath({ type: sourceType, data: { fileName: receipt.name } }) ?? undefined)
         : undefined;
     receipts.push(
-      options.media ? await archiveResource(dirname(path), localPath, receipt) : receipt,
+      options.media
+        ? await archiveResource(
+            dirname(path),
+            localPath,
+            receipt,
+            dirname(path),
+            directorySync,
+            verifyCache,
+          )
+        : receipt,
     );
   }
+  await directorySync.flush();
   const names = new Map(
     receipts.map((receipt) => [String(receipt.id), String(receipt.name ?? '')]),
   );

@@ -29,10 +29,17 @@ export function useEditableSelfProfileFields() {
   type Patch = Parameters<typeof mutation.mutateAsync>[0]['patch'];
   const save = (patch: Patch) => {
     const matches = (data: typeof profile.data) =>
-      Object.entries(patch).every(
-        ([key, value]) =>
-          JSON.stringify(data?.[key as keyof NonNullable<typeof data>]) === JSON.stringify(value),
-      );
+      Boolean(data) &&
+      Object.entries(patch).every(([key, value]) => {
+        const current = data?.[key as keyof NonNullable<typeof data>];
+        if (
+          value === '' &&
+          current === null &&
+          !data?.errors?.[key as keyof NonNullable<typeof data>['errors']]
+        )
+          return true;
+        return JSON.stringify(current) === JSON.stringify(value);
+      });
     if (matches(confirmed.current)) return Promise.resolve(true);
     return a.run((binding) => mutation.mutateAsync({ ...binding, patch }), undefined, {
       requireReadback: true,

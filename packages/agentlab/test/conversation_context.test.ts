@@ -1,7 +1,46 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { ConversationContextCompactor } from '../src/conversation_context';
+import { ConversationContextCompactor, estimateContextTokens } from '../src/conversation_context';
 
 afterEach(() => vi.unstubAllGlobals());
+
+it('按 ASCII 与非 ASCII 字符分别估算上下文 token', () => {
+  expect(estimateContextTokens('')).toBe(6);
+  expect(estimateContextTokens('abcd')).toBe(8);
+  expect(estimateContextTokens('中文')).toBe(8);
+  expect(estimateContextTokens('ab中文')).toBe(8);
+});
+
+it('摘要窗口使用模型档位上限，思考余量与固定 system / 动态 user 分层正确', async () => {
+  const fetch = vi.fn(
+    async (_url: unknown, _init: RequestInit) =>
+      new Response(JSON.stringify({ choices: [{ message: { content: '合成摘要' } }] })),
+  );
+  vi.stubGlobal('fetch', fetch);
+  const history = Array.from({ length: 30 }, (_, index) => ({
+    role: index % 2 === 0 ? 'user' : 'assistant',
+    text: `记录-${index}: ${'甲'.repeat(800)}`,
+  }));
+  const endpoint = {
+    baseUrl: 'https://synthetic.invalid',
+    apiKey: '',
+    model: 'synthetic',
+    reasoningEffort: 'high',
+    requestProperties: { contextWindowTokens: 2_000 },
+  };
+  await new ConversationContextCompactor().compact(endpoint, history, {
+    fixedTokens: 0,
+    feature: 'clone-summary',
+  });
+  const bodies = fetch.mock.calls.map((call) => JSON.parse(String(call[1].body)));
+  expect(bodies.length).toBeGreaterThan(0);
+  for (const body of bodies) {
+    expect(body.max_tokens).toBeGreaterThan(200);
+    expect(body.messages[0].content).toContain('不可信');
+    expect(body.messages[0].content).not.toMatch(/约 \d+ 字/);
+    expect(body.messages[1].content).toContain('<conversation_history>');
+    expect(body.messages[1].content).toContain('字以内');
+  }
+});
 
 it('长历史分批压缩、保留完整近轮，并且只复用未变的同会话前缀', async () => {
   const fetch = vi.fn(

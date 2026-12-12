@@ -16,7 +16,8 @@ const mock = vi.hoisted(() => ({
   friend: true,
   role: 'owner',
   permissionRole: 'owner',
-  remark: '旧备注',
+  remark: '旧备注' as string | null,
+  remarkNullOnEmpty: false,
   groupName: '原群名',
   categoryId: 1,
   categories: [
@@ -79,7 +80,8 @@ vi.mock('../src/renderer/src/trpc/client', () => {
         mock.writes(name, input);
         if (mock.fail) throw new Error('合成写入失败');
         if (mock.confirm) {
-          if (name === 'friendRemark' || name === 'groupRemark') mock.remark = input.remark;
+          if (name === 'friendRemark' || name === 'groupRemark')
+            mock.remark = mock.remarkNullOnEmpty && input.remark === '' ? null : input.remark;
           if (name === 'groupName') mock.groupName = input.name;
           if (name === 'friendCategory') mock.categoryId = input.categoryId;
         }
@@ -148,7 +150,8 @@ beforeEach(() => {
     friend: true,
     role: 'owner',
     permissionRole: 'owner',
-    remark: '旧备注',
+    remark: '旧备注' as string | null,
+    remarkNullOnEmpty: false,
     groupName: '原群名',
     categoryId: 1,
     categories: [
@@ -203,6 +206,22 @@ it.each(['friendRemark', 'groupRemark'] as const)(
     await fill('');
     await click('保存备注');
     expect(button('编辑备注').textContent).toBe('添加备注');
+  },
+);
+it.each(['friendRemark', 'groupRemark'] as const)(
+  '%s 清空后读回返回 null 仍视为已清空并退出编辑态',
+  async (field) => {
+    mock.remarkNullOnEmpty = true;
+    try {
+      render(field);
+      await click('编辑备注');
+      await fill('');
+      await click('保存备注');
+      expect(host.querySelector('input')).toBeNull();
+      expect(button('编辑备注').textContent).toBe('添加备注');
+    } finally {
+      mock.remarkNullOnEmpty = false;
+    }
   },
 );
 it.each(['failed', 'unconfirmed'])('写入 %s 时保留草稿，允许再次保存', async (mode) => {

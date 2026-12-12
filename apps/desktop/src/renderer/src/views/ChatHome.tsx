@@ -117,7 +117,7 @@ export function ChatHome({
   const uin = useViewState((s) => s.openedUin) ?? '';
   const qqShow = useContactQqShow(uin, home.preferQqShow);
   const showSource =
-    home.preferQqShow && qqShow.data?.hasShow && qqShow.data.url
+    home.preferQqShow && qqShow.data?.hasShow && qqShow.data.displayStatus === 1 && qqShow.data.url
       ? qqShowUrl(qqShow.data.url, qqShow.data.expiresAt)
       : '';
   const [loadedShow, setLoadedShow] = useState('');

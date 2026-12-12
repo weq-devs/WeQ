@@ -1534,6 +1534,127 @@ export class MsgService {
     };
   }
 
+  /**
+   * 以某条消息为中心取前后各 N 条上下文，按时间正序（旧→新）返回。
+   */
+  async getMessagesAround(
+    kind: 'c2c' | 'group',
+    conv: string,
+    msgId: bigint,
+    beforeCount = 15,
+    afterCount = 15,
+  ): Promise<{
+    found: boolean;
+    messages: Array<RenderC2cMsg | RenderGroupMsg>;
+    hasMoreBefore: boolean;
+    hasMoreAfter: boolean;
+  }> {
+    const anchor =
+      kind === 'group'
+        ? await this.getGroupMessageById(conv, msgId)
+        : await this.getC2cMessageById(conv, msgId);
+    if (!anchor) {
+      return { found: false, messages: [], hasMoreBefore: false, hasMoreAfter: false };
+    }
+    const anchorConv = 'targetGroupCode' in anchor ? anchor.targetGroupCode : anchor.targetUid;
+    if (anchorConv !== conv) {
+      return { found: false, messages: [], hasMoreBefore: false, hasMoreAfter: false };
+    }
+    const cursor = { msgSeq: anchor.msgSeq, sendTime: anchor.sendTime, msgId: anchor.msgId };
+    const maxSeq = 0x7fffffffffffffffn;
+    const [olderRaw, newerRaw] = await Promise.all([
+      beforeCount > 0
+        ? this.getHistoryPage(kind, conv, {
+            cursor,
+            min: 0n,
+            max: maxSeq,
+            descending: true,
+            limit: beforeCount + 1,
+          })
+        : Promise.resolve([]),
+      afterCount > 0
+        ? this.getHistoryPage(kind, conv, {
+            cursor,
+            min: 0n,
+            max: maxSeq,
+            descending: false,
+            limit: afterCount + 1,
+          })
+        : Promise.resolve([]),
+    ]);
+    const hasMoreBefore = olderRaw.length > beforeCount;
+    const hasMoreAfter = newerRaw.length > afterCount;
+    const older = [...olderRaw.slice(0, beforeCount)].reverse();
+    const newer = newerRaw.slice(0, afterCount);
+    const combined = [...older, anchor, ...newer];
+    return { found: true, messages: combined, hasMoreBefore, hasMoreAfter };
+  }
+
+  supportsDailyDigestStats(): boolean {
+    return (
+      typeof this.session.c2cMsgs?.dailyDigestStats === 'function' &&
+      typeof this.session.groupMsgs?.dailyDigestStats === 'function'
+    );
+  }
+
+  /**
+   * 一次 SQL 聚合某天 [startSec, endSec) 全量群聊与私聊消息计数及按小时分布。
+   */
+  async getDailyDigestStats(
+    startSec: number,
+    endSec: number,
+    selfUid: string,
+    selfUin: bigint,
+  ): Promise<{
+    groups: Array<{ groupCode: string; total: number; myCount: number; lastSec: number }>;
+    friends: Array<{
+      uid: string;
+      total: number;
+      myCount: number;
+      peerCount: number;
+      lastSec: number;
+    }>;
+    hourlyMine: Record<number, number>;
+    firstActive: number;
+    lastActive: number;
+  }> {
+    const [c2cStats, groupStats, botUids] = await Promise.all([
+      this.session.c2cMsgs.dailyDigestStats(startSec, endSec, {
+        senderUid: selfUid || undefined,
+      }),
+      this.session.groupMsgs.dailyDigestStats(startSec, endSec, {
+        senderUid: selfUid || undefined,
+        selfUin,
+      }),
+      this.session.profileInfo.botUids().catch(() => new Set<string>()),
+    ]);
+    const friends = c2cStats.peers
+      .filter((row) => row.peerUid !== selfUid && !botUids.has(row.peerUid))
+      .map((row) => ({
+        uid: row.peerUid,
+        total: row.total,
+        myCount: row.myCount,
+        peerCount: Math.max(0, row.total - row.myCount),
+        lastSec: row.lastSec,
+      }));
+    const hourlyMine: Record<number, number> = {};
+    for (let h = 0; h < 24; h++) hourlyMine[h] = 0;
+    let firstActive = Infinity;
+    let lastActive = 0;
+    for (const entry of [...c2cStats.hourlyMine, ...groupStats.hourlyMine]) {
+      hourlyMine[entry.hour] = (hourlyMine[entry.hour] ?? 0) + entry.count;
+      if (entry.firstSec && entry.firstSec < firstActive) firstActive = entry.firstSec;
+      if (entry.lastSec > lastActive) lastActive = entry.lastSec;
+    }
+    return {
+      groups: groupStats.groups,
+      friends,
+      hourlyMine,
+      firstActive: firstActive === Infinity ? 0 : firstActive,
+      lastActive,
+    };
+  }
+
   /** 以本地数据线消息为准，历史设备会话可能已从最近会话列表移除。 */
   async listDatalineConversations() {
     const db = this.session.datalineMsgs;

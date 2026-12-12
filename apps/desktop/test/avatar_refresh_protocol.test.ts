@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { handleMediaRequest } from '../src/main/media_protocol';
 import { handleAvatarRequest } from '../src/main/avatar_protocol';
+import { avatarResponse } from '../src/main/avatar_response';
 
 const mock = vi.hoisted(() => ({
   get: vi.fn(),
@@ -18,6 +19,17 @@ vi.mock('../src/main/context/app_context', () => ({
   }),
 }));
 const upstream = 'https://p.qlogo.cn/gh/123/123/0';
+
+it('并发换图读到相同文件版本提示时仍按实际头像内容校验', async () => {
+  const original = { data: Buffer.from('old'), contentType: 'image/png', etagHint: 'avatar:1:3' };
+  const etag = avatarResponse(original).headers.get('etag')!;
+  const request = new Request(upstream, { headers: { 'If-None-Match': etag } });
+  const updated = avatarResponse({ ...original, data: Buffer.from('new') }, request);
+  expect(updated.status).toBe(200);
+  expect(updated.headers.get('etag')).not.toBe(etag);
+  expect(await updated.text()).toBe('new');
+});
+
 const bridge = `weq-media://avatar?scope=group&uid=123&fb=${encodeURIComponent(upstream)}`;
 
 let dir = '';

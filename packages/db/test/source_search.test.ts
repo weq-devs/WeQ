@@ -195,6 +195,24 @@ describe('SourceMsgSearchDb', () => {
     expect(await legacy.search('数据库', 20, f.search)).toContainEqual(
       expect.objectContaining({ msgId: 903n }),
     );
+    const boundedRecent = await legacy.searchWithBudget(
+      '数据库',
+      20,
+      f.search,
+      {},
+      {
+        sort: 'recent',
+        bounds: {
+          senderUid: 'sender',
+          start: 100,
+          end: 101,
+          extraKeywords: ['live'],
+          partitions: ['77'],
+          before: { sendTime: 101n, msgId: 903n },
+        },
+      },
+    );
+    expect(boundedRecent.hits.map(({ msgId }) => msgId)).toEqual([901n]);
   });
   it('同一文件版本复用索引覆盖，缺失旧行和同一旧主键的新正文均重新校准', async () => {
     const f = fixture();

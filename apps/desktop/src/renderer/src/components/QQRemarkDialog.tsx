@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { X } from 'lucide-react';
 import type { RoamingTarget } from '@weq/service';
 import { trpc } from '../trpc/client';
@@ -11,6 +12,7 @@ import '../styles/qq-remark.css';
 
 function QQRemarkDialogBody({ target, onClose }: { target: RoamingTarget; onClose: () => void }) {
   const session = useQQWriteSession(`remark:${target.kind}:${target.conv}`);
+  const cache = useQueryClient();
   const confirm = useDialog((state) => state.confirm);
   const [dirty, setDirty] = useState(false);
   const state = trpc.account.qqWrite.peerState.useQuery(
@@ -88,8 +90,8 @@ function QQRemarkDialogBody({ target, onClose }: { target: RoamingTarget; onClos
             disabled={
               !session.available || session.busy || (target.kind === 'c2c' && !state.data.friend)
             }
-            onSave={(remark) =>
-              session.run(
+            onSave={async (remark) => {
+              const ok = await session.run(
                 (binding) =>
                   target.kind === 'group'
                     ? group.mutateAsync({ ...binding, groupId: Number(target.conv), remark })
@@ -97,20 +99,36 @@ function QQRemarkDialogBody({ target, onClose }: { target: RoamingTarget; onClos
                 undefined,
                 {
                   profileUid: target.kind === 'c2c' ? target.conv : undefined,
+                  groupCode: target.kind === 'group' ? target.conv : undefined,
                   readbackSuccessText: remark ? '备注已保存' : '备注已清空',
                   readback: async () => {
                     if (target.kind === 'c2c') {
                       const updated = await friendState.refetch();
                       if (updated.error) throw updated.error;
-                      return updated.data?.remark === remark;
+                      return updated.data != null && (updated.data.remark ?? '') === remark;
                     }
                     const updated = await state.refetch();
                     if (updated.error) throw updated.error;
-                    return updated.data?.remark === remark;
+                    return updated.data != null && (updated.data.remark ?? '') === remark;
                   },
                 },
-              )
-            }
+              );
+              if (ok) {
+                void cache.invalidateQueries({
+                  queryKey: [
+                    'contact-cloud-name',
+                    session.binding,
+                    target.kind === 'group' ? 'group' : 'user',
+                    ...(target.kind === 'group' ? [target.conv] : []),
+                  ],
+                });
+                if (target.kind === 'group') {
+                  void cache.invalidateQueries({ queryKey: ['group-profile'] });
+                  void cache.invalidateQueries({ queryKey: ['group-profile-name'] });
+                }
+              }
+              return ok;
+            }}
           />
         )}
         <QQWriteResult result={session.result} />

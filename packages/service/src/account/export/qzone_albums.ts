@@ -6,7 +6,11 @@ import type { QzoneMediaStore } from './qzone_media_store';
 import { DomainArchive } from './archive_domain';
 import { actor, recordRevision, stableId, type ArchiveOptions } from './archive';
 import { unixTime } from './archive_value';
-import { archiveResource } from './archive_resource';
+import {
+  archiveResource,
+  ArchiveDirectorySyncQueue,
+  ArchiveResourceVerifyCache,
+} from './archive_resource';
 
 export interface QzoneAlbumExportDeps {
   fetchAlbumPage(targetUin: string, offset: number, signal?: AbortSignal): Promise<QzoneAlbumPage>;
@@ -166,6 +170,8 @@ export async function exportQzoneAlbums(
       : undefined,
   });
   const owner = actor(opts.targetUin);
+  const directorySync = new ArchiveDirectorySyncQueue();
+  const verifyCache = new ArchiveResourceVerifyCache();
   for (const record of records) {
     const { id, name, desc, createTime, ...properties } = record.album;
     const album = archive.add(
@@ -235,21 +241,29 @@ export async function exportQzoneAlbums(
         'remote',
       );
       photo.resources = [
-        await archiveResource(opts.directory, localPath, {
-          id: resourceId,
-          role: isVideo && downloadedAs !== 'video' ? 'cover' : 'original',
-          status: error && !localPath ? 'failed' : 'not-requested',
-          ...(error && !localPath ? { error } : {}),
-          name: mediaName,
-          url: media.url || media.thumbUrl,
-          observedAt: archive.observedAt,
-        }),
+        await archiveResource(
+          opts.directory,
+          localPath,
+          {
+            id: resourceId,
+            role: isVideo && downloadedAs !== 'video' ? 'cover' : 'original',
+            status: error && !localPath ? 'failed' : 'not-requested',
+            ...(error && !localPath ? { error } : {}),
+            name: mediaName,
+            url: media.url || media.thumbUrl,
+            observedAt: archive.observedAt,
+          },
+          opts.directory,
+          directorySync,
+          verifyCache,
+        ),
       ];
       if (error)
         photo.record.coverage = { acquisition: 'partial', parsing: 'partial', issues: [error] };
     }
   }
   // 覆盖事实参与版本摘要；关联和资源均完整组装后再写出。
+  await directorySync.flush();
   for (const entry of archive.entries) {
     entry.record.revision = recordRevision(entry.record);
     entry.observation.revision = entry.record.revision;

@@ -230,3 +230,24 @@ it('私聊行把 40005 映射成 clientSeq，且不挤动 40002/40801 的位置'
   // 没有该列的老行不受影响：clientSeq 缺席（0n）而不是填到别人的值。
   expect(rows.find((row) => row.msgId === 9n)?.clientSeq).toBe(0n);
 });
+
+it('dailyDigestStats 一次聚合全天群聊与私聊统计及北京小时分布', async () => {
+  const { group, c2c } = fixture();
+  const start = Date.parse('2026-10-15T00:00:00+08:00') / 1000;
+  const end = start + 86400;
+
+  const gStats = await group.dailyDigestStats(start, end, { senderUid: 'u_alice' });
+  expect(gStats.groups).toEqual([
+    { groupCode: '777', total: 3, myCount: 2, lastSec: start + 1 },
+    { groupCode: '888', total: 2, myCount: 0, lastSec: start + 3 },
+    { groupCode: '999', total: 1, myCount: 1, lastSec: start },
+  ]);
+  expect(gStats.hourlyMine).toEqual([{ hour: 0, count: 3, firstSec: start, lastSec: start + 1 }]);
+
+  const cStats = await c2c.dailyDigestStats(start, end, { senderUid: 'u_alice' });
+  expect(cStats.peers).toEqual([
+    { peerUid: 'u_other', total: 1, myCount: 1, lastSec: start },
+    { peerUid: 'u_peer', total: 3, myCount: 2, lastSec: start + 1 },
+    { peerUid: 'u_peer2', total: 2, myCount: 0, lastSec: start + 3 },
+  ]);
+});

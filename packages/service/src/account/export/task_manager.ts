@@ -41,8 +41,8 @@ import { exportGroupToJsonl } from './jsonl_exporter';
 import { exportJsonConversation } from './json_meta_exporter';
 import { exportArchiveConversation } from './archive_message';
 import { sourceValue } from './archive_value';
-import { writeArchiveView } from './archive_view_writer';
-import { sha256, type ExportProfile, type ArchiveOptions } from './archive';
+import { writeArchiveView, openArchiveView, type ArchiveViewWriter } from './archive_view_writer';
+import { sha256, type ExportProfile, type ArchiveOptions, type ArchiveEntry } from './archive';
 import { finalizeArchiveMessages } from './archive_finalize';
 import { readArchiveHeader, scanArchiveFile } from './archive_stream';
 import {
@@ -233,6 +233,8 @@ import type { GuildDirectService } from '../guild_direct';
 
 /** 每个任务保留的任务日志行数上限（内存环形缓冲，防列表 IPC 膨胀）。 */
 const MAX_TASK_LOGS = 400;
+/** 多格式导出并行度：DB 读已有并发调度，小并发即可隐藏格式写出的 IO 等待。 */
+const MESSAGE_FORMAT_CONCURRENCY = 2;
 import type { MessageFilter } from '../message_filter';
 
 export type TaskStatus = 'pending' | 'running' | 'paused' | 'completed' | 'failed' | 'cancelled';
@@ -4475,41 +4477,85 @@ export class ExportTaskManager extends EventEmitter {
               additionalEntries,
             });
           }
-        for (const [index, format] of formats.entries())
-          if (
-            format !== 'json' &&
-            format !== 'jsonl' &&
-            format !== 'jsonl.gz' &&
-            format !== 'vcard' &&
-            format !== 'chatlab.json' &&
-            format !== 'chatlab.jsonl' &&
-            task.content?.messages === 'none'
-          ) {
-            await writeArchiveView(
-              paths[index]!,
-              format as 'txt' | 'csv' | 'xlsx' | 'html',
-              async (emit) => {
-                const result = await exportArchiveConversation(
-                  this.msgsFor(task),
-                  {
-                    kind: task.kind,
-                    conv: task.conv,
-                    outputPath: paths[index]!,
-                    format: 'json',
-                    archive,
-                    range: task.range,
-                    roam,
-                    profiles: this.deps.contacts,
-                    write: false,
-                    onEntry: emit,
-                  },
-                  this.senderDeps(task) ?? {},
+        const viewFormats = formats
+          .map((format, index) => ({ format, index }))
+          .filter(
+            ({ format }) =>
+              format !== 'json' &&
+              format !== 'jsonl' &&
+              format !== 'jsonl.gz' &&
+              format !== 'vcard' &&
+              format !== 'chatlab.json' &&
+              format !== 'chatlab.jsonl' &&
+              task.content?.messages === 'none',
+          );
+        if (viewFormats.length > 0) {
+          // 多个派生视图共享同一次归档扫描：逐条扇出到各格式写入器；单个视图
+          // 失败（含打开失败）只作废该文件，其余视图照常收尾，最后抛出第一个错误。
+          const views = await Promise.all(
+            viewFormats.map(async ({ format, index }) => {
+              const view: {
+                format: ExportFormat;
+                error: unknown;
+                writer?: ArchiveViewWriter;
+              } = { format, error: undefined };
+              try {
+                view.writer = await openArchiveView(
+                  paths[index]!,
+                  format as 'txt' | 'csv' | 'xlsx' | 'html',
                 );
-                for (const entry of additionalEntries) await emit(entry);
-                return result;
-              },
+              } catch (error) {
+                view.error = error;
+              }
+              return view;
+            }),
+          );
+          const active = new Set(views.filter((view) => view.writer && !view.error));
+          const emitAll = async (entry: ArchiveEntry): Promise<void> => {
+            await Promise.all(
+              [...active].map(async (view) => {
+                try {
+                  await view.writer!.emit(entry);
+                } catch (error) {
+                  active.delete(view);
+                  view.error = error;
+                  await view.writer!.abort();
+                }
+              }),
             );
+          };
+          try {
+            await exportArchiveConversation(
+              this.msgsFor(task),
+              {
+                kind: task.kind,
+                conv: task.conv,
+                outputPath: paths[viewFormats[0]!.index]!,
+                format: 'json',
+                archive,
+                range: task.range,
+                roam,
+                profiles: this.deps.contacts,
+                write: false,
+                onEntry: emitAll,
+              },
+              this.senderDeps(task) ?? {},
+            );
+            for (const entry of additionalEntries) await emitAll(entry);
+          } catch (error) {
+            for (const view of views) await view.writer?.abort();
+            throw error;
           }
+          for (const view of active)
+            try {
+              await view.writer!.commit();
+            } catch (error) {
+              view.error = error;
+              await view.writer!.abort();
+            }
+          const failedView = views.find((view) => view.error);
+          if (failedView) throw failedView.error;
+        }
         this.resourceMetadata.delete(task.id);
       }
 
@@ -6286,9 +6332,9 @@ export class ExportTaskManager extends EventEmitter {
   }
 
   /**
-   * 消息阶段：多格式同任务时逐格式各写一个文件（进度跨格式累计）；单格式保持
-   * 原行为。所有格式复用同一套 senders / faces 收集，媒体只由任务级 media 阶段
-   * 导出一份。返回主格式路径 + 跨格式汇总条数。
+   * 消息阶段：多格式同任务时每种格式各写一个文件（小并发池并行，进度跨格式累计），
+   * 单格式保持原行为。所有格式复用同一套 senders / faces 收集，媒体只由任务级
+   * media 阶段导出一份。返回主格式路径 + 跨格式汇总条数。
    */
   private async exportMessages(
     task: ExportTask,
@@ -6330,27 +6376,38 @@ export class ExportTaskManager extends EventEmitter {
         ? join(outDir, 'index.html')
         : join(outDir, `${sanitizeSegment(task.name, task.conv || task.id)}.${format}`));
     const startedAt = Date.now();
-    let count = 0;
     let fileSize = 0;
     let coverage: MessageCoverage | undefined;
-    task.formatCounts = {};
-    for (let i = 0; i < formats.length; i += 1) {
-      this.abortControllers.get(task.id)?.signal.throwIfAborted();
+    const formatCounts: Record<string, number> = {};
+    task.formatCounts = formatCounts;
+    const signalFor = () => this.abortControllers.get(task.id)?.signal;
+    // 多格式并行导出（小并发池，DB 读已有并发调度）：每种格式独立扫描/写出，一个
+    // 格式失败不影响其他格式完成与断点保存；全部结束后按格式顺序抛出第一个错误，
+    // 保持原有错误语义。输出路径冲突的退化场景退化为串行且失败即停。
+    const paths = formats.map(filePathFor);
+    const parallel = new Set(paths).size === paths.length;
+    const progressed = formats.map(() => 0);
+    const results: Array<ExportResult | undefined> = formats.map(() => undefined);
+    const errors: Array<unknown> = formats.map(() => undefined);
+    let failed = false;
+    const runFormat = async (i: number): Promise<void> => {
       const format = formats[i]!;
-      const base = count;
       const tick = (p: { current: number; message: string }): void => {
+        progressed[i] = p.current;
         const prefix =
           formats.length > 1 ? `[${i + 1}/${formats.length} ${format.toUpperCase()}] ` : '';
-        onProgress(base + p.current, `${prefix}${p.message}`);
+        onProgress(
+          progressed.reduce((sum, current) => sum + current, 0),
+          `${prefix}${p.message}`,
+        );
         this.log(task.id, 'message', `${prefix}${p.message}`);
       };
       const checkpoint = task.formatCheckpoints?.[format];
       let result: ExportResult;
       if (checkpoint) {
         if (
-          checkpoint.result.filePath !== filePathFor(format) ||
-          (await fileSha256(filePathFor(format), this.abortControllers.get(task.id)?.signal)) !==
-            checkpoint.sha256
+          checkpoint.result.filePath !== paths[i]! ||
+          (await fileSha256(paths[i]!, signalFor())) !== checkpoint.sha256
         )
           throw new Error('已完成的导出文件发生变化，拒绝续作。');
         for (const sender of checkpoint.senders) senders?.add(sender);
@@ -6361,7 +6418,7 @@ export class ExportTaskManager extends EventEmitter {
         result = await this.exportMessagesOne(
           task,
           format,
-          filePathFor(format),
+          paths[i]!,
           senders,
           withMediaPaths,
           tick,
@@ -6371,26 +6428,23 @@ export class ExportTaskManager extends EventEmitter {
           dressManifest,
           dressKinds,
         );
-        if (task.archiveId && (format === 'json' || format === 'jsonl' || format === 'jsonl.gz')) {
+        if (task.archiveId && (format === 'json' || format === 'jsonl' || format === 'jsonl.gz'))
           task.current = Math.max(task.current, result.messageCount);
-          task.formatCounts[format] = result.messageCount;
-        }
-        this.abortControllers.get(task.id)?.signal.throwIfAborted();
+        signalFor()?.throwIfAborted();
         if (task.resumeBinding && !this.finalizing.has(task.id)) {
           task.formatCheckpoints ??= {};
           task.formatCheckpoints[format] = {
             result,
-            sha256: await fileSha256(result.filePath, this.abortControllers.get(task.id)?.signal),
+            sha256: await fileSha256(result.filePath, signalFor()),
             senders: [...(senders ?? [])],
             faces: [...(faces ?? [])],
           };
           this.saveTasks();
         }
       }
-      count += result.messageCount;
-      task.formatCounts[format] = result.messageCount;
-      coverage ??= result.coverage;
-      fileSize += result.fileSize;
+      results[i] = result;
+      progressed[i] = result.messageCount;
+      formatCounts[format] = result.messageCount;
       if (formats.length > 1) {
         this.log(
           task.id,
@@ -6405,11 +6459,64 @@ export class ExportTaskManager extends EventEmitter {
         current: task.current,
         message: `格式 ${format.toUpperCase()} 已完成`,
       });
+    };
+    const runIsolated = async (i: number): Promise<void> => {
+      // 格式失败隔离到本格式；中止是全局语义，直接抛出由下方统一复核。
+      try {
+        await runFormat(i);
+      } catch (error) {
+        if (signalFor()?.aborted) throw error;
+        failed = true;
+        errors[i] = error;
+        this.log(
+          task.id,
+          'message',
+          `格式 ${formats[i]!.toUpperCase()} 导出失败：${error instanceof Error ? error.message : String(error)}`,
+          'error',
+        );
+      }
+    };
+    // 消息日志同一时刻只允许一个未密封写入者：首个扫库格式边导出边落日志并密封，
+    // 其余格式从已密封日志回放（只读，可并行）。日志未密封时先单独跑完一个待扫
+    // 格式完成封口；无日志（纯归档 JSON 格式组）或已密封时直接进入并行池。
+    const journal = this.journals.get(task.id);
+    const pending = formats.map((_, i) => i);
+    while (journal && !journal.sealed) {
+      const position = pending.findIndex((i) => !task.formatCheckpoints?.[formats[i]!]);
+      if (position < 0) break; // 剩余格式都有可复用断点，不再触库
+      if (!parallel && failed) break;
+      const i = pending.splice(position, 1)[0]!;
+      await runIsolated(i);
+    }
+    let next = 0;
+    const worker = async (): Promise<void> => {
+      for (;;) {
+        signalFor()?.throwIfAborted();
+        if (!parallel && failed) return;
+        const i = pending[next];
+        next += 1;
+        if (i === undefined) return;
+        await runIsolated(i);
+      }
+    };
+    await Promise.allSettled(
+      Array.from(
+        { length: Math.min(parallel ? MESSAGE_FORMAT_CONCURRENCY : 1, formats.length) },
+        worker,
+      ),
+    );
+    signalFor()?.throwIfAborted();
+    const firstError = errors.find((error) => error !== undefined);
+    if (firstError !== undefined) throw firstError;
+    for (const result of results) {
+      if (!result) continue;
+      coverage ??= result.coverage;
+      fileSize += result.fileSize;
     }
     return {
-      filePath: filePathFor(formats[0]!),
+      filePath: paths[0]!,
       format: task.format,
-      messageCount: task.formatCounts[formats[0]!] ?? 0,
+      messageCount: formatCounts[formats[0]!] ?? 0,
       coverage,
       fileSize,
       durationMs: Date.now() - startedAt,

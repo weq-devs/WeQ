@@ -1095,6 +1095,12 @@ function CompositionWorkspaceBody({
           }}
           targets={targets}
           onOpenTarget={onOpenTarget}
+          onStarted={(task) => {
+            setStatus('已加入逐条转发任务，可在任务列表查看进度');
+            void task.done.then(() => {
+              if (visibleRef.current) setStatus('逐条转发已结束');
+            });
+          }}
           onSend={async (message, target, signal) => {
             if (!binding) throw new Error('合成窗口账号不可用');
             const node = send.draft.nodes.find((item) => item.id === message.id);

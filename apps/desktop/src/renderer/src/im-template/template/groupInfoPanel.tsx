@@ -37,7 +37,6 @@ import { FEATURE_ICONS } from '../../lib/featureIcons.shared';
 import { OverlayScrollbar } from '../../components/OverlayScrollbar';
 import { formatShortDate } from './format';
 import { GroupMessageBadge } from '../../components/GroupMessageBadge';
-import { resolveTitleDisplayPolicy } from '../../lib/groupTitleDisplay';
 import { GroupProfileMetrics } from '../../components/GroupProfileMetrics';
 import { VirtualConversationBadge } from '../../components/VirtualConversationAvatar';
 import { useTabActive } from '../../components/RetainedTabs.shared';
@@ -81,7 +80,6 @@ const GroupMemberRow = memo(function GroupMemberRow({
   const name = member.displayName;
   const profileLabel = name ? `查看 ${name} 的资料` : '查看成员资料';
   const roleTitle = member.role === 'owner' ? '群主' : member.role === 'admin' ? '管理员' : '';
-  const titleIsRole = resolveTitleDisplayPolicy(member.titleDisplay).source === 'role';
   const description = [roleTitle, detail?.text].filter(Boolean).join('，');
   return (
     <div
@@ -154,21 +152,14 @@ const GroupMemberRow = memo(function GroupMemberRow({
           <span className="member-display-name" title={name || undefined}>
             {name}
           </span>
-          {roleTitle ? (
-            <small className={cn('member-badge group-member-role-badge', member.role)}>
-              {roleTitle}
-            </small>
-          ) : null}
-          {!titleIsRole || !roleTitle ? (
-            <GroupMessageBadge
-              member={{
-                customTitle: member.customTitle,
-                levelName: member.levelName,
-                titleDisplay: member.titleDisplay,
-              }}
-              showTitle={!titleIsRole}
-            />
-          ) : null}
+          <GroupMessageBadge
+            member={{
+              role: member.role,
+              customTitle: member.customTitle,
+              levelName: member.levelName,
+              titleDisplay: member.titleDisplay,
+            }}
+          />
         </span>
         {detail ? (
           <span className="weq-directory-sort-detail" title={detail.title || detail.text}>

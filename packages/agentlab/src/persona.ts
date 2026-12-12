@@ -5,6 +5,7 @@ import type {
   AgentLabPersonaStats,
   AgentLabStoredPair,
   AgentLabTurn,
+  ModelBudgets,
 } from './types';
 import { tokenizeText } from './segment';
 
@@ -61,6 +62,22 @@ function isMeaningfulText(text: string): boolean {
   return !PLACEHOLDER_ONLY.test(trimmed);
 }
 
+/**
+ * 仅对原始发言正文执行 `msgCharCap` 裁剪；已按独立单包预算水合的 `<quoted_message>` 与
+ * `<forwarded_messages>` XML 块完整保留，避免二次截断切丢转发子消息或破坏闭合标签。
+ */
+const HYDRATED_BLOCK_START = /(?:^|\n)(<(?:quoted_message|forwarded_messages)\b)/;
+
+function clipMessagePreservingHydration(raw: string, msgCharCap: number): string {
+  const trimmed = raw.trim();
+  const match = HYDRATED_BLOCK_START.exec(trimmed);
+  if (!match || match.index === undefined) return trimmed.slice(0, msgCharCap);
+  const tagStart = match[0].startsWith('\n') ? match.index + 1 : match.index;
+  const plain = trimmed.slice(0, tagStart).trim();
+  const hydrated = trimmed.slice(tagStart);
+  return plain ? `${plain.slice(0, msgCharCap)}\n${hydrated}` : hydrated;
+}
+
 function topTerms(turns: AgentLabTurn[], role: 'assistant', limit: number): string[] {
   const counts = new Map<string, number>();
   for (const turn of turns) {
@@ -80,7 +97,11 @@ function topTerms(turns: AgentLabTurn[], role: 'assistant', limit: number): stri
  * 微信/QQ 对话不是严格一问一答，不合并的话统计失真、问答对全错位。
  * 入参要求按时间正序（oldest-first）。
  */
-export function mergeTurns(messages: AgentLabMessage[]): AgentLabTurn[] {
+export function mergeTurns(
+  messages: AgentLabMessage[],
+  options: { msgCharCap?: number } = {},
+): AgentLabTurn[] {
+  const msgCharCap = options.msgCharCap ?? MSG_CHAR_CAP;
   const turns: AgentLabTurn[] = [];
   let prevTs = 0;
   for (const msg of messages) {
@@ -88,7 +109,7 @@ export function mergeTurns(messages: AgentLabMessage[]): AgentLabTurn[] {
       prevTs = msg.ts;
       continue;
     }
-    const text = msg.text.trim().slice(0, MSG_CHAR_CAP);
+    const text = clipMessagePreservingHydration(msg.text, msgCharCap);
     const tsSec = Math.floor(msg.ts / 1000);
     const prevSec = Math.floor(prevTs / 1000);
     const last = turns[turns.length - 1];
@@ -157,7 +178,12 @@ export function computeStats(
 }
 
 /** 把轮次渲染成「我: xxx／xxx」式对话文本：从最新往回装，装满预算后按时间正序输出。 */
-export function renderCorpus(turns: AgentLabTurn[], friendName: string): string {
+export function renderCorpus(
+  turns: AgentLabTurn[],
+  friendName: string,
+  options: { corpusCharBudget?: number } = {},
+): string {
+  const corpusCharBudget = options.corpusCharBudget ?? CORPUS_CHAR_BUDGET;
   const lines: string[] = [];
   let used = 0;
   for (let i = turns.length - 1; i >= 0; i -= 1) {
@@ -165,7 +191,7 @@ export function renderCorpus(turns: AgentLabTurn[], friendName: string): string 
     if (!turn) continue;
     const speaker = turn.role === 'assistant' ? friendName : '我';
     const line = `${speaker}: ${turn.texts.join(BURST_JOINER)}`;
-    if (used + line.length > CORPUS_CHAR_BUDGET && lines.length > 0) break;
+    if (used + line.length > corpusCharBudget && lines.length > 0) break;
     lines.push(line);
     used += line.length;
   }
@@ -177,14 +203,20 @@ export function renderCorpus(turns: AgentLabTurn[], friendName: string): string 
  * 与 renderCorpus 不同——这里要全量历史而非最近优先；超过 PROFILE_MAX_CHUNKS 时保留最近的块
  * （近期生活状态比远古历史更重要）。
  */
-export function renderProfileChunks(turns: AgentLabTurn[], friendName: string): string[] {
+export function renderProfileChunks(
+  turns: AgentLabTurn[],
+  friendName: string,
+  options: { chunkChars?: number; maxChunks?: number } = {},
+): string[] {
+  const chunkChars = options.chunkChars ?? PROFILE_CHUNK_CHARS;
+  const maxChunks = options.maxChunks ?? PROFILE_MAX_CHUNKS;
   const chunks: string[] = [];
   let current: string[] = [];
   let chars = 0;
   for (const turn of turns) {
     const speaker = turn.role === 'assistant' ? friendName : '我';
     const line = `${speaker}: ${turn.texts.join(BURST_JOINER)}`;
-    if (chars + line.length > PROFILE_CHUNK_CHARS && current.length > 0) {
+    if (chars + line.length > chunkChars && current.length > 0) {
       chunks.push(current.join('\n'));
       current = [];
       chars = 0;
@@ -193,20 +225,26 @@ export function renderProfileChunks(turns: AgentLabTurn[], friendName: string): 
     chars += line.length;
   }
   if (current.length > 0) chunks.push(current.join('\n'));
-  return chunks.slice(-PROFILE_MAX_CHUNKS);
+  return chunks.slice(-maxChunks);
 }
 
 /**
  * 渲染群补采的风格语料：只有 TA 自己在群里的发言（一行一条），无对话上下文。
  * 仅供画像/风格提炼「学语气」，不构成问答对。装满预算即停。
  */
-export function renderGroupStyleCorpus(messages: AgentLabMessage[], friendName: string): string {
+export function renderGroupStyleCorpus(
+  messages: AgentLabMessage[],
+  friendName: string,
+  options: { msgCharCap?: number; groupStyleCharBudget?: number } = {},
+): string {
+  const msgCharCap = options.msgCharCap ?? MSG_CHAR_CAP;
+  const groupStyleCharBudget = options.groupStyleCharBudget ?? GROUP_STYLE_CHAR_BUDGET;
   const lines: string[] = [];
   let used = 0;
   for (const msg of messages) {
     if (!isMeaningfulText(msg.text)) continue;
-    const line = `${friendName}: ${msg.text.trim().slice(0, MSG_CHAR_CAP)}`;
-    if (used + line.length > GROUP_STYLE_CHAR_BUDGET && lines.length > 0) break;
+    const line = `${friendName}: ${clipMessagePreservingHydration(msg.text, msgCharCap)}`;
+    if (used + line.length > groupStyleCharBudget && lines.length > 0) break;
     lines.push(line);
     used += line.length;
   }
@@ -308,21 +346,27 @@ export interface AgentLabBuildArtifacts {
  * 纯计算阶段：把会话语料处理成轮次 / 问答对 / 统计 / 渲染语料 / 启发式画像。
  * LLM 提炼在 service 层异步进行，再覆盖 profile 的 card / deep。
  */
-export function buildPersonaArtifacts(input: {
-  name: string;
-  source: AgentLabConversationSample;
-  /** 群补采的风格语料（assistant-only）。私聊语料不足时才有；只学风格、不进问答对。 */
-  groupStyleMessages?: AgentLabMessage[];
-}): AgentLabBuildArtifacts {
+export function buildPersonaArtifacts(
+  input: {
+    name: string;
+    source: AgentLabConversationSample;
+    /** 群补采的风格语料（assistant-only）。私聊语料不足时才有；只学风格、不进问答对。 */
+    groupStyleMessages?: AgentLabMessage[];
+  },
+  budgets?: Partial<Pick<ModelBudgets, 'msgCharCap' | 'corpusCharBudget' | 'groupStyleCharBudget'>>,
+): AgentLabBuildArtifacts {
   const groupStyleMessages = input.groupStyleMessages ?? [];
-  const turns = mergeTurns(input.source.messages);
+  const turns = mergeTurns(input.source.messages, { msgCharCap: budgets?.msgCharCap });
   const pairs = extractPairs(turns);
-  const c2cCorpus = renderCorpus(turns, input.name);
+  const c2cCorpus = renderCorpus(turns, input.name, {
+    corpusCharBudget: budgets?.corpusCharBudget,
+  });
   const corpusText =
     groupStyleMessages.length > 0
       ? `${c2cCorpus}\n\n<group_style_samples speaker="${input.name}">\n${renderGroupStyleCorpus(
           groupStyleMessages,
           input.name,
+          budgets,
         )}\n</group_style_samples>`
       : c2cCorpus;
   const stats = computeStats(

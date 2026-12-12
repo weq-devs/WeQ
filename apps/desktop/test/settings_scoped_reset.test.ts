@@ -289,16 +289,21 @@ describe('设置预设', () => {
     });
     expect(await api.presetMatch()).toBe('friendly');
     const { items, revision } = await api.previewPreset('geek');
-    expect(items).toHaveLength(71);
+    expect(items).toHaveLength(74);
     expect(items.every((item) => item.current !== item.defaultValue)).toBe(true);
     expect(config.getSetting('startupPage')).toBe('messages');
     await api.applyPreset({ preset: 'geek', revision });
     expect(await api.presetMatch()).toBe('geek');
     const result = config.getSettings();
+    expect(result.sharedPreferences.client).toMatchObject({
+      stickerClickModeWide: 'smart',
+      stickerClickModeNarrow: 'smart',
+    });
     expect(result.qqCapabilityMode).toBe('complete');
     expect(result.contactCard.visible).toMatchObject({
       signature: false,
       qid: true,
+      sports: true,
       groupTitle: true,
     });
     expect(result.contactCard.order).toEqual(source.contactCard.order);
@@ -322,6 +327,11 @@ describe('设置预设', () => {
     const friendly = await api.previewPreset('friendly');
     await api.applyPreset({ preset: 'friendly', revision: friendly.revision });
     expect(await api.presetMatch()).toBe('friendly');
+    expect(config.getSettings().contactCard.visible.sports).toBe(false);
+    expect(config.getSettings().sharedPreferences.client).toMatchObject({
+      stickerClickModeWide: 'insert',
+      stickerClickModeNarrow: 'send',
+    });
   });
 
   it('纳入条件隐藏的设置，其他窗口改动后重新确认并保留无关修改', async () => {

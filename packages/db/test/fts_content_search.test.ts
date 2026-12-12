@@ -184,3 +184,58 @@ it('时间预算耗尽时保留已扫出候选并回查详情，调用方取消�
   ).rejects.toMatchObject({ name: 'AbortError' });
   expect(spy).toHaveBeenCalledOnce();
 });
+
+it('支持发送者/时间窗/多词 AND/多群分区过滤与 recent 游标无漏翻页', async () => {
+  const { dbPath, nt } = fixture('group_msg_fts');
+  const sql = fixtureDb(dbPath);
+  sql.exec(`INSERT INTO group_msg_fts VALUES
+    (3001, 1, 2, 'u_me', '100', 100, 5000, '技术垄断导致问题', null),
+    (3002, 1, 2, 'u_other', '100', 100, 5100, '技术垄断与阶层讨论', null),
+    (3003, 1, 2, 'u_me', '200', 200, 5200, '技术壁垒导致阶层固化', null),
+    (3004, 1, 2, 'u_me', '300', 300, 5300, '只是技术聊一聊', null),
+    (3005, 1, 2, 'u_me', '200', 200, 5400, '再提一次技术与阶层', null)`);
+
+  const db = new GroupMsgFtsDb(nt, { dbPath });
+  // 若先截断再过滤，会被 u_other / 其它群干扰；推入 SQL 后能准确命中 u_me 且支持多词 AND。
+  const page1 = await db.searchWithBudget(
+    '技术',
+    1,
+    undefined,
+    {},
+    {
+      sort: 'recent',
+      bounds: { senderUid: 'u_me', start: 5000, end: 5400, extraKeywords: ['阶层'] },
+    },
+  );
+  expect(page1.hits.map((h) => h.msgId)).toEqual([3005n]);
+
+  const page2 = await db.searchWithBudget(
+    '技术',
+    2,
+    undefined,
+    {},
+    {
+      sort: 'recent',
+      bounds: {
+        senderUid: 'u_me',
+        start: 5000,
+        end: 5400,
+        extraKeywords: ['阶层'],
+        before: { sendTime: 5400n, msgId: 3005n },
+      },
+    },
+  );
+  expect(page2.hits.map((h) => h.msgId)).toEqual([3003n]);
+
+  const scoped = await db.searchWithBudget(
+    '技术',
+    10,
+    undefined,
+    {},
+    {
+      sort: 'recent',
+      bounds: { senderUid: 'u_me', partitions: ['100', '300'] },
+    },
+  );
+  expect(scoped.hits.map((h) => h.msgId)).toEqual([3004n, 3001n]);
+});

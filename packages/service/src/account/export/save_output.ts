@@ -2,7 +2,7 @@ import { withQqFileWrite } from '@weq/db';
 import { cp, link, lstat, open, readdir, unlink, writeFile } from 'node:fs/promises';
 import { createReadStream, createWriteStream, existsSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { fileExtension, sanitizeSegment, uniqueName } from '../../common/path_sanitize';
 import { createAtomicExportBundle } from './atomic_bundle';
@@ -141,11 +141,14 @@ export async function publishVerifiedCopy(
   let closed = false;
   try {
     receipt = await handle.stat();
+    // 复制流中累计源哈希：校验阶段只需整读目标文件，源文件不再重读。
+    const sourceHash = createHash('sha256');
     let received = 0;
     onProgress?.({ phase: 'copying-output', received, total });
     for await (const chunk of input) {
       signal?.throwIfAborted();
       if (!Buffer.isBuffer(chunk)) throw new Error('文件流未返回二进制数据。');
+      sourceHash.update(chunk);
       for (let offset = 0; offset < chunk.length; ) {
         const { bytesWritten } = await handle.write(chunk, offset, chunk.length - offset, null);
         if (!bytesWritten) throw new Error('文件复制未取得进展。');
@@ -157,13 +160,14 @@ export async function publishVerifiedCopy(
       }
     }
     signal?.throwIfAborted();
+    const copiedSourceHash = sourceHash.digest('hex');
     const published = await lstat(target);
     onProgress?.({ phase: 'verifying-output' });
     if (
       published.dev !== receipt.dev ||
       published.ino !== receipt.ino ||
-      (await fileSha256(target, signal)) !== expectedHash ||
-      (await fileSha256(source, signal)) !== expectedHash
+      copiedSourceHash !== expectedHash ||
+      (await fileSha256(target, signal)) !== expectedHash
     )
       throw new Error('文件复制校验失败或保存目标已改变。');
     await handle.sync();
@@ -189,6 +193,8 @@ export async function publishStagedDownload(
 ): Promise<string> {
   const used = new Set<string>();
   let canLink = true;
+  // EEXIST 重名重试共用一次源哈希；发布时 publishVerifiedCopy 仍会校验源内容未变。
+  let sourceHash: string | undefined;
   for (;;) {
     signal.throwIfAborted();
     const candidate = unique ? join(dirname(target), uniqueName(basename(target), used)) : target;
@@ -206,8 +212,10 @@ export async function publishStagedDownload(
           canLink = false;
         }
       }
-      if (!canLink)
-        await publishVerifiedCopy(source, candidate, await fileSha256(source, signal), signal);
+      if (!canLink) {
+        sourceHash ??= await fileSha256(source, signal);
+        await publishVerifiedCopy(source, candidate, sourceHash, signal);
+      }
       return candidate;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;

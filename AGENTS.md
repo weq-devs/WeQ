@@ -28,8 +28,13 @@
 
 ## 实现与验证
 
-- 用 Biome 检查本次修改的文件，沿用严格 TypeScript。处理实际告警和类型错误，保留现有测试覆盖。
-- 按[最小充分验证](./docs/develop/testing.md#日常开发选择最小充分验证)选检查，优先使用相关已有用例与代表状态。单测离线，使用脱敏样本和明文 SQLite 夹具。全量检查与打包命令见[贡献指南](./CONTRIBUTING.md#提交前检查)。
+- 首次克隆或切换环境后运行 `pnpm hooks:install`，启用轻量 `pre-commit`/`pre-push` 门禁与 Git 原生子模块推送检查（`push.recurseSubmodules=check`）。
+- 改动收尾统一先跑 `pnpm ci:fast`（按 Diff 自动路由 Biome、子模块、生成文档、装扮清单、受影响包类型检查与增量单测）；全量复核用 `pnpm ci:local`。按[最小充分验证](./docs/develop/testing.md#日常开发选择最小充分验证)补充针对性用例，单测保持离线并使用脱敏样本与明文 SQLite 夹具。
+- 高频联动防呆：
+  - 改设置注册表 / 功能目录 → `pnpm docs:sync`，并在 `docs` 提交推送后再更新主仓指针；
+  - 改 `docs` 或 `vendor/weqbot` 子模块 → 先推送对应子模块，再推送主仓（可用 `pnpm submodules:check` 核对）；
+  - 改 React 组件文件 → 避免混导非组件工具/常量触发 HMR 告警（CI 开启 `--error-on-warnings`）；
+  - 改 `native/pinned.json` → 同步检查 `resources/dress/index-manifest.json` 的 `nativeCommit` 匹配。
 - 桌面及共用界面复用共享组件、语义 token 和有效主题色。按钮层级、危险等级、深色与独立 Web 页的样式约定见[界面实现](./CONTRIBUTING.md#界面实现)。
 
 ## 性能原则

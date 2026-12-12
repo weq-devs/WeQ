@@ -4,7 +4,14 @@
 
 import type { AccountSession } from '@weq/account';
 import type { NtHelperBinding } from '@weq/native';
-import type { Buddy, Category, BuddyRequest, UserProfile, BotProfile } from '@weq/db';
+import type {
+  Buddy,
+  Category,
+  BuddyRequest,
+  CachedContactSearchHit,
+  UserProfile,
+  BotProfile,
+} from '@weq/db';
 import {
   ApproveDoubtFriendRequest,
   FetchDoubtFriendRequests,
@@ -49,6 +56,14 @@ export class ProfileService {
 
   getBuddy(uid: string): Promise<Buddy | null> {
     return this.session.buddies.getBuddy(uid);
+  }
+
+  /** 搜索通讯录与全部本地资料缓存；缓存存在不证明仍是好友或曾经是好友。 */
+  async searchContacts(
+    keyword: string,
+    includePinyinCandidates = false,
+  ): Promise<CachedContactSearchHit[]> {
+    return this.session.profileInfo.searchContacts(keyword, includePinyinCandidates);
   }
 
   /** 导出选择器读取完整好友目录，不截断为亲密度榜前若干名。 */

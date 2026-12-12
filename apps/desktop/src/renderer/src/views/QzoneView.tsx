@@ -1651,6 +1651,27 @@ function Posts({
     onStart: () => selection.setSelectionMode(true),
     onExit: () => selection.setSelectionMode(false),
   });
+  // Post 已 memo：同号切换数据源时必须有 prop 变化才会重渲染，进而重挂载写作组件、
+  // 清掉上一来源的乐观点赞/评论状态（与 withQQAccountScope 的 key 语义一致）。
+  const accountConfig = trpc.account.getAccountConfig.useQuery(undefined, { enabled: active });
+  const writeScope =
+    accountConfig.data?.uin === selfUin ? `${selfUin}:${accountConfig.data.configId}` : '';
+  // 每条说说的删除回调按 tid 缓存并读最新状态，配合 memo 化的 Post 避免整列因新闭包重渲染。
+  const deletedHandler = useRef<(tid: string) => void>(() => {});
+  deletedHandler.current = (tid: string) => {
+    if (selection.selectedIds.has(tid))
+      selection.setSelectedIds((ids) => new Set([...ids].filter((id) => id !== tid)));
+    onDeleted?.(tid);
+  };
+  const deletedCallbacks = useRef(new Map<string, () => void>());
+  const deletedCallbackFor = useCallback((tid: string) => {
+    let callback = deletedCallbacks.current.get(tid);
+    if (!callback) {
+      callback = () => deletedHandler.current(tid);
+      deletedCallbacks.current.set(tid, callback);
+    }
+    return callback;
+  }, []);
   const [offset, setOffset] = useState(0);
   const lastOffset = useRef(offset);
   const headRequest = useRef(Boolean(cached));
@@ -1682,17 +1703,41 @@ function Posts({
     currentPosts.current = updated;
     setPosts(updated);
   }, [publishedPost]);
+  // 每次翻页/补全都改 visiblePosts，整份快照（含 bridge.indices 展开数组）是 O(n) 写入，
+  // 500ms 防抖合并连续变化；卸载或换号时立即补写，避免丢掉防抖窗口内的最后一页。
+  const latestSnapshot = useRef<{ posts: QzoneEmotion[]; done: boolean }>({
+    posts: visiblePosts,
+    done,
+  });
+  latestSnapshot.current = { posts: visiblePosts, done };
   useEffect(() => {
     if (!fetchedPages.current.size) return;
-    const bridge = bridgeTail.current;
-    dataCache.write(cacheKey, {
-      posts: visiblePosts,
-      nextOffset: nextOffset.current,
-      done,
-      pages: [...fetchedPages.current],
-      bridge: bridge ? { ...bridge, indices: [...bridge.indices] } : null,
-    } satisfies PostsSnapshot);
+    const timer = setTimeout(() => {
+      const bridge = bridgeTail.current;
+      dataCache.write(cacheKey, {
+        posts: latestSnapshot.current.posts,
+        nextOffset: nextOffset.current,
+        done: latestSnapshot.current.done,
+        pages: [...fetchedPages.current],
+        bridge: bridge ? { ...bridge, indices: [...bridge.indices] } : null,
+      } satisfies PostsSnapshot);
+    }, 500);
+    return () => clearTimeout(timer);
   }, [visiblePosts, done, cacheKey, dataCache]);
+  useEffect(
+    () => () => {
+      if (!fetchedPages.current.size) return;
+      const bridge = bridgeTail.current;
+      dataCache.write(cacheKey, {
+        posts: latestSnapshot.current.posts,
+        nextOffset: nextOffset.current,
+        done: latestSnapshot.current.done,
+        pages: [...fetchedPages.current],
+        bridge: bridge ? { ...bridge, indices: [...bridge.indices] } : null,
+      } satisfies PostsSnapshot);
+    },
+    [cacheKey, dataCache],
+  );
   useEffect(() => {
     const request = `${refresh}:${pageRequest}:${retry}`;
     const manual = refreshRequest?.pending ? refreshRequest : null;
@@ -1811,17 +1856,8 @@ function Posts({
           hostUin={hostUin}
           nickname={nickname}
           post={post}
-          onDeleted={
-            onDeleted
-              ? () => {
-                  if (selection.selectedIds.has(post.tid))
-                    selection.setSelectedIds(
-                      (ids) => new Set([...ids].filter((id) => id !== post.tid)),
-                    );
-                  onDeleted(post.tid);
-                }
-              : undefined
-          }
+          writeScope={writeScope}
+          onDeleted={onDeleted ? deletedCallbackFor(post.tid) : undefined}
           selectionProps={multi.itemProps(post.tid)}
           selected={selection.selectedIds.has(post.tid)}
           onSpace={onSpace}
@@ -1993,7 +2029,7 @@ function missingPostImages(source: QzoneEmotion, current: QzoneEmotion, scope: '
   );
 }
 
-function Post({
+const Post = memo(function Post({
   selfUin,
   hostUin,
   nickname,
@@ -2012,6 +2048,7 @@ function Post({
   album,
   selectionProps,
   selected = false,
+  writeScope = '',
 }: {
   selfUin: string;
   hostUin: string;
@@ -2031,6 +2068,8 @@ function Post({
   album?: QzoneHomeAlbumMedia;
   selectionProps?: MultiSelectionItemProps;
   selected?: boolean;
+  /** 写作态的账号源标识：进 PostActions 的 key，同号切源时重挂载以清除上一来源的乐观状态。 */
+  writeScope?: string;
 }) {
   const localRef = useRef<HTMLElement>(null);
   const ref = articleRef ?? localRef;
@@ -2264,7 +2303,7 @@ function Post({
       className={`weq-qzn-post${selected ? ' is-selected' : ''}`}
     >
       <PostActions
-        key={`${hostUin}:${post.tid}`}
+        key={`${writeScope}:${hostUin}:${post.tid}`}
         selfUin={selfUin}
         hostUin={hostUin}
         post={post}
@@ -2278,7 +2317,7 @@ function Post({
       />
     </article>
   );
-}
+});
 
 function Repost({
   selfUin,

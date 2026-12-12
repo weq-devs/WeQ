@@ -268,13 +268,14 @@ function QQProfileFieldEditor({
               undefined,
               {
                 profileUid: group ? undefined : target,
+                groupCode: group ? target : undefined,
                 requireReadback: true,
                 readbackSuccessText: value ? `${label}已保存` : `${label}已清空`,
                 readback: async () => {
                   if (field === 'friendRemark') {
                     const updated = await remark.refetch();
                     if (updated.error) throw updated.error;
-                    return updated.data?.remark === value;
+                    return updated.data != null && (updated.data.remark ?? '') === value;
                   }
                   if (field === 'friendCategory') {
                     const updated = await roster.refetch();
@@ -288,8 +289,10 @@ function QQProfileFieldEditor({
                   const updated = await peer.refetch();
                   if (updated.error) throw updated.error;
                   return (
-                    (field === 'groupName' ? updated.data?.groupName : updated.data?.remark) ===
-                    value
+                    updated.data != null &&
+                    (field === 'groupName'
+                      ? updated.data.groupName
+                      : (updated.data.remark ?? '')) === value
                   );
                 },
               },

@@ -106,7 +106,7 @@ describe('群消息头衔固定展示', () => {
     expect(badge?.textContent).toBe(label);
     expect(badge?.classList.contains(tone)).toBe(true);
   });
-  it('64022 身份段覆盖自动优先级：300/301 忽略专属，315 只显示等级', () => {
+  it('64022 身份段覆盖展示文字：300/301 忽略专属，315 仅显示等级文字但配色仍按身份 > 专属头衔', () => {
     const titled = { role: 'member', customTitle: '专属头衔', memberLevel: 7, levelName: 'Lv7' };
     const forcedOwner = render({ ...titled, role: 'owner', titleDisplay: 300 });
     expect(forcedOwner?.textContent).toBe('Lv7 · 群主');
@@ -114,9 +114,23 @@ describe('群消息头衔固定展示', () => {
     const forcedAdmin = render({ ...titled, titleDisplay: 301 });
     expect(forcedAdmin?.textContent).toBe('Lv7 · 管理员');
     expect(forcedAdmin?.classList.contains('admin')).toBe(true);
-    const levelOnly = render({ ...titled, titleDisplay: 315 });
-    expect(levelOnly?.textContent).toBe('Lv7');
-    expect(levelOnly?.classList.contains('neutral')).toBe(true);
+    const levelOnlyWithCustom = render({ ...titled, titleDisplay: 315 });
+    expect(levelOnlyWithCustom?.textContent).toBe('Lv7');
+    expect(levelOnlyWithCustom?.classList.contains('custom-title')).toBe(true);
+    const levelOnlyPlain = render({ memberLevel: 7, levelName: 'Lv7', titleDisplay: 315 });
+    expect(levelOnlyPlain?.textContent).toBe('Lv7');
+    expect(levelOnlyPlain?.classList.contains('neutral')).toBe(true);
+    const ownerLevelOnly = render({ role: 'owner', memberLevel: 0, titleDisplay: 315 });
+    expect(ownerLevelOnly?.textContent).toBe('Lv0');
+    expect(ownerLevelOnly?.classList.contains('owner')).toBe(true);
+    const adminIdentity = render({
+      role: 'admin',
+      customTitle: '讲师',
+      memberLevel: 5,
+      titleDisplay: 333,
+    });
+    expect(adminIdentity?.textContent).toBe('Lv5 · 老师');
+    expect(adminIdentity?.classList.contains('admin')).toBe(true);
   });
 
   it('64022 校园身份段显示身份标签并忽略专属头衔', () => {

@@ -21,6 +21,7 @@ const preferences = vi.hoisted(() => ({
   uid: false,
   occupation: false,
   memberDetails: null as Record<string, unknown> | null,
+  sportsData: undefined as { targetUin: string; steps: number; wording: string } | undefined,
   visible: {} as Partial<Record<ContactCardContent, boolean>>,
   order: undefined as ContactCardField[] | undefined,
 }));
@@ -80,6 +81,14 @@ vi.mock('@renderer/trpc/client', () => ({
         groupMemberMute: { useMutation: () => ({ mutateAsync: vi.fn() }) },
       },
       profileExtras: {
+        sports: {
+          useQuery: () => ({
+            data: preferences.sportsData,
+            isFetching: false,
+            error: null,
+            refetch: vi.fn(async () => ({ data: preferences.sportsData })),
+          }),
+        },
         region: { useQuery: () => ({ data: undefined }) },
         educationHistory: { useQuery: () => ({ data: undefined }) },
         energy: { useQuery: () => ({ data: undefined }) },
@@ -976,6 +985,7 @@ describe('群成员资料卡浮层', () => {
     preferences.uid = false;
     preferences.occupation = false;
     preferences.memberDetails = null;
+    preferences.sportsData = undefined;
     preferences.visible = {};
     preferences.order = undefined;
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -1149,5 +1159,28 @@ describe('群成员资料卡浮层', () => {
     } finally {
       style.cssText = previous;
     }
+  });
+  it('今日步数无数据或目标不匹配时整行隐藏，有数据时不显示常驻刷新按钮', async () => {
+    preferences.visible = { sports: true };
+    preferences.sportsData = undefined;
+    await mountCard(() => {});
+    expect(layer().querySelector('[data-profile-field="sports"] .weq-profile-data-row')).toBeNull();
+    expect(layer().textContent).not.toContain('今日步数');
+    expect(layer().textContent).not.toContain('QQ 未连接');
+    act(() => roots.pop()!.unmount());
+    hosts.pop()!.remove();
+
+    preferences.sportsData = { targetUin: '99999', steps: 5200, wording: '' };
+    await mountCard(() => {});
+    expect(layer().querySelector('[data-profile-field="sports"] .weq-profile-data-row')).toBeNull();
+    act(() => roots.pop()!.unmount());
+    hosts.pop()!.remove();
+
+    preferences.sportsData = { targetUin: MEMBER.identityValue, steps: 6789, wording: '' };
+    await mountCard(() => {});
+    const row = layer().querySelector('[data-profile-field="sports"] .weq-profile-data-row');
+    expect(row?.textContent).toContain('今日步数');
+    expect(row?.textContent).toContain('6,789 步');
+    expect(row?.querySelector('button[aria-label="刷新今日步数"]')).toBeNull();
   });
 });
