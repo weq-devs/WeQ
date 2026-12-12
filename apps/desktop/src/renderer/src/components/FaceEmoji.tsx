@@ -22,7 +22,7 @@
  * nothing here is bundled into the renderer build.
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { type CSSProperties, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { AnimationItem } from 'lottie-web';
 import { Smile } from 'lucide-react';
@@ -263,6 +263,12 @@ function FaceSurprise({
   const [pane, setPane] = useState<HTMLElement | null>(null);
   const [finished, setFinished] = useState(false);
   const active = useLottieActive(anchorRef, !finished, '0px');
+  const anchorName = `--face-surprise-${useId().replaceAll(':', '')}`;
+  const nativeAnchor = pane?.ownerDocument.defaultView?.CSS?.supports('top: anchor(center)');
+  const anchorStyle =
+    active && nativeAnchor
+      ? ({ '--face-surprise-anchor': anchorName } as CSSProperties)
+      : undefined;
   const touchScreen =
     typeof window !== 'undefined' &&
     typeof window.matchMedia === 'function' &&
@@ -287,11 +293,16 @@ function FaceSurprise({
       player.style.left = `${face.left + face.width / 2 - area.left}px`;
       player.style.top = `${face.top + face.height / 2 - area.top}px`;
     };
-    place();
-    document.addEventListener('scroll', place, { capture: true, passive: true });
-    const resize = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(place);
-    resize?.observe(anchor);
-    resize?.observe(overlay);
+    // 支持 CSS 锚点时，滚动位置由浏览器随表情布局更新。
+    let resize: ResizeObserver | undefined;
+    if (pane && !nativeAnchor) {
+      place();
+      document.addEventListener('scroll', place, { capture: true, passive: true });
+      const Observer = document.defaultView?.ResizeObserver;
+      resize = Observer && new Observer(place);
+      resize?.observe(anchor);
+      resize?.observe(overlay);
+    }
 
     const controller = new AbortController();
     const { signal } = controller;
@@ -347,15 +358,20 @@ function FaceSurprise({
         frame.current = animation.currentFrame;
         animation.destroy();
       }
-      document.removeEventListener('scroll', place, true);
+      if (pane && !nativeAnchor) document.removeEventListener('scroll', place, true);
       resize?.disconnect();
     };
-  }, [active, pane, source, faceId, surpriseId]);
+  }, [active, pane, nativeAnchor, source, faceId, surpriseId]);
 
   const overlay = active ? (
     <span
       ref={overlayRef}
-      className={cn('face-surprise-overlay', pane && 'face-surprise-overlay-chat')}
+      className={cn(
+        'face-surprise-overlay',
+        pane && 'face-surprise-overlay-chat',
+        nativeAnchor && 'face-surprise-overlay-anchored',
+      )}
+      style={anchorStyle}
       aria-hidden="true"
     >
       <span ref={playerRef} className="face-surprise-player" />
@@ -363,7 +379,7 @@ function FaceSurprise({
   ) : null;
 
   return (
-    <span ref={anchorRef} className={cn('face-surprise', className)}>
+    <span ref={anchorRef} className={cn('face-surprise', className)} style={anchorStyle}>
       <FaceEmoji
         element={element}
         size={size}
