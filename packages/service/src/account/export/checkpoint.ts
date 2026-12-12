@@ -28,15 +28,22 @@ export class ExportCheckpoint {
   ): Promise<T> {
     this.signal?.throwIfAborted();
     const hash = createHash('sha256').update(serialize(key)).digest('hex');
-    let pending = this.pending.get(hash) as Promise<T> | undefined;
+    let pending = this.pending.get(hash) as Promise<Buffer> | undefined;
     if (!pending) {
-      pending = this.perform(join(this.directory, `${hash}.bin`), produce, files, accept);
+      // 共享结果只序列化一次；并发等待同一操作的调用方各自反序列化出独立副本，
+      // 隔离语义与原先每个调用方一次 serialize+deserialize 完全一致。
+      pending = this.perform(join(this.directory, `${hash}.bin`), produce, files, accept).then(
+        (value) => serialize(value),
+      );
       this.pending.set(hash, pending);
     }
     try {
-      const result = await pending;
+      const packed = await pending;
       this.signal?.throwIfAborted();
-      return deserialize(serialize(result)) as T;
+      // v8 反序列化出的 Buffer 可能直接引用 packed 的底层内存，并发调用方会共享字节
+      // （一方改写会串到其他方）。每位调用方先从独立字节副本恢复，隔离语义与原先
+      // 「每调用方各自 serialize+deserialize」完全一致。
+      return deserialize(Buffer.from(packed)) as T;
     } finally {
       this.pending.delete(hash);
     }
@@ -61,15 +68,30 @@ export class ExportCheckpoint {
 
   private async inventory(paths: readonly string[]): Promise<Array<[string, string]>> {
     const inventory: Array<[string, string]> = [];
+    const pending: Array<{ path: string; slot: number }> = [];
     const visit = async (path: string): Promise<void> => {
       const info = await lstat(path);
-      if (info.isFile()) inventory.push([path, await fileSha256(path)]);
-      else if (info.isDirectory()) {
+      if (info.isFile()) {
+        pending.push({ path, slot: inventory.length });
+        inventory.push([path, '']);
+      } else if (info.isDirectory()) {
         inventory.push([path, 'directory']);
         for (const name of (await readdir(path)).sort()) await visit(join(path, name));
       } else throw new Error('续作文件不是普通文件或目录。');
     };
     for (const path of paths) await visit(path);
+    // 哈希是唯一的整读大头：小并发池并行，结果按遍历序回填保持清单确定性。
+    let next = 0;
+    const hash = async (): Promise<void> => {
+      for (;;) {
+        const index = next;
+        next += 1;
+        if (index >= pending.length) return;
+        const item = pending[index]!;
+        inventory[item.slot] = [item.path, await fileSha256(item.path)];
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(6, pending.length) }, hash));
     return inventory;
   }
 

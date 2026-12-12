@@ -6,7 +6,12 @@ import { dirname } from 'node:path';
 import { lstat, open, rename, statfs, unlink } from 'node:fs/promises';
 import { canonical, checkArchiveShape, type JsonObject } from './archive';
 import { type ArchiveEvent, scanArchiveFile, streamArchiveEvents } from './archive_stream';
-import { archiveResource, fileDigest, syncArchiveDirectory } from './archive_resource';
+import {
+  archiveResource,
+  ArchiveResourceVerifyCache,
+  fileDigest,
+  syncArchiveDirectory,
+} from './archive_resource';
 import { bufferedFileWriter } from './stream_utils';
 import { acquireArchiveLock } from './archive_lock';
 import { compressArchiveBlock } from './archive_compression';
@@ -37,6 +42,8 @@ async function publishArchiveUpdate(
   const lockPath = `${target}.weq-lock`;
   const lock = await acquireArchiveLock(lockPath);
   const temporary = `${target}.${randomUUID()}.tmp`;
+  // 已验证资源指纹只在本轮合并内复用；跨任务必须重新核对 SHA-256。
+  const verifyCache = new ArchiveResourceVerifyCache();
   const observationPath = `${temporary}.observations`,
     resourcePath = `${temporary}.resources`;
   try {
@@ -109,6 +116,8 @@ async function publishArchiveUpdate(
             String(value.path),
             value,
             resourceRoots?.incoming ?? dirname(incoming),
+            undefined,
+            verifyCache,
           );
         graph.resource(value);
         freshResources.add(key);

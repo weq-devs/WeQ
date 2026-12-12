@@ -7,7 +7,7 @@ import {
   isAccountStateReady,
   preferenceValue,
   sharedAccountRecords,
-  useClientPreferences,
+  usePreferenceValue,
 } from '../lib/clientPreferences';
 import { useAppLock } from '../state/lock';
 import { IS_WEB } from '../lib/target.shared';
@@ -56,13 +56,16 @@ export function useMessageNotifications(options: {
   resolveGroupSenderName?: (message: ChatMsgWire) => string | Promise<string>;
   onMessageBatch?: (messages: readonly IncomingMessage[]) => void;
 }) {
-  useClientPreferences((state) => state.tick);
+  // 按 key 细粒度订阅：其它偏好写入或账号状态同步不再重算通知策略。
+  const messageNotificationsPref = usePreferenceValue('messageNotifications');
+  const badge = usePreferenceValue('applicationBadge');
+  const privacyPreference = usePreferenceValue('privacyMode');
   const locked = useAppLock((state) => state.locked);
   const policy = useNotificationPolicy();
   const notificationEvents = policy.ready
     ? policy.events
     : normalizeNotificationEvents(undefined, {
-        messageNotifications: preferenceValue('messageNotifications'),
+        messageNotifications: messageNotificationsPref,
       });
   const enabled = (
     [
@@ -75,8 +78,7 @@ export function useMessageNotifications(options: {
       'redPacket',
     ] as const
   ).some((event) => notificationEvents[event].banner || notificationEvents[event].system);
-  const badge = preferenceValue('applicationBadge');
-  const privacy = preferenceValue('privacyMode') || locked;
+  const privacy = privacyPreference || locked;
   const binding = accountBinding();
   const scopeKey = binding?.expectedAccountUin === options.selfUin ? JSON.stringify(binding) : '';
   const latest = useRef({ ...options, enabled, privacy });

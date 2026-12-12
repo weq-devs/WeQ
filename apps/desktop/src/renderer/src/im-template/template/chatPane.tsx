@@ -11,7 +11,7 @@ import {
 } from './chatTimelineModel';
 import type { ConversationInteraction } from '../../../../shared/conversation_interaction';
 import { PICKED_BROWSER_FILE_MAX_BYTES } from '../../../../shared/browser_file_upload';
-import { accountBinding, preferenceValue, useClientPreferences } from '../../lib/clientPreferences';
+import { accountBinding, preferenceValue, usePreferenceValues } from '../../lib/clientPreferences';
 import {
   searchSlashEmojis,
   type SlashEmojiFace,
@@ -967,14 +967,25 @@ function ChatPaneContent({
       : undefined,
   );
   const tabActive = useTabActive();
-  useClientPreferences((state) => state.tick);
-  const autoFetchGaps = tabActive && preferenceValue('autoFetchMissingMessages');
+  // 按 key 细粒度订阅偏好：其它偏好写入或账号状态同步不再重渲染整个聊天面板。
+  const {
+    autoFetchMissingMessages: autoFetchMissing,
+    showUnreadDivider,
+    swipeToQuote,
+    slashEmojiEnabled,
+    memeSuggestEnabled,
+  } = usePreferenceValues([
+    'autoFetchMissingMessages',
+    'showUnreadDivider',
+    'swipeToQuote',
+    'slashEmojiEnabled',
+    'memeSuggestEnabled',
+  ]);
+  const autoFetchGaps = tabActive && autoFetchMissing;
   const [readingJump, setReadingJump] = useState<{
     run: NonNullable<ChatPaneProps['onJumpToReadingPosition']>;
     done: boolean;
   }>();
-  const showUnreadDivider = preferenceValue('showUnreadDivider');
-  const swipeToQuote = preferenceValue('swipeToQuote');
   const directory = useContext(ConversationDirectoryContext);
   // 编辑器维护可见正文。只有发送可用性、草稿素材和打开的语音面板需要 React 状态。
   const bodyRef = useRef('');
@@ -1290,7 +1301,7 @@ function ChatPaneContent({
         selectionMode ||
         Boolean(contextMenu) ||
         arkOpen ||
-        (tabActive && preferenceValue('slashEmojiEnabled'))) &&
+        (tabActive && slashEmojiEnabled)) &&
       !restrictedSource,
     staleTime: 0,
     refetchOnMount: 'always',
@@ -1463,7 +1474,7 @@ function ChatPaneContent({
   >(null);
   const slashDismissed = useRef<string | null>(null);
   const composerComposing = useRef(false);
-  const slashEnabled = preferenceValue('slashEmojiEnabled') && !readOnly;
+  const slashEnabled = slashEmojiEnabled && !readOnly;
   const slashMenuId = useId();
   const shortcuts = trpc.account.emojiPanel.shortcuts.useQuery(
     { ...recallBinding },
@@ -7593,7 +7604,7 @@ function ChatPaneContent({
       !selectionMode &&
       conversation?.type !== undefined &&
       !readOnly &&
-      preferenceValue('memeSuggestEnabled') &&
+      memeSuggestEnabled &&
       onSendMeme ? (
         <MemeSuggestBar
           subscribeText={subscribeComposerText}

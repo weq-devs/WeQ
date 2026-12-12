@@ -42,7 +42,10 @@ export function useAvatarUrl(
   uin?: string | null,
 ): string | null {
   const limited = useDataSaver((state) => state.enabled);
-  useDataSaver((state) => state.behavior.dataSaverAvatars);
+  // 省流开启时 mediaUrl 会把「自动加载未缓存的头像」嵌进头像 URL 的 auto 参数
+  // （resourceUrl.ts 的 mediaUrl/avatarFetchUrl），订阅它让开关切换时已挂载头像
+  // 立即重拼 URL；省流关闭时该开关不影响 URL，无需订阅。
+  useDataSaver((state) => state.enabled && state.behavior.dataSaverAvatars);
   const key = qqAvatarIdentity(src) ?? qqAvatarIdentityForUin(uin);
   const getSnapshot = () => (key ? (revisions.get(key) ?? 0) : 0);
   const revision = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);

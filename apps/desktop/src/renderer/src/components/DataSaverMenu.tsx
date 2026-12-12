@@ -11,7 +11,11 @@ import {
 import { createPortal } from 'react-dom';
 import { CloudDownload, Clock, LoaderCircle, Power, RotateCcw, Settings, X } from 'lucide-react';
 import type { DataSaverMode, DataSaverTemporary } from '@weq/service/data-saver';
-import { changePreference, preferenceValue, useClientPreferences } from '../lib/clientPreferences';
+import {
+  changePreference,
+  useClientPreferences,
+  usePreferenceValue,
+} from '../lib/clientPreferences';
 import {
   clearTemporaryDataSaver,
   DATA_SAVER_MENU_EVENT,
@@ -38,7 +42,10 @@ function temporaryLabel(value: DataSaverTemporary) {
 
 export function DataSaverMenu() {
   const { enabled, status } = useDataSaver();
-  const preferences = useClientPreferences();
+  // 只订阅省流量相关偏好与保存错误，避免任意偏好变化都重渲染菜单。
+  const preferenceError = useClientPreferences((state) => state.error);
+  const dataSaverMode = usePreferenceValue('dataSaverMode');
+  const dataSaverOnMetered = usePreferenceValue('dataSaverOnMetered');
   const [open, setOpen] = useState(false);
   const [target, setTarget] = useState<boolean | null>(null);
   const [duration, setDuration] = useState<'tasks' | 'exit' | 'minutes'>('exit');
@@ -208,7 +215,7 @@ export function DataSaverMenu() {
                   <span>基础设置</span>
                   <SegmentedControl<DataSaverMode>
                     label="省流量基础设置"
-                    value={status?.mode ?? preferenceValue('dataSaverMode')}
+                    value={status?.mode ?? dataSaverMode}
                     options={dataSaverModeOptions}
                     disabled={busy || !status}
                     onChange={(mode) =>
@@ -222,12 +229,12 @@ export function DataSaverMenu() {
                     }
                   />
                 </div>
-                {(status?.mode ?? preferenceValue('dataSaverMode')) === 'auto' ? (
+                {(status?.mode ?? dataSaverMode) === 'auto' ? (
                   <div className="weq-data-saver-menu-metered">
                     <span>使用流量时自动启用</span>
                     <Toggle
                       label="使用流量时自动启用"
-                      checked={preferenceValue('dataSaverOnMetered')}
+                      checked={dataSaverOnMetered}
                       disabled={busy || !status}
                       onChange={(value) =>
                         void perform(async () => {
@@ -337,9 +344,7 @@ export function DataSaverMenu() {
                     </button>
                   </div>
                 ) : null}
-                {error || preferences.error ? (
-                  <p role="alert">{error || preferences.error}</p>
-                ) : null}
+                {error || preferenceError ? <p role="alert">{error || preferenceError}</p> : null}
                 <footer>
                   <button
                     type="button"

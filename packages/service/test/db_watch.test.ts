@@ -1,3 +1,4 @@
+import { basename } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AccountSession } from '@weq/account';
 
@@ -15,7 +16,7 @@ vi.mock('node:fs', () => ({
     return [...fs.files.keys()];
   },
   statSync: (path: string) => ({
-    ...fs.files.get(path.split('/').at(-1)!),
+    ...fs.files.get(basename(path)),
     isFile: () => true,
   }),
   watch: (_path: string, _options: unknown, listener: typeof fs.listener) => {
@@ -43,6 +44,40 @@ afterEach(() => {
 });
 
 describe('数据库文件变化监听', () => {
+  it('活跃库的事件不会放慢另一个未收到事件的库的轮询', async () => {
+    vi.useFakeTimers();
+    const service = new DbWatchService();
+    const hook = vi.fn();
+    service.mount({ dbPath: '/fixture/quiet.db', onDbFileChangeHook: hook });
+    service.mount({ dbPath: '/fixture/active.db', onDbFileChangeHook: vi.fn() });
+    fs.listener?.('change', 'active.db');
+    await vi.advanceTimersByTimeAsync(1000);
+    fs.files.set('quiet.db', { size: 10, mtimeMs: 1 });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(hook).toHaveBeenCalledOnce();
+    service.dispose();
+  });
+
+  it('另一库的事件触发补查时发现漏报，立即缩短已排定的慢轮询', async () => {
+    vi.useFakeTimers();
+    const service = new DbWatchService();
+    const hook = vi.fn();
+    service.mount({ dbPath: '/fixture/quiet.db', onDbFileChangeHook: hook });
+    fs.listener?.('change', 'quiet.db');
+    service.mount({ dbPath: '/fixture/active.db', onDbFileChangeHook: vi.fn() });
+    fs.listener?.('change', 'active.db');
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(fs.scan).toHaveBeenCalledTimes(6);
+    fs.files.set('quiet.db', { size: 10, mtimeMs: 1 });
+    fs.listener?.('change', 'active.db');
+    await vi.advanceTimersByTimeAsync(100);
+    expect(hook).toHaveBeenCalledOnce();
+    fs.files.set('quiet.db', { size: 10, mtimeMs: 2 });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(hook).toHaveBeenCalledTimes(2);
+    service.dispose();
+  });
+
   it('同轮同路径只扫描一次，任务基线与回调文件信息各自独立，下一轮重新读取', async () => {
     vi.useFakeTimers();
     fs.files.set('nt_msg.db', { size: 10, mtimeMs: 1 });

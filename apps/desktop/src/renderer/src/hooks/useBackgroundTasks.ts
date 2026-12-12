@@ -24,7 +24,15 @@ export function useBackgroundTasks(enabled: boolean, archive?: TaskArchive) {
   const scope = useMemo(() => (uin ? { uin, configId } : null), [uin, configId]);
   const host = trpc.backgroundTasks.list.useQuery(scope, {
     enabled: enabled && (!uin || Boolean(configId)),
-    refetchInterval: enabled ? 1000 : false,
+    // 自适应轮询：有进行中/已暂停的任务时 1s 跟进进度；全部到达终态后降为 30s 兜底对账，
+    // 避免空闲窗口常驻 1Hz 请求。任务操作（act）后调用方会显式 refetch，不受间隔影响。
+    refetchInterval: (tasks) => {
+      if (!enabled) return false;
+      if (!tasks) return 1000;
+      return tasks.some((task) => task.status === 'running' || task.status === 'paused')
+        ? 1000
+        : 30_000;
+    },
     keepPreviousData: false,
   });
   const local = useSyncExternalStore(localBackgroundTasks.subscribe, localBackgroundTasks.snapshot);

@@ -342,7 +342,7 @@ it('新的联系人快照会重新归类，不保留旧分组缓存', () => {
   }
 });
 
-it('展开好友目录只重画活动项和未读变化行，未重画的行仍调用最新选择回调', () => {
+it('展开好友目录只重画活动项和未读变化行，未重画的行仍调用最新选择回调', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('localStorage', new Storage());
   const demo = createTemplateDemoData();
@@ -407,6 +407,10 @@ it('展开好友目录只重画活动项和未读变化行，未重画的行仍�
   try {
     render(contacts[0]!.id, 0);
     act(() => host.querySelector<HTMLButtonElement>('.contact-cat-header')!.click());
+    // 展开分组按批次渐进挂载（首帧 50 行，其后每 20ms 补 80 行），等批量补齐再断言全量行。
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 120));
+    });
     expect(host.querySelectorAll('.contact-row')).toHaveLength(contacts.length);
     reads.clear();
     render(contacts[1]!.id, 1);

@@ -8,7 +8,14 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, PointerEvent as ReactPointerEvent, SyntheticEvent } from 'react';
-import * as d3 from 'd3';
+import {
+  forceCollide,
+  forceManyBody,
+  forceRadial,
+  forceSimulation,
+  type Simulation,
+  type SimulationNodeDatum,
+} from 'd3-force';
 import { refreshAvatarUrl } from '../lib/avatarCache';
 import { useAvatarUrl } from '../hooks/useAvatarUrl';
 import { useAvatarImage } from '../hooks/useAvatarImage';
@@ -170,7 +177,7 @@ export function ScreenRain({ src, count = 9 }: { src: string; count?: number }) 
  * 分工：JS 只写 `translate`（位移），CSS 只写 `transform`（缩放/浮动），两个属性互不覆盖。
  * 拖拽照抄 GraphCanvas 的做法：按下钉住 fx/fy + alphaTarget 注入活性，松手清空。
  */
-interface TagNode extends d3.SimulationNodeDatum {
+interface TagNode extends SimulationNodeDatum {
   label: string;
   r: number;
 }
@@ -192,7 +199,7 @@ export function TagRing({
   const hostRef = useRef<HTMLDivElement>(null);
   const elsRef = useRef<Array<HTMLSpanElement | null>>([]);
   const nodesRef = useRef<TagNode[]>([]);
-  const simRef = useRef<d3.Simulation<TagNode, undefined> | null>(null);
+  const simRef = useRef<Simulation<TagNode, undefined> | null>(null);
   const centerRef = useRef({ x: 0, y: 0 });
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: items 由 key 代表内容身份
@@ -219,10 +226,9 @@ export function TagRing({
       }
     }
 
-    const sim = d3
-      .forceSimulation(nodes)
-      .force('collide', d3.forceCollide<TagNode>((d) => d.r + 4).iterations(2))
-      .force('charge', d3.forceManyBody().strength(-24))
+    const sim = forceSimulation(nodes)
+      .force('collide', forceCollide<TagNode>((d) => d.r + 4).iterations(2))
+      .force('charge', forceManyBody().strength(-24))
       .alphaDecay(0.018)
       .on('tick', render);
     simRef.current = sim;
@@ -237,8 +243,8 @@ export function TagRing({
       centerRef.current = { x: box.width / 2, y: box.height / 2 };
       if (contained) render();
       sim
-        .force('radial', d3.forceRadial<TagNode>(ringRadius, 0, 0).strength(0.09))
-        .force('collide', d3.forceCollide<TagNode>((d) => d.r + 4).iterations(2))
+        .force('radial', forceRadial<TagNode>(ringRadius, 0, 0).strength(0.09))
+        .force('collide', forceCollide<TagNode>((d) => d.r + 4).iterations(2))
         .alpha(0.9)
         .restart();
     }

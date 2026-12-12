@@ -29,6 +29,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { DEFAULT_ASSISTANT_SEND_MODE, type AssistantSendMode } from './assistant_config';
@@ -376,6 +377,38 @@ interface AssistantRunSnapshot extends AssistantRunState {
 }
 
 /**
+ * 待落盘的断点快照请求。`state` 是运行态的活引用——去抖窗口内状态继续推进，
+ * 真正落盘时自然拿到最新现场（trailing edge 的语义）。
+ */
+interface PendingRunSnapshot {
+  state: AssistantRunState;
+  status: 'running' | 'aborted';
+  startedAt: number;
+  timer: ReturnType<typeof setTimeout> | null;
+}
+
+/**
+ * 进程退出前同步冲刷所有待落盘的断点快照（去抖窗口内的最后一份不能丢）。
+ * 覆盖正常退出与未捕获异常后的默认退出路径；SIGKILL / 断电无人能救——与旧同步写
+ * 一致，那种情况下也只能依赖上一次已完成的写。多个 AssistantService 实例共享一个
+ * 'exit' 监听，避免反复实例化（测试夹具）堆叠监听器。
+ */
+const runSnapshotExitFlushes = new Set<() => void>();
+let runSnapshotExitHooked = false;
+function hookRunSnapshotExitFlush(flush: () => void): void {
+  runSnapshotExitFlushes.add(flush);
+  if (runSnapshotExitHooked) return;
+  runSnapshotExitHooked = true;
+  process.once('exit', () => {
+    for (const flush of runSnapshotExitFlushes) flush();
+  });
+}
+/** 待写集合清空后摘除实例的冲刷回调，避免已关闭账号的 AssistantService 被长期持有。 */
+function unhookRunSnapshotExitFlush(flush: () => void): void {
+  runSnapshotExitFlushes.delete(flush);
+}
+
+/**
  * 助手持久化分桶前缀。每个会话独占一个桶，桶 key 为 `assistant:<sessionId>`；
  * 裸 `assistant`（无后缀）是旧版「单一对话」遗留桶，仅用于一次性迁移。
  */
@@ -391,6 +424,11 @@ const TOOL_LOOP_LIMIT = 24;
 const TOOL_TIMEOUT_MS = 60_000;
 /** 整轮任务（多轮工具调用 + LLM）总时限：超时自动中止并给出可读错误，防前端永久转圈。 */
 const RUN_TIMEOUT_MS = 600_000;
+/**
+ * 断点快照的落盘去抖窗口：工具调用前后都会 persistRun，长会话下同步全量写是
+ * O(n²) 的序列化 + 主线程 I/O；合并到 trailing edge 后每次落盘仍是最新现场。
+ */
+const RUN_SNAPSHOT_DEBOUNCE_MS = 500;
 
 // ── 上下文压缩（长会话/多工具循环的 token 预算管理）──────────────────────────
 // 借鉴 WeFlow agentContextManager：估算 token → 超阈值触发 → 早期历史折叠成摘要 →
@@ -504,6 +542,10 @@ export class AssistantService {
   >();
   private readonly deletingSessions = new Set<string>();
   private readonly pendingTitles = new Map<string, AbortController>();
+  /** 每个会话一份待落盘的断点快照（去抖合并高频 persistRun）。 */
+  private readonly runSnapshotPending = new Map<string, PendingRunSnapshot>();
+  /** 有待写快照期间挂到进程退出钩子的冲刷回调；待写清空即摘除，防止已关闭账号的实例被长期持有。 */
+  private runSnapshotExitFlush: (() => void) | null = null;
 
   constructor(
     private readonly rootDir: string,
@@ -562,6 +604,8 @@ export class AssistantService {
     this.migrateLegacyConversation();
     // 启动即把已存的外部 MCP 配置交给 Hub，连接在首次用到时惰性建立。
     this.tools?.syncExternalMcp?.(this.config.mcpServers);
+    // 退出钩子的注册改为「有待写快照时挂上、待写清空即摘除」（见
+    // ensureRunSnapshotExitFlush），避免反复开关账号时泄漏旧实例。
   }
 
   getConfig(): AssistantConfig {
@@ -1829,6 +1873,14 @@ export class AssistantService {
 
             emit({ kind: 'tool_call', id: call.id, name: call.function.name, args });
 
+            // 有副作用或无法确认只读的工具：执行前把刚入队的断点同步提交。否则进程若在
+            // 工具生效后、去抖落盘前被强制终止，磁盘上的断点缺少「该调用执行中」标记，
+            // 恢复时可能重复执行写操作。只读工具与普通进度快照仍走去抖路径。
+            const sideEffectingTool =
+              call.function.name !== ANALYZE_ATTACHED_IMAGE_SPEC.function.name &&
+              this.tools?.isReadOnly?.(call.function.name, permissionMode) !== true;
+            if (sideEffectingTool) this.commitPendingRunSnapshotSync(sessionId);
+
             // write_report：service 内部处理 —— 写盘 + emit artifact（卡片）。不 emit
             // tool_result（否则折叠过程里会出现一条与卡片重复的 JSON 预览）；仍 push 一条
             // 简短成功结果给模型，让它知道写成功、拿到文件名。
@@ -2153,47 +2205,164 @@ export class AssistantService {
     return join(this.rootDir, 'assistant_runs', `${safe}.json`);
   }
 
-  /** 把当前任务状态落盘为断点快照（原子写：tmp + rename）。失败静默——不能拖慢主流程。 */
+  /**
+   * 把当前任务状态落盘为断点快照。高频调用点（每个工具调用前后）按会话去抖合并：
+   * 'running' 快照在 {@link RUN_SNAPSHOT_DEBOUNCE_MS} trailing edge 落盘一次，批量写
+   * 异步进行、不阻塞主流程；'aborted' 是终态快照（「继续回答」的依据），保持旧有的
+   * 同步落盘语义。进程退出前统一同步冲刷待写项（退出钩子按「有待写才注册」挂载，
+   * 见 ensureRunSnapshotExitFlush）。有副作用的工具在执行前会把断点同步提交，
+   * 见 commitPendingRunSnapshotSync。失败静默——不能拖慢主流程。
+   */
   private persistRun(
     sessionId: string,
     state: AssistantRunState,
     status: 'running' | 'aborted',
   ): void {
     try {
-      const dir = join(this.rootDir, 'assistant_runs');
-      mkdirSync(dir, { recursive: true });
-      const target = this.runSnapshotPath(sessionId);
-      const previous = this.loadRun(sessionId);
-      const snapshot: AssistantRunSnapshot = {
-        taskId: state.taskId,
-        assistantMessageId: state.assistantMessageId,
-        partialText: state.partialText,
-        schemaVersion: 1,
-        sessionId,
-        status,
-        question: state.question,
-        basePrompt: state.basePrompt,
-        messages: checkpointMessages(state.messages, state.activeToolId),
-        workspace: state.workspace,
-        summary: state.summary,
-        toolCallCount: state.toolCallCount,
-        reportVerses: state.reportVerses,
-        evidenceFollowUp: state.evidenceFollowUp,
-        startedAt: previous?.startedAt ?? Date.now(),
-        updatedAt: Date.now(),
-      };
-      const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
-      writeFileSync(tmp, JSON.stringify(snapshot), 'utf-8');
-      try {
-        renameSync(tmp, target);
-      } catch {
-        // 个别平台 rename 偶发失败时直接覆盖。
-        if (existsSync(tmp)) unlinkSync(tmp);
-        writeFileSync(target, JSON.stringify(snapshot), 'utf-8');
+      const previous = this.runSnapshotPending.get(sessionId);
+      if (previous?.timer) clearTimeout(previous.timer);
+      // startedAt 沿用本次任务的首次值（旧实现每次同步读盘取它；去抖后以内存态代替）。
+      const startedAt = previous?.startedAt ?? this.loadRun(sessionId)?.startedAt ?? Date.now();
+      const pending: PendingRunSnapshot = { state, status, startedAt, timer: null };
+      if (status === 'aborted') {
+        // 先作废旧待写项再同步落盘：已触发但尚未提交的异步写会因身份失效而放弃。
+        this.runSnapshotPending.delete(sessionId);
+        this.writeRunSnapshotSync(sessionId, pending);
+        this.releaseRunSnapshotExitFlushIfIdle();
+        return;
       }
+      this.runSnapshotPending.set(sessionId, pending);
+      this.ensureRunSnapshotExitFlush();
+      pending.timer = setTimeout(() => {
+        void this.flushRunSnapshot(sessionId, pending);
+      }, RUN_SNAPSHOT_DEBOUNCE_MS);
+      // 快照去抖计时器不得拖住进程退出；退出钩子负责最终落盘。
+      pending.timer.unref?.();
     } catch {
       /* 断点快照写失败不影响本轮运行 */
     }
+  }
+
+  /** 有待写快照时把本实例的冲刷回调挂到进程退出钩子（重复调用幂等）。 */
+  private ensureRunSnapshotExitFlush(): void {
+    if (this.runSnapshotExitFlush) return;
+    this.runSnapshotExitFlush = () => this.flushPendingRunSnapshotsSync();
+    hookRunSnapshotExitFlush(this.runSnapshotExitFlush);
+  }
+
+  /** 待写集合清空后摘除退出钩子上的冲刷回调，避免旧实例被模块级集合长期持有。 */
+  private releaseRunSnapshotExitFlushIfIdle(): void {
+    if (!this.runSnapshotExitFlush || this.runSnapshotPending.size > 0) return;
+    unhookRunSnapshotExitFlush(this.runSnapshotExitFlush);
+    this.runSnapshotExitFlush = null;
+  }
+
+  /**
+   * 把指定会话刚入队的待写快照立即同步落盘。身份语义与去抖路径一致：先从待写表
+   * 摘除（已触发未提交的异步写会自行放弃），再同步写。用于有副作用或无法确认只读
+   * 的工具执行前——进程若在工具生效后、去抖落盘前被杀，磁盘上必须已有「该调用
+   * 执行中」的断点，否则恢复时可能重复执行写操作。
+   */
+  private commitPendingRunSnapshotSync(sessionId: string): void {
+    try {
+      const pending = this.runSnapshotPending.get(sessionId);
+      if (!pending) return;
+      if (pending.timer) clearTimeout(pending.timer);
+      this.runSnapshotPending.delete(sessionId);
+      this.writeRunSnapshotSync(sessionId, pending);
+      this.releaseRunSnapshotExitFlushIfIdle();
+    } catch {
+      /* 断点快照写失败不影响本轮运行 */
+    }
+  }
+
+  /**
+   * 去抖到点后的实际落盘：序列化与批量写异步让出，但「有效性检查 + 提交」收在同一
+   * 个同步段里——clearRun / 终态同步写只可能发生在该段之前或之后，不会插入其间，
+   * 因此不存在过期快照覆盖新状态、或清理后文件复活的竞态。
+   */
+  private async flushRunSnapshot(sessionId: string, pending: PendingRunSnapshot): Promise<void> {
+    if (this.runSnapshotPending.get(sessionId) !== pending) return;
+    try {
+      const dir = join(this.rootDir, 'assistant_runs');
+      const target = this.runSnapshotPath(sessionId);
+      const payload = JSON.stringify(this.buildRunSnapshot(sessionId, pending));
+      await mkdir(dir, { recursive: true });
+      // tmp 名带 uuid：同一会话前后两次异步写的 tmp 不得撞名（旧同步写无此问题）。
+      const tmp = `${target}.${process.pid}.${randomUUID()}.tmp`;
+      await writeFile(tmp, payload, 'utf-8');
+      // ── 同步提交段开始：此后到 rename 完成不可再 await ──
+      if (this.runSnapshotPending.get(sessionId) !== pending) {
+        try {
+          unlinkSync(tmp);
+        } catch {
+          /* tmp 清理失败无碍 */
+        }
+        return;
+      }
+      this.runSnapshotPending.delete(sessionId);
+      this.commitRunSnapshotFile(target, tmp, payload);
+      this.releaseRunSnapshotExitFlushIfIdle();
+    } catch {
+      /* 断点快照写失败不影响本轮运行 */
+    }
+  }
+
+  /** 同步落盘断点快照（终态快照与进程退出冲刷用）。 */
+  private writeRunSnapshotSync(sessionId: string, pending: PendingRunSnapshot): void {
+    try {
+      const dir = join(this.rootDir, 'assistant_runs');
+      mkdirSync(dir, { recursive: true });
+      const target = this.runSnapshotPath(sessionId);
+      const payload = JSON.stringify(this.buildRunSnapshot(sessionId, pending));
+      const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
+      writeFileSync(tmp, payload, 'utf-8');
+      this.commitRunSnapshotFile(target, tmp, payload);
+    } catch {
+      /* 断点快照写失败不影响本轮运行 */
+    }
+  }
+
+  /** tmp → target 的原子替换；个别平台 rename 偶发失败时退回直接覆盖（沿用旧语义）。 */
+  private commitRunSnapshotFile(target: string, tmp: string, payload: string): void {
+    try {
+      renameSync(tmp, target);
+    } catch {
+      if (existsSync(tmp)) unlinkSync(tmp);
+      writeFileSync(target, payload, 'utf-8');
+    }
+  }
+
+  private buildRunSnapshot(sessionId: string, pending: PendingRunSnapshot): AssistantRunSnapshot {
+    const { state } = pending;
+    return {
+      taskId: state.taskId,
+      assistantMessageId: state.assistantMessageId,
+      partialText: state.partialText,
+      schemaVersion: 1,
+      sessionId,
+      status: pending.status,
+      question: state.question,
+      basePrompt: state.basePrompt,
+      messages: checkpointMessages(state.messages, state.activeToolId),
+      workspace: state.workspace,
+      summary: state.summary,
+      toolCallCount: state.toolCallCount,
+      reportVerses: state.reportVerses,
+      evidenceFollowUp: state.evidenceFollowUp,
+      startedAt: pending.startedAt,
+      updatedAt: Date.now(),
+    };
+  }
+
+  /** 进程退出钩子：把去抖窗口内的待写快照全部同步落盘。 */
+  private flushPendingRunSnapshotsSync(): void {
+    for (const [sessionId, pending] of this.runSnapshotPending) {
+      if (pending.timer) clearTimeout(pending.timer);
+      this.writeRunSnapshotSync(sessionId, pending);
+    }
+    this.runSnapshotPending.clear();
+    this.releaseRunSnapshotExitFlushIfIdle();
   }
 
   private loadRun(sessionId: string): AssistantRunSnapshot | null {
@@ -2227,6 +2396,12 @@ export class AssistantService {
 
   private clearRun(sessionId: string): void {
     try {
+      // 先作废待写/在途的去抖写（身份失效后，已触发未提交的异步写会自行放弃），
+      // 再删文件——否则任务完成后旧的 'running' 快照可能复活，前端误显示「继续回答」。
+      const pending = this.runSnapshotPending.get(sessionId);
+      if (pending?.timer) clearTimeout(pending.timer);
+      this.runSnapshotPending.delete(sessionId);
+      this.releaseRunSnapshotExitFlushIfIdle();
       unlinkSync(this.runSnapshotPath(sessionId));
     } catch {
       /* 不存在即空 */
