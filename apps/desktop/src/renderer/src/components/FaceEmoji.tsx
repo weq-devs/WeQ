@@ -12,6 +12,8 @@
  *     behind the old "骰子点数") plays an intro Lottie then the result clip at
  *     `<id>/lottie/<id>_<innerId>.json`. Variant clips loop, while dice, RPS and
  *     basketball hold on their final result. Missing/invalid values use the base clip.
+ *   - A face carrying `surpriseId` plays `<surpriseId>_padLandScape.json` once
+ *     behind the centered face on desktop. Touch screens use the portrait JSON.
  *   - subType=5 poke faces (戳一戳) render a static PNG from the bundled
  *     `resources/pokeemoji/<faceId>.png` set (ids 0-6; out-of-range → 0).
  *
@@ -50,6 +52,7 @@ const HOLD_RESULT_FACES = new Set([114, 358, 359]);
 
 export type FaceEmojiProps = {
   element: Pick<FaceElement, 'faceId' | 'innerId'> & {
+    surpriseId?: Uint8Array<ArrayBufferLike>;
     faceText?: string;
     subType?: number;
     /** 贴表情类型（40062 列 tag 48302）：1 = QQ 系统表情，2 = Unicode 码点。 */
@@ -70,6 +73,7 @@ export type FaceEmojiProps = {
   fallbackText?: string;
   /** Whether the message sender is the current user (for mirroring poke faces). */
   isSender?: boolean;
+  suppressSurprise?: boolean;
 };
 
 function toLength(size: number | string | undefined): string | undefined {
@@ -85,8 +89,9 @@ export function FaceEmoji({
   className,
   fallbackText,
   isSender = true,
+  suppressSurprise = false,
 }: FaceEmojiProps) {
-  const { faceId, faceText, innerId, subType, emojiType } = element;
+  const { faceId, faceText, innerId, surpriseId, subType, emojiType } = element;
   const fallbackLabel = `[表情${faceId}]`;
   const defaultName = subType === POKE_FACE_SUBTYPE ? undefined : bundledSystemFaceText(faceId);
   const label =
@@ -94,6 +99,24 @@ export function FaceEmoji({
     (defaultName ? `[${defaultName.replace(/^\//, '')}]` : fallbackLabel);
   const dim = toLength(size);
   const boxStyle = dim ? { width: dim, height: dim } : undefined;
+
+  const surprise = decodeSurpriseId(surpriseId);
+  // The large background belongs to standalone sticker faces. Inline faces keep
+  // their text-line geometry.
+  if (surprise && !suppressSurprise && maxWidth !== undefined) {
+    return (
+      <FaceSurprise
+        element={element}
+        surpriseId={surprise}
+        size={size}
+        maxWidth={maxWidth}
+        animated={animated}
+        className={className}
+        fallbackText={fallbackText}
+        isSender={isSender}
+      />
+    );
+  }
 
   // Unicode 字符表情（emoji.db base_sys_emoji_table 中 81214 非 0）：faceId 就是
   // emoji 的 Unicode code point，没有本地图片资源（`<id>/apng/<id>.png` 不存在），
@@ -194,6 +217,74 @@ export function FaceEmoji({
   );
 }
 
+function decodeSurpriseId(value: unknown): string | undefined {
+  if (typeof value === 'string' && /^\d+$/.test(value.trim())) return value.trim();
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) return String(value);
+  if (!(value instanceof Uint8Array) || value.length === 0) return undefined;
+
+  const text = new TextDecoder().decode(value).replaceAll('\0', '').trim();
+  if (/^\d+$/.test(text)) return text;
+  if (value.length > 4) return undefined;
+
+  let number = 0;
+  for (let index = 0; index < value.length; index++) {
+    number += value[index]! * 2 ** (index * 8);
+  }
+  return number > 0 ? String(number) : undefined;
+}
+
+function FaceSurprise({
+  element,
+  surpriseId,
+  size,
+  maxWidth,
+  animated,
+  className,
+  fallbackText,
+  isSender,
+}: {
+  element: FaceEmojiProps['element'];
+  surpriseId: string;
+  size?: number | string;
+  maxWidth: number;
+  animated?: boolean;
+  className?: string;
+  fallbackText?: string;
+  isSender: boolean;
+}) {
+  const faceId = String(element.faceId);
+  const touchScreen =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(pointer: coarse)').matches;
+  const surpriseFile = touchScreen
+    ? `${surpriseId}.json`
+    : `${surpriseId}_padLandScape.json`;
+
+  return (
+    <div className={cn('face-surprise', className)} role="img" aria-label={`表情 ${faceId}`}>
+      <FaceLottie
+        sources={[emojiUrl(faceId, 'lottie', 'surprise', surpriseFile)]}
+        label={`表情 ${faceId} 彩蛋`}
+        style={{ width: '100%', height: '100%' }}
+        className="face-surprise-background"
+      />
+      <div className="face-surprise-center">
+        <FaceEmoji
+          element={{ ...element, surpriseId: undefined }}
+          size={size}
+          maxWidth={maxWidth}
+          animated={animated}
+          className="face-surprise-face"
+          fallbackText={fallbackText}
+          isSender={isSender}
+          suppressSurprise
+        />
+      </div>
+    </div>
+  );
+}
+
 function FaceImage({
   src,
   label,
@@ -255,7 +346,7 @@ function FaceLottie({
   sources: string[];
   /** 最后一段是否持续循环。 */
   loop?: boolean;
-  fallbackSrc: string;
+  fallbackSrc?: string;
   label: string;
   style?: { width: string; height: string };
   className?: string;
@@ -335,7 +426,9 @@ function FaceLottie({
         };
 
   if (failed) {
-    return <FaceImage src={fallbackSrc} label={label} style={style} className={className} />;
+    return fallbackSrc ? (
+      <FaceImage src={fallbackSrc} label={label} style={style} className={className} />
+    ) : null;
   }
 
   return (

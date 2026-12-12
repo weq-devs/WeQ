@@ -28,7 +28,7 @@ function useSports(uin: string) {
 export function SportsProfileRow({ uin }: { uin: string }) {
   const { session, query } = useSports(uin);
   return (
-    <ContactRow label="今日运动步数" icon={<Footprints size={13} />}>
+    <ContactRow label="今日步数" icon={<Footprints size={13} />}>
       <span className="weq-sports-inline">
         {query.data ? (
           <NumericText>{`${query.data.steps.toLocaleString()} 步`}</NumericText>

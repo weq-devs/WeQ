@@ -622,6 +622,47 @@ html[data-theme='dark'] .emoji-panel {
   height: 100%;
 }
 
+/* Surprise faces keep the ordinary face centered over a one-shot background. */
+.face-surprise {
+  position: relative;
+  display: inline-grid;
+  width: min(360px, 70vw);
+  height: min(360px, 70vw);
+  place-items: center;
+  vertical-align: middle;
+  user-select: none;
+}
+
+.face-surprise-background,
+.face-surprise-center {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+
+.face-surprise-background {
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0.96;
+}
+
+.face-surprise-center {
+  z-index: 1;
+  pointer-events: none;
+}
+
+.face-surprise-face {
+  filter: drop-shadow(0 2px 8px rgb(0 0 0 / 18%));
+}
+
+@media (pointer: coarse) {
+  .face-surprise {
+    width: min(92vw, 550px);
+    height: min(82vh, 1180px);
+  }
+}
+
 /* Text-size fallback shown when a face image fails to load. */
 .face-emoji-fallback {
   width: auto;
