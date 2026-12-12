@@ -77,8 +77,6 @@ export interface GroupTitleInput {
   memberLevel?: number;
   showTitle: boolean;
   showLevel: boolean;
-  /** 成员列表已单独渲染「群主／管理员」身份徽标时跳过重复角色文字，但保留身份配色。 */
-  omitRoleTitle?: boolean;
 }
 
 export interface GroupTitleResult {
@@ -95,7 +93,7 @@ export interface GroupTitleResult {
  *  - 两个都关 = 不显示。
  */
 export function pickGroupTitle(input: GroupTitleInput): GroupTitleResult | null {
-  const { policy, showTitle, showLevel, omitRoleTitle = false } = input;
+  const { policy, showTitle, showLevel } = input;
   const customTitle = input.customTitle?.trim() ?? '';
   const levelName = showLevel ? (input.levelName?.trim() ?? '') : '';
   const role = input.role === 'owner' || input.role === 'admin' ? input.role : '';
@@ -113,7 +111,7 @@ export function pickGroupTitle(input: GroupTitleInput): GroupTitleResult | null 
   switch (policy.source) {
     case 'role': {
       const text = policy.role === 'owner' ? '群主' : '管理员';
-      if (showTitle && !omitRoleTitle) return { text, tone };
+      if (showTitle) return { text, tone };
       return levelName ? { text: levelName, tone } : null;
     }
     case 'identity':
@@ -124,7 +122,7 @@ export function pickGroupTitle(input: GroupTitleInput): GroupTitleResult | null 
     default:
       if (showTitle) {
         if (customTitle) return { text: customTitle, tone };
-        if (roleTitle && !omitRoleTitle) return { text: roleTitle, tone };
+        if (roleTitle) return { text: roleTitle, tone };
       }
       return levelName ? { text: levelName, tone } : null;
   }

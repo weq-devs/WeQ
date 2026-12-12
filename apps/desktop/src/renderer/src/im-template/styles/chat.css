@@ -2088,10 +2088,6 @@ button.group-info-heading {
   max-inline-size: calc(100% - 1.5rem);
 }
 
-.group-info-member-row .member-name-with-badge > .group-member-role-badge + .member-badge {
-  flex-shrink: 1;
-}
-
 .group-info-member-row.has-sort-detail {
   min-height: 44px;
 }

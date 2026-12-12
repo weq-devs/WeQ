@@ -128,25 +128,6 @@ describe('pickGroupTitle（策略 × 显示开关）', () => {
     ).toBe('owner');
   });
 
-  it('omitRoleTitle 会跳过重复角色文字，但保留成员身份配色', () => {
-    expect(
-      pickGroupTitle({
-        ...base,
-        role: 'admin',
-        levelName: '活跃成员',
-        omitRoleTitle: true,
-      }),
-    ).toEqual({ text: '活跃成员', tone: 'admin' });
-    expect(
-      pickGroupTitle({
-        ...base,
-        role: 'owner',
-        customTitle: '项目组长',
-        omitRoleTitle: true,
-      }),
-    ).toEqual({ text: '项目组长', tone: 'owner' });
-  });
-
   it('关掉头衔后身份 / 角色退回等级；关掉等级后只留身份', () => {
     expect(
       pickGroupTitle({

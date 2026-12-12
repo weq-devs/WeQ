@@ -167,31 +167,16 @@ describe('群资料面板', () => {
     mountPanel();
     expect(document.querySelector('.group-info-member-row')?.textContent).toContain('测试成员');
   });
-  it('按实际角色显示管理身份，并保留 QQ 配置选出的头衔与统一身份配色', () => {
+  it('群成员列表只保留一枚徽标，并按消息区相同策略选择头衔与身份配色', () => {
     const cases = [
-      [
-        { role: 'owner', customTitle: '项目组长' },
-        [
-          ['群主', 'owner'],
-          ['项目组长', 'owner'],
-        ],
-      ],
-      [
-        { role: 'admin', titleDisplay: 315, levelName: '活跃成员' },
-        [
-          ['管理员', 'admin'],
-          ['活跃成员', 'admin'],
-        ],
-      ],
-      [
-        { role: 'admin', titleDisplay: 333, customTitle: '讲师' },
-        [
-          ['管理员', 'admin'],
-          ['老师', 'admin'],
-        ],
-      ],
+      [{ role: 'owner', customTitle: '项目组长' }, [['项目组长', 'owner']]],
+      [{ role: 'owner', levelName: '泪与光' }, [['群主', 'owner']]],
+      [{ role: 'admin', levelName: '梦与夏' }, [['管理员', 'admin']]],
+      [{ role: 'admin', titleDisplay: 315, levelName: '活跃成员' }, [['活跃成员', 'admin']]],
+      [{ role: 'admin', titleDisplay: 333, customTitle: '讲师' }, [['老师', 'admin']]],
       [{ role: 'owner', titleDisplay: 300, customTitle: '项目组长' }, [['群主', 'owner']]],
-      [{ role: 'member', titleDisplay: 301, levelName: '新成员' }, [['新成员', 'neutral']]],
+      [{ role: 'member', titleDisplay: 301, levelName: '新成员' }, [['管理员', 'admin']]],
+      [{ role: 'member', levelName: '新成员' }, [['新成员', 'neutral']]],
       [
         { role: 'member', titleDisplay: 315, customTitle: '热心同学', levelName: '活跃成员' },
         [['活跃成员', 'custom-title']],
@@ -219,8 +204,8 @@ describe('群资料面板', () => {
       ),
     ).toEqual(cases.map(([, badges]) => badges));
     expect(rows[0]?.getAttribute('aria-description')).toBe('群主');
-    expect(rows[1]?.getAttribute('aria-description')).toBe('管理员');
-    expect(rows[4]?.hasAttribute('aria-description')).toBe(false);
+    expect(rows[2]?.getAttribute('aria-description')).toBe('管理员');
+    expect(rows[7]?.hasAttribute('aria-description')).toBe(false);
   });
   it('成员面板尺寸可见时请求名单，隐藏后释放，尺寸变化不重复请求', () => {
     let panelSize: ((width: number, height: number) => void) | undefined;

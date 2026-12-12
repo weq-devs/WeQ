@@ -18,12 +18,10 @@ export function GroupMessageBadge({
   member,
   showLevel = true,
   showTitle = true,
-  omitRoleTitle = false,
 }: {
   member: GroupBadgeMember;
   showLevel?: boolean;
   showTitle?: boolean;
-  omitRoleTitle?: boolean;
 }) {
   const policy = resolveTitleDisplayPolicy(member.titleDisplay);
   const picked = pickGroupTitle({
@@ -34,7 +32,6 @@ export function GroupMessageBadge({
     memberLevel: member.memberLevel,
     showTitle,
     showLevel,
-    omitRoleTitle,
   });
   // 等级文字与头衔两路独立：等级开关关掉时不画数字，但策略仍可退回等级头衔。
   const level =
