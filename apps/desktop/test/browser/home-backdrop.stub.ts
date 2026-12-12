@@ -21,6 +21,7 @@ export function useContactQqShow() {
   return {
     data: {
       hasShow: Boolean(usePhase() >= 1 && mode && mode !== 'none'),
+      displayStatus: 1,
       url: '/fixture-qqshow.png',
       expiresAt: 1,
     },

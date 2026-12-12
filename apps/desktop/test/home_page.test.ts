@@ -19,7 +19,7 @@ const fixture = vi.hoisted(() => ({
     showHitokoto: true,
     blockedWords: [] as string[],
   },
-  qqShow: { hasShow: false, url: '', displayStatus: 0, expiresAt: 1 },
+  qqShow: { hasShow: false, url: '', displayStatus: 0 as number | null | undefined, expiresAt: 1 },
   qqShowEnabled: false,
   save: vi.fn(),
   invalidate: vi.fn(),
@@ -32,7 +32,8 @@ vi.mock('../src/renderer/src/hooks/useContactCard', () => ({
   },
 }));
 vi.mock('../src/renderer/src/components/dressPieces', () => ({
-  AvatarOrb: () => createElement('div', { 'data-avatar': true }),
+  AvatarOrb: ({ widgetUrl }: { widgetUrl: string }) =>
+    createElement('div', { 'data-avatar': true, 'data-widget': widgetUrl }),
   CardBackdrop: () => null,
   ScreenRain: () => null,
   TagRing: ({ tags }: { tags: unknown[] }) => createElement('div', { 'data-tags': tags.length }),
@@ -53,7 +54,9 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
       setHomeSettings: { useMutation: () => ({ mutateAsync: fixture.save, isLoading: false }) },
     },
     account: {
-      getHomeDress: { useQuery: () => ({ data: { tags: ['标签'] } }) },
+      getHomeDress: {
+        useQuery: () => ({ data: { tags: ['标签'], widgetUrl: 'https://example.com/widget.png' } }),
+      },
       sampleHitokoto: {
         useQuery: (_: unknown, options: { enabled: boolean }) => {
           fixture.sampleEnabled = options.enabled;
@@ -182,11 +185,28 @@ describe('主页显示与偏好', () => {
       settingId: 'home-prefer-qqshow',
     });
   });
-  it('主页有 QQ 秀 URL 就展示，加载前和关闭后显示头像', () => {
+  it.each([0, 2, null, undefined])('QQ 秀展示状态为 %s 时只显示头像与挂件', (displayStatus) => {
     fixture.qqShow = {
       ...fixture.qqShow,
       hasShow: true,
-      displayStatus: 2,
+      displayStatus,
+      url: 'https://images.qqshow.gtimg.com/fixture.png',
+    };
+    const view = mount(ChatHome);
+    try {
+      expect(view.host.querySelector('.weq-chathome-qqshow')).toBeNull();
+      expect(view.host.querySelector('[data-avatar]')?.getAttribute('data-widget')).toContain(
+        'widget.png',
+      );
+    } finally {
+      view.close();
+    }
+  });
+  it('QQ 默认展示 QQ 秀时，主页在加载前和关闭后显示头像', () => {
+    fixture.qqShow = {
+      ...fixture.qqShow,
+      hasShow: true,
+      displayStatus: 1,
       url: 'https://images.qqshow.gtimg.com/fixture.png',
       expiresAt: 1,
     };
@@ -217,6 +237,7 @@ describe('主页显示与偏好', () => {
       fixture.qqShow = {
         ...fixture.qqShow,
         hasShow: true,
+        displayStatus: 1,
         url: 'https://images.qqshow.gtimg.com/one.png',
         expiresAt: 1,
       };
