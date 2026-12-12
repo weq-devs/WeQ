@@ -5,14 +5,71 @@ import {
   withDatabasePriority,
   withDatabaseWorkload,
 } from '../query_schedule';
-import { toBigint } from './util';
+import type { BuddyMsgFtsHit } from './types';
+import { toBigint, toStr } from './util';
 import type { SourceMsgSearchDb, SourceSearchPartition } from './source_search';
+import type { FtsRecordBounds } from './fts_record_candidates';
 
 const SCAN_ROWS = 512;
 const DETAIL_ROWS = 64;
 const PARTIAL_DETAIL_GRACE_MS = 3_000;
 
 export const ftsLikePattern = (keyword: string) => `%${keyword.replace(/[\\%_]/g, '\\$&')}%`;
+
+export type SearchFtsSort = 'relevance' | 'recent';
+
+export interface SearchFtsOptions {
+  bounds?: FtsRecordBounds;
+  sort?: SearchFtsSort;
+}
+
+export function ftsRowToHit(row: SqlRow): BuddyMsgFtsHit {
+  return {
+    msgId: toBigint(row[0]),
+    chatType: Number(toBigint(row[1])),
+    targetUid: toStr(row[2]),
+    senderUid: toStr(row[3]),
+    content: toStr(row[4]),
+    sendTime: toBigint(row[5]),
+    fileName: toStr(row[6]),
+    msgSeq: toBigint(row[7]),
+  };
+}
+
+export function sortHitsNewestFirst(hits: BuddyMsgFtsHit[]): BuddyMsgFtsHit[] {
+  return [...hits].sort((a, b) => {
+    if (a.sendTime !== b.sendTime) return a.sendTime > b.sendTime ? -1 : 1;
+    return a.msgId > b.msgId ? -1 : a.msgId < b.msgId ? 1 : 0;
+  });
+}
+
+export function rankHitsByRelevance(hits: BuddyMsgFtsHit[], needle: string): BuddyMsgFtsHit[] {
+  return hits
+    .map((hit) => ({ hit, score: scoreOfMultiple(hit.content, hit.fileName || '', needle) }))
+    .sort((a, b) => b.score - a.score)
+    .map((s) => s.hit);
+}
+
+function scoreOfMultiple(content: string, fileName: string, needle: string): number {
+  return Math.max(scoreOf(content, needle), scoreOf(fileName, needle));
+}
+
+function scoreOf(text: string, needle: string): number {
+  if (!text) return 0;
+  let count = 0;
+  let idx = text.indexOf(needle);
+  const firstPos = idx;
+  while (idx !== -1) {
+    count++;
+    idx = text.indexOf(needle, idx + needle.length);
+  }
+  if (count === 0) return 0;
+
+  const exact = text.trim() === needle ? 1_000_000 : 0;
+  const density = (count * needle.length) / Math.max(text.length, 1);
+  const posBonus = 1 / (1 + firstPos);
+  return exact + density * 1000 + count * 10 + posBonus;
+}
 
 interface ContentSearch {
   table: 'buddy_msg_fts' | 'group_msg_fts';
@@ -22,6 +79,7 @@ interface ContentSearch {
   filenameOnly?: boolean;
   partition?: SourceSearchPartition;
   index?: SourceMsgSearchDb;
+  bounds?: FtsRecordBounds;
 }
 
 export interface FtsContentSearchBudget {
@@ -99,9 +157,63 @@ export async function searchFtsFilePreview(
   return rows;
 }
 
+function buildBoundsFilters(
+  bounds: FtsRecordBounds | undefined,
+  filenameOnly: boolean | undefined,
+): { ctes: string[]; clauses: string[]; args: SqlValue[]; needCols: string[] } {
+  const ctes: string[] = [];
+  const clauses: string[] = [];
+  const args: SqlValue[] = [];
+  const needCols: string[] = [];
+  if (!bounds) return { ctes, clauses, args, needCols };
+  if (bounds.partitions?.length) {
+    ctes.push('b_parts(v) AS (SELECT value FROM json_each(?))');
+    clauses.push('CAST("40027" AS TEXT) IN (SELECT CAST(v AS TEXT) FROM b_parts)');
+    args.push(JSON.stringify(bounds.partitions.map((p) => String(p))));
+    needCols.push('"40027"');
+  }
+  if (bounds.senderUid) {
+    ctes.push('b_sender(v) AS (VALUES(?))');
+    clauses.push('"40020" = (SELECT v FROM b_sender)');
+    args.push(bounds.senderUid);
+    needCols.push('"40020"');
+  }
+  if (bounds.start !== undefined) {
+    ctes.push('b_start(v) AS (VALUES(?))');
+    clauses.push('"40050" >= (SELECT v FROM b_start)');
+    args.push(BigInt(bounds.start));
+  }
+  if (bounds.end !== undefined) {
+    ctes.push('b_end(v) AS (VALUES(?))');
+    clauses.push('"40050" <= (SELECT v FROM b_end)');
+    args.push(BigInt(bounds.end));
+  }
+  if (bounds.before) {
+    ctes.push('b_before(t, m) AS (VALUES(?, ?))');
+    clauses.push(
+      '("40050" < (SELECT t FROM b_before) OR ("40050" = (SELECT t FROM b_before) AND "40001" < (SELECT m FROM b_before)))',
+    );
+    args.push(bounds.before.sendTime, bounds.before.msgId);
+    needCols.push('"40001"');
+  }
+  const extraPatterns = (bounds.extraKeywords ?? [])
+    .map((raw) => raw.trim())
+    .filter(Boolean)
+    .map(ftsLikePattern);
+  if (extraPatterns.length) {
+    ctes.push('b_extras(pat) AS (SELECT value FROM json_each(?))');
+    const expr = filenameOnly
+      ? `COALESCE("41702", '') LIKE pat ESCAPE '\\'`
+      : `(COALESCE("41701", '') LIKE pat ESCAPE '\\' OR COALESCE("41702", '') LIKE pat ESCAPE '\\')`;
+    clauses.push(`NOT EXISTS (SELECT 1 FROM b_extras WHERE NOT (${expr}))`);
+    args.push(JSON.stringify(extraPatterns));
+  }
+  return { ctes, clauses, args, needCols };
+}
+
 async function search(
   qq: QqDb,
-  { table, columns, keyword, poolSize, filenameOnly, partition, index }: ContentSearch,
+  { table, columns, keyword, poolSize, filenameOnly, partition, index, bounds }: ContentSearch,
   budget: FtsContentSearchBudget,
 ): Promise<FtsContentSearchResult> {
   const signal = databaseRequestSignal();
@@ -122,6 +234,7 @@ async function search(
       fields: filenameOnly ? 'file' : 'both',
       order: 'rowid',
       partition,
+      bounds,
     });
     throwIfCallerAborted();
     if (indexHits) return { rows: indexHits, timedOut: false };
@@ -135,15 +248,22 @@ async function search(
   const file = `"41702" LIKE ${needle} ESCAPE '\\'`;
   const like = filenameOnly ? file : `("41701" LIKE ${needle} ESCAPE '\\' OR ${file})`;
   const partitionMatch = partition ? `"${partition.column}"=?` : undefined;
-  const match = partitionMatch ? `${like} AND ${partitionMatch}` : like;
-  const prefix = 'WITH needle(pattern) AS (VALUES(?))';
+  const boundSql = buildBoundsFilters(bounds, filenameOnly);
+  const allParts = [like, partitionMatch, ...boundSql.clauses].filter(Boolean);
+  const match = allParts.join(' AND ');
+  const prefix = ['WITH needle(pattern) AS (VALUES(?))', ...boundSql.ctes].join(', ');
+  const matchParams: SqlValue[] = [
+    pattern,
+    ...boundSql.args,
+    ...(partition ? [partition.value] : []),
+  ];
   if (qq.supportsReadBudget) {
     try {
       // 热词或使用分区索引时复用原查询；长扫描到预算后进入下面的有界分页。
       const { rows, limit } = await qq.queryPage(
         `${prefix} SELECT ${columns} FROM ${table} WHERE ${match}
          ORDER BY "40050" DESC, rowid DESC LIMIT ?`,
-        partition ? [pattern, partition.value] : [pattern],
+        matchParams,
         poolSize,
       );
       throwIfCallerAborted();
@@ -175,13 +295,19 @@ async function search(
       timedOut = true;
       break;
     }
-    const args: SqlValue[] = partition ? [pattern, partition.value] : [pattern];
+    const args: SqlValue[] = [pattern, ...boundSql.args, ...(partition ? [partition.value] : [])];
     const scope = partition && !indexed ? ', scope(value) AS (VALUES(?))' : '';
-    const scopedMatch =
+    const scopedBase =
       partition && !indexed ? `${like} AND "${partition.column}"=(SELECT value FROM scope)` : like;
+    const scopedMatch = [scopedBase, ...boundSql.clauses].join(' AND ');
     const projection = ['rowid AS scan_key', '"40050"', '"41701"', '"41702"'];
-    if (partition && !indexed) projection.push(`"${partition.column}"`);
-    const bounds = [
+    for (const col of boundSql.needCols) {
+      if (!projection.includes(col)) projection.push(col);
+    }
+    if (partition && !indexed && !projection.includes(`"${partition.column}"`)) {
+      projection.push(`"${partition.column}"`);
+    }
+    const pageBounds = [
       indexed ? partitionMatch : undefined,
       cursor === undefined ? undefined : 'rowid < ?',
     ]
@@ -193,7 +319,7 @@ async function search(
       page = await qq.queryPage(
         `${prefix}${scope}, page AS MATERIALIZED (
            SELECT ${projection.join(',')} FROM ${table}
-           ${bounds ? `WHERE ${bounds}` : ''} ORDER BY rowid DESC LIMIT ?
+           ${pageBounds ? `WHERE ${pageBounds}` : ''} ORDER BY rowid DESC LIMIT ?
          )
          SELECT scan_key, "40050" FROM page WHERE ${scopedMatch}
          UNION ALL SELECT MIN(scan_key), COUNT(*) FROM page`,
@@ -242,9 +368,7 @@ async function search(
       const rows = await qq.query(
         `${prefix} SELECT rowid,${columns} FROM ${table}
          WHERE rowid IN (SELECT CAST(value AS INTEGER) FROM json_each(?)) AND ${match}`,
-        partition
-          ? [pattern, JSON.stringify(ids), partition.value]
-          : [pattern, JSON.stringify(ids)],
+        [pattern, ...boundSql.args, JSON.stringify(ids), ...(partition ? [partition.value] : [])],
       );
       throwIfCallerAborted();
       for (const row of rows) details.set(toBigint(row[0]), row.slice(1));

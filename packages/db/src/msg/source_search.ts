@@ -400,8 +400,18 @@ export class SourceMsgSearchDb {
       /[\p{Cs}\p{Cc}]/u.test(keyword.replace(/[\r\n\t]/g, ''))
     )
       return;
+    const extraKeywords = (bounds?.extraKeywords ?? [])
+      .map((item) => item.trim())
+      .filter((item) => item && !/[\p{Cs}\p{Cc}]/u.test(item.replace(/[\r\n\t]/g, '')));
     const generation = this.generation;
-    const anchor = await this.anchor(keyword);
+    const anchorCandidates = [keyword.trim(), ...extraKeywords]
+      .filter(Boolean)
+      .sort((a, b) => [...b].length - [...a].length);
+    let anchor: string | null = null;
+    for (const candidate of anchorCandidates) {
+      anchor = await this.anchor(candidate);
+      if (anchor) break;
+    }
     if (!anchor) return;
 
     const columns =
@@ -414,6 +424,10 @@ export class SourceMsgSearchDb {
       where.push(`c."${partition.column}"=?`);
       args.push(partition.value);
     }
+    if (bounds?.partitions?.length) {
+      where.push(`c."40027" IN (${bounds.partitions.map(() => '?').join(',')})`);
+      args.push(...bounds.partitions);
+    }
     if (bounds?.senderUid) {
       where.push('c."40020"=?');
       args.push(bounds.senderUid);
@@ -425,6 +439,14 @@ export class SourceMsgSearchDb {
     if (bounds?.end !== undefined) {
       where.push('c."40050"<=?');
       args.push(BigInt(bounds.end));
+    }
+    if (bounds?.before) {
+      where.push('(c."40050" < ? OR (c."40050" = ? AND c."40001" < ?))');
+      args.push(bounds.before.sendTime, bounds.before.sendTime, bounds.before.msgId);
+    }
+    for (const extra of extraKeywords) {
+      where.push(`(${match})`);
+      args.push(...columns.map(() => ftsLikePattern(extra)));
     }
     const filters = where.length ? `${where.join(' AND ')} AND ` : '';
     const tie = `"${order === 'msgId' ? '40001' : '41700'}" ${order === 'time' ? 'ASC' : 'DESC'}`;

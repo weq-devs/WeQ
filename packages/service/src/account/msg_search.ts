@@ -14,6 +14,7 @@ import {
   type BuddyMsgFtsHit,
   type C2cPartition,
   type FtsContentSearchBudget,
+  type SearchFtsOptions,
   withDatabaseSignal,
   withDatabaseWorkload,
 } from '@weq/db';
@@ -43,12 +44,14 @@ export class MsgSearchService {
     keyword: string,
     limit = 20,
     budget: FtsContentSearchBudget = {},
+    options: SearchFtsOptions = {},
   ): Promise<{ hits: BuddyMsgFtsHit[]; timedOut: boolean }> {
     return this.session.buddyMsgFts.searchWithBudget(
       keyword,
       limit,
       this.indexes?.messageIndex('buddy'),
       budget,
+      options,
     );
   }
 
@@ -66,12 +69,14 @@ export class MsgSearchService {
     keyword: string,
     limit = 20,
     budget: FtsContentSearchBudget = {},
+    options: SearchFtsOptions = {},
   ): Promise<{ hits: BuddyMsgFtsHit[]; timedOut: boolean }> {
     return this.session.groupMsgFts.searchWithBudget(
       keyword,
       limit,
       this.indexes?.messageIndex('group'),
       budget,
+      options,
     );
   }
 
@@ -103,6 +108,7 @@ export class MsgSearchService {
     keyword: string,
     limit = 20,
     budget: FtsContentSearchBudget = {},
+    options: SearchFtsOptions = {},
   ): Promise<{ hits: BuddyMsgFtsHit[]; timedOut: boolean }> {
     return this.session.buddyMsgFts.searchInConversationWithBudget(
       this.c2cPartition(targetUid),
@@ -110,6 +116,7 @@ export class MsgSearchService {
       limit,
       this.indexes?.messageIndex('buddy'),
       budget,
+      options,
     );
   }
 
@@ -144,6 +151,7 @@ export class MsgSearchService {
     keyword: string,
     limit = 20,
     budget: FtsContentSearchBudget = {},
+    options: SearchFtsOptions = {},
   ): Promise<{ hits: BuddyMsgFtsHit[]; timedOut: boolean }> {
     return this.session.groupMsgFts.searchInGroupWithBudget(
       groupCode,
@@ -151,6 +159,7 @@ export class MsgSearchService {
       limit,
       this.indexes?.messageIndex('group'),
       budget,
+      options,
     );
   }
 

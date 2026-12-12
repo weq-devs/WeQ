@@ -24,10 +24,14 @@ export type { BuddyMsgFtsDbOptions } from './buddy_msg_fts';
 export { GroupMsgFtsDb } from './group_msg_fts';
 export type { GroupMsgFtsDbOptions } from './group_msg_fts';
 
+export { rankHitsByRelevance, sortHitsNewestFirst } from './fts_content_search';
 export type {
   FtsContentSearchBudget,
   FtsContentSearchResult,
+  SearchFtsOptions,
+  SearchFtsSort,
 } from './fts_content_search';
+export type { FtsRecordBounds } from './fts_record_candidates';
 
 export { MsgSearchIndexDb } from './search_index';
 export type { MsgSearchIndexOptions, MsgSearchIndexPage } from './search_index';
