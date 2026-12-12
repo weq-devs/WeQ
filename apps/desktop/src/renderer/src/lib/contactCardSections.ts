@@ -53,6 +53,7 @@ const FIELD_GROUPS: Record<ContactCardField, ContactCardGroup> = {
   likes: 'account',
   privileges: 'account',
   energy: 'account',
+  sports: 'account',
   botDescription: 'bot',
   botFeatures: 'bot',
 };

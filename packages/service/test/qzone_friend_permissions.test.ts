@@ -38,11 +38,22 @@ describe('空间单好友权限', () => {
   it.each(['blocked', 'hidden'] as const)(
     '单人修改 %s 只走增删接口，不走整表覆盖',
     async (kind) => {
-      const fetch = vi.fn(async () => new Response('{"code":0}'));
+      const fetch = vi.fn(
+        async () =>
+          new Response(
+            '<html><script>frameElement.callback({code:0,subcode:0,message:"操作成功"});</script></html>',
+          ),
+      );
       vi.stubGlobal('fetch', fetch);
       const current = vi.fn();
       await setQzoneFriendPermission(
-        { uin: '10001', skey: 'synthetic', pskey: 'synthetic' },
+        {
+          uin: '10001',
+          skey: 'global-skey',
+          pskey: 'domain-pskey',
+          cookie:
+            'RK=synthetic; ptcz=synthetic; skey=global-skey; p_skey=domain-pskey; uin=o10001; p_uin=o10001',
+        },
         kind,
         '10002',
         false,
@@ -55,6 +66,9 @@ describe('空间单好友权限', () => {
       const params = new URLSearchParams(String(init.body));
       expect(params.get(kind === 'blocked' ? 'action' : 'otype')).toBe(
         kind === 'blocked' ? '2' : '1',
+      );
+      expect((init.headers as Record<string, string>).Cookie).toBe(
+        'uin=o10001; p_uin=o10001; p_skey=domain-pskey',
       );
     },
   );

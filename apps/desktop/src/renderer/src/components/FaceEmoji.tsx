@@ -10,8 +10,10 @@
  *     when present, falling back to the static APNG when the dir has none.
  *   - Any face carrying a non-empty, non-zero `innerId` (the per-faceId index
  *     behind the old "骰子点数") plays an intro Lottie then the result clip at
- *     `<id>/lottie/<id>_<innerId>.json`. A missing/"0"/non-numeric value falls
- *     back to the static APNG.
+ *     `<id>/lottie/<id>_<innerId>.json`. Variant clips loop, while dice, RPS and
+ *     basketball hold on their final result. Missing/invalid values use the base clip.
+ *   - A face carrying `surpriseId` plays `<surpriseId>_padLandScape.json` once
+ *     behind the centered face on desktop. Touch screens use the portrait JSON.
  *   - subType=5 poke faces (戳一戳) render a static PNG from the bundled
  *     `resources/pokeemoji/<faceId>.png` set (ids 0-6; out-of-range → 0).
  *
@@ -32,7 +34,8 @@ import {
   pokeFaceSize,
 } from '@renderer/lib/pokeFace';
 import { cn } from '@renderer/lib/utils';
-import { useLottiePlayback } from '../hooks/useLottiePlayback';
+import { useLottieActive } from '../hooks/useLottiePlayback';
+import { subscribeFaceLottie } from '../lib/faceLottie';
 import { resolveUnicodeFaceGlyph } from './unicodeFaceMap';
 
 /**
@@ -44,8 +47,12 @@ const INTRO_PLAYS: Record<number, number> = {
   359: 2, // 石头剪刀布
 };
 
+/** 这三类交互表情播完后保留结果，其余变体持续循环。 */
+const HOLD_RESULT_FACES = new Set([114, 358, 359]);
+
 export type FaceEmojiProps = {
   element: Pick<FaceElement, 'faceId' | 'innerId'> & {
+    surpriseId?: Uint8Array<ArrayBufferLike>;
     faceText?: string;
     subType?: number;
     /** 贴表情类型（40062 列 tag 48302）：1 = QQ 系统表情，2 = Unicode 码点。 */
@@ -55,6 +62,8 @@ export type FaceEmojiProps = {
   };
   /** Box size — number (px) or any CSS length string (e.g. "1.3em"). */
   size?: number | string;
+  /** 大号动画以 size 为基础高度，按资源比例展开，宽度受此值和容器限制。 */
+  maxWidth?: number;
   /**
    * Big/sticker rendering: prefer the looping Lottie animation when the emoji
    * dir has one, falling back to the static APNG. Inline faces leave this unset.
@@ -64,6 +73,7 @@ export type FaceEmojiProps = {
   fallbackText?: string;
   /** Whether the message sender is the current user (for mirroring poke faces). */
   isSender?: boolean;
+  suppressSurprise?: boolean;
 };
 
 function toLength(size: number | string | undefined): string | undefined {
@@ -74,12 +84,14 @@ function toLength(size: number | string | undefined): string | undefined {
 export function FaceEmoji({
   element,
   size,
+  maxWidth,
   animated,
   className,
   fallbackText,
   isSender = true,
+  suppressSurprise = false,
 }: FaceEmojiProps) {
-  const { faceId, faceText, innerId, subType, emojiType } = element;
+  const { faceId, faceText, innerId, surpriseId, subType, emojiType } = element;
   const fallbackLabel = `[表情${faceId}]`;
   const defaultName = subType === POKE_FACE_SUBTYPE ? undefined : bundledSystemFaceText(faceId);
   const label =
@@ -87,6 +99,24 @@ export function FaceEmoji({
     (defaultName ? `[${defaultName.replace(/^\//, '')}]` : fallbackLabel);
   const dim = toLength(size);
   const boxStyle = dim ? { width: dim, height: dim } : undefined;
+
+  const surprise = decodeSurpriseId(surpriseId);
+  // The large background belongs to standalone sticker faces. Inline faces keep
+  // their text-line geometry.
+  if (surprise && !suppressSurprise && maxWidth !== undefined) {
+    return (
+      <FaceSurprise
+        element={element}
+        surpriseId={surprise}
+        size={size}
+        maxWidth={maxWidth}
+        animated={animated}
+        className={className}
+        fallbackText={fallbackText}
+        isSender={isSender}
+      />
+    );
+  }
 
   // Unicode 字符表情（emoji.db base_sys_emoji_table 中 81214 非 0）：faceId 就是
   // emoji 的 Unicode code point，没有本地图片资源（`<id>/apng/<id>.png` 不存在），
@@ -135,15 +165,11 @@ export function FaceEmoji({
     );
   }
 
-  // Any face with a non-empty, non-zero innerId is an interactive result: play
-  // the neutral intro (e.g. shuffle/tumble) a few times, then the result clip,
-  // which holds on its final frame.
+  // innerId 选择结果或外观变体，先播放前奏，再按表情类型循环或停在结果帧。
   const innerNum = innerId ? Number(innerId) : 0;
   const useInner = innerId !== undefined && Number.isInteger(innerNum) && innerNum > 0;
 
   if (useInner) {
-    // Repeat the neutral intro (e.g. shuffle) introPlays times, then the result
-    // clip, which holds on its final frame.
     const intro = emojiUrl(idStr, 'lottie', `${faceId}.json`);
     const sources = [
       ...Array.from({ length: INTRO_PLAYS[faceId] ?? 1 }, () => intro),
@@ -153,10 +179,12 @@ export function FaceEmoji({
       <FaceLottie
         key={sources.join('|')}
         sources={sources}
+        loop={!HOLD_RESULT_FACES.has(faceId)}
         fallbackSrc={apngSrc}
         label={label}
         style={boxStyle}
         className={className}
+        maxWidth={maxWidth}
       />
     );
   }
@@ -173,6 +201,7 @@ export function FaceEmoji({
         label={label}
         style={boxStyle}
         className={className}
+        maxWidth={maxWidth}
       />
     );
   }
@@ -185,6 +214,72 @@ export function FaceEmoji({
       className={className}
       fallbackText={fallbackText}
     />
+  );
+}
+
+function decodeSurpriseId(value: unknown): string | undefined {
+  if (typeof value === 'string' && /^\d+$/.test(value.trim())) return value.trim();
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) return String(value);
+  if (!(value instanceof Uint8Array) || value.length === 0) return undefined;
+
+  const text = new TextDecoder().decode(value).replaceAll('\0', '').trim();
+  if (/^\d+$/.test(text)) return text;
+  if (value.length > 4) return undefined;
+
+  let number = 0;
+  for (let index = 0; index < value.length; index++) {
+    number += value[index]! * 2 ** (index * 8);
+  }
+  return number > 0 ? String(number) : undefined;
+}
+
+function FaceSurprise({
+  element,
+  surpriseId,
+  size,
+  maxWidth,
+  animated,
+  className,
+  fallbackText,
+  isSender,
+}: {
+  element: FaceEmojiProps['element'];
+  surpriseId: string;
+  size?: number | string;
+  maxWidth: number;
+  animated?: boolean;
+  className?: string;
+  fallbackText?: string;
+  isSender: boolean;
+}) {
+  const faceId = String(element.faceId);
+  const touchScreen =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(pointer: coarse)').matches;
+  const surpriseFile = touchScreen ? `${surpriseId}.json` : `${surpriseId}_padLandScape.json`;
+
+  return (
+    <div className={cn('face-surprise', className)} role="img" aria-label={`表情 ${faceId}`}>
+      <FaceLottie
+        sources={[emojiUrl(faceId, 'lottie', 'surprise', surpriseFile)]}
+        label={`表情 ${faceId} 彩蛋`}
+        style={{ width: '100%', height: '100%' }}
+        className="face-surprise-background"
+      />
+      <div className="face-surprise-center">
+        <FaceEmoji
+          element={{ ...element, surpriseId: undefined }}
+          size={size}
+          maxWidth={maxWidth}
+          animated={animated}
+          className="face-surprise-face"
+          fallbackText={fallbackText}
+          isSender={isSender}
+          suppressSurprise
+        />
+      </div>
+    </div>
   );
 }
 
@@ -243,99 +338,107 @@ function FaceLottie({
   label,
   style,
   className,
+  maxWidth,
 }: {
-  /** Animations played in order; the last one holds on its final frame. */
+  /** 按顺序播放，最后一段由 loop 决定是否循环。 */
   sources: string[];
-  /** Loop the (single) animation continuously instead of stopping at the end. */
+  /** 最后一段是否持续循环。 */
   loop?: boolean;
-  fallbackSrc: string;
+  fallbackSrc?: string;
   label: string;
   style?: { width: string; height: string };
   className?: string;
+  maxWidth?: number;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [failed, setFailed] = useState(false);
-  const bindAnimation = useLottiePlayback(containerRef, !failed);
+  const [aspectRatio, setAspectRatio] = useState(1);
+  const active = useLottieActive(containerRef, !failed);
+  const [index, setIndex] = useState(0);
+  const position = useRef({ frame: 0, finished: false });
   const sourcesKey = sources.join('|');
-  // sources 每次渲染都是新数组；用 join 出来的 key 作为唯一触发源，effect 内部读 ref
-  // 拿最新值，避免父组件重渲染就重放动画。
   const sourcesRef = useRef(sources);
   sourcesRef.current = sources;
 
   useEffect(() => {
-    let destroyed = false;
-    const loading = new AbortController();
-    let anim: import('lottie-web').AnimationItem | undefined;
-    setFailed(false);
-
-    void (async () => {
-      try {
-        // `lottie_light` drops the expression evaluator (which uses `eval`),
-        // keeping us within CSP `script-src 'self'`. The dice/rps animations
-        // carry no expressions, so nothing is lost.
-        const [{ default: lottie }, ...payloads] = await Promise.all([
-          import('lottie-web/build/player/lottie_light'),
-          ...sourcesRef.current.map(async (src) => {
-            const res = await fetch(src, { signal: loading.signal });
-            if (!res.ok) throw new Error(`lottie fetch ${res.status}`);
-            return (await res.json()) as unknown;
-          }),
-        ]);
-        if (destroyed || !containerRef.current) return;
-
-        // Play each clip in turn; the final clip stops on its last frame.
-        const playAt = (index: number) => {
-          if (destroyed || !containerRef.current) return;
-          const isLast = index === payloads.length - 1;
-          bindAnimation();
-          anim?.destroy();
-          const current = lottie.loadAnimation({
-            container: containerRef.current,
-            renderer: 'svg',
-            // Only the final clip may loop (used by big animated stickers); the
-            // intro→result interactive sequence never loops.
-            loop: isLast ? loop : false,
-            autoplay: false,
-            animationData: payloads[index],
-          });
-          anim = current;
-          bindAnimation(current);
-          if (!isLast) {
-            current.addEventListener('complete', () => playAt(index + 1));
-          }
-        };
-        playAt(0);
-      } catch {
-        loading.abort();
-        if (!destroyed) {
-          bindAnimation();
-          anim?.destroy();
-          anim = undefined;
-          setFailed(true);
+    const canvas = canvasRef.current;
+    if (!active || !canvas || position.current.finished) return;
+    // 每条消息只保留当前画面的像素，播放器按资源共享，离屏释放后从原进度恢复。
+    if (!canvas.width || !canvas.height) {
+      const size = containerRef.current?.getBoundingClientRect();
+      const ratio = Math.min(3, canvas.ownerDocument.defaultView?.devicePixelRatio ?? 1);
+      canvas.width = Math.max(
+        1,
+        Math.min(512, Math.ceil((maxWidth || size?.width || 135) * ratio)),
+      );
+      canvas.height = maxWidth
+        ? canvas.width
+        : Math.max(1, Math.min(512, Math.ceil((size?.height || 135) * ratio)));
+    }
+    let cancelled = false;
+    const release = subscribeFaceLottie(sourcesRef.current[index]!, {
+      canvas,
+      frame: position.current.frame,
+      loop: loop && index === sourcesRef.current.length - 1,
+      onLoad(width, height) {
+        if (maxWidth === undefined) return;
+        const aspect = width / height;
+        const scale = Math.max(canvas.width, canvas.height) / Math.max(width, height);
+        const canvasWidth = Math.max(1, Math.round(width * scale));
+        const canvasHeight = Math.max(1, Math.round(height * scale));
+        if (canvas.width !== canvasWidth) canvas.width = canvasWidth;
+        if (canvas.height !== canvasHeight) canvas.height = canvasHeight;
+        setAspectRatio(aspect);
+      },
+      onFrame(frame) {
+        position.current.frame = frame;
+      },
+      onComplete() {
+        if (cancelled) return;
+        if (index < sourcesRef.current.length - 1) {
+          position.current.frame = 0;
+          setIndex(index + 1);
+        } else {
+          position.current.finished = true;
         }
-      }
-    })();
-
+      },
+      onError() {
+        if (!cancelled) setFailed(true);
+      },
+    });
     return () => {
-      destroyed = true;
-      loading.abort();
-      bindAnimation();
-      anim?.destroy();
+      cancelled = true;
+      release();
     };
-  }, [sourcesKey, loop, bindAnimation]);
+  }, [active, sourcesKey, index, loop, maxWidth]);
+
+  const fittedStyle =
+    maxWidth === undefined
+      ? style
+      : {
+          width: `min(${maxWidth}px, calc(${style?.height ?? '135px'} * ${aspectRatio}))`,
+          maxWidth: '100%',
+          height: 'auto',
+          aspectRatio,
+        };
 
   if (failed) {
-    return <FaceImage src={fallbackSrc} label={label} style={style} className={className} />;
+    return fallbackSrc ? (
+      <FaceImage src={fallbackSrc} label={label} style={style} className={className} />
+    ) : null;
   }
 
   return (
     <div
       ref={containerRef}
       className={cn('face-emoji face-emoji-lottie', className)}
-      style={style}
+      style={fittedStyle}
       role="img"
       aria-label={label}
       title={label}
-    />
+    >
+      <canvas ref={canvasRef} width={0} height={0} aria-hidden="true" />
+    </div>
   );
 }

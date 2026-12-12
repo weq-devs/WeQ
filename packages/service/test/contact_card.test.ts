@@ -70,6 +70,7 @@ describe('联系人名片偏好', () => {
       'zodiac',
       'bloodType',
       'energy',
+      'sports',
       'friendClue',
     ] as const)
       expect(value.visible[key]).toBe(false);

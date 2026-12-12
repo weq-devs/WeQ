@@ -1,4 +1,6 @@
 import {
+  GetUserStep,
+  ReportSteps,
   getProfileEnergy,
   getSignatureHistory,
   getPersonalityLabels,
@@ -16,6 +18,7 @@ import {
   type TrpcNative,
   type OidbNative,
 } from '@weqbot/protocol';
+import { createHash } from 'node:crypto';
 import type { ContactMetricsService } from './contact_metrics';
 
 const readers = {
@@ -36,6 +39,8 @@ export class ProfileExtrasService {
     readonly selfUin: string,
     private readonly resolvePid: () => number,
     private readonly read: typeof readers & {
+      getUserStep?: typeof GetUserStep.invoke;
+      reportSteps?: typeof ReportSteps.invoke;
       getSelfAvatarHistory?: typeof getSelfAvatarHistory;
       getProfileDetails?: typeof getProfileDetails;
       getProfileRegion?: typeof getProfileRegion;
@@ -45,6 +50,33 @@ export class ProfileExtrasService {
       getAnonymousComments?: typeof getAnonymousComments;
     } = readers,
   ) {}
+
+  private reportingSteps = false;
+  sports(uin: string) {
+    return this.query(`sports:${uin}`, async (pid) => ({
+      ...(await (this.read.getUserStep ?? GetUserStep.invoke)(this.nt, pid, { uin })),
+      targetUin: uin,
+    }));
+  }
+  async reportSteps(steps: number) {
+    if (!Number.isInteger(steps) || steps < 0 || steps > 0xffffffff)
+      throw new Error('步数必须是 0 至 4294967295 的整数');
+    if (this.reportingSteps) throw new Error('正在上报步数，请稍候');
+    const pid = this.resolvePid();
+    this.reportingSteps = true;
+    try {
+      await (this.read.reportSteps ?? ReportSteps.invoke)(this.nt, pid, {
+        data: [{ time: Math.floor(Date.now() / 1000), steps }],
+        model: 'WeQ',
+        // 使用本应用的账号派生标识，不收集或复用手机 IMEI。
+        imei: createHash('sha256').update(`weq-sports:${this.selfUin}`).digest('hex'),
+      });
+      if (this.resolvePid() !== pid) throw new Error('QQ 运行时已切换，请重新查询步数');
+      return { targetUin: this.selfUin, state: 'accepted' as const };
+    } finally {
+      this.reportingSteps = false;
+    }
+  }
 
   private async query<T>(
     key: string,

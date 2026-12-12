@@ -46,6 +46,8 @@ import {
 } from '../src/renderer/src/im-template/template/draftElements';
 import { buildSendElems, type SendElement } from '@weqbot/protocol';
 import { voiceClipToken } from '../src/renderer/src/im-template/template/composerMedia';
+import { acceptPreferences } from '../src/renderer/src/lib/clientPreferences';
+import type { StickerClickMode } from '@weq/service/client-preferences';
 
 it('TTS 语音发送计划带上合成原文，普通录音沿用已有发送参数', () => {
   const clip = {
@@ -215,8 +217,13 @@ vi.mock('../src/renderer/src/trpc/client', () => {
     });
   return { trpc: proxy(), client: proxy() };
 });
+let prefRevision = 0;
+const setClientPreferences = (values: Partial<Record<string, unknown>>) =>
+  acceptPreferences({ revision: ++prefRevision, values, records: {} });
+
 afterEach(() => {
   readingSettings.jumpToLatestAfterSend = undefined;
+  setClientPreferences({});
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -1354,7 +1361,8 @@ describe('输入区发送交接', () => {
     }
   });
 
-  it('收藏与商城表情在空草稿时单击直发，有草稿时插入输入框，右键菜单可强制入框或套气泡直发', async () => {
+  it('收藏与商城表情在智能模式下空草稿单击直发，有草稿时插入输入框，右键菜单可强制入框或套气泡直发', async () => {
+    setClientPreferences({ stickerClickModeWide: 'smart' });
     const favToken = '[[chat:fav:personal::ori:aabbccddeeff.png]]';
     const marketToken = '[[chat:mface:100:112233]]';
     const f = mount();
@@ -1447,7 +1455,8 @@ describe('输入区发送交接', () => {
     }
   });
 
-  it('输入框仅挂着引用消息或外部附件时，单击收藏与商城表情插入输入框而不直接发送', async () => {
+  it('智能模式下输入框仅挂着引用消息或外部附件时，单击收藏与商城表情插入输入框而不直接发送', async () => {
+    setClientPreferences({ stickerClickModeWide: 'smart' });
     const favToken = '[[chat:fav:personal::ori:aabbccddeeff.png]]';
     const marketToken = '[[chat:mface:100:112233]]';
     const f = mount();
@@ -1516,6 +1525,114 @@ describe('输入区发送交接', () => {
       expect(serializeComposer(f.editor())).toBe(favToken);
     } finally {
       f.close();
+    }
+  });
+
+  it('收藏与商城表情点击行为按宽屏与窄屏布局分别遵循各自设置', async () => {
+    const favToken = '[[chat:fav:personal::ori:aabbccddeeff.png]]';
+    const marketToken = '[[chat:mface:100:112233]]';
+    const setModes = (modes: {
+      stickerClickModeWide?: StickerClickMode;
+      stickerClickModeNarrow?: StickerClickMode;
+    }) => setClientPreferences(modes);
+
+    // 宽屏默认（insert）：空草稿单击收藏与商城表情均插入输入框而不直接发送
+    const wide = mount();
+    try {
+      const openEmoji = () =>
+        act(() =>
+          wide.host
+            .querySelector<HTMLButtonElement>('.composer-tools button[title="表情"]')!
+            .click(),
+        );
+      type(wide.editor(), '');
+      openEmoji();
+      act(() =>
+        wide.host
+          .querySelector<HTMLButtonElement>('.emoji-tabs button[aria-label="收藏"]')!
+          .click(),
+      );
+      act(() => wide.host.querySelector<HTMLButtonElement>('.emoji-panel .emoji-cell')!.click());
+      expect(wide.onSend).not.toHaveBeenCalled();
+      expect(serializeComposer(wide.editor())).toBe(favToken);
+
+      type(wide.editor(), '');
+      openEmoji();
+      act(() =>
+        wide.host
+          .querySelector<HTMLButtonElement>('.emoji-tabs button[aria-label="商城表情"]')!
+          .click(),
+      );
+      act(() => wide.host.querySelector<HTMLButtonElement>('.composer-preview-card')!.click());
+      act(() => wide.host.querySelector<HTMLButtonElement>('.emoji-panel .emoji-cell')!.click());
+      expect(wide.onSend).not.toHaveBeenCalled();
+      expect(serializeComposer(wide.editor())).toBe(marketToken);
+
+      // 宽屏改为直接发送：有文字草稿时仍直接发送并保留草稿正文
+      setModes({ stickerClickModeWide: 'send' });
+      type(wide.editor(), '保留草稿');
+      openEmoji();
+      act(() =>
+        wide.host
+          .querySelector<HTMLButtonElement>('.emoji-tabs button[aria-label="收藏"]')!
+          .click(),
+      );
+      act(() => wide.host.querySelector<HTMLButtonElement>('.emoji-panel .emoji-cell')!.click());
+      expect(wide.onSend).toHaveBeenLastCalledWith(favToken, undefined);
+      expect(serializeComposer(wide.editor())).toBe('保留草稿');
+      await act(async () => wide.finish());
+    } finally {
+      wide.close();
+    }
+
+    // 窄屏默认（send）：即使输入框已有草稿，单击收藏与商城表情均直接发送且保留草稿
+    setClientPreferences({});
+    stubNarrowViewport();
+    const narrow = mount();
+    try {
+      const openEmoji = () =>
+        act(() =>
+          narrow.host
+            .querySelector<HTMLButtonElement>('.composer-tools button[title="表情"]')!
+            .click(),
+        );
+      type(narrow.editor(), '手机草稿');
+      openEmoji();
+      act(() =>
+        narrow.host
+          .querySelector<HTMLButtonElement>('.emoji-tabs button[aria-label="收藏"]')!
+          .click(),
+      );
+      act(() => narrow.host.querySelector<HTMLButtonElement>('.emoji-panel .emoji-cell')!.click());
+      expect(narrow.onSend).toHaveBeenLastCalledWith(favToken, undefined);
+      expect(serializeComposer(narrow.editor())).toBe('手机草稿');
+      await act(async () => narrow.finish());
+
+      act(() =>
+        narrow.host
+          .querySelector<HTMLButtonElement>('.emoji-tabs button[aria-label="商城表情"]')!
+          .click(),
+      );
+      act(() => narrow.host.querySelector<HTMLButtonElement>('.composer-preview-card')!.click());
+      act(() => narrow.host.querySelector<HTMLButtonElement>('.emoji-panel .emoji-cell')!.click());
+      expect(narrow.onSend).toHaveBeenLastCalledWith(marketToken, undefined);
+      expect(serializeComposer(narrow.editor())).toBe('手机草稿');
+      await act(async () => narrow.finish());
+
+      // 窄屏改为插入输入框：空草稿单击也只插入不发送
+      setModes({ stickerClickModeNarrow: 'insert' });
+      type(narrow.editor(), '');
+      act(() =>
+        narrow.host
+          .querySelector<HTMLButtonElement>('.emoji-tabs button[aria-label="收藏"]')!
+          .click(),
+      );
+      const callsBefore = narrow.onSend.mock.calls.length;
+      act(() => narrow.host.querySelector<HTMLButtonElement>('.emoji-panel .emoji-cell')!.click());
+      expect(narrow.onSend).toHaveBeenCalledTimes(callsBefore);
+      expect(serializeComposer(narrow.editor())).toBe(favToken);
+    } finally {
+      narrow.close();
     }
   });
 });

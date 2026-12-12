@@ -80,7 +80,11 @@ import { MEDIA_PRIVILEGED_SCHEME } from './media_protocol';
 import { registerAccountProtocols, registerMediaThumbnailIpc } from './protocol_register';
 import { registerUdpCaptureStorage } from './udp_capture_register';
 import { getAppContext, accountEventBus } from './context/app_context';
-import { electronAnnouncementFetch, installDesktopNetwork } from './network';
+import {
+  closeAnnouncementConnections,
+  electronAnnouncementFetch,
+  installDesktopNetwork,
+} from './network';
 import { configureReleaseFeeds } from './update/release_feed';
 import { desktopAnnouncementPlatform, startAnnouncements } from './announcements';
 import { handleGroupKeywordHit } from './group_keyword_notify';
@@ -1324,6 +1328,7 @@ async function startDesktop(): Promise<void> {
       platform: desktopAnnouncementPlatform(process.platform),
       version: app.getVersion(),
       fetcher: electronAnnouncementFetch,
+      releaseConnections: closeAnnouncementConnections,
       bannerEnabled: () =>
         userConfig?.getSettings().notificationEvents.officialAnnouncement.banner ?? true,
     }),

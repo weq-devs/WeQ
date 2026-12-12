@@ -1872,7 +1872,7 @@ export const accountRouter = router({
     );
     requireQqOnlineForAlbum(services);
     return services;
-  }),
+  }, assertCurrentAccountWritable),
   // ---- database explorer (SQLiteStudio-style browse / query / edit) ----
   dbExplorer: dbExplorerRouter,
   // ---- 年度报告（manifest-first, account-scoped）----

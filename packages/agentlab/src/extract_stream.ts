@@ -6,9 +6,15 @@ import {
   ApiHttpError,
   fetchApi,
   isApiCancellation,
+  recordResponseFormatDowngrade,
   withApiDeadline,
 } from './api_usage';
-import { isUnsupportedTemperature, withoutTemperature } from './temperature_fallback';
+import {
+  downgradeResponseFormat,
+  isUnsupportedResponseFormat,
+  isUnsupportedTemperature,
+  withoutTemperature,
+} from './temperature_fallback';
 
 interface CompletionChunk {
   model?: string;
@@ -72,6 +78,7 @@ export function requestChatCompletionStream(
       );
       let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
       let temperatureRejected = false;
+      let responseFormatRejected = false;
       let complete = false;
       let doneMarker = false;
       const consume = (raw: string, plain = false) => {
@@ -86,9 +93,12 @@ export function requestChatCompletionStream(
         if (chunk.usage && typeof chunk.usage === 'object' && !Array.isArray(chunk.usage))
           tokenUsage = { ...tokenUsage, ...chunk.usage };
         temperatureRejected = isUnsupportedTemperature(chunk, 200);
+        responseFormatRejected = isUnsupportedResponseFormat(chunk, 200);
         const error = apiErrorMessage(chunk);
-        if (error || temperatureRejected)
-          throw new Error(`模型服务错误：${error ?? '模型不支持温度参数'}`);
+        if (error || temperatureRejected || responseFormatRejected)
+          throw new Error(
+            `模型服务错误：${error ?? (responseFormatRejected ? '模型不支持结构化输出参数' : '模型不支持温度参数')}`,
+          );
         const choice = chunk.choices?.find((c) => c.index === undefined || c.index === 0);
         const delta = plain ? choice?.message : choice?.delta;
         append('reasoning', delta?.reasoning_content);
@@ -167,7 +177,7 @@ export function requestChatCompletionStream(
         }
       } catch (error) {
         usage.finish(isApiCancellation(error, input.signal) ? 'cancelled' : 'failed');
-        const fallback =
+        const tempFallback =
           !retried &&
           !temperatureOmitted &&
           temperatureRejected &&
@@ -175,9 +185,18 @@ export function requestChatCompletionStream(
           !input.signal.aborted
             ? withoutTemperature('/chat/completions', input)
             : null;
-        if (fallback) {
+        if (tempFallback) {
           await reader?.cancel().catch(() => {});
-          return attempt({ ...fallback, signal: input.signal }, true);
+          return attempt({ ...tempFallback, signal: input.signal }, true);
+        }
+        const formatFallback =
+          responseFormatRejected && !outputSize && !input.signal.aborted
+            ? downgradeResponseFormat('/chat/completions', input)
+            : null;
+        if (formatFallback) {
+          recordResponseFormatDowngrade(endpoint, formatFallback.nextLevel);
+          await reader?.cancel().catch(() => {});
+          return attempt({ ...formatFallback.init, signal: input.signal }, retried);
         }
         throw error;
       } finally {

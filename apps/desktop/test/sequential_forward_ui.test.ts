@@ -387,7 +387,10 @@ it('多个目标并行发送且群内保序，一个目标失败不会阻塞其�
     await vi.waitFor(() => expect(events).toContain('second:media'));
     expect(events).toContain('second:text');
     expect(events).not.toContain('qa-group:media');
-    expect(useToast.getState().toasts.map((toast) => toast.event)).toEqual(['taskFailure']);
+    expect(useToast.getState().toasts.map((toast) => toast.event)).toEqual([
+      'progress',
+      'taskFailure',
+    ]);
     expect(
       localBackgroundTasks.snapshot().find((entry) => entry.name === target.name)?.status,
     ).toBe('running');
@@ -396,9 +399,12 @@ it('多个目标并行发送且群内保序，一个目标失败不会阻塞其�
     await task.done;
   }
   expect(events).toEqual(['qa-group:text', 'second:text', 'second:media', 'qa-group:media']);
-  expect(useToast.getState().toasts.map((toast) => toast.tone)).toEqual(['warning']);
+  expect(useToast.getState().toasts.map((toast) => [toast.event, toast.tone])).toEqual([
+    ['taskComplete', 'success'],
+    ['taskFailure', 'warning'],
+  ]);
   const failed = localBackgroundTasks.snapshot().find((entry) => entry.name === second.name)!;
-  expect(useToast.getState().toasts[0]!.source?.target).toEqual({
+  expect(useToast.getState().toasts[1]!.source?.target).toEqual({
     kind: 'task',
     id: `background:window:${failed.id}`,
   });
@@ -590,7 +596,10 @@ it('只停止一个目标，不跳转也不停止其他群；所有队列结束�
     });
     const taskFor = (name: string) =>
       localBackgroundTasks.snapshot().find((entry) => entry.name === name)!;
-    expect(useToast.getState().toasts).toEqual([]);
+    expect(useToast.getState().toasts.map((toast) => toast.event)).toEqual([
+      'progress',
+      'progress',
+    ]);
     await act(async () => localBackgroundTasks.act(taskFor(target.name).id, 'stop'));
     expect(open).not.toHaveBeenCalled();
     await act(async () => {
@@ -606,6 +615,7 @@ it('只停止一个目标，不跳转也不停止其他群；所有队列结束�
     expect(taskFor(target.name)).toMatchObject({ status: 'cancelled', statusLabel: '转发已停止' });
     expect(taskFor(second.name)).toMatchObject({ status: 'completed', statusLabel: '转发完成' });
     await act(async () => vi.advanceTimersByTimeAsync(3500));
+    expect(useToast.getState().toasts).toEqual([]);
     expect(vi.getTimerCount()).toBe(0);
   } finally {
     task?.controller.abort();
@@ -761,7 +771,21 @@ it.each([
         },
       ],
     });
-    expect(useToast.getState().toasts).toEqual([]);
+    expect(useToast.getState().toasts).toEqual([
+      expect.objectContaining({
+        event: 'taskComplete',
+        tone: 'success',
+        durationKind: 'success',
+        title: count === 1 ? `已转发到 ${chosen[0]!.name}` : `已转发到 ${count} 个会话`,
+        source: expect.objectContaining({
+          target: {
+            kind: 'forwarded-conversations',
+            targets: chosen.map((item) => ({ ...item, avatarUrl: '' })),
+            binding,
+          },
+        }),
+      }),
+    ]);
     const action = backgroundTaskNavigation(record)!;
     bindAccountState({ ...binding, expectedAccountConfigId: 'different' });
     await expect(async () => action.run()).rejects.toThrow('请先切回');
@@ -878,7 +902,13 @@ it('卸载配置窗后从任务查看持续进度、目标与完成结果', asyn
     expect(document.querySelector('.weq-sequential-forward')).toBeNull();
     const currentTask = () =>
       localBackgroundTasks.snapshot().find((entry) => entry.name === target.name)!;
-    expect(useToast.getState().toasts).toEqual([]);
+    expect(useToast.getState().toasts).toEqual([
+      expect.objectContaining({
+        event: 'progress',
+        loading: true,
+        title: `正在转发到 ${target.name}`,
+      }),
+    ]);
     expect(currentTask().note).toContain('已进行 0 秒 / 预计用时 7 秒');
     expect(currentTask().note).toContain('0 / 2 条');
     expect(currentTask().progress).toBe(0);
@@ -907,7 +937,15 @@ it('卸载配置窗后从任务查看持续进度、目标与完成结果', asyn
     expect(currentTask().note).toContain('已进行 7 秒');
     expect(currentTask().note).toContain('2 / 2 条');
     expect(currentTask().forwardTargets).toEqual([target]);
-    expect(useToast.getState().toasts).toEqual([]);
+    expect(useToast.getState().toasts).toEqual([
+      expect.objectContaining({
+        event: 'taskComplete',
+        tone: 'success',
+        durationKind: 'success',
+        title: `已转发到 ${target.name}`,
+        summary: '共 2 条消息',
+      }),
+    ]);
   } finally {
     act(() => root.unmount());
     host.remove();
@@ -927,7 +965,7 @@ it('等待期间可以停止，不再发送下一条；失败保留原因且不�
   pending.controller.abort();
   await pending.done;
   expect(send).not.toHaveBeenCalled();
-  expect(useToast.getState().toasts).toEqual([]);
+  expect(useToast.getState().leaving).toEqual(useToast.getState().toasts.map((toast) => toast.id));
   const failed = startSequentialForward({
     scope: { uin: 'fixture', configId: 'fixture-config' },
     messages,

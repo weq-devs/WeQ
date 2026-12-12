@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { client } from '../trpc/client';
+import { notificationSource } from '../lib/notificationNavigation.shared';
 import { QzoneForwardDialog } from './QzoneForwardDialog';
 import { useQQAction } from './qq-actions/shared.shared';
 
@@ -21,7 +22,7 @@ export function QzonePostForwardDialog({
   onClose: () => void;
   children: ReactNode;
 }) {
-  const action = useQQAction(`qzone-forward:${hostUin}:${tid}`, 'failure-only');
+  const action = useQQAction(`qzone-forward:${hostUin}:${tid}`);
   return (
     <QzoneForwardDialog
       previousContent={previousContent}
@@ -66,7 +67,11 @@ export function QzonePostForwardDialog({
                 );
               });
             },
-            readbackSuccessText: '转发已完成',
+            readbackSuccessText: () => '转发已完成',
+            source: notificationSource(
+              { kind: 'qzone', target: { kind: 'space', uin: selfUin } },
+              '查看我的空间',
+            ),
           },
         );
         if (!completed || !accepted) throw new Error('转发结果未确认，请核对后刷新。');

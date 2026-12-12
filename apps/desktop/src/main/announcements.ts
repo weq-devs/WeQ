@@ -31,6 +31,7 @@ interface AnnouncementHostOptions {
   version: string;
   bannerEnabled: () => boolean;
   fetcher?: typeof fetch;
+  releaseConnections?: () => void | Promise<void>;
   keys?: readonly string[];
   now?: () => number;
 }
@@ -77,6 +78,7 @@ export class Announcements {
     this.receipts?.close?.();
     this.receipts = undefined;
     this.controller.abort();
+    void Promise.resolve(this.host.releaseConnections?.()).catch(() => {});
   }
 
   subscribe(listener: (change: number) => void) {
@@ -245,13 +247,17 @@ export class Announcements {
           ...options,
           sources,
           onSourceFailure: (source, failure) => {
-            const error =
+            const code =
               failure instanceof Error
-                ? (/(?:net::)?ERR_[A-Z0-9_]+/.exec(failure.message)?.[0] ?? failure.name)
+                ? (/(?:net::)?ERR_[A-Z0-9_]+/.exec(failure.message)?.[0] ??
+                  (failure.name !== 'Error' ? failure.name : undefined))
                 : undefined;
+            const reason =
+              !code && failure instanceof Error && failure.message ? failure.message : undefined;
             logger.debug(mirror ? '公告镜像请求失败' : '公告官方源请求失败', {
               address: new URL(source).hostname,
-              code: error,
+              ...(code ? { code } : {}),
+              ...(reason ? { reason } : {}),
             });
           },
         },
@@ -274,6 +280,8 @@ export class Announcements {
     } catch {
       if (signal.aborted) return;
       this.status = current ? 'cached' : officialMissing ? 'ready' : 'unavailable';
+    } finally {
+      await Promise.resolve(this.host.releaseConnections?.()).catch(() => {});
     }
     const warning = this.status === 'ready' ? undefined : this.status;
     if (warning && this.lastRefreshWarning !== warning) {

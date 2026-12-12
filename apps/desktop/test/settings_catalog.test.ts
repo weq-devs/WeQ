@@ -108,7 +108,20 @@ describe('feature_search', () => {
         kind: 'tool',
         tool: 'backfill',
       });
-      expect(searchAppEntries('商城表情')).toEqual([]);
+      expect(searchAppEntries('商城表情').map((entry) => entry.target)).toEqual([
+        {
+          kind: 'setting',
+          section: 'chat-interaction',
+          settingId: 'sticker-click-wide',
+          item: '宽屏点击收藏与商城表情',
+        },
+        {
+          kind: 'setting',
+          section: 'chat-interaction',
+          settingId: 'sticker-click-narrow',
+          item: '窄屏点击收藏与商城表情',
+        },
+      ]);
       expect(searchAppEntries('商城表情', true)[0]?.target).toEqual({
         kind: 'dressup',
         dressKind: 'emoji',

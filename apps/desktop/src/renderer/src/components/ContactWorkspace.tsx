@@ -102,6 +102,7 @@ export function ContactWorkspace({
             'likes',
             'privileges',
             'energy',
+            'sports',
             'botDescription',
             'botFeatures',
           ])}

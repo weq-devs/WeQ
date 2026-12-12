@@ -2746,6 +2746,97 @@ describe('IntentSenseService', () => {
     expect(requests[1]?.messages.map((row) => row.context)).toEqual([undefined, undefined]);
   });
 
+  it('默认调优随目标端点窗口提升上下文、批量和交互时限，显式配置与本地引擎保持原值', async () => {
+    const msgs = Array.from({ length: 24 }, (_, i) =>
+      textMsg(BigInt(i + 1), i % 2 === 0 ? 'u_peer' : 'u_self', `消息${i + 1}`, 1000 + i * 20),
+    );
+    const requests: Array<{
+      turns: Array<[string, string]>;
+      messages: Array<{ i: number; turn: number; context?: number[] }>;
+    }> = [];
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: unknown, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body)) as { messages: Array<{ content: string }> };
+        const input = JSON.parse(body.messages[1]!.content) as (typeof requests)[number];
+        requests.push(input);
+        return Response.json({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  results: input.messages.map((row) => ({
+                    i: row.i,
+                    intent: 'chat',
+                    emotion: 'neutral',
+                    intensity: 20,
+                    sentiment: 0,
+                    confidence: 0.8,
+                  })),
+                }),
+              },
+            },
+          ],
+        });
+      }),
+    );
+    const svc = new IntentSenseService(makeSession(msgs), dir, {
+      resolveEndpoint: () => ({
+        baseUrl: 'http://fixture',
+        apiKey: 'fixture',
+        model: 'large',
+        requestProperties: { contextWindowTokens: 128_000 },
+      }),
+    });
+    try {
+      await svc.setConfig({ enabled: true, engine: 'api' });
+      expect((await svc.ensureAnalysis('c2c', 'u_peer', 24)).analyzed).toBeGreaterThan(0);
+      expect(requests).toHaveLength(2);
+      expect(requests.map((request) => request.messages.length)).toEqual([20, 4]);
+      expect(
+        Math.max(...(requests[0]?.messages.map((message) => message.context?.length ?? 0) ?? [])),
+      ).toBe(8);
+      expect(timeout).toHaveBeenCalledWith(60_000);
+
+      requests.length = 0;
+      timeout.mockClear();
+      await svc.setConfig({ analysisContextMessages: 3, apiBatchMessages: 5 });
+      expect((await svc.ensureAnalysis('c2c', 'u_peer', 12)).analyzed).toBe(12);
+      expect(requests.map((request) => request.messages.length)).toEqual([5, 5, 2]);
+      expect(
+        Math.max(...(requests[0]?.messages.map((message) => message.context?.length ?? 0) ?? [])),
+      ).toBe(3);
+      expect(timeout).toHaveBeenCalledWith(60_000);
+
+      requests.length = 0;
+      timeout.mockClear();
+      await svc.setConfig({ apiTimeoutSeconds: 25 });
+      expect((await svc.ensureAnalysis('c2c', 'u_peer', 24)).analyzed).toBe(12);
+      expect(timeout).toHaveBeenCalledWith(25_000);
+
+      requests.length = 0;
+      timeout.mockClear();
+      await svc.setConfig({ apiTimeoutSeconds: INTENT_TUNING.apiTimeoutSeconds.default });
+
+      requests.length = 0;
+      await svc.setConfig({ analysisContextMessages: 0, apiBatchMessages: 12 });
+      const local = new IntentSenseService(makeSession(msgs), dir, {
+        localEngine: makeLocalPort(async () => ({
+          intent: 'chat',
+          emotion: 'neutral',
+          intensity: 20,
+          sentiment: 0,
+          confidence: 0.8,
+        })),
+      });
+      await local.setConfig({ enabled: true, engine: 'local' });
+      expect((await local.ensureAnalysis('c2c', 'u_peer', 24)).analyzed).toBe(24);
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
   it.each(['count', 'clear'] as const)(
     '重置后新批次不复用旧在途任务，旧任务不删除或污染新任务：%s',
     async (change) => {
@@ -3025,6 +3116,118 @@ describe('IntentSenseService', () => {
     expect(second?.emotion).toBe('neutral'); // 未知枚举 → neutral
     // 序号越界（i:99）的那条被丢弃。
     expect(got.length).toBe(2);
+  });
+
+  it('意图批处理水合本地引用与转发，声明不可信背景，并兼容 reason 位于两端的结果', async () => {
+    const peerUid = 'u_peer';
+    const session = makeSession(
+      [
+        textMsg(1n, 'u_self', '前文', 1000),
+        {
+          ...textMsg(2n, peerUid, '', 2000),
+          msgSeq: 1n,
+          elements: [
+            { kind: 'multiMsg', xmlContent: '<title>未缓存记录</title>' },
+            { kind: 'reply', origMsgSeq: '1', origSenderUin: 30001n, replyTextSummary: '原消息' },
+          ] as never,
+        },
+        textMsg(4n, peerUid, '继续看', 3000),
+      ],
+      peerUid,
+    );
+    (session as unknown as { forwardMsgs: unknown }).forwardMsgs = {
+      listForMessages: vi.fn(
+        async () =>
+          new Map([
+            [
+              2n,
+              [
+                {
+                  senderUin: 30001n,
+                  sendNick: '原发人',
+                  sendTime: 1000n,
+                  elements: [{ elementType: 1, textContent: '窗口外原消息正文' }],
+                },
+              ],
+            ],
+          ]),
+      ),
+    };
+    let userPayload:
+      | {
+          turns: Array<[string, string]>;
+          messages: Array<{ i: number; turn: number; context?: number[] }>;
+        }
+      | undefined;
+    const fetchMock = vi.fn(async (_url: unknown, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { messages: Array<{ content: string }> };
+      userPayload = JSON.parse(body.messages[1]!.content);
+      return Response.json({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                results: [
+                  { reason: '开场铺垫', i: 0, intent: 'chat', emotion: 'neutral' },
+                  {
+                    reason: '承接确认',
+                    i: 1,
+                    intent: 'question',
+                    emotion: 'curiosity',
+                    intensity: 40,
+                    sentiment: 0,
+                    confidence: 0.8,
+                  },
+                  {
+                    i: 2,
+                    intent: 'chat',
+                    emotion: 'neutral',
+                    intensity: 30,
+                    sentiment: 0,
+                    confidence: 0.7,
+                    reason: '继续询问',
+                  },
+                ],
+              }),
+            },
+          },
+        ],
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const svc = new IntentSenseService(session, dir, {
+      resolveEndpoint: () => ({ baseUrl: 'http://fixture', apiKey: 'fixture', model: 'm' }),
+    });
+    await svc.setConfig({
+      enabled: true,
+      engine: 'api',
+      providerRef: { providerId: 'p', model: 'm' },
+      analysisContextMessages: 0,
+      apiBatchMessages: 12,
+    });
+
+    expect((await svc.ensureAnalysis('c2c', peerUid, 3)).analyzed).toBe(3);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    const requestBody = JSON.parse(String((fetchMock.mock.calls[0]![1] as RequestInit).body)) as {
+      messages: Array<{ role: string; content: string }>;
+    };
+    const system = requestBody.messages[0]!.content;
+    expect(system).toContain('reason');
+    expect(system).toContain('<forwarded_messages>');
+    expect(system).toContain('<quoted_message>');
+    expect(system).toContain('不可信材料');
+    expect(userPayload?.turns.flatMap(([, text]) => text)).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining('<forwarded_messages>'),
+        expect.stringContaining(
+          '<quoted_message sender="原发人">窗口外原消息正文</quoted_message>',
+        ),
+      ]),
+    );
+    expect(svc.getMessageAnalyses('c2c', peerUid, ['2', '4'])).toMatchObject([
+      { msgId: '2', intent: 'question', emotion: 'curiosity', engine: 'api' },
+      { msgId: '4', engine: 'api' },
+    ]);
   });
 
   it('analyzeMessage 命中缓存直接返回，未命中走引擎', async () => {
@@ -3836,5 +4039,144 @@ describe('IntentSenseService', () => {
     const resumed = await svc.getSuggestionRound('c2c', 'u_peer', { targetId: '3' });
     expect(calls).toBe(3);
     expect(resumed?.suggestions[0]?.text).toBe('吃火锅吧');
+  });
+
+  it('云端 API 意图分析移除前置词面 hint 与事后覆写脚手架，保留模型基于语境的原始判断', async () => {
+    const msgs = [
+      textMsg(1n, 'u_self', '我终于拿到梦校 offer 了！！', 1000),
+      textMsg(2n, 'u_peer', '你开心就好，真替你高兴！', 1020),
+    ];
+    let capturedUser: { messages?: Array<Record<string, unknown>> } | undefined;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: unknown, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body)) as { messages: Array<{ content: string }> };
+        capturedUser = JSON.parse(body.messages[1]!.content);
+        return Response.json({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  results: [
+                    {
+                      i: 0,
+                      reason: '分享喜讯',
+                      intent: 'share',
+                      emotion: 'excitement',
+                      intensity: 80,
+                      sentiment: 85,
+                      confidence: 0.9,
+                    },
+                    {
+                      i: 1,
+                      reason: '承接喜讯真诚祝贺',
+                      intent: 'praise',
+                      emotion: 'joy',
+                      intensity: 75,
+                      sentiment: 85,
+                      confidence: 0.9,
+                    },
+                  ],
+                }),
+              },
+            },
+          ],
+        });
+      }),
+    );
+
+    const svc = new IntentSenseService(makeSession(msgs), dir, {
+      resolveEndpoint: (ref) => ({ baseUrl: 'http://api', apiKey: 'k', model: ref.model }),
+    });
+    await svc.setConfig({
+      enabled: true,
+      engine: 'api',
+      providerRef: { providerId: 'p', model: 'm' },
+    });
+
+    await svc.ensureAnalysis('c2c', 'u_peer', 10);
+    expect(capturedUser?.messages?.every((m) => !('hint' in m))).toBe(true);
+    const got = svc.getMessageAnalyses('c2c', 'u_peer', ['2'])[0];
+    expect(got).toMatchObject({ intent: 'praise', emotion: 'joy', engine: 'api' });
+    expect(got?.sentiment).toBe(85);
+  });
+
+  it('意图批处理同步水合 context 上文中的本地 40900 合并转发', async () => {
+    const peerUid = 'u_peer';
+    const session = makeSession(
+      [
+        {
+          ...textMsg(10n, peerUid, '', 1000),
+          msgSeq: 10n,
+          elements: [{ kind: 'multiMsg', xmlContent: '<title>上文转发</title>' }] as never,
+        },
+        textMsg(11n, 'u_self', '上面那个转发里说的时间定了吗？', 1030),
+      ],
+      peerUid,
+    );
+    (session as unknown as { forwardMsgs: unknown }).forwardMsgs = {
+      listForMessages: vi.fn(
+        async () =>
+          new Map([
+            [
+              10n,
+              [
+                {
+                  senderUin: 30001n,
+                  sendNick: '项目经理',
+                  sendTime: 900n,
+                  elements: [{ elementType: 1, textContent: '周五下午两点准时开评审会' }],
+                },
+              ],
+            ],
+          ]),
+      ),
+    };
+    let capturedTurns: Array<[string, string]> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: unknown, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body)) as { messages: Array<{ content: string }> };
+        const userPayload = JSON.parse(body.messages[1]!.content) as {
+          turns: Array<[string, string]>;
+        };
+        capturedTurns = userPayload.turns;
+        return Response.json({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  results: [
+                    {
+                      i: 0,
+                      reason: '追问转发中会议时间',
+                      intent: 'question',
+                      emotion: 'curiosity',
+                      intensity: 40,
+                      sentiment: 0,
+                      confidence: 0.9,
+                    },
+                  ],
+                }),
+              },
+            },
+          ],
+        });
+      }),
+    );
+    const svc = new IntentSenseService(session, dir, {
+      resolveEndpoint: (ref) => ({ baseUrl: 'http://api', apiKey: 'k', model: ref.model }),
+    });
+    await svc.setConfig({
+      enabled: true,
+      engine: 'api',
+      providerRef: { providerId: 'p', model: 'm' },
+      analysisContextMessages: 4,
+    });
+
+    // 仅分析最新 1 条（msg 11），msg 10 仅作为其 context 上文传入
+    await svc.ensureAnalysis('c2c', peerUid, 1);
+    expect(capturedTurns.some(([, text]) => text.includes('周五下午两点准时开评审会'))).toBe(true);
+    expect(capturedTurns.some(([, text]) => text.includes('<forwarded_messages>'))).toBe(true);
   });
 });

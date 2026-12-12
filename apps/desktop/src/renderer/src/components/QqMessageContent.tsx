@@ -109,7 +109,7 @@ const MEDIA_KINDS = new Set([
   'emojiBounce',
 ]);
 
-/** Box size for a lone sticker face (FaceSubType !== 1); 1.5× the old 90px. */
+/** 大表情基础高度，横向超级表情按资源比例展开，最大宽度 256px。 */
 const STICKER_SIZE = 135;
 /** Inline face size, tracking the surrounding text. */
 const INLINE_SIZE = '1.8em';
@@ -121,6 +121,7 @@ type FaceData = {
   faceId: number;
   faceText?: string;
   innerId?: string;
+  surpriseId?: Uint8Array;
   subType?: number;
   /** 戳一戳的连击次数（47617）—— 决定显示尺寸。 */
   interactiveFaceCombo?: number;
@@ -157,10 +158,47 @@ function faceProps(data: Record<string, unknown> = {}): FaceData {
     faceId: Number(data.faceId),
     faceText: typeof data.faceText === 'string' ? data.faceText : undefined,
     innerId: typeof data.innerId === 'string' ? data.innerId : undefined,
+    surpriseId: faceBytes(data.surpriseId),
     subType: typeof data.subType === 'number' ? data.subType : Number(data.subType) || undefined,
     interactiveFaceCombo:
       data.interactiveFaceCombo === undefined ? undefined : Number(data.interactiveFaceCombo),
   };
+}
+
+function faceBytes(value: unknown): Uint8Array | undefined {
+  if (value instanceof Uint8Array) return value;
+  if (typeof value === 'string') {
+    const text = value.trim();
+    // messageElementsToWire serializes byte fields as hexadecimal strings.
+    // Decode those bytes before FaceEmoji interprets the surprise id. An odd
+    // length numeric string is kept as text for callers that already provide
+    // the decoded ASCII id (for example, "100").
+    if (/^[\da-f]+$/i.test(text) && text.length > 0 && text.length % 2 === 0) {
+      const bytes = new Uint8Array(text.length / 2);
+      for (let index = 0; index < bytes.length; index++) {
+        bytes[index] = Number.parseInt(text.slice(index * 2, index * 2 + 2), 16);
+      }
+      return bytes;
+    }
+    if (/^\d+$/.test(text)) return new TextEncoder().encode(text);
+    return undefined;
+  }
+  if (ArrayBuffer.isView(value)) {
+    return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  }
+  if (
+    Array.isArray(value) &&
+    value.every((item) => Number.isInteger(item) && item >= 0 && item <= 255)
+  ) {
+    return Uint8Array.from(value);
+  }
+  if (value && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    if (record.type === 'Buffer' && Array.isArray(record.data)) {
+      return Uint8Array.from(record.data as number[]);
+    }
+  }
+  return undefined;
 }
 
 /** Best-effort inline text for a non-face element (matches the flattened body). */
@@ -177,15 +215,23 @@ function FaceNode({
   data,
   size,
   animated,
+  maxWidth,
   isSender = true,
 }: {
   data: Record<string, unknown>;
   size: number | string;
   animated?: boolean;
+  maxWidth?: number;
   isSender?: boolean;
 }) {
   return (
-    <FaceEmoji element={faceProps(data)} size={size} animated={animated} isSender={isSender} />
+    <FaceEmoji
+      element={faceProps(data)}
+      size={size}
+      maxWidth={maxWidth}
+      animated={animated}
+      isSender={isSender}
+    />
   );
 }
 
@@ -1256,7 +1302,7 @@ function QqMessageContentBody({
       }
       return (
         <div className={cn('message-content', 'sticker-only')}>
-          <FaceNode data={data} size={STICKER_SIZE} animated isSender={isSender} />
+          <FaceNode data={data} size={STICKER_SIZE} maxWidth={256} animated isSender={isSender} />
         </div>
       );
     }

@@ -31,6 +31,57 @@ export interface ModelRequestProperties {
   maxOutputTokens?: number;
   temperatureSupported?: boolean;
   outputTokenParameter?: 'max_tokens' | 'max_completion_tokens';
+  structuredOutputSupport?: 'json_schema' | 'json_object' | 'none';
+}
+
+export interface JsonSchemaSpec {
+  name: string;
+  schema: Record<string, unknown>;
+  strict?: boolean;
+}
+
+export type StructuredResponseFormat =
+  | {
+      type: 'json_schema';
+      json_schema: {
+        name: string;
+        schema: Record<string, unknown>;
+        strict: boolean;
+      };
+    }
+  | { type: 'json_object' };
+
+export interface ModelHydrationBudgets {
+  forwardMaxDepth: number;
+  forwardMaxMessages: number;
+  forwardCharBudget: number;
+  forwardMessageCharCap: number;
+  quoteMaxLookups: number;
+  quoteCharBudget: number;
+}
+
+export interface ModelBudgets {
+  tier: 'compact' | 'large';
+  contextWindowTokens: number;
+  toolResultCap: number;
+  corpusCharBudget: number;
+  groupStyleCharBudget: number;
+  msgCharCap: number;
+  profileChunkChars: number;
+  profileMaxChunks: number;
+  profileChunkConcurrency: number;
+  summaryMaxOutputTokens: number;
+  memoryDistillMessages: number;
+  memoryItemMaxChars: number;
+  reflectMessages: number;
+  reflectCorrectionMaxChars: number;
+  reflectSummaryMaxChars: number;
+  intentContextMessages: number;
+  intentApiBatchMessages: number;
+  groupDecisionTranscriptMessages: number;
+  titleInputMaxChars: number;
+  interactiveTimeoutMs: number;
+  hydration: ModelHydrationBudgets;
 }
 
 export interface AgentLabProviderModel {

@@ -9,14 +9,8 @@ const WRITE_REPORT_SPEC: AssistantToolSpec = {
   function: {
     name: 'write_report',
     description:
-      '把一份报告/文档写到本地文件（用户随后可在你的回复里「查看」或「另存为」）。' +
-      '强烈优先 kind="html"：应用内置本地 Tailwind 运行时 + 一套可选的报告组件库 class（rp-*）离线渲染，' +
-      '无需写 <style>、也无需引任何 CDN（详见系统提示的【写报告】小节）。' +
-      'rp-* 组件是一块「调色板」而非「模板」：用哪些、怎么组合、整体什么结构，完全由你按内容自由决定，' +
-      '别把所有报告都塞进同一个套路；也可叠加 Tailwind 原子类或自写样式。' +
-      '**务必让风格多元**：给 <body> 挑一款皮肤换背景+配色、开篇换不同 masthead、挑一句「一言」做主题大字（详见系统提示）。' +
-      'HTML 请给一份完整自包含文档（<!doctype html><html>…），并加入你自己的解读与结尾点评，别只堆数据。' +
-      '需要纯文本/便于二次编辑时才用 markdown / text。内容较长、成体系时用本工具，而不是把长文塞进聊天回复。',
+      '把成体系的长报告或文档写成本地文件（回复中自动展示「查看/另存为」卡片，避免长文刷屏）。' +
+      '默认优先 kind="html"（内置 Tailwind 与 rp-* 组件/皮肤离线渲染，排版速查见系统提示【写报告】小节，需包含你的洞察点评）；仅需纯文本二次编辑时用 markdown / text。',
     parameters: {
       type: 'object',
       properties: {
