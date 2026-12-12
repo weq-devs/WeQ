@@ -517,18 +517,41 @@ function shuffleInPlace<T>(arr: T[]): void {
 }
 
 /**
+ * 首页短句采样的短 TTL 缓存（按账号）。前端每次进首页都重新请求，而一次采样要对
+ * 24 个会话各解码 120 条历史（decodeBody + 渲染 + 撤回查询），代价远高于「换一批」
+ * 的收益。缓存整个候选池（截取前重洗），TTL 内重复请求依然每次给出不同的一批。
+ */
+const HOME_CHAT_LINES_TTL_MS = 5 * 60_000;
+/** 缓存池上限：候选句是纯文本短句，几百条足够支撑 TTL 内的随机性。 */
+const HOME_CHAT_LINES_POOL_CAP = 400;
+/** 缓存账号数上限（正常只有一两个；防止反复换号累积）。 */
+const HOME_CHAT_LINES_CACHE_ACCOUNTS = 8;
+
+type HomeChatLine = { text: string; uin: string; name: string };
+
+const homeChatLinesCache = new Map<string, { at: number; pool: HomeChatLine[] }>();
+
+/**
  * 首页门面：从**私聊**会话里抽一批「别人发来的」纯文本短句，带对方昵称/QQ 号
  * （前端据 QQ 号取头像），去重后洗牌返回。刻意加随机：
  *   - 会话先洗牌再取子集（不局限于最近几个）；
  *   - 每个会话多读一些历史再随机挑（不总是最新那几条）；
  * 配合前端「每次进首页都重新请求」，做到每次打开都换一批。
  * 只留 text/face、按可读长度筛选、剔除链接、剔除自己发的。
+ *
+ * 重采样结果按账号缓存 {@link HOME_CHAT_LINES_TTL_MS}；命中时重新洗牌缓存池再截取，
+ * 保持「每次进首页换一批」的观感。账号无法确认（无 uin）时不缓存，避免串号。
  */
-async function sampleHomeChatLines(
-  limit: number,
-): Promise<Array<{ text: string; uin: string; name: string }>> {
+async function sampleHomeChatLines(limit: number): Promise<HomeChatLine[]> {
   const svc = requireServices();
   const selfUin = (await svc.profile.getSelfProfile())?.uin ?? -1n;
+  const cacheKey = selfUin >= 0n ? String(selfUin) : null;
+  const cached = cacheKey === null ? undefined : homeChatLinesCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < HOME_CHAT_LINES_TTL_MS) {
+    shuffleInPlace(cached.pool);
+    return cached.pool.slice(0, limit);
+  }
+
   const contacts = await svc.recentContacts.getRecentContact(200);
   const c2c = contacts.filter((c) => chatKindOf(c.chatType) === 'c2c');
   shuffleInPlace(c2c);
@@ -547,7 +570,7 @@ async function sampleHomeChatLines(
   );
 
   const seen = new Set<string>();
-  const pool: Array<{ text: string; uin: string; name: string }> = [];
+  const pool: HomeChatLine[] = [];
   for (const { c, rows } of perConv) {
     const name = c.targetRemark || c.targetDisplayName || c.senderNick || String(c.targetUin);
     const uin = c.targetUin ? String(c.targetUin) : '';
@@ -561,6 +584,19 @@ async function sampleHomeChatLines(
       if (seen.has(text)) continue;
       seen.add(text);
       pool.push({ text, uin, name });
+    }
+  }
+
+  if (cacheKey !== null) {
+    homeChatLinesCache.delete(cacheKey); // 重插到末尾，配合下面的最旧优先淘汰
+    homeChatLinesCache.set(cacheKey, {
+      at: Date.now(),
+      pool: pool.slice(0, HOME_CHAT_LINES_POOL_CAP),
+    });
+    while (homeChatLinesCache.size > HOME_CHAT_LINES_CACHE_ACCOUNTS) {
+      const oldest = homeChatLinesCache.keys().next().value;
+      if (oldest === undefined) break;
+      homeChatLinesCache.delete(oldest);
     }
   }
 
