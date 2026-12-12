@@ -56,6 +56,7 @@ import { useMediaSave } from '../../components/MediaSaveControls.shared';
 import { useMessageMarquee } from '../../hooks/useMessageMarquee';
 import { useStableCallback } from '../../hooks/useStableCallback';
 import { ProfileChatShortcutContext } from '../../lib/chatNavigation';
+import { messageNotificationSource } from '../../lib/notificationNavigation.shared';
 import { sendTargetOf } from '../../lib/conversationIdentity';
 import { useMobileWebLayout } from '../../hooks/useMobileWebViewport';
 import { useMobileBack } from '../../hooks/useMobileNavigation';
@@ -3734,7 +3735,15 @@ function ChatPaneContent({
     return new Promise((resolve) => {
       recallMessage.mutate(params, {
         onSettled: finish,
-        onSuccess: () => resolve(true),
+        onSuccess: () => {
+          pushToast({
+            tone: 'success',
+            title: '已提交撤回请求',
+            detail: '以 QQ 后续同步结果为准。',
+            source: messageNotificationSource(conversation, message, recallBinding ?? undefined),
+          });
+          resolve(true);
+        },
         onError: (error) => {
           pushToast({
             tone: 'error',

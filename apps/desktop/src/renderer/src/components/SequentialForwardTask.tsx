@@ -10,7 +10,10 @@ import {
   type ForwardOptions,
 } from '../lib/sequentialForward';
 import { useToast } from './Toast.shared';
-import { notificationSource } from '../lib/notificationNavigation.shared';
+import {
+  forwardedConversationsSource,
+  notificationSource,
+} from '../lib/notificationNavigation.shared';
 import {
   localBackgroundTasks,
   rememberWindowTask,
@@ -103,6 +106,7 @@ export function startSequentialForward({
         display: { action: '逐条转发消息', subject: target.name },
         forwardTargets: [target],
       });
+    const toastKey = `forward-sequential:${taskId}`;
     let plan = resume?.plan;
     if (
       !plan &&
@@ -218,6 +222,16 @@ export function startSequentialForward({
     };
     update();
     rememberWindowTask(taskId);
+    toast.push({
+      key: toastKey,
+      taskId: `background:window:${taskId}`,
+      event: 'progress',
+      loading: true,
+      ttl: 0,
+      title: `正在转发到 ${target.name}`,
+      summary: `已处理 ${sent + failed} / ${messages.length} 条`,
+      source: taskSource,
+    });
     const clock = setInterval(() => update(), 1000);
     let stopped: string | null = null;
     try {
@@ -291,8 +305,19 @@ export function startSequentialForward({
                 : state === 'sent'
                   ? '等待继续'
                   : '发送失败';
-            update();
+            const counts = update();
             rememberWindowTask(taskId);
+            if (messages.length > 1)
+              toast.push({
+                key: toastKey,
+                taskId: `background:window:${taskId}`,
+                event: 'progress',
+                loading: true,
+                ttl: 0,
+                title: `正在转发到 ${target.name}`,
+                summary: counts,
+                source: taskSource,
+              });
           },
         });
       await (plan && !resume ? runNewForwardPlan(taskId, execute) : execute());
@@ -349,8 +374,9 @@ export function startSequentialForward({
       void recordForwardTask(taskId);
     }
     const problem = failed > 0 || Boolean(stopped && !cancelled);
-    if (problem || partial)
+    if (problem || partial) {
       toast.push({
+        key: toastKey,
         taskId: `background:window:${taskId}`,
         event: 'taskFailure',
         source: taskSource,
@@ -361,6 +387,28 @@ export function startSequentialForward({
         detail: [stopped, ...failures].filter(Boolean).join('\n') || undefined,
         ...(problem ? { ttl: 0 } : {}),
       });
+    } else if (cancelled) {
+      toast.resolve(toastKey);
+    } else {
+      const targetBinding = scope.configId
+        ? { expectedAccountUin: scope.uin, expectedAccountConfigId: scope.configId }
+        : null;
+      toast.push({
+        key: toastKey,
+        taskId: `background:window:${taskId}`,
+        event: 'taskComplete',
+        source: targetBinding
+          ? forwardedConversationsSource(
+              [{ ...target, avatarUrl: '', seq: firstSeq }],
+              targetBinding,
+            )
+          : taskSource,
+        tone: 'success',
+        durationKind: 'success',
+        title: `已转发到 ${target.name}`,
+        summary: messages.length === 1 ? '1 条消息' : `共 ${sent} 条消息`,
+      });
+    }
   };
   const done = Promise.all(targets.map(run)).then(() => undefined);
   return { controller, done };

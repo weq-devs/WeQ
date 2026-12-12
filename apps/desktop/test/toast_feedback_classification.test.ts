@@ -28,6 +28,7 @@ const cases = [
   ['views/MainView.tsx', 'AI 声聊只支持群聊'],
   ['views/MainView.tsx', '请选择不超过 4096 个具体会话'],
   ['views/MainView.tsx', '请先切回转发时的账号再打开对话'],
+  ['views/MainView.tsx', '正在准备上一批消息，请稍候'],
 ] as const;
 
 it.each(cases)('%s：%s 保留视觉样式并跟随成功时长', (file, text) => {

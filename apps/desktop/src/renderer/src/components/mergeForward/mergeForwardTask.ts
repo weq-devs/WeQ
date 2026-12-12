@@ -12,7 +12,10 @@ import {
   type MergeForwardPlan,
 } from '../../lib/forwardContinuation';
 import { useToast } from '../Toast.shared';
-import { notificationSource } from '../../lib/notificationNavigation.shared';
+import {
+  forwardedConversationsSource,
+  notificationSource,
+} from '../../lib/notificationNavigation.shared';
 import type { ForwardedConversationTarget, MfDraft, MfTarget } from './model';
 import type { CompositionBinding } from './workspaceModel';
 
@@ -79,9 +82,24 @@ export async function runMergeForwardTask({
     }
   }
   let stopped = 0;
+  const toast = useToast.getState();
+  const toastKey = `forward-merged:${id}`;
+  const taskId = `background:window:${id}`;
+  const taskSource = notificationSource({ kind: 'task', id: taskId }, '查看任务', binding);
   localBackgroundTasks.resume(id);
   localBackgroundTasks.setActions(id, []);
   rememberWindowTask(id);
+  if (targets.length > 0 && isCurrent())
+    toast.push({
+      key: toastKey,
+      taskId,
+      event: 'progress',
+      loading: true,
+      ttl: 0,
+      title: `正在合并转发到 ${title}`,
+      ...(targets.length > 1 ? { summary: `0 / ${targets.length} 个会话` } : {}),
+      source: taskSource,
+    });
   const execute = async () => {
     for (const [index, target] of targets.entries()) {
       const entry = plan?.entries[index];
@@ -139,6 +157,17 @@ export async function runMergeForwardTask({
         details: reports.slice(),
       });
       rememberWindowTask(id);
+      if (targets.length > 1 && isCurrent())
+        toast.push({
+          key: toastKey,
+          taskId,
+          event: 'progress',
+          loading: true,
+          ttl: 0,
+          title: `正在合并转发到 ${title}`,
+          summary: `已处理 ${index + 1} / ${targets.length} 个会话`,
+          source: taskSource,
+        });
       if (plan) {
         try {
           writeForwardPlan(id, plan);
@@ -184,17 +213,32 @@ export async function runMergeForwardTask({
     deleteForwardPlan(id);
     void recordForwardTask(id, status === 'completed' && targets.length === 1 ? 'auto' : 'record');
   }
-  if ((status === 'failed' || (canContinue && problem)) && isCurrent())
-    useToast.getState().push({
-      taskId: `background:window:${id}`,
-      event: 'taskFailure',
-      tone: 'warning',
-      title: `${label}：${title}`,
-      source: notificationSource(
-        { kind: 'task', id: `background:window:${id}` },
-        '查看任务',
+  if (!isCurrent()) {
+    toast.resolve(toastKey);
+  } else if (status === 'completed') {
+    toast.push({
+      key: toastKey,
+      taskId,
+      event: 'taskComplete',
+      tone: 'success',
+      durationKind: 'success',
+      title: sent.length === 1 ? `已转发到 ${sent[0]!.name}` : `已转发到 ${sent.length} 个会话`,
+      source: forwardedConversationsSource(
+        sent.map((target) => ({ ...target, avatarUrl: '' })),
         binding,
       ),
     });
+  } else if (status === 'failed' || (canContinue && problem)) {
+    toast.push({
+      key: toastKey,
+      taskId,
+      event: 'taskFailure',
+      tone: 'warning',
+      title: `${label}：${title}`,
+      source: taskSource,
+    });
+  } else {
+    toast.resolve(toastKey);
+  }
   return { taskId: id, sent, rejected: canContinue ? [] : rejected, unconfirmed };
 }

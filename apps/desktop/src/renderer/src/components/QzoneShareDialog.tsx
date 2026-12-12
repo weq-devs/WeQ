@@ -3,7 +3,7 @@ import { Forward, Loader2 } from 'lucide-react';
 import type { client } from '../trpc/client';
 import type { QQWriteBinding } from '../hooks/useQQWriteSession';
 import { useModalBackground } from '../lib/modalBackground';
-import { notificationSource } from '../lib/notificationNavigation.shared';
+import { forwardedConversationsSource } from '../lib/notificationNavigation.shared';
 import { QzoneShareForwardContext } from '../lib/qzoneNavigation';
 import { Modal } from './Dialog';
 import { NumericText } from './NumericText';
@@ -99,13 +99,8 @@ export function QzoneShareDialog({
       toast.push({
         tone: 'success',
         title: `已转发到 ${next.length} 个会话`,
-        source: notificationSource(
-          { kind: 'forwarded-conversations', targets: next.map(({ target }) => target), binding },
-          next.length > 1
-            ? '选择转发会话'
-            : next[0]?.target.messageId
-              ? '定位已转发的消息'
-              : '打开转发会话',
+        source: forwardedConversationsSource(
+          next.map(({ target }) => target),
           binding,
         ),
       });
